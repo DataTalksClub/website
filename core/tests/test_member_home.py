@@ -1251,15 +1251,15 @@ class AboutYouPageTests(TestCase):
         ):
             self.client.force_login(self.member)
             self.client.get(reverse("home"))
-            with self.assertNumQueries(2), count_cache_calls() as cc:
+            with self.assertNumQueries(0), count_cache_calls() as cc:
                 response = self.client.get(reverse("home"))
             self.assertEqual(response.status_code, 200)
-            self.assertLessEqual(cc.total, 2, cc)
+            self.assertEqual(cc.calls, ["default.get_many"], cc)
 
             from courses.services.member_home_cache import forget_member_home
 
             forget_member_home(self.member.pk)
-            with self.assertNumQueries(3), count_cache_calls() as miss_cc:
+            with self.assertNumQueries(1), count_cache_calls() as miss_cc:
                 miss_response = self.client.get(reverse("home"))
             self.assertEqual(miss_response.status_code, 200)
             default_get_many = [c for c in miss_cc.calls if c == "default.get_many"]
@@ -1580,3 +1580,342 @@ class AboutYouPageTests(TestCase):
         # Studio navigation collapses 5 permission/group queries into 1 combined Exists query.
         self.assertEqual(len(studio_sql), 1, studio_sql)
         self.assertLessEqual(len(sql), 4, sql)
+
+
+class HomeSessionAuthCacheTests(TestCase):
+    """Zero-SQL Redis session+auth hydration and rolling/field-scoped cache safety on GET /."""
+
+    def setUp(self):
+        from core.home_auth_cache import clear_home_auth_local_state
+        from core.ttl_cache import clear_all_ttl_caches
+
+        clear_home_auth_local_state()
+        clear_all_ttl_caches()
+        self.member = _member("home-auth-member@example.invalid")
+        self.family = make_family("auth-cache-zoomcamp", "Auth Cache Zoomcamp")
+        self.cohort = make_cohort(
+            self.family,
+            2026,
+            start_date=date(2026, 1, 6),
+            homework_count=2,
+        )
+        Homework.objects.filter(course=self.cohort).update(
+            state=HomeworkState.OPEN.value,
+            due_date=timezone.now() + timedelta(days=3),
+        )
+        self.enrollment = Enrollment.objects.create(student=self.member, course=self.cohort)
+
+    def _cache_settings(self, suffix: str):
+        return override_settings(
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": f"home-auth-def-{suffix}",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": f"home-auth-anon-{suffix}",
+                },
+            },
+        )
+
+    def test_warm_signed_in_home_runs_zero_sql_even_on_fresh_worker(self):
+        from core.home_auth_cache import clear_home_auth_local_state
+        from test_support.cache_calls import count_cache_calls
+
+        with self._cache_settings("fresh-worker"):
+            self.client.force_login(self.member)
+            first = self.client.get(reverse("home"))
+            self.assertEqual(first.status_code, 200)
+            self.assertIn("Auth Cache Zoomcamp", first.content.decode())
+
+            # Simulate another Gunicorn worker with an empty process-local session->user hint map.
+            clear_home_auth_local_state()
+            with self.assertNumQueries(0), count_cache_calls() as unhinted_cc:
+                second = self.client.get(reverse("home"))
+            self.assertEqual(second.status_code, 200)
+            self.assertIn("Auth Cache Zoomcamp", second.content.decode())
+            self.assertEqual(unhinted_cc.calls, ["default.get", "default.get_many"], unhinted_cc)
+
+            # Subsequent hit on the now-hinted worker coalesces everything into 1 MGET.
+            with self.assertNumQueries(0), count_cache_calls() as hinted_cc:
+                third = self.client.get(reverse("home"))
+            self.assertEqual(third.status_code, 200)
+            self.assertEqual(hinted_cc.calls, ["default.get_many"], hinted_cc)
+
+    def test_staff_warm_home_reuses_studio_flags_with_zero_sql_and_invalidates_on_role_change(self):
+        from accounts.studio_roles import set_single_studio_role
+
+        with self._cache_settings("staff-studio"):
+            staff = _member("home-auth-staff@example.invalid")
+            staff.is_staff = True
+            staff.save(update_fields=["is_staff"])
+            set_single_studio_role(staff, "site_admin")
+
+            self.client.force_login(staff)
+            first = self.client.get(reverse("home"))
+            self.assertEqual(first.status_code, 200)
+            self.assertIn("/studio/", first.content.decode())
+
+            with self.assertNumQueries(0):
+                second = self.client.get(reverse("home"))
+            self.assertEqual(second.status_code, 200)
+            self.assertIn("/studio/", second.content.decode())
+
+            # Revoking Studio group membership bumps user_gen via m2m_changed.
+            staff.groups.clear()
+            after = self.client.get(reverse("home"))
+            self.assertEqual(after.status_code, 200)
+            self.assertNotIn('href="/studio/"', after.content.decode())
+
+    def test_dismissal_queryset_update_and_welcome_post_invalidate_cached_auth(self):
+        with self._cache_settings("dismiss-welcome"):
+            fresh = _member("home-auth-onboarding@example.invalid")
+            self.client.force_login(fresh)
+            initial = self.client.get(reverse("home")).content.decode()
+            self.assertIn("Join Slack", initial)
+            self.assertIn("Add your details", initial)
+
+            with self.assertNumQueries(0):
+                self.client.get(reverse("home"))
+
+            # POST /accounts/home/dismiss/ uses QuerySet.update() (no post_save signal).
+            dismiss_resp = self.client.post(
+                reverse("dismiss_home_item"),
+                {"key": "getting_started_skip_slack"},
+            )
+            self.assertEqual(dismiss_resp.status_code, 302)
+            after_dismiss = self.client.get(reverse("home")).content.decode()
+            fresh.refresh_from_db()
+            self.assertEqual(fresh.home_dismissals, {"getting_started_skip_slack": True})
+            self.assertNotIn('value="getting_started_skip_slack"', after_dismiss)
+
+            with self.assertNumQueries(0):
+                self.client.get(reverse("home"))
+
+            welcome_resp = self.client.post(
+                reverse("account_welcome"),
+                {
+                    "certificate_name": "Grace Hopper",
+                    "country": "United States",
+                    "registration_role": "data_engineer",
+                },
+            )
+            self.assertEqual(welcome_resp.status_code, 302)
+            after_welcome = self.client.get(reverse("home")).content.decode()
+            self.assertNotIn("Add your details", after_welcome)
+
+    def test_security_invalidations_password_deactivation_quarantine_flash_and_logout(self):
+        from django.contrib.messages.storage.base import Message
+        from django.contrib.messages.storage.session import SessionStorage
+
+        from accounts_ext.models import IdentityState
+        from core.home_auth_cache import _backend as auth_backend
+        from core.home_auth_cache import _session_cache_key
+
+        with self._cache_settings("security"):
+            # 1. Password change invalidates session auth hash + user_gen.
+            self.client.force_login(self.member)
+            self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+            with self.assertNumQueries(0):
+                cached_body = self.client.get(reverse("home")).content.decode()
+                self.assertIn("Auth Cache Zoomcamp", cached_body)
+            self.member.set_password("new-rotated-password-123!")
+            self.member.save()
+            logged_out_body = self.client.get(reverse("home")).content.decode()
+            self.assertNotIn("Your courses", logged_out_body)
+
+            # 2. Deactivation (is_active=False) immediately blocks cached auth hydration.
+            active_member = _member("home-auth-active@example.invalid")
+            Enrollment.objects.create(student=active_member, course=self.cohort)
+            self.client.force_login(active_member)
+            self.client.get(reverse("home"))
+            with self.assertNumQueries(0):
+                self.assertIn("Your courses", self.client.get(reverse("home")).content.decode())
+            active_member.is_active = False
+            active_member.save(update_fields=["is_active"])
+            self.assertNotIn("Your courses", self.client.get(reverse("home")).content.decode())
+
+            # 3. Identity quarantine immediately blocks cached auth hydration.
+            q_member = _member("home-auth-quarantine@example.invalid")
+            Enrollment.objects.create(student=q_member, course=self.cohort)
+            self.client.force_login(q_member)
+            self.client.get(reverse("home"))
+            with self.assertNumQueries(0):
+                self.assertIn("Your courses", self.client.get(reverse("home")).content.decode())
+            IdentityState.objects.update_or_create(
+                user=q_member,
+                defaults={"identity_state": IdentityState.States.QUARANTINED},
+            )
+            self.assertNotIn("Your courses", self.client.get(reverse("home")).content.decode())
+
+            # 4. Unconsumed session-stored flash messages are never cached over.
+            flash_member = _member("home-auth-flash@example.invalid")
+            self.client.force_login(flash_member)
+            session = self.client.session
+            storage = SessionStorage(type("Req", (), {"session": session})())
+            session[SessionStorage.session_key] = storage.serialize_messages([Message(20, "Saved")])
+            session.save()
+            flash_key = session.session_key
+            assert flash_key is not None
+            self.client.get(reverse("home"))
+            self.assertIsNone(auth_backend().get(_session_cache_key(flash_key)))
+
+            # 5. Logout revokes cached session even if cookie is replayed.
+            logout_member = _member("home-auth-logout@example.invalid")
+            Enrollment.objects.create(student=logout_member, course=self.cohort)
+            self.client.force_login(logout_member)
+            old_cookie = self.client.cookies["sessionid"].value
+            self.client.get(reverse("home"))
+            with self.assertNumQueries(0):
+                self.assertIn("Your courses", self.client.get(reverse("home")).content.decode())
+            self.client.logout()
+            self.client.cookies["sessionid"] = old_cookie
+            self.assertNotIn("Your courses", self.client.get(reverse("home")).content.decode())
+
+    def test_rw_pin_cookie_bypasses_until_prewarm_vouches_for_exact_lsn(self):
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+        from core.home_auth_cache import prewarm_home_for_redirect
+
+        with self._cache_settings("rw-lsn"):
+            self.client.force_login(self.member)
+            self.client.get(reverse("home"))
+            with self.assertNumQueries(0):
+                self.client.get(reverse("home"))
+
+            # A fresh _dtc_rw LSN pin bypasses the pre-write cached auth snapshot.
+            self.client.cookies[READ_YOUR_OWN_WRITES_COOKIE] = "0-1234ABCD"
+            with self.assertNumQueries(2):
+                # 1 django_session + 1 accounts_user (member_home_cache itself hits)
+                pinned_resp = self.client.get(reverse("home"))
+            self.assertEqual(pinned_resp.status_code, 200)
+
+            # Once prewarm_home_for_redirect vouches for that exact LSN, landing GET / runs 0 SQL.
+            session = self.client.session
+            ok = prewarm_home_for_redirect(
+                user_id=self.member.pk,
+                session_key=session.session_key,
+                session_data=dict(session),
+                expire_ts=session.get_expiry_date().timestamp(),
+                rw_cookie="0-1234ABCD",
+            )
+            self.assertTrue(ok)
+            with self.assertNumQueries(0):
+                warm_pinned = self.client.get(reverse("home"))
+            self.assertEqual(warm_pinned.status_code, 200)
+
+            # A newer LSN pin still bypasses the snapshot vouching for the older LSN.
+            self.client.cookies[READ_YOUR_OWN_WRITES_COOKIE] = "0-9999FFFF"
+            with self.assertNumQueries(2):
+                newer_pinned = self.client.get(reverse("home"))
+            self.assertEqual(newer_pinned.status_code, 200)
+
+    def test_rolling_ttl_survives_top_of_hour_and_unwatched_structure_writes(self):
+        from datetime import UTC, datetime
+        from unittest.mock import patch
+
+        from courses.models import SharedCurriculum, SharedLesson, SharedModule
+
+        curriculum = SharedCurriculum.objects.create(
+            course=self.family,
+            parser_version="test",
+        )
+        module = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=0,
+            slug="01-mod",
+            title="Mod 1",
+        )
+        lesson = SharedLesson.objects.create(
+            module=module,
+            position=0,
+            slug="01-les",
+            title="Lesson 1",
+        )
+
+        with self._cache_settings("rolling-and-fields"):
+            self.client.force_login(self.member)
+            t0 = datetime(2026, 12, 14, 6, 58, 0, tzinfo=UTC)
+            t_cross_hour = datetime(2026, 12, 14, 7, 2, 0, tzinfo=UTC)
+
+            with (
+                patch("django.utils.timezone.now", return_value=t0),
+                patch("django.core.cache.backends.locmem.time.time", return_value=t0.timestamp()),
+                patch("core.home_auth_cache.time.time", return_value=t0.timestamp()),
+            ):
+                self.client.get(reverse("home"))
+
+            # 4 minutes later across the :00 UTC boundary stays a 0-SQL hit (no hourly cliff).
+            with (
+                patch("django.utils.timezone.now", return_value=t_cross_hour),
+                patch(
+                    "django.core.cache.backends.locmem.time.time",
+                    return_value=t_cross_hour.timestamp(),
+                ),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as cross_logs,
+                self.assertNumQueries(0),
+            ):
+                self.client.get(reverse("home"))
+            self.assertEqual(
+                [getattr(r, "member_home_cache", None) for r in cross_logs.records],
+                ["hit"],
+            )
+
+            # Unwatched update_fields on Homework and SharedLesson keep member_home warm.
+            hw = Homework.objects.filter(course=self.cohort).earliest("id")
+            with self.captureOnCommitCallbacks(execute=True):
+                hw.description = "Updated markdown copy"
+                hw.save(update_fields=["description"])
+                lesson.title = "Renamed lesson title not displayed on home"
+                lesson.save(update_fields=["title"])
+
+            with (
+                patch("django.utils.timezone.now", return_value=t_cross_hour),
+                patch(
+                    "django.core.cache.backends.locmem.time.time",
+                    return_value=t_cross_hour.timestamp(),
+                ),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as unwatched_logs,
+                self.assertNumQueries(0),
+            ):
+                self.client.get(reverse("home"))
+            self.assertEqual(
+                [getattr(r, "member_home_cache", None) for r in unwatched_logs.records],
+                ["hit"],
+            )
+
+            # Watched update_fields on Cohort/Homework invalidates structure generation immediately.
+            with self.captureOnCommitCallbacks(execute=True):
+                self.cohort.title = "Watched Cohort Title Update"
+                self.cohort.save(update_fields=["title"])
+            with (
+                patch("django.utils.timezone.now", return_value=t_cross_hour),
+                patch(
+                    "django.core.cache.backends.locmem.time.time",
+                    return_value=t_cross_hour.timestamp(),
+                ),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as watched_logs,
+            ):
+                body = self.client.get(reverse("home")).content.decode()
+            self.assertEqual(
+                [getattr(r, "member_home_cache", None) for r in watched_logs.records],
+                ["miss"],
+            )
+            self.assertIn("Watched Cohort Title Update", body)
+
+            # > 1 hour after the rebuild retires the entry via rolling built_at age.
+            t_after_rebuild = t_cross_hour + timedelta(hours=1, seconds=1)
+            with (
+                patch("django.utils.timezone.now", return_value=t_after_rebuild),
+                patch(
+                    "django.core.cache.backends.locmem.time.time",
+                    return_value=t_after_rebuild.timestamp(),
+                ),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as retired_logs,
+            ):
+                self.client.get(reverse("home"))
+            self.assertEqual(
+                [getattr(r, "member_home_cache", None) for r in retired_logs.records],
+                ["miss"],
+            )

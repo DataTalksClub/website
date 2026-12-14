@@ -225,6 +225,7 @@ MIDDLEWARE = [
     # everything below (including this policy's own downstream work) and
     # resets at the end of the request, so entries never cross requests.
     "core.middleware.RequestCacheMiddleware",
+    "core.home_auth_cache.HomeAuthLifecycleMiddleware",
     # Bound request bodies before parsers, authentication, or domain services.
     "core.middleware.RequestBoundaryMiddleware",
     "management_api.middleware.AdminAPIResponseMiddleware",
@@ -244,6 +245,7 @@ MIDDLEWARE = [
     "core.middleware.ReadinessProbeCommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "core.home_auth_cache.HomeSessionAuthCacheMiddleware",
     # Labels the viewer class (user/session/anon) for the access log; outside
     # the page cache so cached hits are labelled too.
     "core.access_log_context.AccessLogContextMiddleware",

@@ -36,11 +36,13 @@ class CoreConfig(AppConfig):
         from django.db.models.signals import post_delete, post_save
 
         from core import newsletter, operational_settings, site_settings  # noqa: F401
+        from core.home_auth_cache import connect_home_auth_invalidation
         from core.page_cache import _handle_model_write
         from core.relay_diagnostics import install_relay_diagnostics
         from core.ttl_cache import invalidate_ttl_caches_for_model
 
         install_relay_diagnostics()
+        connect_home_auth_invalidation()
 
         def _handle_ttl_cache_write(sender: type, **kwargs: object) -> None:
             del kwargs

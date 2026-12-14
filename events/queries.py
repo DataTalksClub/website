@@ -909,10 +909,16 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     return tuple(record for record in records if datetime.fromisoformat(record["starts_at"]) >= now)
 
 
+def upcoming_links_bucket(now: datetime) -> datetime:
+    """UTC day bucket for ``_UPCOMING_LINKS_CACHE`` (exact ``now`` filters at read time)."""
+
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def upcoming_event_links(now: datetime, limit: int) -> tuple[dict[str, str], ...]:
     """Public title, link and start time for the member home's upcoming strip."""
 
-    bucket = now.replace(minute=0, second=0, microsecond=0)
+    bucket = upcoming_links_bucket(now)
 
     def load():
         # A hidden series takes its events out of the public lists while active.

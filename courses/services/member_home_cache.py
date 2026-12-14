@@ -31,9 +31,10 @@ member, in the default cache, and is dropped:
   check.  Any other release keeps the entry: with ~6 releases an hour and the
   release in the stamp, the cache almost never hit (intake 949f18e6: 0
   hits / 15 misses in one hour);
-* at the top of every UTC hour (the hour is in the stamp): "due soon",
-  open-homework and cohort-state items are computed from the clock, so a
-  deadline that passes stops showing within the hour;
+* after ``MEMBER_HOME_CONTEXT_TTL`` seconds (rolling per-entry ``built_at``
+  age, avoiding simultaneous top-of-hour cache-miss cliffs across all signed-in
+  members): "due soon", open-homework and cohort-state items are computed from
+  the clock, so a deadline that passes stops showing within an hour;
 * when the account's checklist inputs (dismissals, address) differ from those
   the entry was built for.
 
@@ -49,6 +50,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from django.conf import settings
@@ -91,9 +93,65 @@ _STRUCTURE_MODELS = frozenset(
         "courses.sharedmodule",
         "courses.sharedlesson",
         "courses.cohortsharedmodule",
-        "courses.cohortbuilditem",
     }
 )
+#: Concrete fields (and FK names/attnames) on ``_STRUCTURE_MODELS`` that
+#: ``courses.services.member_home._build_public_catalogue`` actually reads.  An
+#: ``update_fields`` save touching only unwatched columns (such as homework
+#: markdown, lesson HTML/summary, or administrative notes) skips bumping
+#: ``_STRUCTURE_GENERATION_KEY`` so member-home entries stay warm.
+_STRUCTURE_WATCHED_FIELDS: dict[str, frozenset[str]] = {
+    "courses.course": frozenset({"slug", "title", "visible"}),
+    "courses.cohort": frozenset(
+        {
+            "course",
+            "course_id",
+            "slug",
+            "identifier",
+            "year",
+            "title",
+            "start_date",
+            "end_date",
+            "registration_url",
+            "delivery_mode",
+            "curriculum_format",
+            "visible",
+            "finished",
+            "first_homework_scored",
+            "requires_registration_approval",
+        }
+    ),
+    "courses.registrationcampaign": frozenset(
+        {
+            "slug",
+            "title",
+            "current_course",
+            "current_course_id",
+            "is_active",
+            "edition_label",
+            "requires_approval",
+        }
+    ),
+    "courses.sharedcurriculum": frozenset({"course", "course_id"}),
+    "courses.sharedmodule": frozenset(
+        {"curriculum", "curriculum_id", "position", "published", "retired_at"}
+    ),
+    "courses.sharedlesson": frozenset({"module", "module_id", "published", "retired_at"}),
+    "courses.homework": frozenset({"course", "course_id", "slug", "title", "state", "due_date"}),
+    "courses.project": frozenset(
+        {
+            "course",
+            "course_id",
+            "slug",
+            "title",
+            "state",
+            "submission_due_date",
+            "peer_review_due_date",
+        }
+    ),
+    "courses.unit": frozenset({"module", "module_id", "slug", "position"}),
+    "courses.module": frozenset({"cohort", "cohort_id", "slug", "position"}),
+}
 #: Request-memo key holding the ids of accounts created by this request.  An
 #: account created milliseconds ago can hold no cached member-home entry (the
 #: entry is keyed by member id and only ever built for an existing account),
@@ -221,8 +279,8 @@ def note_member_home_structure_write(model: Any = None) -> None:
         _PUBLIC_CATALOGUE_CACHE.invalidate_for_write()
 
 
-def _stamp() -> tuple[str, str, str] | None:
-    """The context's shape, the course-structure generation and the UTC hour."""
+def _stamp() -> tuple[str, str] | None:
+    """The context's shape and the course-structure generation."""
 
     generation = _structure_generation()
     if generation is None:
@@ -234,7 +292,7 @@ def _stamp() -> tuple[str, str, str] | None:
         generation = family_generation(_families())
     if generation is None:
         return None
-    return (_shape_scope(), generation, timezone.now().strftime("%Y-%m-%dT%H"))
+    return (_shape_scope(), generation)
 
 
 def _shape_scope() -> str:
@@ -325,10 +383,10 @@ def _collect_request_shared_reads(
         gen_refreshes.append((tiered_cache, cache_key, gen_key))
 
     try:
-        from events.queries import _UPCOMING_LINKS_CACHE
+        from events.queries import _UPCOMING_LINKS_CACHE, upcoming_links_bucket
 
         current = timezone.make_aware(now) if timezone.is_naive(now) else now
-        bucket = current.replace(minute=0, second=0, microsecond=0).isoformat()
+        bucket = upcoming_links_bucket(current).isoformat()
         if not _UPCOMING_LINKS_CACHE.holds(bucket):
             if _UPCOMING_LINKS_CACHE.has_generation_entry(bucket):
                 _enqueue_generation_only(_UPCOMING_LINKS_CACHE, bucket)
@@ -425,13 +483,31 @@ def _deposit_request_shared_reads(
 _LEARNER_STATE_CHECKED_MEMO_KEY = "courses.member_home.learner_state_checked"
 
 
-def _collect_learner_state_keys(
+@dataclass(frozen=True, slots=True)
+class MemberHomeLookupPlan:
+    """Keys and shared-read metadata for one batched ``default.get_many`` on ``GET /``."""
+
+    lookup_keys: list[str]
+    deferred_keys: frozenset[str]
+    pairs: list[tuple[str, str]]
+    gen_refreshes: list[tuple[Any, Any, str]]
+    asked_ann: bool
+    asked_nav: bool
+    ls_keys: tuple[str, str, str] | None
+
+
+def _collect_learner_state_keys_for_user_id(
     memo: dict[Any, Any],
-    user: Any,
+    user_id: Any,
+    *,
+    email_normalized: str = "",
+    user: Any = None,
 ) -> tuple[str, str, str] | None:
     """Return ``(user_key, email_key, entry_key)`` to piggyback onto ``default.get_many``."""
 
-    if not getattr(user, "is_authenticated", False) or getattr(user, "pk", None) is None:
+    if user_id is None:
+        return None
+    if user is not None and not getattr(user, "is_authenticated", False):
         return None
     try:
         from core.db_router import request_has_written
@@ -439,16 +515,96 @@ def _collect_learner_state_keys(
 
         if not ls.learner_value_active() or request_has_written():
             return None
-        if ls.built_learner_state(user) is not None or memo.get(_LEARNER_STATE_CHECKED_MEMO_KEY):
+        if (user is not None and ls.built_learner_state(user) is not None) or memo.get(
+            _LEARNER_STATE_CHECKED_MEMO_KEY
+        ):
             return None
-        email = ls._normalized_email(user)
+        email = (
+            ls._normalized_email(user)
+            if user is not None
+            else str(email_normalized or "").strip().lower()
+        )
         return (
-            ls._user_stamp_key(user.pk),
+            ls._user_stamp_key(user_id),
             ls._email_stamp_key(email),
-            ls._entry_key(user.pk),
+            ls._entry_key(user_id),
         )
     except Exception:
         return None
+
+
+def _collect_learner_state_keys(
+    memo: dict[Any, Any],
+    user: Any,
+) -> tuple[str, str, str] | None:
+    return _collect_learner_state_keys_for_user_id(
+        memo,
+        getattr(user, "pk", None),
+        user=user,
+    )
+
+
+def collect_member_home_lookup_for_user_id(
+    memo: dict[Any, Any] | None,
+    now: Any,
+    user_id: Any,
+    *,
+    email_normalized: str = "",
+    user: Any = None,
+) -> MemberHomeLookupPlan:
+    """Assemble the batched ``default.get_many`` lookup plan for ``user_id`` on ``GET /``."""
+
+    from core.request_cache import READ_PATH_MEMO_KEY
+
+    key = member_home_key(user_id)
+    in_read_request = isinstance(memo, dict) and memo.get(READ_PATH_MEMO_KEY) is not None
+    extra_keys: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    gen_refreshes: list[tuple[Any, Any, str]] = []
+    asked_ann = False
+    asked_nav = False
+    ls_keys: tuple[str, str, str] | None = None
+
+    if in_read_request and memo is not None:
+        extra_keys, pairs, gen_refreshes, asked_ann, asked_nav = _collect_request_shared_reads(
+            memo, now
+        )
+        ls_keys = _collect_learner_state_keys_for_user_id(
+            memo,
+            user_id,
+            email_normalized=email_normalized,
+            user=user,
+        )
+        if ls_keys is not None:
+            extra_keys.extend(ls_keys)
+
+    deferred = frozenset({ls_keys[2]}) if ls_keys is not None else frozenset()
+    return MemberHomeLookupPlan(
+        lookup_keys=[_STRUCTURE_GENERATION_KEY, key, *extra_keys],
+        deferred_keys=deferred,
+        pairs=pairs,
+        gen_refreshes=gen_refreshes,
+        asked_ann=asked_ann,
+        asked_nav=asked_nav,
+        ls_keys=ls_keys,
+    )
+
+
+def fetch_batched_home_keys(
+    backend: Any,
+    lookup_keys: list[str],
+    *,
+    deferred_keys: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Execute one fail-open ``get_many`` (with optional deferred deserialization)."""
+
+    try:
+        if deferred_keys and getattr(backend, "supports_deferred_get_many", False):
+            return backend.get_many(lookup_keys, deferred_keys=deferred_keys)
+        return backend.get_many(lookup_keys)
+    except Exception:
+        logger.warning("member home cache read failed", exc_info=True)
+        return {}
 
 
 def _deposit_learner_state(
@@ -490,72 +646,98 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     ttl = _ttl()
     if ttl <= 0 or getattr(user, "pk", None) is None:
         return build()
+    from core.home_auth_cache import (
+        _INCOMING_SESSION_MEMO_KEY,
+        PREFETCHED_HOME_LOOKUP_MEMO_KEY,
+        RESOLVED_USER_AUTH_GEN_MEMO_KEY,
+        user_auth_gen_key,
+    )
     from core.request_cache import READ_PATH_MEMO_KEY, current_memo
 
     now = timezone.now()
+    now_ts = now.timestamp()
     key = member_home_key(user.pk)
     fingerprint = _fingerprint(user)
     backend = _backend()
     memo = current_memo()
     in_read_request = isinstance(memo, dict) and memo.get(READ_PATH_MEMO_KEY) is not None
 
-    extra_keys: list[str] = []
-    pairs: list[tuple[str, str]] = []
-    gen_refreshes: list[tuple[Any, Any, str]] = []
-    asked_ann = False
-    asked_nav = False
-    ls_keys: tuple[str, str, str] | None = None
-    if in_read_request and memo is not None:
-        extra_keys, pairs, gen_refreshes, asked_ann, asked_nav = _collect_request_shared_reads(
-            memo, now
+    prefetched = (
+        memo.pop(PREFETCHED_HOME_LOOKUP_MEMO_KEY, None)
+        if in_read_request and memo is not None
+        else None
+    )
+    if (
+        isinstance(prefetched, tuple)
+        and len(prefetched) == 4
+        and prefetched[0] == user.pk
+        and isinstance(prefetched[2], dict)
+        and isinstance(prefetched[3], MemberHomeLookupPlan)
+    ):
+        found: dict[str, Any] = prefetched[2]
+        plan = prefetched[3]
+    else:
+        plan = collect_member_home_lookup_for_user_id(memo, now, user.pk, user=user)
+        lookup_keys = list(plan.lookup_keys)
+        auth_gen_key: str | None = None
+        if (
+            in_read_request
+            and memo is not None
+            and _enabled()
+            and _INCOMING_SESSION_MEMO_KEY in memo
+        ):
+            auth_gen_key = user_auth_gen_key(user.pk)
+            lookup_keys.append(auth_gen_key)
+        found = fetch_batched_home_keys(
+            backend,
+            lookup_keys,
+            deferred_keys=plan.deferred_keys,
         )
-        ls_keys = _collect_learner_state_keys(memo, user)
-        if ls_keys is not None:
-            extra_keys.extend(ls_keys)
+        if auth_gen_key is not None and memo is not None:
+            memo[RESOLVED_USER_AUTH_GEN_MEMO_KEY] = found.get(auth_gen_key) or ""
 
-    lookup_keys = [_STRUCTURE_GENERATION_KEY, key, *extra_keys]
-    try:
-        if ls_keys is not None and getattr(backend, "supports_deferred_get_many", False):
-            found = backend.get_many(lookup_keys, deferred_keys=frozenset({ls_keys[2]}))
-        else:
-            found = backend.get_many(lookup_keys)
-    except Exception:
-        logger.warning("member home cache read failed", exc_info=True)
-        found = {}
-
-    if in_read_request and memo is not None and (pairs or gen_refreshes):
+    if in_read_request and memo is not None and (plan.pairs or plan.gen_refreshes):
         _deposit_request_shared_reads(
             memo,
             found,
-            pairs,
-            gen_refreshes,
-            asked_announcement=asked_ann,
-            asked_navigation=asked_nav,
+            plan.pairs,
+            plan.gen_refreshes,
+            asked_announcement=plan.asked_ann,
+            asked_navigation=plan.asked_nav,
         )
 
     generation = _resolve_generation(found.get(_STRUCTURE_GENERATION_KEY), backend=backend)
     if generation is None:
         if in_read_request and memo is not None:
-            _deposit_learner_state(memo, found, user, ls_keys)
+            _deposit_learner_state(memo, found, user, plan.ls_keys)
         return build()
-    stamp = (_shape_scope(), generation, now.strftime("%Y-%m-%dT%H"))
+    stamp = (_shape_scope(), generation)
     entry = found.get(key)
+    built_at = entry.get("built_at") if isinstance(entry, dict) else None
     if (
         isinstance(entry, dict)
         and entry.get("user") == user.pk
         and entry.get("stamp") == stamp
         and entry.get("fingerprint") == fingerprint
+        and isinstance(built_at, (int, float))
+        and 0 <= (now_ts - float(built_at)) < ttl
     ):
         _note("hit")
         return dict(entry["context"])
     if in_read_request and memo is not None:
-        _deposit_learner_state(memo, found, user, ls_keys)
+        _deposit_learner_state(memo, found, user, plan.ls_keys)
     _note("miss")
     context = build()
     try:
         backend.set(
             key,
-            {"user": user.pk, "stamp": stamp, "fingerprint": fingerprint, "context": context},
+            {
+                "user": user.pk,
+                "stamp": stamp,
+                "fingerprint": fingerprint,
+                "built_at": now_ts,
+                "context": context,
+            },
             ttl,
         )
     except Exception:
@@ -703,5 +885,12 @@ def connect_member_home_invalidation() -> None:
 def _on_structure_write(sender: Any, instance: Any, **kwargs: Any) -> None:
     """Retire every cached member context after a course-structure write."""
 
-    del sender, instance, kwargs
+    del instance
+    if kwargs.get("created") is False:
+        update_fields = kwargs.get("update_fields")
+        if update_fields:
+            label = getattr(getattr(sender, "_meta", None), "label_lower", "")
+            watched = _STRUCTURE_WATCHED_FIELDS.get(label)
+            if watched is not None and watched.isdisjoint(update_fields):
+                return
     _bump_structure_generation()
