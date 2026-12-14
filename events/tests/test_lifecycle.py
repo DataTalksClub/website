@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from community_base.events.models import Event
+from community_base.events.models import VISIBILITY_HIDDEN, Event, EventSeries
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
@@ -30,7 +30,7 @@ from events.lifecycle import (
     derived_status,
     status_q,
 )
-from events.queries import upcoming_event_records
+from events.queries import upcoming_event_links, upcoming_event_records
 from events.tests import test_admin_cli_api
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
@@ -174,7 +174,37 @@ class DerivedStatusQueryTests(TestCase):
         for limit in (1, 3, 10):
             with self.subTest(limit=limit):
                 self.assertEqual(upcoming_events(limit, now), full[:limit])
+                self.assertEqual(
+                    upcoming_event_links(now, limit),
+                    tuple(
+                        {key: event[key] for key in ("title", "public_path", "starts_at")}
+                        for event in full[:limit]
+                    ),
+                )
         self.assertEqual(upcoming_event_records(now + 2 * HOUR)[0]["title"], "later")
+
+    def test_upcoming_links_retire_when_a_series_is_hidden_or_an_event_cancelled(self) -> None:
+        now = timezone.now()
+        series = EventSeries.objects.create(name="Upcoming series")
+        event = self._make("Member strip event", "upcoming", now + HOUR, None)
+        event.event_series = series
+        event.save(update_fields=["event_series"])
+        self.assertIn(event.title, {link["title"] for link in upcoming_event_links(now, 10)})
+
+        with self.captureOnCommitCallbacks(execute=True):
+            series.visibility = VISIBILITY_HIDDEN
+            series.save(update_fields=["visibility"])
+        self.assertNotIn(event.title, {link["title"] for link in upcoming_event_links(now, 10)})
+
+        with self.captureOnCommitCallbacks(execute=True):
+            series.is_active = False
+            series.save(update_fields=["is_active"])
+        self.assertIn(event.title, {link["title"] for link in upcoming_event_links(now, 10)})
+
+        with self.captureOnCommitCallbacks(execute=True):
+            event.status = "cancelled"
+            event.save(update_fields=["status"])
+        self.assertNotIn(event.title, {link["title"] for link in upcoming_event_links(now, 10)})
 
 
 class ReadersUseTheDerivedStatusTests(TestCase):

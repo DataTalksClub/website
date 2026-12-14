@@ -45,7 +45,6 @@ from accounts.home_dismissals import (
     CHECKLIST_SKIP_SLACK,
     HOME_DISMISSAL_KEYS,
 )
-from content.event_content import upcoming_events as next_upcoming_events
 from core.home_content import event_time_display
 from core.shared_public_cache import (
     CONTENT_VALUE_TTL_SECONDS,
@@ -75,6 +74,7 @@ from courses.registration_wall import application_status
 from courses.services.registration_campaigns import campaign_slug_in_registration_url
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
+from events.queries import upcoming_event_links
 
 # The onboarding checklist's server-persisted keys are owned by ``accounts``
 # (``accounts/home_dismissals.py``), since ``home_dismissals`` is an accounts
@@ -1550,9 +1550,12 @@ def discover_cards(
 
 
 def upcoming_events(limit: int = EVENTS_CAP):
+    now = timezone.now()
+    if timezone.is_naive(now):
+        now = timezone.make_aware(now)
     return tuple(
         {**event, "home_time": event_time_display(event["starts_at"])}
-        for event in next_upcoming_events(limit)
+        for event in upcoming_event_links(now, limit)
     )
 
 

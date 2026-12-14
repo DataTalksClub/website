@@ -62,7 +62,7 @@ from .identity import (
     decode_display_tags,
     decode_event_tags,
 )
-from .lifecycle import PUBLISHED_STATUSES, is_published
+from .lifecycle import PUBLISHED_STATUSES, has_started, is_published
 from .qna_links import is_retired_qna_url
 from .sponsors import sponsor_entries, sponsor_links_prefetch
 
@@ -169,11 +169,14 @@ def admin_qna_links(events: Iterable[Event]) -> dict[int, QnaLink | None]:
     return {event.pk: _attendee_link(event, rooms[event.pk]) for event in items}
 
 
+def _event_public_path(public_id: int | None, slug: str) -> str:
+    return f"/events/{public_id}/{slug}" if public_id is not None else ""
+
+
 def _record(
     event: Event, speaker_paths: dict[str, str], *, registration_count: int = 0
 ) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
-    public_path = f"/events/{event.public_id}/{event.slug}" if event.public_id is not None else ""
     config = _operator_config(event)
     display_tags = decode_display_tags(event.tags)
     banner_object_key = config.banner_object_key if config is not None else ""
@@ -182,7 +185,7 @@ def _record(
         "public_id": event.public_id,
         "slug": event.slug,
         "title": event.title,
-        "public_path": public_path,
+        "public_path": _event_public_path(event.public_id, event.slug),
         # A manifest-only row has no DTC type yet; the page treats "" as "no
         # type stated" rather than inventing one.
         "type": event_type or "",
@@ -817,6 +820,13 @@ _UPCOMING_RECORDS_CACHE: TieredTTLCache[str, tuple[dict[str, Any], ...]] = Tiere
         }
     ),
 )
+_UPCOMING_LINKS_CACHE: TieredTTLCache[
+    str, tuple[tuple[datetime, str, uuid.UUID | None, int | None, str], ...]
+] = TieredTTLCache(
+    "event-upcoming-links",
+    shared_ttl_seconds=UPCOMING_SHARED_TTL_SECONDS,
+    invalidated_by_labels=frozenset({Event._meta.label_lower, EventSeries._meta.label_lower}),
+)
 _by_path_cache: dict[
     tuple[frozenset[int], frozenset[uuid.UUID]], tuple[float, dict[str, dict[str, Any]]]
 ] = {}
@@ -897,6 +907,33 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
         ),
     )
     return tuple(record for record in records if datetime.fromisoformat(record["starts_at"]) >= now)
+
+
+def upcoming_event_links(now: datetime, limit: int) -> tuple[dict[str, str], ...]:
+    """Public title, link and start time for the member home's upcoming strip."""
+
+    bucket = now.replace(minute=0, second=0, microsecond=0)
+
+    def load():
+        # A hidden series takes its events out of the public lists while active.
+        rows = (
+            Event.objects.filter(status__in=PUBLISHED_STATUSES, start_datetime__gte=bucket)
+            .exclude(event_series__is_active=True, event_series__visibility=VISIBILITY_HIDDEN)
+            .order_by()
+            .values_list("start_datetime", "title", "content_id", "public_id", "slug")
+        )
+        return tuple(sorted(rows, key=lambda row: (row[0], row[1].casefold(), str(row[2]))))
+
+    records = _UPCOMING_LINKS_CACHE.get_or_compute(bucket.isoformat(), load)
+    return tuple(
+        {
+            "title": title,
+            "public_path": _event_public_path(public_id, slug),
+            "starts_at": start.isoformat(),
+        }
+        for start, title, _, public_id, slug in records
+        if not has_started(start, now)
+    )[:limit]
 
 
 def published_event_record(event_id: uuid.UUID | str) -> dict[str, Any] | None:

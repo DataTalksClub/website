@@ -1805,10 +1805,17 @@ class SignedInHomeBudgetTests(TestCase):
                 registered.clear()
 
     def test_warm_signed_in_home_stays_within_budget(self):
+        from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE
+
         self._warm()
         self._clear_process_local_caches()
-        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+        with (
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as calls,
+            mock.patch.object(_PUBLIC_CATALOGUE_CACHE, "get_or_compute") as catalogue,
+        ):
             response = self.client.get(reverse("home"))
+        catalogue.assert_not_called()
         self.assertEqual(response.status_code, 200)
         sql = [query["sql"] for query in captured.captured_queries]
         self.assertFalse(
@@ -1841,8 +1848,11 @@ class SignedInHomeBudgetTests(TestCase):
             and ('"courses_' in s or '"slack_access_' in s)
         ]
         self.assertLessEqual(len(courses_sql), 2, courses_sql)
-        default_get_many = [c for c in calls.calls if c == "default.get_many"]
-        self.assertEqual(len(default_get_many), 1, calls)
+        # A miss on a fresh process also reads the shared catalogue. The
+        # warm path above skips that payload entirely.
+        self.assertEqual(
+            calls.calls, ["default.get_many", "default.get_many", "default.set"], calls
+        )
 
         with CaptureQueriesContext(connection) as cat_captured:
             catalogue = _build_public_catalogue()
@@ -2151,7 +2161,7 @@ class HomeAnonBundleCacheTests(TestCase):
             caches["anonymous_pages"].clear()
             _PUBLIC_SPONSORS_CACHE.clear()
 
-            # Cold miss populates the shared home-anon-bundle and the rendered page.
+            # Cold miss populates the public sections and the rendered page.
             cold = self.client.get(reverse("home"))
             self.assertEqual(cold.status_code, 200)
 
@@ -2159,12 +2169,18 @@ class HomeAnonBundleCacheTests(TestCase):
             # stamp-keyed shared public bundle with zero view/home SQL (only
             # SessionMiddleware's 1 session lookup).
             self.client.cookies["sessionid"] = "anon-session-bypass"
-            with self.assertNumQueries(1), count_cache_calls() as cc:
+            with (
+                self.assertNumQueries(1),
+                count_cache_calls() as cc,
+                mock.patch("core.views._build_anon_home_bundle") as build,
+            ):
                 bypass = self.client.get(reverse("home"))
+            build.assert_not_called()
             self.assertEqual(bypass.status_code, 200)
+            self.assertContains(bypass, 'id="home-newsletter-email"')
             self.assertLessEqual(cc.total, 4, cc)
 
-            # Clearing only the rendered page entry (leaving home-anon-bundle warm)
+            # Clearing only the rendered page entry (leaving the public sections warm)
             # also serves an anonymous page-cache miss with zero primary SQL.
             self.client.cookies.pop("sessionid", None)
             anon_cache = caches["anonymous_pages"]

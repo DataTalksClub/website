@@ -761,6 +761,7 @@
         </div>
       </section>
 
+      {% partialdef public_sections %}
       <section class="band band-cream" aria-labelledby="climb-heading">
         <div class="shell">
           <div class="band-head">
@@ -1060,6 +1061,9 @@
           </div>
         </section>
       {% endif %}
+
+      {% endpartialdef %}
+      {{ public_sections }}
 
       <section class="band band-mint" aria-labelledby="newsletter-heading">
         <div class="shell newsletter-panel">

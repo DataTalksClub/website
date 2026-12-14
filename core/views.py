@@ -22,6 +22,7 @@ from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
+from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
@@ -34,7 +35,7 @@ from content.event_content import EventGroups, event_groups
 from content.person_chip import PersonChip, person_chip
 from content.podcast_content import ordered_podcasts
 from content.podcast_hub import hub_episode
-from content.tour_content import homepage_tour_page, tour_page
+from content.tour_content import tour_page
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.configuration import InvalidOperationalSetting
 from core.home_content import (
@@ -42,13 +43,14 @@ from core.home_content import (
     course_band,
     course_catalog,
     featured_course,
-    spelled_count,
     wiki_topics,
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import newsletter_outcome, queue_newsletter_subscription
+from core.render_fingerprint import render_fingerprint
 from core.shared_public_cache import SHARED_PUBLIC_CACHE_TTL_SECONDS, shared_public_value
 from core.site_settings import public_announcement
+from core.site_stats import SITE_STATS
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
@@ -230,7 +232,6 @@ def _build_anon_home_bundle(*, events: EventGroups | None = None) -> dict[str, A
     podcast = next(iter(ordered_podcasts()), None)
     # The tiles draw the event picture's top in HTML (`public/_event_art.html`)
     # from fields every event record already carries.
-    upcoming = events.upcoming[:4]
     # The featured panel is the cohort an editor flagged ``featured``, or nothing at
     # all when none is flagged; the template renders no hero in that case.
     #
@@ -242,12 +243,9 @@ def _build_anon_home_bundle(*, events: EventGroups | None = None) -> dict[str, A
     featured_syllabus_path = (
         f"{featured_entry.family_path}{PROGRAM_ANCHOR}" if featured_entry is not None else ""
     )
-    # The one-line definition under the hero is the About page's own record
-    # (``/about``): nothing when no record is published or the database is unreachable.
-    tour_content = homepage_tour_page()
     podcast_card = hub_episode(podcast) if podcast else None
     return {
-        "upcoming_events": upcoming,
+        "upcoming_events": events.upcoming[:4],
         "recent_events": events.recent[:1],
         "featured_syllabus_path": featured_syllabus_path,
         "featured_catalog_entry": featured_entry,
@@ -255,8 +253,6 @@ def _build_anon_home_bundle(*, events: EventGroups | None = None) -> dict[str, A
         "featured_cohort_summary": featured_entry.promo_summary if featured_entry else "",
         "featured_build_items": featured_entry.build_items if featured_entry else (),
         "catalog_courses": course_band(catalog, featured_entry),
-        "course_family_count": len(catalog),
-        "course_family_word": spelled_count(len(catalog)),
         "member_stories": homepage_testimonials(),
         "article": article,
         "article_dateline": article_dateline(article) if article else "",
@@ -264,8 +260,25 @@ def _build_anon_home_bundle(*, events: EventGroups | None = None) -> dict[str, A
         "wiki_topics": wiki_topics(),
         "counts": catalogue.collection_counts(),
         "sponsors": public_home_sponsors(),
-        "tour_content": tour_content,
     }
+
+
+def _render_anon_home_sections(*, events: EventGroups | None = None) -> str:
+    # Render without a request so the cached fragment cannot see user, session,
+    # or CSRF data. The shell and sign-up form still render for every request.
+    bundle = _build_anon_home_bundle(events=events)
+    podcast = bundle["podcast"]
+    return render_to_string(
+        "core/home.html#public_sections",
+        {
+            **bundle,
+            "podcast_is_stale": bool(
+                podcast and podcast_is_stale(podcast.date, timezone.localdate())
+            ),
+            "home_stages": HOME_STAGES,
+            "site_stats": SITE_STATS,
+        },
+    )
 
 
 @require_safe
@@ -282,28 +295,25 @@ def home(request: HttpRequest):
         return render(request, "core/member_home.html", context)
     events_unavailable = False
     try:
-        bundle = shared_public_value(
-            "home-anon-bundle",
-            _build_anon_home_bundle,
+        sections = shared_public_value(
+            "home-anon-sections",
+            _render_anon_home_sections,
+            parts=(render_fingerprint(),),
+            bucket=timezone.localdate().isoformat(),
             ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
         )
     except OperationalError:
         # The anonymous homepage is also the container's rendered liveness probe.
         events_unavailable = True
-        bundle = _build_anon_home_bundle(events=EventGroups(upcoming=(), recent=()))
-    podcast_card = bundle["podcast"]
+        sections = _render_anon_home_sections(events=EventGroups(upcoming=(), recent=()))
     response = render(
         request,
         "core/home.html",
         {
-            **bundle,
+            "public_sections": mark_safe(sections),
             "canonical_url": "https://datatalks.club/",
             "hide_academy_cta": True,
             "hide_tour_cta": True,
-            "podcast_is_stale": bool(
-                podcast_card and podcast_is_stale(podcast_card.date, timezone.localdate())
-            ),
-            "home_stages": HOME_STAGES,
         },
     )
     if events_unavailable:

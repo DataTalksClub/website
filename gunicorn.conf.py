@@ -7,6 +7,7 @@ stays byte-stable; this file is the in-repo canonical record the deploy files
 mirror.
 """
 
+import gc
 import logging
 import os
 import subprocess
@@ -237,6 +238,7 @@ WARMUP_TEMPLATES = (
 
 def _warm_worker() -> None:
     try:
+        from django.conf import settings
         from django.template.loader import get_template
         from django.urls import get_resolver
 
@@ -253,6 +255,7 @@ def _warm_worker() -> None:
             wiki_content,
             wiki_reader,
         )
+        from core.db_router import replica_reads
         from core.navigation import public_primary_navigation
         from core.request_cache import bind_request_memo, reset_request_memo
 
@@ -266,6 +269,18 @@ def _warm_worker() -> None:
 
         token = bind_request_memo()
         try:
+            if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
+                from courses.services.member_home import _public_home_catalogue, upcoming_events
+
+                try:
+                    with replica_reads():
+                        _public_home_catalogue()
+                        upcoming_events()
+                except Exception as error:
+                    logging.getLogger("gunicorn.error").warning(
+                        "gunicorn_member_home_warmup_failed exception_type=%s",
+                        type(error).__name__,
+                    )
             public_primary_navigation()
             catalogue.collection_counts()
             catalogue.wiki_graph()
@@ -404,6 +419,15 @@ def post_worker_init(worker) -> None:
         "GUNICORN_ASYNC_WARMUP", ""
     ).strip().lower() in {"1", "true", "yes", "on"}
     if async_warmup:
+        # This is still before the worker accepts traffic. Freezing after
+        # asynchronous warmup could pin objects owned by an in-flight request.
+        gc.collect()
+        gc.freeze()
         threading.Thread(target=_warm_worker, name="gunicorn-warmup", daemon=True).start()
         return
     _warm_worker()
+    if worker is not None:
+        # Keep compiled templates, URLs, and startup data out of full
+        # collections. Objects allocated while serving still collect normally.
+        gc.collect()
+        gc.freeze()

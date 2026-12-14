@@ -632,7 +632,7 @@ class MemberHomeContextCacheTests(TestCase):
         from unittest.mock import patch
 
         from events.identity import create_event_identity
-        from events.queries import _UPCOMING_RECORDS_CACHE
+        from events.queries import _UPCOMING_LINKS_CACHE
         from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
         create_event_identity(
@@ -648,15 +648,18 @@ class MemberHomeContextCacheTests(TestCase):
             source_key="member-home-strip",
             status="upcoming",
         )
-        cold_body, _ = self._get()
+        now = timezone.now().replace(minute=10)
+        with patch("django.utils.timezone.now", return_value=now):
+            cold_body, _ = self._get()
         self.assertIn("Strip Webinar", cold_body)
         # Another worker, three minutes later: its process-local copies are gone.
-        _UPCOMING_RECORDS_CACHE.clear()
-        later = timezone.now() + timedelta(minutes=3)
+        _UPCOMING_LINKS_CACHE.clear()
+        later = now + timedelta(minutes=3)
         import time
 
         monotonic_later = time.monotonic() + 180
         with (
+            patch("django.utils.timezone.now", return_value=later),
             patch("django.core.cache.backends.locmem.time.time", return_value=later.timestamp()),
             patch("core.ttl_cache._wall_clock", return_value=later.timestamp()),
             patch("core.ttl_cache._monotonic", return_value=monotonic_later),
