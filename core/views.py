@@ -48,10 +48,15 @@ from core.home_content import (
 from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import newsletter_outcome, queue_newsletter_subscription
 from core.render_fingerprint import render_fingerprint
-from core.shared_public_cache import SHARED_PUBLIC_CACHE_TTL_SECONDS, shared_public_value
+from core.shared_public_cache import (
+    SHARED_PUBLIC_CACHE_TTL_SECONDS,
+    shared_public_key,
+    shared_public_value,
+)
 from core.site_settings import public_announcement
 from core.site_stats import SITE_STATS
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
+from core.ttl_cache import MonotonicTTLCache
 from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
 from courses.views.family_primary_action import PROGRAM_ANCHOR
@@ -281,6 +286,54 @@ def _render_anon_home_sections(*, events: EventGroups | None = None) -> str:
     )
 
 
+_ANON_HOME_SECTIONS_CACHE: MonotonicTTLCache[tuple[int, str], str] = MonotonicTTLCache(
+    ttl_seconds=300.0
+)
+
+
+def anonymous_home_sections() -> str:
+    """Return the rendered public homepage sections, reusing a generation-verified local copy."""
+
+    from django.core.cache import caches
+
+    from core.request_phases import note_shared_value
+
+    parts = (render_fingerprint(),)
+    bucket = timezone.localdate().isoformat()
+    if getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False) and not getattr(
+        settings, "SHARED_PUBLIC_FAMILY_AUDIT", False
+    ):
+        resolved_key = shared_public_key(
+            "home-anon-sections",
+            parts=parts,
+            bucket=bucket,
+            builder=_render_anon_home_sections,
+        )
+        if resolved_key is not None:
+            local_key = (id(caches["anonymous_pages"]), resolved_key)
+            if _ANON_HOME_SECTIONS_CACHE.holds(local_key):
+                note_shared_value(hit=True)
+                return _ANON_HOME_SECTIONS_CACHE.get_or_compute(
+                    local_key, _render_anon_home_sections
+                )
+            sections = shared_public_value(
+                "home-anon-sections",
+                _render_anon_home_sections,
+                parts=parts,
+                bucket=bucket,
+                ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
+            )
+            _ANON_HOME_SECTIONS_CACHE.clear()
+            return _ANON_HOME_SECTIONS_CACHE.get_or_compute(local_key, lambda: sections)
+    return shared_public_value(
+        "home-anon-sections",
+        _render_anon_home_sections,
+        parts=parts,
+        bucket=bucket,
+        ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
+    )
+
+
 @require_safe
 def home(request: HttpRequest):
     if request.user.is_authenticated:
@@ -295,13 +348,7 @@ def home(request: HttpRequest):
         return render(request, "core/member_home.html", context)
     events_unavailable = False
     try:
-        sections = shared_public_value(
-            "home-anon-sections",
-            _render_anon_home_sections,
-            parts=(render_fingerprint(),),
-            bucket=timezone.localdate().isoformat(),
-            ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
-        )
+        sections = anonymous_home_sections()
     except OperationalError:
         # The anonymous homepage is also the container's rendered liveness probe.
         events_unavailable = True

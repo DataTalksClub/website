@@ -285,7 +285,7 @@ def _resolve_generation(
 def _collect_request_shared_reads(
     memo: dict[Any, Any],
     now: Any,
-) -> tuple[list[str], list[tuple[str, str]], bool, bool]:
+) -> tuple[list[str], list[tuple[str, str]], list[tuple[Any, Any, str]], bool, bool]:
     """SharedTTLCache keys to piggyback onto ``GET /``'s ``default.get_many`` call.
 
     On a quiet worker whose 5 s process-local ``MonotonicTTLCache`` /
@@ -293,10 +293,10 @@ def _collect_request_shared_reads(
     ``site_context`` would otherwise pay two extra Redis ``get_many`` round
     trips after the member entry lookup.  Fetching their pairs in the same
     ``default.get_many`` collapses all warm ``GET /`` Redis reads into one
-    round trip.
+    round trip, while ``TieredTTLCache`` instances that already hold a
+    generation-stamped copy in memory only verify their generation token
+    instead of transferring and unpickling a 30 KB frozen-dataclass payload.
     """
-
-    from time import monotonic as _monotonic
 
     from core.ttl_cache import _PREFETCH_MEMO_KEY
 
@@ -305,6 +305,7 @@ def _collect_request_shared_reads(
 
     extra_keys: list[str] = []
     pairs: list[tuple[str, str]] = []
+    gen_refreshes: list[tuple[Any, Any, str]] = []
     asked_announcement = False
     asked_navigation = False
 
@@ -318,15 +319,31 @@ def _collect_request_shared_reads(
         pairs.append(pair)
         return True
 
+    def _enqueue_generation_only(tiered_cache: Any, cache_key: Any) -> None:
+        gen_key = tiered_cache._shared._generation_key()
+        extra_keys.append(gen_key)
+        gen_refreshes.append((tiered_cache, cache_key, gen_key))
+
     try:
         from events.queries import _UPCOMING_LINKS_CACHE
 
         current = timezone.make_aware(now) if timezone.is_naive(now) else now
         bucket = current.replace(minute=0, second=0, microsecond=0).isoformat()
-        with _UPCOMING_LINKS_CACHE._lock:
-            local_entry = _UPCOMING_LINKS_CACHE._entries.get(bucket)
-        if local_entry is None or _monotonic() >= local_entry[0]:
-            _enqueue(_UPCOMING_LINKS_CACHE._shared, bucket)
+        if not _UPCOMING_LINKS_CACHE.holds(bucket):
+            if _UPCOMING_LINKS_CACHE.has_generation_entry(bucket):
+                _enqueue_generation_only(_UPCOMING_LINKS_CACHE, bucket)
+            else:
+                _enqueue(_UPCOMING_LINKS_CACHE._shared, bucket)
+    except Exception:
+        pass
+
+    try:
+        from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE
+
+        if not _PUBLIC_CATALOGUE_CACHE.holds(
+            "default"
+        ) and _PUBLIC_CATALOGUE_CACHE.has_generation_entry("default"):
+            _enqueue_generation_only(_PUBLIC_CATALOGUE_CACHE, "default")
     except Exception:
         pass
 
@@ -343,20 +360,25 @@ def _collect_request_shared_reads(
     except Exception:
         pass
 
-    # The catalogue is only needed to build a member context. Fetching it here
-    # made even a hit deserialize the whole catalogue when the local tier expired.
-    return extra_keys, pairs, asked_announcement, asked_navigation
+    return extra_keys, pairs, gen_refreshes, asked_announcement, asked_navigation
 
 
 def _deposit_request_shared_reads(
     memo: dict[Any, Any],
     found: dict[str, Any],
     pairs: list[tuple[str, str]],
+    gen_refreshes: list[tuple[Any, Any, str]],
     *,
     asked_announcement: bool,
     asked_navigation: bool,
 ) -> None:
     """Populate ``core.ttl_cache``'s prefetch memo and warm hit chrome caches."""
+
+    for tiered_cache, cache_key, gen_key in gen_refreshes:
+        try:
+            tiered_cache.refresh_if_generation_matches(cache_key, found.get(gen_key))
+        except Exception:
+            pass
 
     if not pairs:
         return
@@ -441,12 +463,16 @@ def _deposit_learner_state(
         return
     memo[_LEARNER_STATE_CHECKED_MEMO_KEY] = True
     user_key, email_key, entry_key = ls_keys
-    entry = found.get(entry_key)
-    if not isinstance(entry, dict):
+    raw_entry = found.get(entry_key)
+    if raw_entry is None:
         return
     try:
+        from core.cache_backends import DeferredCacheValue
         from courses.services import learner_state as ls
 
+        entry = raw_entry.load() if isinstance(raw_entry, DeferredCacheValue) else raw_entry
+        if not isinstance(entry, dict):
+            return
         if (
             entry.get("user_id") == user.pk
             and entry.get("user_stamp") == found.get(user_key)
@@ -475,34 +501,42 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
 
     extra_keys: list[str] = []
     pairs: list[tuple[str, str]] = []
+    gen_refreshes: list[tuple[Any, Any, str]] = []
     asked_ann = False
     asked_nav = False
     ls_keys: tuple[str, str, str] | None = None
     if in_read_request and memo is not None:
-        extra_keys, pairs, asked_ann, asked_nav = _collect_request_shared_reads(memo, now)
+        extra_keys, pairs, gen_refreshes, asked_ann, asked_nav = _collect_request_shared_reads(
+            memo, now
+        )
         ls_keys = _collect_learner_state_keys(memo, user)
         if ls_keys is not None:
             extra_keys.extend(ls_keys)
 
+    lookup_keys = [_STRUCTURE_GENERATION_KEY, key, *extra_keys]
     try:
-        found = backend.get_many([_STRUCTURE_GENERATION_KEY, key, *extra_keys])
+        if ls_keys is not None and getattr(backend, "supports_deferred_get_many", False):
+            found = backend.get_many(lookup_keys, deferred_keys=frozenset({ls_keys[2]}))
+        else:
+            found = backend.get_many(lookup_keys)
     except Exception:
         logger.warning("member home cache read failed", exc_info=True)
         found = {}
 
-    if in_read_request and memo is not None:
-        if pairs:
-            _deposit_request_shared_reads(
-                memo,
-                found,
-                pairs,
-                asked_announcement=asked_ann,
-                asked_navigation=asked_nav,
-            )
-        _deposit_learner_state(memo, found, user, ls_keys)
+    if in_read_request and memo is not None and (pairs or gen_refreshes):
+        _deposit_request_shared_reads(
+            memo,
+            found,
+            pairs,
+            gen_refreshes,
+            asked_announcement=asked_ann,
+            asked_navigation=asked_nav,
+        )
 
     generation = _resolve_generation(found.get(_STRUCTURE_GENERATION_KEY), backend=backend)
     if generation is None:
+        if in_read_request and memo is not None:
+            _deposit_learner_state(memo, found, user, ls_keys)
         return build()
     stamp = (_shape_scope(), generation, now.strftime("%Y-%m-%dT%H"))
     entry = found.get(key)
@@ -514,6 +548,8 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     ):
         _note("hit")
         return dict(entry["context"])
+    if in_read_request and memo is not None:
+        _deposit_learner_state(memo, found, user, ls_keys)
     _note("miss")
     context = build()
     try:

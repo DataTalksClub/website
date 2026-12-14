@@ -168,6 +168,8 @@ def safe_next_path(request) -> str:
         return SAFE_ACCOUNT_DESTINATION
     candidate = request.GET.get("next", "")
     if not candidate:
+        if request.path == "/":
+            return SAFE_ACCOUNT_DESTINATION
         candidate = request.path
     try:
         canonical_target = _canonical_local_target(request, candidate)
@@ -195,23 +197,89 @@ def login_url_for_path(path: str) -> str:
     return f"{login_path}?{urlencode({'next': path})}"
 
 
+_COURSE_STUDIO_GROUP_NAMES = ("site_admin", "course_operator")
+_STUDIO_NAV_MEMO_PREFIX = "accounts.navigation.studio_flags:"
+
+
+def _studio_navigation_flags(user) -> tuple[bool, bool]:
+    authenticated = bool(
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "is_active", False)
+    )
+    if not (authenticated and getattr(user, "is_staff", False)):
+        return (False, False)
+
+    from django.contrib.auth import get_user_model
+
+    user_model = get_user_model()
+    user_pk = getattr(user, "pk", None)
+    if not isinstance(user, user_model) or user_pk is None:
+        can_studio = bool(has_explicit_permission(user, STUDIO_ACCESS))
+        if not can_studio:
+            return (False, False)
+        group_names = set(user.groups.values_list("name", flat=True))
+        return (True, bool(group_names.intersection(_COURSE_STUDIO_GROUP_NAMES)))
+
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    memo_key = f"{_STUDIO_NAV_MEMO_PREFIX}{user_pk}"
+    if memo is not None and not request_has_written():
+        cached = memo.get(memo_key)
+        if isinstance(cached, tuple) and len(cached) == 2:
+            return cached
+
+    from django.contrib.auth.models import Group, Permission
+    from django.db.models import Exists, OuterRef
+
+    app_label, codename = STUDIO_ACCESS.split(".", 1)
+    direct_perm = Permission.objects.filter(
+        user=OuterRef("pk"),
+        content_type__app_label=app_label,
+        codename=codename,
+    )
+    group_perm = Group.objects.filter(
+        user=OuterRef("pk"),
+        permissions__content_type__app_label=app_label,
+        permissions__codename=codename,
+    )
+    course_group = Group.objects.filter(
+        user=OuterRef("pk"),
+        name__in=_COURSE_STUDIO_GROUP_NAMES,
+    )
+    row = (
+        user_model._default_manager.filter(pk=user_pk)
+        .order_by()
+        .annotate(
+            _direct_studio=Exists(direct_perm),
+            _group_studio=Exists(group_perm),
+            _course_group=Exists(course_group),
+        )
+        .values_list("_direct_studio", "_group_studio", "_course_group")
+        .first()
+    )
+    if row is None:
+        flags = (False, False)
+    else:
+        can_studio = bool(row[0] or row[1])
+        flags = (can_studio, bool(can_studio and row[2]))
+    if memo is not None and not request_has_written():
+        memo[memo_key] = flags
+    return flags
+
+
 def can_access_studio(user) -> bool:
-    authenticated = bool(user is not None and user.is_authenticated and user.is_active)
-    return bool(authenticated and user.is_staff and has_explicit_permission(user, STUDIO_ACCESS))
+    return _studio_navigation_flags(user)[0]
 
 
 def can_access_course_studio(user) -> bool:
-    if not can_access_studio(user):
-        return False
-    group_names = set()
-    if user.is_staff:
-        group_names = set(user.groups.values_list("name", flat=True))
-    return bool(group_names.intersection({"site_admin", "course_operator"}))
+    return _studio_navigation_flags(user)[1]
 
 
 COURSE_STUDIO_DENIED_MESSAGE = (
-    "Studio access denied: this account does not have the site admin or "
-    "course operator role."
+    "Studio access denied: this account does not have the site admin or course operator role."
 )
 
 
@@ -238,8 +306,9 @@ def course_studio_required(view):
 
 def account_navigation(request):
     user = getattr(request, "user", None)
+    can_studio, can_course_studio = _studio_navigation_flags(user)
     return {
         "account_login_url": login_url_for_path(safe_next_path(request)),
-        "can_access_studio": can_access_studio(user),
-        "can_access_course_studio": can_access_course_studio(user),
+        "can_access_studio": can_studio,
+        "can_access_course_studio": can_course_studio,
     }

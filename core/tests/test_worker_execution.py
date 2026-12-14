@@ -113,6 +113,23 @@ class WorkerSettingsTests(SimpleTestCase):
         warm_faq.assert_called_once_with()
         warm_wiki_search.assert_called_once_with()
 
+    def test_warm_home_template_dependencies_compiles_nested_extends_includes_and_tags(self):
+        config = self._load_gunicorn_config()
+        compiled = config._warm_home_template_dependencies()
+        expected = {
+            "core/home.html",
+            "core/member_home.html",
+            "core/content_page.html",
+            "core/_site_shell_head.html",
+            "core/_site_footer.html",
+            "core/_newsletter_signup_form.html",
+            "forms/_signup_form.html",
+            "public/_event_art.html",
+            "core/_member_home_your_courses.html",
+            "core/_button.html",
+        }
+        self.assertTrue(expected.issubset(compiled), compiled)
+
     def test_gunicorn_warmup_failure_is_visible_without_exception_text(self):
         config = self._load_gunicorn_config()
 

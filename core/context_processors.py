@@ -117,10 +117,24 @@ def _show_email_confirm_banner(request: HttpRequest, resolver_match) -> bool:
     return user_needs_email_confirmation(user)
 
 
-# The gallery's HTML lookup already verified the global generation. Keep the
-# public chrome on that version for sparse requests to the same worker.
+# The gallery's and homepage's HTML lookups already verified the global
+# generation. Keep the public chrome on that version for sparse misses to the
+# same worker.
 _GALLERY_CHROME = LocMemCache("dtc-gallery-chrome", {"OPTIONS": {"MAX_ENTRIES": 16}})
-_GALLERY_CHROME_TTL_SECONDS = 60
+_GALLERY_CHROME_TTL_SECONDS = 300
+_MISS_CHROME_URL_NAMES = frozenset({"all_projects", "home"})
+
+
+def seed_miss_chrome_cache(announcement: Any, primary_navigation: Any) -> None:
+    """Seed the generation-keyed ``pcache=miss`` chrome cache during worker warmup."""
+
+    generation = cache_generation(())
+    if generation is not None:
+        _GALLERY_CHROME.set(
+            generation,
+            (announcement, primary_navigation),
+            _GALLERY_CHROME_TTL_SECONDS,
+        )
 
 
 def _public_chrome(shows_announcement: bool, *, use_local: bool = True):
@@ -158,8 +172,9 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
     shows_announcement = resolver_match is None or resolver_match.namespace != "studio"
     gallery_generation = None
     if (
-        resolver_match is not None
-        and resolver_match.url_name == "all_projects"
+        shows_announcement
+        and resolver_match is not None
+        and resolver_match.url_name in _MISS_CHROME_URL_NAMES
         and request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss"
     ):
         gallery_generation = cache_generation(())

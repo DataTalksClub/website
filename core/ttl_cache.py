@@ -138,6 +138,7 @@ class SharedTTLCache[K: Hashable, V]:
         self.ttl_seconds = ttl_seconds
         self.invalidated_by_labels = invalidated_by_labels
         self.invalidated_by_apps = invalidated_by_apps
+        self._local = threading.local()
         with _registry_lock:
             _registered_caches.append(self)
 
@@ -154,14 +155,27 @@ class SharedTTLCache[K: Hashable, V]:
         digest = hashlib.sha256(repr(key).encode()).hexdigest()[:32]
         return f"sttl:{self.name}:{_shared_code_version()}:{digest}"
 
+    def ensure_generation(self) -> None:
+        """Seed a non-empty generation token when absent so generation-only checks work."""
+
+        try:
+            self._backend().add(
+                self._generation_key(), uuid.uuid4().hex, _SHARED_GENERATION_TIMEOUT
+            )
+        except Exception:
+            pass
+
     def get_or_compute(self, key: K, compute: Callable[[], V]) -> V:
+        self._local.last_generation = ""
         backend = self._backend()
         generation_key = self._generation_key()
         entry_key = self._entry_key(key)
         found = _take_prefetched(generation_key, entry_key)
         if found is None:
             found = backend.get_many([generation_key, entry_key])
-        generation = found.get(generation_key) or ""
+        raw_generation = found.get(generation_key)
+        generation = raw_generation if isinstance(raw_generation, str) else ""
+        self._local.last_generation = generation
         entry = found.get(entry_key)
         if isinstance(entry, tuple) and len(entry) == 3 and entry[0] == generation:
             if entry[1] == repr(key):
@@ -344,6 +358,7 @@ class TieredTTLCache[K: Hashable, V]:
         self.invalidated_by_apps = invalidated_by_apps
         self._lock = threading.Lock()
         self._entries: dict[K, tuple[float, V]] = {}
+        self._generation_entries: dict[K, tuple[str, str, float, V]] = {}
         # Registers itself, so a matching write bumps the shared generation.
         self._shared: SharedTTLCache[K, tuple[float, V]] = SharedTTLCache(
             name,
@@ -353,6 +368,49 @@ class TieredTTLCache[K: Hashable, V]:
         )
         with _registry_lock:
             _registered_caches.append(self)
+
+    def holds(self, key: K) -> bool:
+        """Whether ``key`` has an unexpired process-local copy."""
+
+        with self._lock:
+            entry = self._entries.get(key)
+        return entry is not None and _monotonic() < entry[0]
+
+    def has_generation_entry(self, key: K) -> bool:
+        """Whether ``key`` has a retained generation-stamped copy eligible for refresh."""
+
+        code_version = _shared_code_version()
+        now_wall = _wall_clock()
+        with self._lock:
+            retained = self._generation_entries.get(key)
+        return (
+            retained is not None
+            and retained[0] == code_version
+            and bool(retained[1])
+            and now_wall < retained[2]
+        )
+
+    def refresh_if_generation_matches(self, key: K, live_generation: Any) -> bool:
+        """Extend the local copy without unpickling when ``live_generation`` matches."""
+
+        if not isinstance(live_generation, str) or not live_generation:
+            return False
+        code_version = _shared_code_version()
+        now_wall = _wall_clock()
+        with self._lock:
+            retained = self._generation_entries.get(key)
+            if (
+                retained is None
+                or retained[0] != code_version
+                or retained[1] != live_generation
+                or now_wall >= retained[2]
+            ):
+                return False
+            keep = min(self.ttl_seconds, retained[2] - now_wall)
+            if keep <= 0:
+                return False
+            self._entries[key] = (_monotonic() + keep, retained[3])
+            return True
 
     def get_or_compute(self, key: K, compute: Callable[[], V]) -> V:
         with self._lock:
@@ -364,11 +422,22 @@ class TieredTTLCache[K: Hashable, V]:
             return (_wall_clock(), compute())
 
         computed_at, value = self._shared.get_or_compute(key, stamped)
-        shared_left = self.shared_ttl_seconds - max(0.0, _wall_clock() - computed_at)
+        generation = getattr(self._shared._local, "last_generation", "")
+        now_wall = _wall_clock()
+        shared_expires_at = computed_at + self.shared_ttl_seconds
+        shared_left = self.shared_ttl_seconds - max(0.0, now_wall - computed_at)
         keep = min(self.ttl_seconds, shared_left)
         if keep > 0:
+            code_version = _shared_code_version()
             with self._lock:
                 self._entries[key] = (_monotonic() + keep, value)
+                if isinstance(generation, str) and generation:
+                    self._generation_entries[key] = (
+                        code_version,
+                        generation,
+                        shared_expires_at,
+                        value,
+                    )
         return value
 
     def clear(self) -> None:
@@ -376,6 +445,7 @@ class TieredTTLCache[K: Hashable, V]:
 
         with self._lock:
             self._entries.clear()
+            self._generation_entries.clear()
 
     def matches_model(self, sender: type[Model]) -> bool:
         return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)

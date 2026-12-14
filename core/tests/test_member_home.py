@@ -1376,3 +1376,207 @@ class AboutYouPageTests(TestCase):
             finally:
                 reset_request_memo(token)
             self.assertEqual(len(ctx2["active_cards"]), 1)
+
+    def test_generation_retained_catalogue_skips_second_get_many_after_l1_expiry(self):
+        from django.test import RequestFactory
+
+        from core import navigation, site_settings
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from courses.services.member_home import (
+            _PUBLIC_CATALOGUE_CACHE,
+            _public_home_catalogue,
+            member_home_context,
+            upcoming_events,
+        )
+        from courses.services.member_home_cache import forget_member_home
+        from events.queries import _UPCOMING_LINKS_CACHE
+        from test_support.cache_calls import count_cache_calls
+
+        with override_settings(
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-gen-retain-def",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-gen-retain-anon",
+                },
+            },
+        ):
+            _PUBLIC_CATALOGUE_CACHE.clear()
+            _UPCOMING_LINKS_CACHE.clear()
+            _PUBLIC_CATALOGUE_CACHE._shared.ensure_generation()
+            _UPCOMING_LINKS_CACHE._shared.ensure_generation()
+            _public_home_catalogue()
+            upcoming_events()
+            site_settings.public_announcement()
+            navigation.public_primary_navigation()
+
+            req = RequestFactory().get("/")
+            req.user = self.member
+            # Seed structure generation once before testing an idle worker's miss.
+            seed_token = bind_request_memo("/")
+            try:
+                member_home_context(req)
+            finally:
+                reset_request_memo(seed_token)
+
+            # Simulate >30s idle worker: L1 _entries expired while generation-stamped
+            # copies remain in memory.
+            with _PUBLIC_CATALOGUE_CACHE._lock:
+                _PUBLIC_CATALOGUE_CACHE._entries.clear()
+            with _UPCOMING_LINKS_CACHE._lock:
+                _UPCOMING_LINKS_CACHE._entries.clear()
+            site_settings._ANNOUNCEMENT_CACHE.clear()
+            navigation._NAVIGATION_CACHE.clear()
+
+            forget_member_home(self.member.pk)
+            token = bind_request_memo("/")
+            try:
+                with count_cache_calls() as calls:
+                    ctx = member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertEqual(calls.calls, ["default.get_many", "default.set"], calls)
+            self.assertIn("member_home_state", ctx)
+
+            # A structure write bumps the shared generation and forces a fresh read.
+            added_family = make_family("gen-bump-family", "Gen Bump Family")
+            make_cohort(added_family, 2027, start_date=date(2027, 2, 1))
+            forget_member_home(self.member.pk)
+            token = bind_request_memo("/")
+            try:
+                ctx_after = member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertIn(
+                "Gen Bump Family",
+                [card.title for card in ctx_after["discover_cards"]],
+            )
+
+    def test_deferred_get_many_skips_unpickling_learner_state_on_hit_and_loads_on_miss(self):
+        import pickle
+        from typing import Any, cast
+        from unittest import mock
+
+        from django.test import RequestFactory
+
+        from core.cache_backends import FailOpenRedisCache
+        from core.request_cache import READ_PATH_MEMO_KEY, bind_request_memo, reset_request_memo
+        from courses.services import learner_state as ls
+        from courses.services import member_home_cache
+        from courses.services.member_home import member_home_context
+
+        backend = FailOpenRedisCache("redis://127.0.0.1:1", {})
+        store: dict[str, bytes] = {}
+        loads_keys: list[str] = []
+
+        def fake_mget(namespaced):
+            return [store.get(k) for k in namespaced]
+
+        def fake_set(key, value, timeout=None, version=None):
+            del timeout
+            ns = backend.make_and_validate_key(key, version=version)
+            store[ns] = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
+
+        def fake_get(key, default=None, version=None):
+            ns = backend.make_and_validate_key(key, version=version)
+            raw = store.get(ns)
+            return default if raw is None else pickle.loads(raw)
+
+        def fake_add(key, value, timeout=None, version=None):
+            del timeout
+            ns = backend.make_and_validate_key(key, version=version)
+            if ns in store:
+                return False
+            store[ns] = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
+            return True
+
+        def fake_delete(key, version=None):
+            ns = backend.make_and_validate_key(key, version=version)
+            return store.pop(ns, None) is not None
+
+        class TrackingSerializer:
+            @staticmethod
+            def dumps(obj):
+                return pickle.dumps(obj, pickle.HIGHEST_PROTOCOL)
+
+            @staticmethod
+            def loads(blob):
+                val = pickle.loads(blob)
+                if isinstance(val, dict) and isinstance(val.get("state"), ls.LearnerState):
+                    loads_keys.append("learner_state")
+                return val
+
+        fake_client = mock.Mock()
+        fake_client.mget.side_effect = fake_mget
+
+        with (
+            override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True),
+            mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=fake_client),
+            mock.patch.object(cast(Any, backend)._cache, "_serializer", TrackingSerializer),
+            mock.patch.object(backend, "set", side_effect=fake_set),
+            mock.patch.object(backend, "get", side_effect=fake_get),
+            mock.patch.object(backend, "add", side_effect=fake_add),
+            mock.patch.object(backend, "delete", side_effect=fake_delete),
+            mock.patch.object(member_home_cache, "_backend", return_value=backend),
+            mock.patch.object(ls, "_backend", return_value=backend),
+        ):
+            # Seed a warm LearnerState entry in the fake Redis store.
+            token = bind_request_memo()
+            try:
+                from core.request_cache import current_memo
+
+                memo = current_memo()
+                assert memo is not None
+                memo[READ_PATH_MEMO_KEY] = "/courses/test"
+                self.assertIsNotNone(ls.get_learner_state(self.member))
+            finally:
+                reset_request_memo(token)
+
+            req = RequestFactory().get("/")
+            req.user = self.member
+
+            # Miss unpickles LearnerState once so member_home reuses it.
+            loads_keys.clear()
+            token = bind_request_memo("/")
+            try:
+                member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertEqual(loads_keys, ["learner_state"])
+
+            # Hit fetches in 1 MGET without unpickling the LearnerState blob at all.
+            loads_keys.clear()
+            token = bind_request_memo("/")
+            try:
+                member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertEqual(loads_keys, [])
+
+    def test_staff_member_home_hit_runs_one_studio_navigation_query(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.studio_roles import set_single_studio_role
+
+        staff = _member("staff-home-budget@example.invalid")
+        staff.is_staff = True
+        staff.save(update_fields=["is_staff"])
+        set_single_studio_role(staff, "site_admin")
+
+        self.client.force_login(staff)
+        first = self.client.get(reverse("home"))
+        self.assertEqual(first.status_code, 200)
+
+        with CaptureQueriesContext(connection) as captured:
+            second = self.client.get(reverse("home"))
+        self.assertEqual(second.status_code, 200)
+        sql = [q["sql"] for q in captured.captured_queries]
+        studio_sql = [s for s in sql if '"auth_permission"' in s or '"auth_group"' in s]
+        # Studio navigation collapses 5 permission/group queries into 1 combined Exists query.
+        self.assertEqual(len(studio_sql), 1, studio_sql)
+        self.assertLessEqual(len(sql), 4, sql)

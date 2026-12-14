@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Set as AbstractSet
 from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -96,8 +97,28 @@ return path_index - 1
 """
 
 
+class DeferredCacheValue:
+    """Raw serialized bytes from ``FailOpenRedisCache.get_many(..., deferred_keys=...)``.
+
+    Lets a batched ``MGET`` piggyback a large fallback payload (such as a
+    member's ``LearnerState``) without unpickling it when the primary cache key
+    in the same ``MGET`` hits.
+    """
+
+    __slots__ = ("_blob", "_serializer")
+
+    def __init__(self, blob: Any, serializer: Any) -> None:
+        self._blob = blob
+        self._serializer = serializer
+
+    def load(self) -> Any:
+        return self._serializer.loads(self._blob)
+
+
 class FailOpenRedisCache(RedisCache):
     """Django RedisCache that degrades cleanly to cache misses on Redis outage."""
+
+    supports_deferred_get_many = True
 
     def __init__(self, server: str, params: dict[str, Any]) -> None:
         normalized = dict(params)
@@ -169,9 +190,38 @@ class FailOpenRedisCache(RedisCache):
             self._warn_outage("delete", exc)
             return False
 
-    def get_many(self, keys: Any, version: int | None = None) -> dict[str, Any]:
+    def get_many(
+        self,
+        keys: Any,
+        version: int | None = None,
+        *,
+        deferred_keys: AbstractSet[str] = frozenset(),
+    ) -> dict[str, Any]:
+        if not deferred_keys:
+            try:
+                return super().get_many(keys, version=version)
+            except (RedisError, OSError) as exc:
+                self._warn_outage("get_many", exc)
+                return {}
         try:
-            return super().get_many(keys, version=version)
+            key_map = {self.make_and_validate_key(key, version=version): key for key in keys}
+            if not key_map:
+                return {}
+            cache_client = cast(Any, self)._cache
+            client = cache_client.get_client(None)
+            serializer = cache_client._serializer
+            namespaced = list(key_map.keys())
+            raw_values = client.mget(namespaced)
+            out: dict[str, Any] = {}
+            for ns_key, raw in zip(namespaced, raw_values, strict=False):
+                if raw is None:
+                    continue
+                orig_key = key_map[ns_key]
+                if orig_key in deferred_keys:
+                    out[orig_key] = DeferredCacheValue(raw, serializer)
+                else:
+                    out[orig_key] = serializer.loads(raw)
+            return out
         except (RedisError, OSError) as exc:
             self._warn_outage("get_many", exc)
             return {}

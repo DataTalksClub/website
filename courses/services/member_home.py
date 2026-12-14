@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.db.models import (
     BooleanField,
     Case,
@@ -748,15 +747,26 @@ def _activity_branches(
             )
         )
     if need_slack:
+        from slack_access.models import Application as SlackApplication
+        from slack_access.models import Membership as SlackMembership
+
         branches.append(
             _project_activity_branch(
-                get_user_model()
-                ._default_manager.filter(pk=user.pk)
-                .filter(
-                    Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
-                    | Q(application__state__in=("pending", "approved", "joined"))
-                )
-                .order_by(),
+                SlackMembership.objects.filter(
+                    user_id=user.pk,
+                    present=True,
+                    banned_at__isnull=True,
+                ).order_by(),
+                kind=5,
+                padded=padded,
+            )
+        )
+        branches.append(
+            _project_activity_branch(
+                SlackApplication.objects.filter(
+                    user_id=user.pk,
+                    state__in=("pending", "approved", "joined"),
+                ).order_by(),
                 kind=5,
                 padded=padded,
             )

@@ -2181,7 +2181,13 @@ class HomeAnonBundleCacheTests(TestCase):
             self.assertLessEqual(cc.total, 4, cc)
 
             # Clearing only the rendered page entry (leaving the public sections warm)
-            # also serves an anonymous page-cache miss with zero primary SQL.
+            # also serves an anonymous page-cache miss with zero primary SQL and at
+            # most two cache calls (page lookup + page store) even after the 5 s
+            # local chrome TTL expires.
+            from core import navigation, site_settings
+
+            site_settings._ANNOUNCEMENT_CACHE.clear()
+            navigation._NAVIGATION_CACHE.clear()
             self.client.cookies.pop("sessionid", None)
             anon_cache = caches["anonymous_pages"]
             for raw_key in list(getattr(anon_cache, "_cache", {}).keys()):
@@ -2190,7 +2196,7 @@ class HomeAnonBundleCacheTests(TestCase):
             with self.assertNumQueries(0), count_cache_calls() as cc:
                 miss = self.client.get(reverse("home"))
             self.assertEqual(miss.status_code, 200)
-            self.assertLessEqual(cc.total, 4, cc)
+            self.assertLessEqual(cc.total, 2, cc)
 
     def test_anon_home_bundle_invalidates_on_sponsor_write(self) -> None:
         import uuid

@@ -236,6 +236,58 @@ WARMUP_TEMPLATES = (
 )
 
 
+def _warm_home_template_dependencies() -> set[str]:
+    """Compile nested ``extends``, ``include``, and inclusion-tag templates for ``/``.
+
+    ``get_template("core/home.html")`` and ``get_template("core/member_home.html")``
+    parse only the top-level files; ``ExtendsNode`` (``core/content_page.html``),
+    ``IncludeNode`` partials, and ``InclusionNode`` tags otherwise compile lazily
+    on the first live request after ``gc.freeze()`` (measured 98-363 ms on prod).
+    """
+
+    from django.template.base import Node, NodeList
+    from django.template.library import InclusionNode
+    from django.template.loader import get_template
+    from django.template.loader_tags import ExtendsNode, IncludeNode
+
+    queue = ["core/home.html", "core/member_home.html"]
+    seen: set[str] = set()
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            loaded = get_template(name)
+        except Exception:
+            continue
+        inner = getattr(loaded, "template", loaded)
+        nodelists: list[NodeList] = []
+        root_nodelist = getattr(inner, "nodelist", None)
+        if isinstance(root_nodelist, NodeList):
+            nodelists.append(root_nodelist)
+        extra_data = getattr(inner, "extra_data", None)
+        if isinstance(extra_data, dict):
+            partials = extra_data.get("partials")
+            if isinstance(partials, dict):
+                for partial in partials.values():
+                    partial_nodelist = getattr(partial, "nodelist", None)
+                    if isinstance(partial_nodelist, NodeList):
+                        nodelists.append(partial_nodelist)
+        for nodelist in nodelists:
+            for node in nodelist.get_nodes_by_type(Node):
+                target: object = None
+                if isinstance(node, ExtendsNode):
+                    target = getattr(node.parent_name, "var", None)
+                elif isinstance(node, IncludeNode):
+                    target = getattr(node.template, "var", None)
+                elif isinstance(node, InclusionNode):
+                    target = getattr(node, "filename", None)
+                if isinstance(target, str) and target and target not in seen:
+                    queue.append(target)
+    return seen
+
+
 def _warm_worker() -> None:
     try:
         from django.conf import settings
@@ -266,22 +318,39 @@ def _warm_worker() -> None:
         warm_not_found()
         for template_name in WARMUP_TEMPLATES:
             get_template(template_name)
+        _warm_home_template_dependencies()
 
         token = bind_request_memo()
         try:
+            nav = public_primary_navigation()
             if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
-                from courses.services.member_home import _public_home_catalogue, upcoming_events
+                from django.db import router
+
+                from core.context_processors import seed_miss_chrome_cache
+                from core.models import OperationalSetting
+                from core.site_settings import public_announcement
+                from core.views import anonymous_home_sections
+                from courses.services.member_home import (
+                    _PUBLIC_CATALOGUE_CACHE,
+                    _public_home_catalogue,
+                    upcoming_events,
+                )
+                from events.queries import _UPCOMING_LINKS_CACHE
 
                 try:
+                    _PUBLIC_CATALOGUE_CACHE._shared.ensure_generation()
+                    _UPCOMING_LINKS_CACHE._shared.ensure_generation()
                     with replica_reads():
                         _public_home_catalogue()
                         upcoming_events()
+                        ann = public_announcement(read_using=router.db_for_read(OperationalSetting))
+                        seed_miss_chrome_cache(ann, nav)
+                        anonymous_home_sections()
                 except Exception as error:
                     logging.getLogger("gunicorn.error").warning(
                         "gunicorn_member_home_warmup_failed exception_type=%s",
                         type(error).__name__,
                     )
-            public_primary_navigation()
             catalogue.collection_counts()
             catalogue.wiki_graph()
             catalogue.people()
