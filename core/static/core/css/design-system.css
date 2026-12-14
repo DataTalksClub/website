@@ -2056,9 +2056,12 @@ body:has(main > .band-ink:last-child) .site-footer {
 
 /* On a phone a hero gives its actions the whole column: stacked full-width
    buttons instead of two mismatched partial-width wraps, with the primary
-   first and only (Neon P2#6, P3#8; page-goals.md one-primary-action). */
+   first and only (Neon P2#6, P3#8; page-goals.md one-primary-action).  The
+   closing bands standardize the same way: one full-width action. */
 @media (max-width: 35.99rem) {
-  .hero-actions .cta {
+  .hero-actions .cta,
+  .tour-cta .cta,
+  .academy-cta .cta {
     width: 100%;
   }
 }

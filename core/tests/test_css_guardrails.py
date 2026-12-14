@@ -199,7 +199,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # schedule density, full-width phone hero CTAs, merged pagination-step
     # rule covering the disabled marker.  Owner t4431u dc52b337 adds
     # .cta-status + catalogue flex-facts above (+382 B); this change nets
-    # -25 B on top (measured 87757 B / 16542 B gz).
+    # +33 B on top: closing-band full-width phone CTAs (measured 87790 B /
+    # 16550 B gz).
     "design-system.css": (87_800, 16_600),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
