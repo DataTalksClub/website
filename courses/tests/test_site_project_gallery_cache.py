@@ -9,10 +9,11 @@ credentialed readers and the assignment-scoped gallery routes stay
 
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 
+from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.page_cache import reset_page_cache_state
 from courses.models import Cohort, Course
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
@@ -199,6 +200,41 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         self.assertNotIn("X-Page-Cache", fresh.headers)
         self.assertNotContains(fresh, "Staff-only reviewer note")
 
+    def test_canonical_filtered_pages_share_only_anonymous_html(self):
+        url = self._url("?course=de-zoomcamp&page=2")
+        staff = get_user_model().objects.create_user(
+            username="filtered-gallery-staff",
+            email="filtered-gallery-staff@example.invalid",
+            is_staff=True,
+        )
+        signed_in = Client()
+        signed_in.force_login(staff)
+        private = signed_in.get(url)
+        self.assertEqual(private.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "bypass")
+        self.assertTrue(PRIVATE <= _directives(private))
+        self.assertNotContains(private, "Staff-only reviewer note")
+
+        anonymous = self.client.get(url)
+        self.assertEqual(anonymous.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
+        self.assertFalse(PRIVATE & _directives(anonymous))
+        self.assertFalse(anonymous.cookies)
+        self.assertNotContains(anonymous, "Staff-only reviewer note")
+        self.assertNotEqual(private.content, anonymous.content)
+        warm = Client().get(url)
+        self.assertEqual(warm.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(warm.content, anonymous.content)
+
+        unknown_cookie = Client()
+        unknown_cookie.cookies["viewer-state"] = "opaque"
+        for private_request in (
+            signed_in.get(url),
+            unknown_cookie.get(url),
+            Client().get(url, headers={"Authorization": "Bearer synthetic"}),
+        ):
+            self.assertEqual(private_request.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "bypass")
+            self.assertTrue(PRIVATE <= _directives(private_request))
+            self.assertNotIn("X-Page-Cache", private_request.headers)
+
     def test_assignment_scoped_gallery_is_stored_at_the_origin_only(self):
         """Private at the edge; the origin's page cache stores it (intake 8885c3d4)."""
 
@@ -290,7 +326,7 @@ class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
                     self.assertIn(directive, directives)
 
     def test_paginated_and_filtered_gallery_get_no_edge_ttl(self):
-        for query in ("?page=2", "?sort=votes"):
+        for query in ("?page=2", "?course=de-zoomcamp&page=2", "?sort=votes"):
             with self.subTest(query=query):
                 response = self.client.get(
                     reverse("all_projects") + query, HTTP_HOST="datatalks.club", secure=True

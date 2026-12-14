@@ -14,8 +14,23 @@ from urllib.parse import unquote, urlencode, urlsplit
 
 from community_base.coursework.project_criteria import max_points
 from django import forms
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.paginator import Page, Paginator
-from django.db.models import F, FilteredRelation, Q, QuerySet
+from django.db.models import (
+    Aggregate,
+    BigIntegerField,
+    Case,
+    F,
+    FilteredRelation,
+    JSONField,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+    Window,
+)
+from django.db.models.functions import JSONObject, RowNumber
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
@@ -30,10 +45,11 @@ from core.page_cache import (
     COURSES_FAMILY,
     PAGE_DEPENDENCIES_ATTR,
     PAGE_TTL_CAP_ATTR,
+    PROJECT_GALLERY_FAMILY,
 )
 from core.request_cache import current_memo
-from core.request_phases import note_shared_value
-from core.shared_public_cache import prefetch_shared_public_many, shared_public_value
+from core.request_phases import note_shared_value, shared_read
+from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
@@ -60,6 +76,7 @@ from courses.views.project_submission_viewer import project_viewer_state
 from courses.views.project_submission_votes import project_vote_response
 
 logger = logging.getLogger(__name__)
+_gallery_project_key = functools.lru_cache(maxsize=8192)(project_key)
 
 SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 #: Vote counts and new submissions move with writes that may not bump the
@@ -77,6 +94,7 @@ GALLERY_PKS_TTL_SECONDS = 60
 #: alone: an article sync, a settings edit or a release no longer re-keys the
 #: 0.8 MB index (intake d981bebb); the TTL bounds enrichment staleness.
 _COURSE_ROWS_GENERATION = (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
+_COURSE_MATCHES_GENERATION = (*_COURSE_ROWS_GENERATION, PROJECT_GALLERY_FAMILY)
 #: The gallery's filters, in the order the form and every generated URL use.
 GALLERY_FILTER_KEYS = ("course", "cohort", "project", "repos")
 #: Facet keys a gallery card reads: its chips.
@@ -85,7 +103,8 @@ CARD_FACET_KEYS = CHIP_KEYS
 LEGACY_FILTER_KEYS = {"year": "cohort", "assignment": "project"}
 #: Shared value names the selection batch (``_prefetch_gallery_selection``) reads.
 _COURSE_INDEX_NAME = "project-gallery-course-index"
-_COURSE_FACETS_NAME = "project-gallery-course-facets"
+_COURSE_KEYS_NAME = "project-gallery-course-keys"
+_COURSE_MATCHES_NAME = "project-gallery-course-matches"
 _SITE_COURSES_NAME = "project-gallery-site-courses"
 _SITE_FACETS_NAME = "project-gallery-facets"
 _SITE_FACETS_PARTS = ("site", "")
@@ -627,7 +646,7 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
     rubric-assignment read and one legacy-criteria read for all of them.
     """
 
-    from courses.models.project import Project, ProjectCriteriaAssignment, ReviewCriteria
+    from courses.models.project import Project, ReviewCriteria
 
     projects = list(
         Project.objects.select_related("criteria_set", "course").only(
@@ -652,30 +671,24 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
             plain.append(assignment)
     if plain:
         pks = [assignment.pk for assignment in plain]
-        with_rubric = set(
-            ProjectCriteriaAssignment.objects.filter(project_id__in=pks).values_list(
-                "project_id", flat=True
+        grouped: dict[int, list] = {}
+        rows = (
+            ReviewCriteria.objects.filter(project_assignments__project_id__in=pks)
+            .order_by(
+                "project_assignments__project_id",
+                "project_assignments__position",
+                "project_assignments__id",
             )
+            .values_list("project_assignments__project_id", "options")
         )
-        if with_rubric:
-            grouped: dict[int, list] = {}
-            rows = (
-                ReviewCriteria.objects.filter(project_assignments__project_id__in=with_rubric)
-                .order_by(
-                    "project_assignments__project_id",
-                    "project_assignments__position",
-                    "project_assignments__id",
-                )
-                .values_list("project_assignments__project_id", "options")
-            )
-            for project_id, options in rows:
-                grouped.setdefault(project_id, []).append(options)
-            for project_id, option_lists in grouped.items():
-                scored[project_id] = _options_max_score(option_lists)
+        for project_id, options in rows:
+            grouped.setdefault(project_id, []).append(options)
+        for project_id, option_lists in grouped.items():
+            scored[project_id] = _options_max_score(option_lists)
         legacy = [
             assignment
             for assignment in plain
-            if assignment.pk not in with_rubric
+            if assignment.pk not in grouped
             and getattr(assignment.course, "curriculum_format", "legacy") == "legacy"
         ]
         if legacy:
@@ -771,6 +784,69 @@ def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bo
     return bool(enrichment is not None and enrichment.is_unavailable)
 
 
+_CARD_ENRICHMENT_FIELDS = (
+    "id",
+    "repo",
+    "repo_lower",
+    "effective_url",
+    "is_unavailable",
+    "is_coursework",
+    "title",
+    "card_summary",
+    "confidence",
+    "source",
+    "topics",
+)
+
+
+def _card_enrichments() -> QuerySet:
+    return ProjectRepoEnrichment.objects.annotate(
+        card_facet=FilteredRelation("facet_rows", condition=Q(facet_rows__key__in=CARD_FACET_KEYS))
+    ).annotate(
+        card_id=F("card_facet__id"),
+        card_key=F("card_facet__key"),
+        card_value=F("card_facet__value"),
+    )
+
+
+def _gallery_enrichments(slugs: set[str], loaded: dict[str, list]) -> tuple[dict, dict]:
+    """Collect just the page's repositories and facet chips, reusing any joined rows."""
+
+    missing = slugs - loaded.keys()
+    rows = (
+        _card_enrichments()
+        .filter(repo_lower__in=missing)
+        .order_by("pk", "card_id")
+        .values(*_CARD_ENRICHMENT_FIELDS, "card_id", "card_key", "card_value")
+        if missing
+        else ()
+    )
+    enrichments: dict[str, ProjectRepoEnrichment] = {}
+    facets: dict[int, list[tuple[str, str]]] = {}
+    db = ProjectRepoEnrichment.objects.db
+    field_order = [
+        field.attname
+        for field in ProjectRepoEnrichment._meta.concrete_fields
+        if field.attname in _CARD_ENRICHMENT_FIELDS
+    ]
+
+    def add(row):
+        slug = row["repo_lower"]
+        if slug not in enrichments:
+            enrichments[slug] = ProjectRepoEnrichment.from_db(
+                db, field_order, [row[field] for field in field_order]
+            )
+        if row["card_key"] is not None:
+            facets.setdefault(row["id"], []).append((row["card_key"], row["card_value"]))
+
+    for row in rows:
+        add(row)
+    for slug in slugs & loaded.keys():
+        for row in sorted(loaded[slug], key=lambda row: row["card_id"] or 0):
+            add(row)
+    return enrichments, facets
+
+
 def decorate_gallery_rows(
     submissions,
     family=None,
@@ -779,8 +855,9 @@ def decorate_gallery_rows(
     *,
     prefetch_max_scores: bool = True,
     max_scores: dict[int, int | None] | None = None,
+    loaded_enrichments: dict[str, list] | None = None,
 ):
-    slugs: dict[str, ProjectRepoEnrichment | None] = {}
+    slugs: set[str] = set()
     # One shared read for every row's score label, not one per assignment:
     # a page of mixed assignments used to make a sequential shared read each.
     # Unscored selections (nothing completed or nothing scored yet) skip the
@@ -823,7 +900,7 @@ def decorate_gallery_rows(
         submission.repository_label = submission.repository_label.replace("/", "/\u200b").replace(
             "_", "_\u200b"
         )
-        slug = _github_repo_slug(submission.github_link)
+        slug = submission.repository_owner_name.lower()
         submission.repo_slug = slug
         # A folder inside a bigger repository (``/tree/<ref>/<path>``) is the
         # project: its enrichment is keyed by ``owner/name/<path>``, never by
@@ -831,51 +908,14 @@ def decorate_gallery_rows(
         location = github_location(submission.github_link)
         submission.project_location = location
         submission.project_key = location.project_key if location else ""
-        if slug:
-            slugs.setdefault(slug, None)
-        if submission.project_key:
-            slugs.setdefault(submission.project_key, None)
-    # One read for every card's enrichment, facet chips and live-demo link,
-    # whatever the page holds: the card facets come in on a LEFT JOIN, one
-    # result row per (enrichment, facet), so the page stays at two statements
-    # with its rows (intake d981bebb).
-    facet_rows: dict[int, list[tuple[str, str]]] = {}
-    if slugs:
-        for found_enrichment in (
-            ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs)
-            .only(
-                "id",
-                "repo",
-                "repo_lower",
-                "effective_url",
-                "is_unavailable",
-                "is_coursework",
-                "title",
-                "card_summary",
-                "confidence",
-                "source",
-                "topics",
-            )
-            .annotate(
-                card_facet=FilteredRelation(
-                    "facet_rows", condition=Q(facet_rows__key__in=CARD_FACET_KEYS)
-                )
-            )
-            .annotate(card_key=F("card_facet__key"), card_value=F("card_facet__value"))
-            .order_by("pk", "card_facet__id")
-        ):
-            known = slugs.get(found_enrichment.repo_lower)
-            if known is None:
-                known = slugs[found_enrichment.repo_lower] = found_enrichment
-            rows = facet_rows.setdefault(known.pk, [])
-            if found_enrichment.card_key is not None:
-                rows.append((found_enrichment.card_key, found_enrichment.card_value))
+        slugs.update(key for key in (slug, submission.project_key) if key)
+    enrichments, facet_rows = _gallery_enrichments(slugs, loaded_enrichments or {})
     for submission in submissions:
-        repo_enrichment = slugs.get(submission.repo_slug)
+        repo_enrichment = enrichments.get(submission.repo_slug)
         location = submission.project_location
         in_folder = location is not None and bool(location.path)
         # The repository row describes a whole-repository submission only.
-        enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
+        enrichment = enrichments.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
         rows = facet_rows.get(enrichment.pk, []) if enrichment is not None else []
         chip_items = project_gallery_facets.card_chip_items(rows)
@@ -958,7 +998,8 @@ def _check_scope_query(request) -> None:
     # A duplicated key is still malformed, even for a cohort.
     _one_query_value(request, "cohort")
     if supplied_course:
-        index = _course_index(supplied_course)
+        facets = _facet_selection(request, scope_for_family(supplied_course))
+        index = _course_index(supplied_course, facets)
         if index is None:
             raise Http404
         request._gallery_course_index = (supplied_course, index)  # type: ignore[attr-defined]
@@ -1044,8 +1085,8 @@ class _CourseIndex:
     had read that hour unpickled (``spc_bytes`` 366-439 KB, 12 Dec 2026).
     Packed it is about 7 KB for the largest course and decodes in well under
     a millisecond, so every selection is cut from it per request and no
-    per-selection value is stored at all.  The facet postings, which only a
-    faceted selection reads, are a value of their own (``_CourseFacets``).
+    per-selection value is stored for these filters. Facet matching reads the
+    repository and folder identities from a separate packed value.
     """
 
     __slots__ = ("_table", "choices", "cohorts", "family", "packed")
@@ -1070,86 +1111,39 @@ class _CourseIndex:
         return self._table
 
 
-class _CourseFacets:
-    """A picked course's facet postings: which of its rows carry which ``(key, value)``.
+def _rank_gallery_rows(submissions: QuerySet) -> QuerySet:
+    """Keep the original SQL order when combining submissions with metadata rows."""
 
-    Only a faceted selection reads them, so they are a value of their own
-    beside the course index -- an unfaceted selection (most of a crawler's
-    walk) never fetches them.  Keyed by primary key rather than row position,
-    so a copy built a moment apart from the index still answers correctly.
-    The blob holds the faceted rows' primary keys (ascending, as deltas from
-    the first), each row's facet group, the scope's ``(key, value)`` pairs and,
-    per pair, a little-endian bitset of the facet groups carrying it.
-    """
-
-    __slots__ = ("_table", "packed")
-
-    def __init__(self, packed: bytes) -> None:
-        self.packed = packed
-        self._table: tuple | None = None
-
-    def __getstate__(self):
-        return self.packed
-
-    def __setstate__(self, state) -> None:
-        self.packed = state
-        self._table = None
-
-    def table(self) -> tuple:
-        if self._table is None:
-            self._table = _unpack(self.packed)
-        return self._table
-
-    def matching_pks(self, facets: dict[str, str]) -> set[int]:
-        """The primary keys of the rows whose project key carries every selected facet."""
-
-        first_pk, deltas, groups, pairs, postings = self.table()
-        positions = {pair: position for position, pair in enumerate(pairs)}
-        matching: int | None = None
-        for param, value in facets.items():
-            position = positions.get(project_gallery_facets.facet_row_pair(param, value))
-            found = int.from_bytes(postings[position], "little") if position is not None else 0
-            matching = found if matching is None else matching & found
-            if not matching:
-                return set()
-        if not matching:
-            return set()
-        return {
-            pk
-            for pk, group in zip(
-                itertools.accumulate(deltas, initial=first_pk), groups, strict=False
-            )
-            if matching >> group & 1
-        }
+    ordering = [
+        F(field[1:]).desc() if field.startswith("-") else F(field).asc()
+        for field in (*cast(tuple[str, ...], submissions.query.order_by), "pk")
+    ]
+    return submissions.order_by().annotate(gallery_position=Window(RowNumber(), order_by=ordering))
 
 
-def _course_rows(course_slug: str) -> tuple | None:
-    """The picked course, its visible cohorts, its select choices and its gallery rows.
+def _course_rows(
+    course_slug: str,
+    facets: dict[str, str] | None = None,
+) -> tuple[_CourseIndex | None, bytes, bytes]:
+    """Build the course index and its project keys; optionally match the active facets."""
 
-    Rows are ``(pk, cohort, project, passed, repo_gone, project_key)`` in the
-    gallery's default order; ``None`` when no such visible course exists.
-    """
-
-    family = Course.objects.filter(slug=course_slug, visible=True).first()
-    if family is None:
-        return None
-    cohorts = frozenset(
-        Cohort.objects.filter(course=family, visible=True).values_list("identifier", flat=True)
+    scope = (
+        Course.objects.filter(slug=course_slug, visible=True)
+        .annotate(visible_cohorts=FilteredRelation("cohorts", condition=Q(cohorts__visible=True)))
+        .order_by()
+        .values_list(
+            Value(0),
+            Value(None, output_field=BigIntegerField()),
+            F("slug"),
+            F("title"),
+            F("visible_cohorts__identifier"),
+            Value(False),
+            Value(False),
+            Value(""),
+        )
     )
-    submissions = site_project_submissions(include_counts=False, select_related_rows=False).filter(
-        project__course__course__slug=course_slug
-    )
-    rows = []
-    choices: dict[tuple[str, str], dict] = {}
-    for (
-        pk,
-        cohort_identifier,
-        project_slug,
-        project_title,
-        passed,
-        repo_gone,
-        link,
-    ) in submissions.order_by(*submissions.query.order_by, "pk").values_list(
+    ordered = _rank_gallery_rows(_course_submissions(course_slug)).values_list(
+        "gallery_position",
         "pk",
         "project__course__identifier",
         "project__slug",
@@ -1157,21 +1151,82 @@ def _course_rows(course_slug: str) -> tuple | None:
         "passed",
         "repo_gone",
         "github_link",
-    ):
-        rows.append(
-            (pk, cohort_identifier, project_slug, passed, bool(repo_gone), project_key(link))
+    )
+    records = ordered.union(scope, all=True)
+    if facets:
+        # Match only the requested values on the first read, without
+        # materializing all the other facets each repository carries.
+        keys = project_gallery_facets.matching_project_key_rows(facets).values_list(
+            Value(-1),
+            Value(None, output_field=BigIntegerField()),
+            F("enrichment__repo_lower"),
+            Value(""),
+            Value(""),
+            Value(False),
+            Value(False),
+            Value(""),
         )
+        records = ordered.union(scope, keys, all=True)
+
+    family = None
+    cohorts: set[str] = set()
+    rows = []
+    choices: dict[tuple[str, str], dict] = {}
+    project_keys: dict[int, str] = {}
+    matching_keys: set[str] = set()
+    matched: list[int] = []
+    batch = _gallery_batch()
+    for (
+        rank,
+        pk,
+        cohort_or_course,
+        project_or_title,
+        title_or_cohort,
+        passed,
+        gone,
+        link,
+    ) in records.order_by("gallery_position"):
+        if rank == -1:
+            matching_keys.add(cohort_or_course)
+            continue
+        if pk is None:
+            family = _CourseName(cohort_or_course, project_or_title)
+            if title_or_cohort is not None:
+                cohorts.add(title_or_cohort)
+            continue
+        assert family is not None
+        if batch is not None:
+            batch.links[pk] = link
+        key = _gallery_project_key(link)
+        if key:
+            project_keys[pk] = key
+            if key in matching_keys:
+                matched.append(pk)
+        rows.append((pk, cohort_or_course, project_or_title, passed, bool(gone)))
         choices.setdefault(
-            (cohort_identifier, project_slug),
+            (cohort_or_course, project_or_title),
             {
                 "project__course__course__slug": family.slug,
                 "project__course__course__title": family.title,
-                "project__course__identifier": cohort_identifier,
-                "project__slug": project_slug,
-                "project__title": project_title,
+                "project__course__identifier": cohort_or_course,
+                "project__slug": project_or_title,
+                "project__title": title_or_cohort,
             },
         )
-    return family, cohorts, list(choices.values()), rows
+    index = (
+        _CourseIndex(family, frozenset(cohorts), list(choices.values()), _pack_course_rows(rows))
+        if family is not None
+        else None
+    )
+    return index, _pack(tuple(project_keys.items())), _pack_keys(matched)
+
+
+def _course_submissions(course_slug: str, *, ordered: bool = True) -> QuerySet:
+    return site_project_submissions(
+        include_counts=False,
+        include_repo_state=ordered,
+        select_related_rows=False,
+    ).filter(project__course__course__slug=course_slug)
 
 
 def _pack_course_rows(rows: list[tuple]) -> bytes:
@@ -1183,7 +1238,7 @@ def _pack_course_rows(rows: list[tuple]) -> bytes:
     cohorts: list[int] = []
     projects: list[int] = []
     flags = bytearray()
-    for pk, cohort_identifier, project_slug, passed, repo_gone, _key in rows:
+    for pk, cohort_identifier, project_slug, passed, repo_gone in rows:
         pks.append(pk)
         cohorts.append(cohort_codes.setdefault(cohort_identifier, len(cohort_codes)))
         projects.append(project_codes.setdefault(project_slug, len(project_codes)))
@@ -1200,98 +1255,29 @@ def _pack_course_rows(rows: list[tuple]) -> bytes:
     )
 
 
-def _pack_course_facets(rows: list[tuple], facets: dict[str, tuple]) -> bytes:
-    """Pack the facet groups of ``rows`` whose project key has facet rows, and their postings."""
-
-    group_codes: dict[str, int] = {}
-    postings: dict[tuple[str, str], set[int]] = {}
-    faceted: list[tuple[int, int]] = []
-    for pk, _cohort, _project, _passed, _gone, key in rows:
-        if not key or key not in facets:
-            continue
-        if key not in group_codes:
-            # Group 0 is never used: a bitset's bit 0 stays clear.
-            group_codes[key] = len(group_codes) + 1
-            for _id, facet_key, facet_value in facets[key]:
-                postings.setdefault((facet_key, facet_value), set()).add(group_codes[key])
-        faceted.append((pk, group_codes[key]))
-    faceted.sort()
-    first_pk = faceted[0][0] if faceted else 0
-    previous = first_pk
-    deltas: list[int] = []
-    for pk, _group in faceted[1:]:
-        deltas.append(pk - previous)
-        previous = pk
-    pairs = tuple(sorted(postings))
-    return _pack(
-        (
-            first_pk,
-            _int_array(deltas),
-            _int_array([group for _pk, group in faceted]),
-            pairs,
-            # Each pair's facet groups as a little-endian bitset: about half
-            # the compressed size of a group-id list, and an ``&`` to match.
-            tuple(_bitset(postings[pair]) for pair in pairs),
-        )
-    )
-
-
-def _bitset(members: set[int]) -> bytes:
-    bits = 0
-    for member in members:
-        bits |= 1 << member
-    return bits.to_bytes((bits.bit_length() + 7) // 8, "little")
-
-
-def _build_course_values(
-    course_slug: str, *, with_facets: bool = True
-) -> tuple[_CourseIndex | None, _CourseFacets | None]:
-    """The course's index and (unless ``with_facets`` is off) its facets, from one row read."""
-
-    found = _course_rows(course_slug)
-    if found is None:
-        return None, None
-    family, cohorts, choices, rows = found
-    # The selects read only the course's slug and title, never the whole row.
-    index = _CourseIndex(
-        _CourseName(family.slug, family.title), cohorts, choices, _pack_course_rows(rows)
-    )
-    if not with_facets:
-        return index, None
-    facets = project_gallery_facets.scope_facet_rows(
-        {row[5] for row in rows if row[5]}, scope_for_family(course_slug)
-    )
-    return index, _CourseFacets(_pack_course_facets(rows, facets))
-
-
 #: Request-memo key of the selection batch's record (``_GalleryBatch``).
 _GALLERY_BATCH_MEMO_KEY = ("courses.views.site_project_gallery", "batch")
+# Keep only values built here so a local hit never extends a shared value's
+# remaining lifetime. Keys already include the relevant generation tokens.
+_GALLERY_LOCAL_VALUES = LocMemCache("dtc-project-gallery", {"OPTIONS": {"MAX_ENTRIES": 128}})
 
 
 class _GalleryBatch:
-    """What the selection batch looked up and did not find, and what this request built.
+    """Track shared misses and buffer the values built to fill them.
 
-    A value the batch found is served by ``shared_public_value`` from the
-    batch.  One it looked up and did not find is built here and never read
-    again: ``shared_public_value`` would first ``GET`` the key the batch just
-    missed (intake f1569b00: ``get_many, get_many, get, set, set`` for a cold
-    course index).  Everything built is stored in one write when the view
-    returns (``_store_gallery_batch``), so a miss whose course index, score
-    map and course names are all cold is still four round trips: the page
-    lookup, the batch, this write and the page store.  Each value is pickled
-    when built (``blobs``), before the render can touch it, and the write is
-    one ``set_many_pickled`` (one Redis ``EVAL``): Django's ``set_many`` is a
-    ``MULTI``/``MSET``/``EXPIRE``.../``EXEC`` pipeline whose replies counted as
-    five or six cache operations on prod (intake f1569b00, ``cache_n=8..9``).
+    The response store can write these values and the HTML together. Private
+    responses still flush the public values through the request-end callback.
     """
 
-    __slots__ = ("absent", "blobs", "built", "keys")
+    __slots__ = ("absent", "blobs", "built", "keys", "links", "project_keys")
 
     def __init__(self, keys: dict[tuple, str], absent: set[str]) -> None:
         self.keys = keys
         self.absent = absent
         self.built: dict[str, object] = {}
         self.blobs: dict[str, tuple[bytes, int]] = {}
+        self.links: dict[int, str] = {}
+        self.project_keys: dict[int, str] = {}
 
     def queue(self, key: str, value: object, ttl: int) -> None:
         """Hand ``value`` out for the rest of the request and store it with the one write."""
@@ -1299,6 +1285,7 @@ class _GalleryBatch:
         self.built[key] = value
         try:
             self.blobs[key] = (pickle.dumps(value, pickle.HIGHEST_PROTOCOL), ttl)
+            _GALLERY_LOCAL_VALUES.set(key, value, ttl)
         except Exception:  # Not picklable: served this request, never stored.
             logger.warning("project gallery shared value not picklable key=%s", key, exc_info=True)
 
@@ -1310,7 +1297,7 @@ def _gallery_batch() -> _GalleryBatch | None:
 
 
 def _batch_value_key(spec: tuple) -> str | None:
-    """The key ``prefetch_shared_public_many`` resolves for ``spec`` (``None``: tier down)."""
+    """Resolve the same key that the shared public value reader uses."""
 
     name, parts, bucket, builder, families, own_generation = spec
     template = shared_public_cache._key_template(
@@ -1386,43 +1373,29 @@ def _batched_value[T](
 
 
 def _store_gallery_batch() -> None:
-    """Store every value this request built in place of a batch miss: one round trip."""
+    """Let the page store commit built values with HTML; flush at request end if bypassed."""
 
     batch = _gallery_batch()
     if batch is None or not batch.blobs:
         return
-    items, batch.blobs = batch.blobs, {}
-    batch.absent.difference_update(items)
     try:
         backend = shared_public_cache._backend()
-        write = getattr(backend, "set_many_pickled", None)
-        if callable(write):
-            write(items)
-            return
-        by_ttl: dict[int, dict[str, object]] = {}
-        for key, (blob, ttl) in items.items():
-            by_ttl.setdefault(ttl, {})[key] = pickle.loads(blob)
-        for ttl, values in by_ttl.items():
-            backend.set_many(values, ttl)
+        state = shared_public_cache._prefetch(backend)
+        if state is not None:
+            state.pending.update(batch.blobs)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("project gallery shared values store failed", exc_info=True)
 
 
-def _course_index(course_slug: str) -> _CourseIndex | None:
-    """The picked course's packed gallery index, shared for an hour (``None``: no such course).
-
-    Read with the request's other shared values in one batch
-    (``_prefetch_gallery_selection``); it never joins the path's manifest.
-    When the batch did not find it, it is built with the course's facets from
-    one row read, and both join the request's one write.
-    """
+def _course_index(course_slug: str, facets: dict[str, str] | None = None) -> _CourseIndex | None:
+    """The compact course ordering and select options, reused by every selection."""
 
     parts = (course_slug,)
     key = _unread_key(_COURSE_INDEX_NAME, parts)
     if key is None:
         return shared_public_value(
             _COURSE_INDEX_NAME,
-            lambda: _build_course_values(course_slug, with_facets=False)[0],
+            lambda: _course_rows(course_slug)[0],
             parts=parts,
             ttl=GALLERY_INDEX_TTL_SECONDS,
             prefetch=False,
@@ -1430,46 +1403,70 @@ def _course_index(course_slug: str) -> _CourseIndex | None:
         )
     batch = cast(_GalleryBatch, _gallery_batch())
     if key not in batch.built:
-        index, facets = _audited_gallery_build(
-            _COURSE_INDEX_NAME, lambda: _build_course_values(course_slug)
+        matches_parts = (course_slug, tuple(sorted((facets or {}).items())))
+        matches_key = _unread_key(_COURSE_MATCHES_NAME, matches_parts)
+        index, project_keys, matched = _audited_gallery_build(
+            _COURSE_INDEX_NAME, lambda: _course_rows(course_slug, facets if matches_key else None)
         )
         batch.queue(key, index, GALLERY_INDEX_TTL_SECONDS)
-        facets_key = batch.keys.get((_COURSE_FACETS_NAME, parts))
-        if index is not None and facets_key is not None and facets_key not in batch.built:
-            # Built from the same row read: stored beside the index, so a
-            # faceted selection under the course finds it too.
-            batch.queue(facets_key, facets, GALLERY_INDEX_TTL_SECONDS)
+        if index is not None:
+            # Packed separately so regular pagination only reads the narrow index.
+            project_key_cache_key = _course_value_key(_COURSE_KEYS_NAME, course_slug)
+            if project_key_cache_key is not None:
+                batch.queue(project_key_cache_key, project_keys, GALLERY_INDEX_TTL_SECONDS)
+            if matches_key is not None:
+                batch.queue(matches_key, matched, GALLERY_PKS_TTL_SECONDS)
     return cast(_CourseIndex | None, batch.built[key])
 
 
-def _course_facets(course_slug: str) -> _CourseFacets | None:
-    """The picked course's facet postings, shared for an hour; read only for a facet filter."""
+def _course_project_keys(course_slug: str) -> dict[int, str]:
+    def build() -> bytes:
+        links = _course_submissions(course_slug, ordered=False).values_list("pk", "github_link")
+        return _pack(tuple((pk, _gallery_project_key(link)) for pk, link in links))
 
-    return _batched_value(
-        _COURSE_FACETS_NAME,
-        lambda: _build_course_values(course_slug)[1],
+    packed = _batched_value(
+        _COURSE_KEYS_NAME,
+        build,
         parts=(course_slug,),
         own_generation=_COURSE_ROWS_GENERATION,
     )
+    return dict(_unpack(packed))
+
+
+def _course_facet_matches(course_slug: str, facets: dict[str, str]) -> set[int]:
+    def build() -> bytes:
+        keys = project_gallery_facets.matching_project_keys(facets)
+        project_keys = _course_project_keys(course_slug)
+        matches = {pk: key for pk, key in project_keys.items() if key in keys}
+        batch = _gallery_batch()
+        if batch is not None:
+            batch.project_keys.update(matches)
+        return _pack_keys(list(matches))
+
+    packed = _batched_value(
+        _COURSE_MATCHES_NAME,
+        build,
+        parts=(course_slug, tuple(sorted(facets.items()))),
+        ttl=GALLERY_PKS_TTL_SECONDS,
+        own_generation=_COURSE_MATCHES_GENERATION,
+    )
+    return set(_unpack_keys(packed))
 
 
 def _select_from_index(
     index: _CourseIndex,
     filters,
     facets: dict[str, str],
-    scope: str,
-    course_facets: Callable[[], _CourseFacets | None] = lambda: None,
+    facet_matches: Callable[[], set[int]],
 ) -> list[int]:
     """Ordered primary keys of a valid selection, from the course index.
 
     The same rows and order ``_apply_filters`` computes in SQL: a picked cohort
     lists passed and not-passed rows, a wider selection passed rows only;
     ``repos=available`` drops gone repositories; a facet keeps the rows whose
-    project key carries every selected ``(key, value)`` (``course_facets``,
-    read only when a facet is selected).
+    project key carries every selected ``(key, value)``.
     """
 
-    del scope
     values = filters.cleaned_data
     cohort, project = values["cohort"], values["project"]
     available_only = values.get("repos") == "available"
@@ -1485,8 +1482,7 @@ def _select_from_index(
         wanted_project = project_names.index(project)
     matched: set[int] | None = None
     if facets:
-        postings = course_facets()
-        matched = postings.matching_pks(facets) if postings is not None else set()
+        matched = facet_matches()
         if not matched:
             return []
     # Flag bit 1: passed; bit 2: repository gone.  A picked cohort lists
@@ -1565,10 +1561,24 @@ def _site_rows(eligible_submissions: Callable[[], QuerySet]) -> tuple:
         gone: list[int] = []
         passed = eligible_submissions()
         ordered = passed.order_by(*passed.query.order_by, "pk")
-        for position, (pk, repo_gone) in enumerate(ordered.values_list("pk", "repo_gone")):
+        batch = _gallery_batch()
+        courses_key = _unread_key(_SITE_COURSES_NAME, ())
+        fields = ["pk", "repo_gone"]
+        if batch is not None:
+            fields.append("github_link")
+        if courses_key is not None:
+            fields.extend(("project__course__course__slug", "project__course__course__title"))
+        courses = set()
+        for position, (pk, repo_gone, *extra) in enumerate(ordered.values_list(*fields)):
             pks.append(pk)
             if repo_gone:
                 gone.append(position)
+            if batch is not None:
+                batch.links[pk] = extra[0]
+                if courses_key is not None:
+                    courses.add((extra[1], extra[2]))
+        if batch is not None and courses_key is not None:
+            batch.queue(courses_key, sorted(courses), GALLERY_INDEX_TTL_SECONDS)
         # The default order lists gone repositories last, so their positions
         # are one run: a few bytes, where a flag per row took 5 KB.
         return _pack_keys(pks), _pack_keys(gone)
@@ -1604,7 +1614,7 @@ def site_project_gallery_view(request) -> HttpResponse:
         _check_scope_query(request)
         return _shared_cache_policy(request, _render_gallery(request))
     finally:
-        # A course 404 stores its ``None`` index too, as a shared read would.
+        # Keep a negative course lookup for the same lifetime as the index.
         _store_gallery_batch()
 
 
@@ -1725,6 +1735,10 @@ def _render_gallery(
         # Course select's (slug, title) pairs are all the page needs -- the
         # same 0.3 KB value a picked course reads, not the site's 5 KB rows.
         facet_rows = []
+        if _unread_key(_SITE_COURSES_NAME, ()) and _unread_key(_SITE_ROWS_NAME, ()):
+            # One cold read also supplies the course names when this query
+            # needs the site-wide ordering and neither value was cached.
+            _site_rows(eligible_submissions)
         course_pairs = _site_course_pairs(lambda: choice_submissions().filter(passed=True))
     elif family is None:
         facet_rows = [
@@ -1797,8 +1811,7 @@ def _render_gallery(
                     index,
                     filters,
                     facets,
-                    facet_scope,
-                    lambda: _course_facets(selected_course),
+                    lambda: _course_facet_matches(selected_course, facets),
                 )
             elif not selected_course and not facets:
                 selected_pks = _select_site_rows(eligible_submissions, filters)
@@ -2042,27 +2055,11 @@ def _speculative_selection(request) -> tuple[str, tuple, dict[str, str]] | None:
 
 
 def _prefetch_gallery_selection(request) -> None:
-    """Fetch the site gallery's per-query shared values in one round trip (no-op on failure).
+    """Fetch the public values for this query without filling the path manifest.
 
-    Before anything else reads them: a picked course's packed index (which
-    the scope check, the selects and every selection under the course read),
-    its facet postings when the query names a facet, the site's course names
-    and the score map, plus the page value a signed-in reader shares; for a
-    site-wide selection, the site's course names, the score map and its
-    rows (the shared row list, or a facet selection's key list).  A picked course's miss is then the
-    page lookup, this batch and the page store -- three Redis round trips --
-    where it used to read the course's meta, the path manifest, a batch, the
-    selection again and the 0.4 MB rows index one by one (``cache_n`` 7-13,
-    12 Dec 2026).  A course whose index the batch did not find builds it (and
-    its facets) and stores both in one write: four round trips, never a
-    second read of a key just found missing.  No gallery value rides the
-    path's prefetch manifest: it is shared by every query string of the path,
-    so each miss fetched values its selection never reads (intake f1569b00).
-
-    Every spec mirrors a ``shared_public_value(..., prefetch=False)`` read
-    the render below makes: same name, parts and generation, with a
-    same-file builder so the scope digest matches.  A key the render never
-    reads costs only its absence from one ``get_many``.
+    The origin already reads the generation tokens with the HTML lookup.
+    Reuse worker-local values on those tokens; batch all remaining reads.
+    Values built for a miss can share the origin's write of the HTML.
     """
 
     speculated = _speculative_selection(request)
@@ -2079,7 +2076,19 @@ def _prefetch_gallery_selection(request) -> None:
             max_scores,
         ]
         if facets:
-            specs.append(_course_value_spec(_COURSE_FACETS_NAME, course))
+            specs.extend(
+                (
+                    _course_value_spec(_COURSE_KEYS_NAME, course),
+                    (
+                        _COURSE_MATCHES_NAME,
+                        (course, sorted_facets),
+                        "",
+                        _speculative_selection,
+                        None,
+                        _COURSE_MATCHES_GENERATION,
+                    ),
+                )
+            )
     else:
         # Site-wide: the course names, the score map and the selection's
         # rows -- the one shared row list for an unfaceted page, a facet
@@ -2116,45 +2125,37 @@ def _prefetch_gallery_selection(request) -> None:
                 None,
             )
         )
-    if not specs:
-        return
-    try:
-        prefetch_shared_public_many(specs)
-    except Exception:  # A cache outage must never fail the gallery.
-        return
-    _note_gallery_batch(specs, course)
-
-
-def _note_gallery_batch(specs: list[tuple], course: str) -> None:
-    """Record which of the batch's values it did not find (``_GalleryBatch``).
-
-    Only when the batch really ran (the tier is on, the request has a memo and
-    every key resolves); otherwise every read falls back to its own lookup.
-    A picked course's facets key is listed even when the batch skipped it:
-    a cold index builds them from the same row read.
-    """
-
     memo = current_memo()
     if memo is None or not shared_public_cache._enabled():
         return
     keys: dict[tuple, str] = {}
-    fetched: list[str] = []
+    local_keys: list[str] = []
     for spec in specs:
         key = _batch_value_key(spec)
         if key is None:
             return
-        keys[(spec[0], tuple(spec[1]))] = key
-        fetched.append(key)
-    if course:
-        facets_key = _course_value_key(_COURSE_FACETS_NAME, course)
-        if facets_key is None:
+        keys[(spec[0], spec[1])] = key
+        if spec[0] != _PAGE_NAME:
+            local_keys.append(key)
+
+    found = _GALLERY_LOCAL_VALUES.get_many(local_keys)
+    missing = set(keys.values()) - found.keys()
+    if missing:
+        try:
+            with shared_read():
+                found.update(shared_public_cache._backend().get_many(missing))
+        except Exception:  # Fail open to the ordinary shared-value reads.
             return
-        keys[(_COURSE_FACETS_NAME, (course,))] = facets_key
-    held = memo.get(shared_public_cache._BATCH_MEMO_KEY)
-    found = held if isinstance(held, dict) else {}
-    memo[_GALLERY_BATCH_MEMO_KEY] = _GalleryBatch(
-        keys, {key for key in fetched if key not in found}
-    )
+
+    score_key = keys[(_MAX_SCORES_NAME, ())]
+    if score_key not in found:
+        # Unscored pages never build the optional map. Remember its absence
+        # briefly so a walk through them does not spend a Redis trip on it.
+        _GALLERY_LOCAL_VALUES.set(score_key, None, GALLERY_SHARED_TTL_SECONDS)
+    elif found[score_key] is None:
+        del found[score_key]
+    memo.setdefault(shared_public_cache._BATCH_MEMO_KEY, {}).update(found)
+    memo[_GALLERY_BATCH_MEMO_KEY] = _GalleryBatch(keys, set(keys.values()) - found.keys())
 
 
 def _ordered_gallery_pks(
@@ -2178,16 +2179,24 @@ def _ordered_gallery_pks(
         ordered = _apply_filters(submissions, filters)
         if not facets:
             return _pack_keys(list(ordered.values_list("pk", flat=True)))
-        # Facets belong to the project key (a folder's own key, never the
-        # repository around it), which is computed from the submitted link.
-        keys = project_gallery_facets.matching_project_keys(facets)
-        return _pack_keys(
-            [
-                pk
-                for pk, link in ordered.values_list("pk", "github_link")
-                if project_key(link) in keys
-            ]
+        # Read matching project keys and ordered submissions in one statement.
+        # Rank the key rows first so each URL only needs one pass through the
+        # same Python parser used by cards, including folder and escaped links.
+        rows = _rank_gallery_rows(ordered).values_list("gallery_position", "pk", "github_link")
+        keys = project_gallery_facets.matching_project_key_rows(facets).values_list(
+            Value(0), Value(None, output_field=BigIntegerField()), F("enrichment__repo_lower")
         )
+        matching: set[str] = set()
+        links = {}
+        for _, pk, key_or_link in rows.union(keys, all=True).order_by("gallery_position"):
+            if pk is None:
+                matching.add(key_or_link)
+            elif matching and _gallery_project_key(key_or_link) in matching:
+                links[pk] = key_or_link
+        batch = _gallery_batch()
+        if batch is not None:
+            batch.links.update(links)
+        return _pack_keys(list(links))
 
     packed = _batched_value(
         _PKS_NAME,
@@ -2203,60 +2212,64 @@ def _ordered_gallery_pks(
     return _unpack_keys(packed)
 
 
-#: Submission columns a gallery card never reads: wide text, the learner's
-#: own scoring inputs and per-score breakdowns.  Loading them widens every
-#: page build's row query, the stored page pickle and every signed-in
-#: unpickle of it.  The cards read the link, the outcome, the repository
-#: state and the related course, cohort, family and enrollment rows.
-_GALLERY_ROW_DEFERRED = (
-    "description",
-    "faq_contribution",
-    "faq_contribution_url",
-    "problems_comments",
-    "learning_in_public_links",
-    "time_spent",
-    "commit_id",
-    "invalid_repository_flagged",
-    "peer_review_score",
-    "peer_review_learning_in_public_score",
-    "project_faq_score",
-    "project_learning_in_public_score",
-    "total_score",
-    "reviewed_enough_peers",
-    "repo_status_checked_at",
-    "repo_status_failed_at",
-    "submitted_at",
-    "project__description",
-    "project__evaluation_criteria",
-    "project__course__description",
-    "project__course__outcome",
-    "project__course__promo_summary",
-    "project__course__course__description",
-    "project__course__course__starting_point",
-    "project__course__course__prerequisites",
-    "project__course__course__weekly_commitment",
-    "project__course__course__instructors",
-    "project__course__course__progression",
-    "project__course__course__outcome",
-    "project__course__course__project_summary",
-    "project__course__course__catalog_tools",
-    "project__course__course__catalog_fits",
-    "enrollment__student__password",
-    "enrollment__student__learner_profile__about_me",
+#: A gallery card reads only these public display fields. In particular, never
+#: fetch account credentials, contact info, or the assignment's rubric here.
+_GALLERY_ROW_FIELDS = (
+    "pk",
+    "github_link",
+    "passed",
+    "project_score",
+    "repo_status",
+    "project__slug",
+    "project__title",
+    "project__state",
+    "project__course__identifier",
+    "project__course__course__slug",
+    "project__course__course__title",
+    "enrollment__display_name",
+    "enrollment__display_public_profile",
+    "enrollment__student__first_name",
+    "enrollment__student__last_name",
+    "enrollment__student__learner_profile__certificate_name",
 )
 
 
-def _hydrate_gallery_page(page_ids: list[int]) -> dict[int, ProjectSubmission]:
-    """The page's rows by primary key, without the base query's annotations.
+class _CardEnrichmentAggregate(Aggregate):
+    function = "JSONB_AGG"
+    output_field = JSONField()
 
-    The cards render the link, the outcome and the related rows -- never the
-    vote, review or display-score annotations the ordered keys sort by (those
-    stay on the base queryset that builds the keys).  Skipping them keeps the
-    correlated subqueries and the repository-state expression out of this
-    query's plan and its result.
-    """
+    def as_sqlite(self, compiler, connection, **extra_context):
+        return self.as_sql(compiler, connection, function="JSON_GROUP_ARRAY", **extra_context)
 
-    return (
+
+def _page_enrichment_payload(keys: set[str]) -> Subquery:
+    records = (
+        _card_enrichments()
+        .filter(repo_lower__in=keys)
+        .order_by()
+        .annotate(group=Value(1))
+        .values("group")
+        .annotate(
+            payload=_CardEnrichmentAggregate(
+                JSONObject(
+                    **{
+                        field: F(field)
+                        for field in (*_CARD_ENRICHMENT_FIELDS, "card_id", "card_key", "card_value")
+                    }
+                )
+            )
+        )
+        .values("payload")
+    )
+    return Subquery(records)
+
+
+def _hydrate_gallery_page(
+    page_ids: list[int],
+) -> tuple[dict[int, ProjectSubmission], dict[str, list]]:
+    """Load public card fields, skipping vote, review and sort annotations."""
+
+    rows = (
         ProjectSubmission.objects.filter(pk__in=page_ids)
         .select_related(
             "project",
@@ -2266,9 +2279,39 @@ def _hydrate_gallery_page(page_ids: list[int]) -> dict[int, ProjectSubmission]:
             "enrollment__student",
             "enrollment__student__learner_profile",
         )
-        .defer(*_GALLERY_ROW_DEFERRED)
-        .in_bulk()
+        .only(*_GALLERY_ROW_FIELDS)
     )
+    batch = _gallery_batch()
+    snapshot = batch.links if batch is not None else {}
+    keys = {
+        key
+        for pk in page_ids
+        if pk in snapshot
+        for key in (_github_repo_slug(snapshot[pk]), project_key(snapshot[pk]))
+        if key
+    }
+    if batch is not None:
+        for pk in page_ids:
+            if project := batch.project_keys.get(pk):
+                keys.add(project)
+                keys.add("/".join(project.split("/", 2)[:2]))
+    if not keys:
+        return rows.in_bulk(), {}
+    # Run the uncorrelated enrichment read once, returning its payload on a
+    # single page row. The decorator gets missing keys from the current URLs,
+    # including a URL changed between the index and this query.
+    first_pk = page_ids[0]
+    found = rows.annotate(
+        page_enrichments=Case(When(pk=first_pk, then=_page_enrichment_payload(keys)))
+    ).in_bulk()
+    if first_pk not in found:
+        return cast(dict[int, ProjectSubmission], found), {}
+    records = found[first_pk].page_enrichments
+    del found[first_pk].page_enrichments
+    loaded: dict[str, list] = {key: [] for key in keys}
+    for record in records or ():
+        loaded[record["repo_lower"]].append(record)
+    return cast(dict[int, ProjectSubmission], found), loaded
 
 
 def _shared_gallery_page(
@@ -2315,10 +2358,12 @@ def _shared_gallery_page(
         )
         page = Paginator(ordered, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
         page_ids = list(page.object_list)
-        found = _hydrate_gallery_page(page_ids) if page_ids else {}
+        found, enrichments = _hydrate_gallery_page(page_ids) if page_ids else ({}, {})
         rows = [found[pk] for pk in page_ids if pk in found]
         # The site gallery's selection batch looked the score map up.
-        decorate_gallery_rows(rows, family, cohort, prefetch_max_scores=not batched)
+        decorate_gallery_rows(
+            rows, family, cohort, prefetch_max_scores=not batched, loaded_enrichments=enrichments
+        )
         return page.number, len(ordered), rows
 
     if request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss":
@@ -2375,8 +2420,8 @@ def _shared_cache_policy(request, response: HttpResponse) -> HttpResponse:
 
     A malformed, duplicated or out-of-range page renders the nearest real page;
     that variant must never become a shared cache entry. Otherwise spec 02's
-    catalogue policy applies; ResponsePolicyMiddleware still makes every
-    filtered or credentialed response private on the way out.
+    catalogue policy applies. The response middleware keeps credentialed
+    requests and query strings outside the reviewed grammar private.
     """
 
     if getattr(request, "private_response_required", False):

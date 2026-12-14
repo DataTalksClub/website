@@ -36,7 +36,12 @@ from courses.models.project_repo_enrichment import ProjectRepoEnrichment, Projec
 from courses.tests.test_site_project_gallery_query_budget import GalleryDatasetTestBase
 from courses.views import site_project_gallery
 from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
-from courses.views.site_project_gallery import _apply_filters, _course_facets, _course_index
+from courses.views.site_project_gallery import (
+    _apply_filters,
+    _course_facet_matches,
+    _course_index,
+    _course_project_keys,
+)
 
 _GALLERY_VALUE_NAMES = (":project-gallery-page:", ":project-list-rows:", ":project-gallery-pks:")
 #: AC: the prefetch read of a gallery page stays under this many bytes.
@@ -245,6 +250,59 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
             with self.subTest(query=query):
                 _response, queries = self._anonymous_miss(f"{base}?{query}")
                 self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
+
+    def test_cold_selection_reads_index_and_card_data_in_two_statements(self) -> None:
+        ProjectRepoFacet.objects.create(
+            enrichment=ProjectRepoEnrichment.objects.get(repo_lower="de-zoomcamp-2024/repo-0"),
+            key="cloud",
+            value="aws",
+            confidence="high",
+        )
+        repo = "ml-zoomcamp-2025/repo-0"
+        enrichment = ProjectRepoEnrichment.objects.create(repo=repo, repo_lower=repo)
+        ProjectRepoFacet.objects.create(
+            enrichment=enrichment, key="cloud", value="aws", confidence="high"
+        )
+        base = reverse("all_projects")
+        self._anonymous_miss(base)  # seed independent site chrome and public course choices
+        for query in ("course=de-zoomcamp&page=2", "course=ml-zoomcamp&cloud=aws", "cloud=aws"):
+            with self.subTest(query=query):
+                url = f"{base}?{query}"
+                response, queries = self._anonymous_miss(url)
+                self.assertEqual(len(queries), 2, queries)
+                self.assertTrue(response.context["submissions"])
+                with CaptureQueriesContext(connection) as captured:
+                    warm = self.client.get(url)
+                self.assertEqual(_app_queries(captured), [])
+                self.assertEqual(warm.headers.get("X-Page-Cache"), "HIT")
+                self.assertEqual(warm.content, response.content)
+
+    def test_cold_index_uses_live_enrichment_if_a_submission_changes(self) -> None:
+        submission = self.submissions[15]
+        old_slug = submission.github_link.removeprefix("https://github.com/")
+        new_slug = "renamed-learner/fresh-repository"
+        ProjectRepoEnrichment.objects.create(
+            repo=old_slug, repo_lower=old_slug, title="Stale gallery title", confidence="high"
+        )
+        ProjectRepoEnrichment.objects.create(
+            repo=new_slug, repo_lower=new_slug, title="Current gallery title", confidence="high"
+        )
+        hydrate = site_project_gallery._hydrate_gallery_page
+
+        def update_then_hydrate(page_ids):
+            ProjectSubmission.objects.filter(pk=submission.pk).update(
+                github_link=f"https://github.com/{new_slug}"
+            )
+            return hydrate(page_ids)
+
+        with mock.patch.object(
+            site_project_gallery, "_hydrate_gallery_page", side_effect=update_then_hydrate
+        ):
+            response, _queries = self._anonymous_miss(
+                reverse("all_projects") + "?course=de-zoomcamp&cohort=2025"
+            )
+        self.assertContains(response, "Current gallery title")
+        self.assertNotContains(response, "Stale gallery title")
 
     def test_ordering_counts_and_pagination_are_unchanged(self) -> None:
         base = reverse("all_projects")
@@ -681,25 +739,18 @@ class PackedIndexSelectionTests(PackedGalleryDatasetTestBase):
         self.assertLess(len(stored), 2048 + 16 * rows, len(stored))
         self.assertEqual(pickle.loads(stored).table(), table)
 
-    def test_the_facets_are_a_value_of_their_own_keyed_by_primary_key(self) -> None:
-        facets = _course_facets("de-zoomcamp")
-        assert facets is not None
-        first_pk, deltas, groups, pairs, postings = facets.table()
-        self.assertIsInstance(deltas, array)
-        self.assertIsInstance(groups, array)
-        self.assertTrue(all(isinstance(bits, bytes) for bits in postings))
-        self.assertIn(("cloud", "gcp"), pairs)
-        stored = pickle.dumps(facets, pickle.HIGHEST_PROTOCOL)
-        self.assertNotIn(b"repo-1", stored)
-        self.assertNotIn(b"course-notes", stored)
-        self.assertEqual(pickle.loads(stored).table(), facets.table())
-        # The folder carries gcp itself; the repository around it (aws) does not count.
-        self.assertIn(self.folder.pk, facets.matching_pks({"cloud": "gcp"}))
-        self.assertNotIn(self.folder.pk, facets.matching_pks({"cloud": "aws"}))
-        self.assertEqual(facets.matching_pks({"cloud": "azure"}), set())
-        both = facets.matching_pks({"cloud": "gcp", "orchestrator": "airflow"})
+    def test_facet_selection_uses_the_project_keys_separately_from_the_order(self) -> None:
+        keys = _course_project_keys("de-zoomcamp")
+        self.assertEqual(keys[self.clone.pk], "de-zoomcamp-2025/repo-1")
+        self.assertEqual(keys[self.folder.pk], "learner/course-notes/capstone")
+        gcp = _course_facet_matches("de-zoomcamp", {"cloud": "gcp"})
+        aws = _course_facet_matches("de-zoomcamp", {"cloud": "aws"})
+        self.assertIn(self.folder.pk, gcp)
+        self.assertNotIn(self.folder.pk, aws)
+        self.assertEqual(_course_facet_matches("de-zoomcamp", {"cloud": "azure"}), set())
+        both = _course_facet_matches("de-zoomcamp", {"cloud": "gcp", "orchestrator": "airflow"})
         self.assertIn(self.clone.pk, both)
-        self.assertLessEqual(both, facets.matching_pks({"cloud": "gcp"}))
+        self.assertLessEqual(both, gcp)
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
@@ -707,7 +758,7 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
     """A filtered or paginated miss reads its shared values in one batch."""
 
     def _miss(self, url: str, query: dict[str, str]) -> tuple[Any, _CountingBackend]:
-        counting = _CountingBackend(shared_backend())
+        counting = _PickledWriteBackend(shared_backend())
         with (
             mock.patch.object(page_cache, "_backend", lambda: counting),
             mock.patch("core.shared_public_cache._backend", lambda: counting),
@@ -717,23 +768,21 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         self.assertEqual(response.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "miss", query)
         return response, counting
 
-    def test_new_selections_under_a_read_course_take_three_round_trips(self) -> None:
+    def test_new_selections_take_two_round_trips_when_the_worker_has_their_values(self) -> None:
         base = reverse("all_projects")
-        self.client.get(base, {"course": "de-zoomcamp"})  # builds the course's index
-        self.client.get(base, {"course": "ml-zoomcamp"})
         for query in _COURSE_QUERIES[1:]:
+            if "page" in query and "cohort" in query:
+                continue  # these fixture cohorts have only one page
             with self.subTest(query=query):
+                # Page one under another URL primes this specific selection.
+                self.client.get(base, {**query, "page": "1"})
                 _response, counting = self._miss(base, query)
-                # Page lookup, one batch of every shared value, the page store.
-                self.assertNotIn("get", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 3, counting.calls)
-                self.assertFalse(
-                    [key for key in counting.read_keys if ":project-gallery-selection:" in key]
-                )
+                self.assertEqual(counting.calls, ["get_many", "set"])
 
     def test_a_course_miss_reads_only_its_packed_index_and_small_values(self) -> None:
         base = reverse("all_projects")
         self.client.get(base, {"course": "de-zoomcamp"})
+        site_project_gallery._GALLERY_LOCAL_VALUES.clear()  # a second worker
         _response, counting = self._miss(base, {"course": "de-zoomcamp", "cohort": "2024"})
         index = _course_index("de-zoomcamp")
         index_bytes = len(pickle.dumps(index, pickle.HIGHEST_PROTOCOL))
@@ -743,38 +792,39 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         self.assertEqual(
             len([key for key in counting.read_keys if ":project-gallery-course-index:" in key]), 1
         )
-        for name in (":project-gallery-facets:", ":project-gallery-course-facets:"):
+        for name in (
+            ":project-gallery-facets:",
+            ":project-gallery-course-keys:",
+            ":project-gallery-course-matches:",
+        ):
             self.assertFalse([key for key in counting.read_keys if name in key], name)
 
     def test_a_faceted_course_miss_reads_the_facets_in_the_same_batch(self) -> None:
         base = reverse("all_projects")
-        self.client.get(base, {"course": "de-zoomcamp"})
+        self.client.get(base, {"course": "de-zoomcamp", "cloud": "aws", "page": "1"})
+        site_project_gallery._GALLERY_LOCAL_VALUES.clear()  # a second worker
         response, counting = self._miss(base, {"course": "de-zoomcamp", "cloud": "aws"})
         self.assertGreater(response.context["gallery_total"], 0)
         self.assertNotIn("get", counting.calls, counting.calls)
         self.assertLessEqual(len(counting.calls), 3, counting.calls)
         self.assertEqual(
-            len([key for key in counting.read_keys if ":project-gallery-course-facets:" in key]),
+            len([key for key in counting.read_keys if ":project-gallery-course-matches:" in key]),
             1,
         )
 
-    def test_unfiltered_pages_take_at_most_three_round_trips(self) -> None:
+    def test_paginated_misses_take_two_round_trips_with_a_warm_worker(self) -> None:
         base = reverse("all_projects")
-        self.client.get(base)  # lists the path's constant values in its manifest
+        self.client.get(base)  # populate the worker-local site row index
         for query in ({"page": "2"}, {"repos": "available"}, {"repos": "available", "page": "2"}):
             with self.subTest(query=query):
                 _response, counting = self._miss(base, query)
-                self.assertNotIn("get", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+                self.assertEqual(counting.calls, ["get_many", "set"])
 
     def test_an_unknown_course_still_404s_and_a_cold_course_stays_within_budget(self) -> None:
         base = reverse("all_projects")
         self.assertEqual(self.client.get(base, {"course": "no-such-course"}).status_code, 404)
-        # Nothing about this course is shared yet: the batch finds it missing,
-        # so it builds its index and facets and stores both in one write,
-        # beside the page lookup, the batch and the page store -- never a
-        # second read of the key the batch just missed (intake f1569b00:
-        # get_many, get_many, get, set, set at 914cde2c).
+        # The worker fetches any missing values in one batch and writes its
+        # newly built values alongside the HTML.
         self.client.get(base)
         for query in (
             {"course": "ml-zoomcamp", "page": "2"},
@@ -783,24 +833,20 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
             with self.subTest(query=query):
                 _response, counting = self._miss(base, query)
                 self.assertNotIn("get", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 4, counting.calls)
+                self.assertLessEqual(len(counting.calls), 3, counting.calls)
                 # Built once: the next selection under the course finds both.
                 _response, warm = self._miss(base, {**query, "repos": "available"})
                 self.assertNotIn("get", warm.calls, warm.calls)
                 self.assertLessEqual(len(warm.calls), 3, warm.calls)
 
-    def test_a_cold_facets_value_under_a_warm_index_stays_within_budget(self) -> None:
+    def test_first_faceted_page_under_a_warm_course_uses_two_sql_statements(self) -> None:
         base = reverse("all_projects")
         self.client.get(base, {"course": "de-zoomcamp"})
-        facets_key = site_project_gallery._course_value_key(
-            site_project_gallery._COURSE_FACETS_NAME, "de-zoomcamp"
-        )
-        assert facets_key is not None
-        shared_backend().delete(facets_key)
-        response, counting = self._miss(base, {"course": "de-zoomcamp", "cloud": "gcp"})
+        with CaptureQueriesContext(connection) as captured:
+            response, counting = self._miss(base, {"course": "de-zoomcamp", "cloud": "gcp"})
         self.assertIn(self.folder.pk, [row.pk for row in response.context["submissions"]])
-        self.assertNotIn("get", counting.calls, counting.calls)
-        self.assertLessEqual(len(counting.calls), 4, counting.calls)
+        self.assertEqual(len(_app_queries(captured)), 2, _app_queries(captured))
+        self.assertEqual(counting.calls, ["get_many", "get_many", "set_many_pickled"])
 
     def test_signed_in_readers_share_the_page_value_from_the_same_batch(self) -> None:
         member = get_user_model().objects.create_user(
@@ -829,6 +875,7 @@ class _PickledWriteBackend(_CountingBackend):
 
     def set_many_pickled(self, items: dict[str, tuple[bytes, int]]) -> None:
         self.calls.append("set_many_pickled")
+        self.pickled_keys = list(items)
         for key, (blob, ttl) in items.items():
             self.real.set(key, pickle.loads(blob), ttl)
 
@@ -867,31 +914,31 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
         with mock.patch.object(site_project_gallery, "_prefetch_gallery_selection"):
             return self.client.get(reverse("all_projects"), query)
 
-    def test_site_facet_misses_stay_within_four_round_trips_and_skip_the_row_list(self) -> None:
+    def test_site_facet_misses_skip_the_row_list_and_use_one_write(self) -> None:
         self.client.get(reverse("all_projects"))  # warms the bare page and its values
         for query in self._SITE_FACET_QUERIES:
             with self.subTest(query=query):
                 response, counting = self._miss(query)
-                # Page lookup, one batch, one write of the facet set's key
-                # list, the page store: never a second read of a key.
+                # The first page may need a batch of cold values. Its HTML
+                # and the derived facet selection share a single write.
                 self.assertNotIn("get", counting.calls, counting.calls)
                 self.assertNotIn("set", counting.calls[:-1], counting.calls)
                 self.assertNotIn("set_many", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 4, counting.calls)
-                self.assertEqual(counting.calls[:2], ["get_many", "get_many"], counting.calls)
+                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+                self.assertEqual(counting.calls[0], "get_many")
                 for name in (":project-gallery-site-rows:", ":project-gallery-course-index:"):
                     self.assertFalse([key for key in counting.read_keys if name in key], name)
                 self.assertGreater(response.context["gallery_total"], 0, query)
-                # The same facet set's next page finds its key list: three.
+                # The same worker can serve the next page from the local key list.
                 if "page" not in query:
                     _response, warm = self._miss({**query, "page": "1"})
-                    self.assertEqual(warm.calls[:2], ["get_many", "get_many"], warm.calls)
-                    self.assertEqual(len(warm.calls), 3, warm.calls)
+                    self.assertEqual(warm.calls, ["get_many", "set"])
 
     def test_unfaceted_site_misses_read_the_row_list_but_no_facet_key_list(self) -> None:
         self.client.get(reverse("all_projects"))
         for query in ({"page": "2"}, {"repos": "available"}, {"repos": "available", "page": "3"}):
             with self.subTest(query=query):
+                site_project_gallery._GALLERY_LOCAL_VALUES.clear()  # a second worker
                 _response, counting = self._miss(query)
                 # Page lookup, one batch, the page store.
                 self.assertEqual(counting.calls[:2], ["get_many", "get_many"], counting.calls)
@@ -911,11 +958,13 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
         for query in ({"cloud": "gcp"}, {"page": "2"}):
             with self.subTest(query=query):
                 _response, counting = self._miss(query)
-                # Page lookup, one batch, one EVAL of every built value, the page store.
+                # The final command stores the HTML and derived values together.
                 self.assertEqual(
                     counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
                 )
-                self.assertEqual(len(counting.calls), 4, counting.calls)
+                self.assertEqual(len(counting.calls), 3, counting.calls)
+                self.assertTrue(any("project-gallery-" in key for key in counting.pickled_keys))
+                self.assertTrue(any("/courses/projects" in key for key in counting.pickled_keys))
 
     def test_a_cold_course_miss_writes_its_values_in_one_eval_not_a_pipeline(self) -> None:
         # Django's set_many is MULTI/MSET/EXPIRE.../EXEC on Redis: prod counted
@@ -927,12 +976,12 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
         ):
             with self.subTest(query=query):
                 _response, counting = self._miss(query)
-                # Page lookup, one batch, one EVAL of every built value, the page store.
+                # The final command stores the HTML and derived values together.
                 self.assertEqual(
                     counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
                 )
                 # (A page past the selection's end renders privately: no page store.)
-                self.assertLessEqual(len(counting.calls), 4, counting.calls)
+                self.assertEqual(len(counting.calls), 3, counting.calls)
                 self.assertNotIn("set_many", counting.calls, counting.calls)
 
     def test_site_wide_selections_render_what_the_unbatched_path_renders(self) -> None:

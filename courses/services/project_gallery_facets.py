@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass
 from sys import intern
 
-from django.db.models import Q
+from django.db.models import Count, Q, QuerySet
 
 from courses.models import ProjectRepoFacet
 from courses.services import project_facets as vocab
@@ -80,13 +80,6 @@ def candidate_params(scope: str) -> list[str]:
     return params
 
 
-def _value_filter(param: str, value: str) -> Q:
-    if param == "practice":
-        key = dict((name, key) for name, key, _label in PRACTICES).get(value, "")
-        return Q(key=key, value=vocab.TRUE)
-    return Q(key=param, value=value)
-
-
 def valid_value(param: str, value: str, scope: str) -> bool:
     if param not in candidate_params(scope):
         return False
@@ -96,22 +89,32 @@ def valid_value(param: str, value: str, scope: str) -> bool:
     return value in spec.values and value != vocab.NONE
 
 
+def matching_project_key_rows(selected: dict[str, str]) -> QuerySet:
+    """One row per project key that carries every selected facet."""
+
+    pairs = {facet_row_pair(param, value) for param, value in selected.items()}
+    if not pairs:
+        return ProjectRepoFacet.objects.none()
+    predicates = Q()
+    for key, value in sorted(pairs):
+        predicates |= Q(key=key, value=value)
+    return (
+        ProjectRepoFacet.objects.filter(predicates)
+        .order_by()
+        .values("enrichment__repo_lower")
+        .annotate(matched=Count("pk"))
+        .filter(matched=len(pairs))
+    )
+
+
 def matching_project_keys(selected: dict[str, str]) -> set[str]:
     """Project keys (``owner/name`` or ``owner/name/<folder>``) matching every facet."""
 
-    keys: set[str] | None = None
-    for param, value in selected.items():
-        found = set(
-            ProjectRepoFacet.objects.filter(_value_filter(param, value)).values_list(
-                "enrichment__repo_lower", flat=True
-            )
-        )
-        keys = found if keys is None else keys & found
-    return keys or set()
+    return set(matching_project_key_rows(selected).values_list("enrichment__repo_lower", flat=True))
 
 
 def _row_matches(param: str, value: str, key: str, row_value: str) -> bool:
-    """``_value_filter`` in Python, for one ``(key, value)`` facet row."""
+    """Check one stored facet row against a selected filter."""
 
     if param == "practice":
         wanted = dict((name, practice) for name, practice, _label in PRACTICES).get(value, "")
