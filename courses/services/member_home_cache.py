@@ -620,6 +620,10 @@ def _on_member_row_write(sender: Any, instance: Any, **kwargs: Any) -> None:
 
 
 def _on_user_write(sender: Any, instance: Any, **kwargs: Any) -> None:
+    # Logging in changes none of the inputs to a member's home. Keep a warm
+    # context for the redirect, including the deferred session-store signal.
+    if kwargs.get("update_fields") == {"last_login"}:
+        return
     forget_member_home(getattr(instance, "pk", None))
 
 

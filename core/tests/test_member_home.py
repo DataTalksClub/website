@@ -915,6 +915,19 @@ class MemberHomeContextCacheTests(TestCase):
         self.member.save(update_fields=["home_dismissals"])
         self.assertIsNone(backend.get(key))
 
+    def test_recording_a_login_keeps_the_members_context(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        self._get()
+        key = member_home_key(self.member.pk)
+        self.assertIsNotNone(_backend().get(key))
+        self.member.last_login = timezone.now()
+        self.member.save(update_fields=["last_login"])
+        self.assertIsNotNone(_backend().get(key))
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["hit"])
+
     def test_a_slack_join_request_clears_the_entry(self):
         from django.apps import apps
 

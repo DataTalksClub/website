@@ -124,6 +124,12 @@ class CourseCatalogProjectCountTests(TestCase):
 
 
 class CourseCatalogSelectionTests(TestCase):
+    def test_homepage_catalogue_does_not_count_enrollments(self) -> None:
+        make_cohort(make_family("unused-learner-count", "Sample course"), 2026)
+        with CaptureQueriesContext(connection) as queries:
+            self.assertTrue(course_catalog())
+        self.assertFalse(any('"courses_enrollment"' in query["sql"] for query in queries))
+
     def test_each_family_shows_its_newest_visible_cohort(self) -> None:
         build_reviewed_catalog()
 

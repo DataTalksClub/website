@@ -62,7 +62,10 @@ def distinct_project_counts(cohort_ids: Iterable[int]) -> dict[int, int]:
 
 
 def visible_course_list_queryset(
-    *, prefetch_assignments: bool = True, annotate_project_count: bool = True
+    *,
+    prefetch_assignments: bool = True,
+    annotate_project_count: bool = True,
+    annotate_learner_count: bool = True,
 ):
     """The annotated visible cohorts with the relations public surfaces read.
 
@@ -84,9 +87,10 @@ def visible_course_list_queryset(
     # across homework x project x enrollment x modules on every catalogue read.
     counts = {
         "homework_count": _cohort_relation_count(Homework, "course"),
-        "learner_count": _cohort_relation_count(Enrollment, "course"),
         "module_count": _cohort_relation_count(Module, "cohort"),
     }
+    if annotate_learner_count:
+        counts["learner_count"] = _cohort_relation_count(Enrollment, "course")
     if annotate_project_count:
         counts["project_count"] = _cohort_relation_count(Project, "course")
     courses = courses.annotate(**counts)
@@ -120,7 +124,10 @@ def visible_cohorts(*, prefetch_assignments: bool = False) -> list[Cohort]:
     try:
         return list(
             visible_course_list_queryset(
-                prefetch_assignments=prefetch_assignments, annotate_project_count=False
+                prefetch_assignments=prefetch_assignments,
+                annotate_project_count=False,
+                # The homepage never displays a learner count.
+                annotate_learner_count=False,
             )
         )
     except DatabaseError:
