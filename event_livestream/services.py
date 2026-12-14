@@ -66,6 +66,17 @@ HOST_START_ALERT_DELAY = timedelta(minutes=5)
 _ZOOM_ID = re.compile(r"[0-9]{9,12}")
 _SOURCE_REF = re.compile(r"[a-z0-9:._-]{0,120}")
 _TITLE_UNSAFE = re.compile(r"[<>]")
+#: Zoom invite links carry the meeting id in ``/j/<id>``; the Card's private
+#: join URL is reused as the meeting id, never stored as a link here.
+_ZOOM_JOIN_ID = re.compile(r"/j/(\d{9,12})")
+#: Titles/slugs containing this token are treated as synthetic tests: they
+#: never auto-opt into livestream and never land in the public Academy list.
+_TEST_TOKEN = re.compile(r"test", re.IGNORECASE)
+#: Where Academy broadcasts are filed once prepared (reversible env config).
+ACADEMY_PLAYLIST_FALLBACK_ID = "PLNKHbOi5Bd1c"
+AUTO_DEFAULT_SOURCE_REF = "auto-default:publish"
+PLAYLIST_RETRY = timedelta(minutes=3)
+PLAYLIST_ALERT_EVERY = timedelta(hours=1)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +115,51 @@ def prepare_at(event: Event) -> datetime:
 
 def notice_at(event: Event) -> datetime:
     return event.start_datetime - NOTICE_LEAD
+
+
+def academy_playlist_id() -> str:
+    """The configured Academy playlist, or ``""`` when placement is disabled."""
+
+    if not getattr(settings, "EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED", True):
+        return ""
+    return str(
+        getattr(
+            settings,
+            "EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID",
+            ACADEMY_PLAYLIST_FALLBACK_ID,
+        )
+        or ""
+    ).strip()
+
+
+def auto_default_enabled() -> bool:
+    return bool(getattr(settings, "EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED", False))
+
+
+def zoom_meeting_id_from_join_url(join_url: str) -> str:
+    """The 9–12 digit meeting id in a private Zoom invite URL, or ``""``."""
+
+    match = _ZOOM_JOIN_ID.search(str(join_url or ""))
+    return match.group(1) if match else ""
+
+
+def is_academy_event(event: Any) -> bool:
+    """Whether the event is an Academy session, via the canonical indicator."""
+
+    try:
+        from event_registrants.sender import is_academy_session_event
+    except Exception:
+        return False
+    try:
+        return bool(is_academy_session_event(event))
+    except Exception:
+        return False
+
+
+def _looks_like_test(event: Any) -> bool:
+    title = str(getattr(event, "title", "") or "")
+    slug = str(getattr(event, "slug", "") or "")
+    return bool(_TEST_TOKEN.search(title) or _TEST_TOKEN.search(slug))
 
 
 def serialize(row: EventLivestream) -> dict[str, Any]:
@@ -147,6 +203,16 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
             "sha256": row.thumbnail_sha256 or None,
             "set_at": _iso(row.thumbnail_set_at),
             "error": row.thumbnail_error or None,
+        },
+        "academy_playlist": {
+            "playlist_id": row.academy_playlist_id or None,
+            "added": bool(
+                row.broadcast_id
+                and row.academy_playlist_broadcast_id == row.broadcast_id
+                and row.academy_playlist_id
+            ),
+            "added_at": _iso(row.academy_playlist_added_at),
+            "error": row.academy_playlist_error or None,
         },
         "attempts": row.attempts,
         "studio_page_url": site_url()
@@ -263,6 +329,69 @@ def configure_livestream(
     return {"livestream": serialize(row)}
 
 
+def is_eligible_for_auto_default(event: Any, *, now: datetime | None = None) -> tuple[bool, str]:
+    """Whether a newly published event should auto-opt into prepared livestream.
+
+    The durable default is deliberately narrow: only Zoom-based, future,
+    public-listing, non-test broadcasts with no livestream row yet. Everything
+    else (in-person, custom/external, hidden-series private, test-titled,
+    already-started, or already opted-out/manual) stays outside any implicit
+    migration and needs an explicit Card opt-in.
+    """
+
+    if not is_published(event):
+        return False, "unpublished"
+    if str(getattr(event, "platform", "") or "") != "zoom":
+        return False, "non-zoom-platform"
+    current = now or timezone.now()
+    start = getattr(event, "start_datetime", None)
+    if start is None or start <= current:
+        return False, "already-started"
+    series = getattr(event, "event_series", None)
+    try:
+        if series is not None and bool(getattr(series, "is_hidden", False)):
+            return False, "hidden-series"
+    except Exception:
+        return False, "hidden-series"
+    if _looks_like_test(event):
+        return False, "test-event"
+    if EventLivestream.objects.filter(event=event).exists():
+        return False, "livestream-row-exists"
+    return True, "eligible"
+
+
+def maybe_enable_auto_default(event: Any, *, now: datetime | None = None) -> bool:
+    """Auto-opt one newly published eligible event into ``auto`` livestream.
+
+    Reversible via ``EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED`` (default off):
+    disabling the flag stops future opt-ins without touching existing rows.
+    Never mails, never mutates provider state: it only creates the WAITING row
+    so the reconcile tick prepares at T-60. Reuses the Card's private Zoom
+    invite (``zoom_join_url`` → meeting id); with none, Dapier creates the
+    meeting at prepare time (explicit fallback, unchanged).
+    """
+
+    if not auto_default_enabled():
+        return False
+    eligible, _reason = is_eligible_for_auto_default(event, now=now)
+    if not eligible:
+        return False
+    zoom_meeting_id = zoom_meeting_id_from_join_url(str(getattr(event, "zoom_join_url", "") or ""))
+    try:
+        configure_livestream(
+            {
+                "mode": "auto",
+                "zoom_meeting_id": zoom_meeting_id or "",
+                "privacy": "public",
+                "source_ref": AUTO_DEFAULT_SOURCE_REF,
+            },
+            event_id=event.content_id,
+        )
+    except LivestreamError:
+        return False
+    return True
+
+
 @transaction.atomic
 def retry_livestream(
     payload: dict[str, Any] | None = None,
@@ -293,9 +422,14 @@ def retry_livestream(
     # Also re-verify the thumbnail: the next tick renders and uploads it again.
     row.thumbnail_sha256 = ""
     row.thumbnail_attempted_at = None
+    # A playlist failure is independent and retriable: clear it so the next
+    # tick files the broadcast again instead of leaving it out silently.
+    row.academy_playlist_error = ""
+    row.academy_playlist_attempted_at = None
     if row.broadcast_id:
         # Now, not on a later tick: a stream that is already live is no longer reconciled.
         ensure_thumbnail(row, event, timezone.now())
+        ensure_academy_playlist(row, event, timezone.now())
     row.save()
     return {"livestream": serialize(row)}
 
@@ -484,6 +618,109 @@ def ensure_thumbnail(
     except DapierError as error:
         row.thumbnail_error = _safe_error_text(f"{error.code}: {error.message}")
         _alert_thumbnail(row, event, now, row.thumbnail_error)
+        return False
+
+
+def _alert_playlist(row: EventLivestream, event: Event, now: datetime, message: str) -> None:
+    """Page ops about an Academy broadcast missing from its playlist; never raises."""
+
+    if (
+        row.academy_playlist_alerted_at
+        and now - row.academy_playlist_alerted_at < PLAYLIST_ALERT_EVERY
+    ):
+        return
+    try:
+        from accounts.services.newsletter_sync_health import send_ops_alert
+
+        send_ops_alert(
+            f"livestream academy playlist missing for event {event.public_id or event.slug}",
+            {"academy_playlist_not_set": 1},
+            period=f"playlist-{event.content_id}-{now.strftime('%Y%m%d%H')}",
+        )
+        row.academy_playlist_alerted_at = now
+    except Exception:
+        logger.exception("livestream_playlist_alert_failed")
+    logger.error(
+        "livestream_playlist_failed", extra={"event_ref": event_ref(event), "detail": message}
+    )
+
+
+def should_file_in_academy_playlist(row: EventLivestream, event: Any) -> tuple[bool, str]:
+    """Whether this prepared row belongs in the public Academy playlist."""
+
+    playlist = academy_playlist_id()
+    if not playlist:
+        return False, "playlist-disabled"
+    if row.mode != Mode.AUTO:
+        return False, "non-auto-mode"
+    if row.privacy != EventLivestream.Privacy.PUBLIC:
+        return False, "non-public-broadcast"
+    if not row.broadcast_id:
+        return False, "no-broadcast"
+    if row.prepared_for_start != event.start_datetime:
+        return False, "stale-preparation"
+    if not is_academy_event(event):
+        return False, "non-academy-event"
+    if _looks_like_test(event):
+        return False, "test-event"
+    return True, "eligible"
+
+
+def ensure_academy_playlist(
+    row: EventLivestream, event: Event, now: datetime, *, force: bool = False
+) -> bool:
+    """File a successfully prepared public Academy broadcast in its playlist.
+
+    Idempotent per playlist and broadcast: a second tick with the same ids
+    does nothing (no duplicates). Ordinary podcasts and any non-Academy event
+    are never touched, test-titled events and unlisted broadcasts never enter
+    the public list, and a failure never blocks the stream: it stays on the
+    row, is retried with back-off, and pages ops at most hourly. Dapier owns
+    the insert; this side only sends ids and the playlist id.
+    """
+
+    wanted, _reason = should_file_in_academy_playlist(row, event)
+    if not wanted:
+        return False
+    playlist = academy_playlist_id()
+    done = (
+        row.academy_playlist_id == playlist
+        and row.academy_playlist_broadcast_id == row.broadcast_id
+        and bool(row.academy_playlist_added_at)
+    )
+    if done and not force:
+        return True
+    if not force:
+        if (
+            row.academy_playlist_attempted_at
+            and now - row.academy_playlist_attempted_at < PLAYLIST_RETRY
+        ):
+            return done
+    row.academy_playlist_attempted_at = now
+    try:
+        result = dapier.call(
+            "playlist",
+            {
+                "event_ref": event_ref(event),
+                "broadcast_id": row.broadcast_id,
+                "playlist_id": playlist,
+            },
+        )
+        if not isinstance(result, dict) or result.get("playlist_added") is not True:
+            # Dapier confirms with ``playlist_added``; an already-present
+            # video also answers true (idempotent on both sides).
+            if not (isinstance(result, dict) and result.get("already_present") is True):
+                raise DapierError(
+                    "playlist_unexpected", "Dapier did not confirm the playlist insert."
+                )
+        row.academy_playlist_id = playlist
+        row.academy_playlist_broadcast_id = row.broadcast_id
+        row.academy_playlist_added_at = now
+        row.academy_playlist_error = ""
+        return True
+    except DapierError as error:
+        row.academy_playlist_error = _safe_error_text(f"{error.code}: {error.message}")
+        _alert_playlist(row, event, now, row.academy_playlist_error)
         return False
 
 
@@ -760,6 +997,12 @@ def _row_snapshot(row: EventLivestream) -> tuple[Any, ...]:
         row.thumbnail_attempted_at,
         row.thumbnail_alerted_at,
         row.thumbnail_error,
+        row.academy_playlist_id,
+        row.academy_playlist_broadcast_id,
+        row.academy_playlist_added_at,
+        row.academy_playlist_attempted_at,
+        row.academy_playlist_alerted_at,
+        row.academy_playlist_error,
         row.started_at,
         row.live_at,
         row.sent_at,
@@ -833,6 +1076,10 @@ def advance(row: EventLivestream, now: datetime) -> None:
             # force one poster re-check: a rescheduled date renders new art and
             # uploads it once, an unchanged poster skips the duplicate upload.
             ensure_thumbnail(row, event, now, force=just_prepared)
+            # Academy filing is independent like the poster: a prepared public
+            # Academy broadcast is filed once in the Academy playlist, retried
+            # on its own error, never duplicating and never blocking the send.
+            ensure_academy_playlist(row, event, now, force=just_prepared)
         if row.state == State.PREPARED:
             event = _publish_prepared_calendar(row, event)
             row.event = event

@@ -59,6 +59,16 @@ class EventLivestream(models.Model):
     thumbnail_attempted_at = models.DateTimeField(null=True, blank=True)
     thumbnail_alerted_at = models.DateTimeField(null=True, blank=True)
     thumbnail_error = models.CharField(max_length=300, blank=True, default="")
+    #: Academy playlist placement: which playlist the current broadcast was
+    #: filed in, and the last attempt. Independent from the thumbnail and the
+    #: stream itself: a failure never blocks the broadcast, is retried on the
+    #: tick, and never duplicates (one call per broadcast id).
+    academy_playlist_id = models.CharField(max_length=64, blank=True, default="")
+    academy_playlist_broadcast_id = models.CharField(max_length=64, blank=True, default="")
+    academy_playlist_added_at = models.DateTimeField(null=True, blank=True)
+    academy_playlist_attempted_at = models.DateTimeField(null=True, blank=True)
+    academy_playlist_alerted_at = models.DateTimeField(null=True, blank=True)
+    academy_playlist_error = models.CharField(max_length=300, blank=True, default="")
     provider_ready = models.BooleanField(null=True, blank=True)
     #: The event start the current provider resources were prepared for.
     prepared_for_start = models.DateTimeField(null=True, blank=True)

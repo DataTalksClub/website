@@ -456,6 +456,24 @@ def _publish(event: Event) -> Event:
     return publish_event(event)
 
 
+def _maybe_enable_livestream_auto_default(event: Event) -> None:
+    """Best-effort durable default: auto-opt a newly published eligible event.
+
+    Never fails publication and never mails: a disabled rollout flag, an
+    ineligible event, or an existing livestream row simply skips. Provider
+    work still happens only on the reconcile tick.
+    """
+
+    import logging
+
+    try:
+        from event_livestream.services import maybe_enable_auto_default
+
+        maybe_enable_auto_default(event)
+    except Exception:
+        logging.getLogger(__name__).exception("livestream_auto_default_skipped")
+
+
 def _sync_event_speakers(event: Event, speaker_shorts: list[str]) -> None:
     hosts = [_resolve_or_create_speaker(short) for short in speaker_shorts]
     links = event.event_host_links
@@ -949,6 +967,7 @@ def _create_event(
 
     if publish_now:
         event = _publish(event)
+        _maybe_enable_livestream_auto_default(event)
 
     _audit_event_write(action="events.admin.created", event=event, before=None, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
@@ -1109,6 +1128,7 @@ def update_event(
 
     if data.get("publish") is True and event.status == "draft":
         event = _publish(event)
+        _maybe_enable_livestream_auto_default(event)
     else:
         # An edit may not strip the type or the last speaker from any event,
         # draft or published; the transaction rolls the whole edit back.  The
@@ -1271,6 +1291,7 @@ def publish_event_action(
         event = _publish(event)
     except DjangoValidationError as exc:
         raise EventAdminError("; ".join(exc.messages)) from exc
+    _maybe_enable_livestream_auto_default(event)
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
 

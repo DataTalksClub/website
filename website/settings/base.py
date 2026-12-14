@@ -899,12 +899,18 @@ COMMUNITY_BASE: dict[str, Any] = {
 
 # Event livestream automation talks to Dapier's typed livestream endpoint.
 # Unset URL/token keeps automation inert (rows report not_configured).
+# AUTO_DEFAULT_ENABLED gates the durable default for newly published eligible
+# Zoom events (default off until the protected rehearsal passes); the Academy
+# playlist id/enabled pair is reversible without a deploy (empty id disables).
 (
     EVENT_LIVESTREAM_DAPIER_URL,
     EVENT_LIVESTREAM_DAPIER_TOKEN,
     EVENT_LIVESTREAM_DAPIER_AGENT,
     EVENT_LIVESTREAM_YOUTUBE_CONNECTION,
     EVENT_LIVESTREAM_ZOOM_CONNECTION,
+    EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED,
+    EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID,
+    EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED,
 ) = livestream_configuration(os.environ)
 
 # Provider secrets are resolved only at the Slack boundary, never persisted in content.
