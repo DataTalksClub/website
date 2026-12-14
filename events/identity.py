@@ -515,7 +515,12 @@ def resolve_public_id(public_id: int | str) -> Event:
     if parsed < 1 or parsed > MAX_PUBLIC_ID:
         raise EventIdentityNotFound("unknown_event")
     try:
-        return Event.objects.select_related("event_series", "operator_config").get(public_id=parsed)
+        return Event.objects.select_related(
+            "event_series",
+            "operator_config",
+            "cohort_link__cohort",
+            "qna_session",
+        ).get(public_id=parsed)
     except Event.DoesNotExist as exc:
         raise EventIdentityNotFound("unknown_event") from exc
 

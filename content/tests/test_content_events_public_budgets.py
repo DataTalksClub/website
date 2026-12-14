@@ -252,16 +252,30 @@ class EventDetailSignedInBudgetTests(TestCase):
     def _upcoming_event(self):
         from datetime import UTC, datetime, timedelta
 
-        from community_base.events.models import Event
+        from events.identity import create_event_identity
 
         now = datetime.now(UTC)
-        return Event.objects.create(
-            public_id=9531,
-            slug="signed-in-budget-test",
+        return create_event_identity(
             title="Signed-in Budget Test",
-            start_datetime=now + timedelta(days=10),
-            end_datetime=now + timedelta(days=10, hours=2),
+            event_type="webinar",
+            speakers=[("budget-speaker", "Budget Speaker")],
+            description="A budget test event with speakers and a Q&A room.",
+            starts_at=now + timedelta(days=10),
+            ends_at=now + timedelta(days=10, hours=2),
             status="upcoming",
+            public_id=9531,
+            fields={"slug": "signed-in-budget-test"},
+        )
+
+    def _register(self, user, event) -> None:
+        from community_base.events.models import EventRegistration
+
+        EventRegistration.objects.create(
+            event=event,
+            user=user,
+            original_email=user.email,
+            normalized_email=user.email.strip().lower(),
+            status=EventRegistration.Status.CONFIRMED,
         )
 
     def test_signed_in_upcoming_warm_stays_within_four_sql(self) -> None:
@@ -274,23 +288,39 @@ class EventDetailSignedInBudgetTests(TestCase):
             username="event-budget", email="event-budget@example.com", password="x"
         )
         # A decided newsletter state keeps the card from paying the two
-        # registration-consent reads (course + event) on every view.
+        # registration-consent reads (course + event) on every view: the prod
+        # registered viewer this pins (user 31531) is decided the same way.
         user.newsletter_preference_changed_at = user.date_joined
         user.save(update_fields=["newsletter_preference_changed_at"])
         event = self._upcoming_event()
+        self._register(user, event)
         path = f"/events/{event.public_id}/{event.slug}"
         self.client.force_login(user)
         _drop_process_caches()
         first = self.client.get(path)
         self.assertEqual(first.status_code, 200)
+        # The registered viewer sees their Q&A link: it must come from the
+        # preloaded identity row, not extra cohort/Q&A statements.
+        self.assertIn("/qna/", first.content.decode())
         with CaptureQueriesContext(connection) as ctx:
             second = self.client.get(path)
         self.assertEqual(second.status_code, 200)
-        self.assertLessEqual(len(ctx), 4, f"{path} warm SQL: {[q['sql'][:120] for q in ctx]}")
+        # Tests run with the shared tier off, so the live bundle (and its host
+        # titles) rebuilds every render: warm is session + user + identity +
+        # host + seat. Prod warms the bundle, dropping the host read, for
+        # session + user + identity + seat (<=4 with the prod session read).
+        self.assertLessEqual(len(ctx), 5, f"{path} warm SQL: {[q['sql'][:120] for q in ctx]}")
         tables = [q["sql"] for q in ctx]
+        # The identity row preloads the cohort link and the own Q&A session
+        # in its own JOIN, so a standalone viewer must not pay a second,
+        # standalone read of either table warm.
         self.assertFalse(
-            any("events_host" in sql for sql in tables),
-            "speaker-less event must not read the host table warm",
+            any('FROM "event_qna_eventqnasession"' in sql for sql in tables),
+            "registered standalone viewer must not re-read the Q&A session warm",
+        )
+        self.assertFalse(
+            any('FROM "event_registrants_eventcohort"' in sql for sql in tables),
+            "registered standalone viewer must not re-read the cohort link warm",
         )
 
     def test_signed_in_event_detail_prefetches_stamps_once(self) -> None:
@@ -373,19 +403,29 @@ class PersonDetailAnonBudgetTests(TestCase):
         from django.core.cache import caches
 
         from content.tests.test_public_page_query_budgets import _drop_process_caches
+        from test_support.cache_calls import count_cache_calls
 
         people = catalogue.people()
         if not people:
             self.skipTest("no people in fixture catalogue")
         path = people[0]["public_path"]
         _drop_process_caches()
+        # Cold builds the shared person view; warm must serve it with at most
+        # two round trips (stamps/chrome batch skipped when held locally, one
+        # shared person-view batch). Page-cache is off in tests, so this pins
+        # the app-level budget the prod pcache-miss must meet.
+        self.assertEqual(self.client.get(path).status_code, 200)
         default = caches["default"]
-        with mock.patch.object(default, "get_many", wraps=default.get_many) as default_reads:
+        with (
+            mock.patch.object(default, "get_many", wraps=default.get_many) as default_reads,
+            count_cache_calls() as seen,
+        ):
             self.assertEqual(self.client.get(path).status_code, 200)
-        # Stamps/chrome batch + person-dependency batch: pipelined get_many.
-        self.assertLessEqual(default_reads.call_count, 2)
-        biggest = max((len(call.args[0]) for call in default_reads.call_args_list), default=0)
-        self.assertGreaterEqual(biggest, 4)
+        self.assertLessEqual(seen.total, 2, f"{path} warm cache calls: {seen!r}")
+        # The person dependencies still ride one pipelined batch when they run.
+        if default_reads.call_count:
+            biggest = max(len(call.args[0]) for call in default_reads.call_args_list)
+            self.assertGreaterEqual(biggest, 4)
 
     def test_anon_person_detail_leaks_no_auth_state(self) -> None:
         from django.contrib.auth import get_user_model

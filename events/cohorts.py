@@ -342,6 +342,17 @@ def resolve_qna_rooms(
     directly, so adding, moving or deleting occurrences leaves it intact.
     """
 
+    preloaded: dict[int, QnaRoom | None] | None = {}
+    for event in events:
+        resolved, room = _preloaded_standalone_room(event)
+        if not resolved:
+            preloaded = None
+            break
+        assert preloaded is not None
+        preloaded[event.pk] = room
+    if preloaded is not None:
+        return preloaded
+
     links = {event.pk: cohort_link(event) for event in events if event.event_series_id is None}
     cohort_ids = {link.cohort_id for link in links.values() if link is not None}
     series_ids = {event.event_series_id for event in events if event.event_series_id is not None}
@@ -437,8 +448,33 @@ def _attendee_link(event: Event, room: QnaRoom | None, user: Any = None) -> QnaL
     return QnaLink(qna_path(event), shared=False)
 
 
+def _preloaded_standalone_room(event: Event) -> tuple[bool, QnaRoom | None]:
+    """The event's Q&A room from its preloaded identity row, without SQL.
+
+    ``events.identity.resolve_public_id`` now selects the cohort link and the
+    own Q&A session together with the event row. A standalone occurrence (no
+    series, no cohort) whose session row rode that same query resolves here in
+    memory: no ``EventCohort`` read, no ``EventQnaSession`` read. Anything with
+    a series or a cohort still needs the full ``resolve_qna_rooms`` join for
+    shared rooms.
+    """
+
+    if event.event_series_id is not None:
+        return False, None
+    cache = event._state.fields_cache
+    if "cohort_link" not in cache or cache["cohort_link"] is not None:
+        return False, None
+    if "qna_session" not in cache:
+        return False, None
+    own = cache["qna_session"]
+    return True, QnaRoom(own) if own is not None else None
+
+
 def attendee_qna_link(event: Event, *, user: Any = None) -> QnaLink | None:
     """The native link for this occurrence and a viewer entitled to attend it."""
+    resolved, room = _preloaded_standalone_room(event)
+    if resolved:
+        return _attendee_link(event, room, user)
     return _attendee_link(
         event, resolve_qna_room(event, using=router.db_for_read(EventQnaSession)), user
     )

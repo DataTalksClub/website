@@ -274,6 +274,33 @@ class SharedTTLCache[K: Hashable, V]:
 _PREFETCH_MEMO_KEY = "core.ttl_cache:prefetched"
 
 
+def _drop_locally_held(
+    entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]],
+) -> list[tuple[SharedTTLCache[Any, Any], Hashable]]:
+    """Entries whose Tiered wrapper already holds the key locally.
+
+    A Tiered ``get_or_compute`` serves a held key from the process copy with
+    no shared read. Prefetching it still costs half a shared ``get_many`` on
+    every warm render, so warm event/person pages paid a Redis round trip for
+    stamps they never needed from Redis.
+    """
+
+    with _registry_lock:
+        tiered = [cache for cache in _registered_caches if isinstance(cache, TieredTTLCache)]
+    if not tiered:
+        return list(entries)
+    by_shared: dict[int, list[TieredTTLCache[Any, Any]]] = {}
+    for wrapper in tiered:
+        by_shared.setdefault(id(wrapper._shared), []).append(wrapper)
+    kept: list[tuple[SharedTTLCache[Any, Any], Hashable]] = []
+    for cache, key in entries:
+        wrappers = by_shared.get(id(cache), ())
+        if any(wrapper.holds(key) for wrapper in wrappers):
+            continue
+        kept.append((cache, key))
+    return kept
+
+
 def prefetch_shared_entries(entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]]) -> None:
     """Read several shared entries for this request in one round trip.
 
@@ -291,6 +318,12 @@ def prefetch_shared_entries(entries: Sequence[tuple[SharedTTLCache[Any, Any], Ha
 
     memo = current_memo()
     if memo is None or not entries:
+        return
+    # Skip entries a Tiered wrapper already holds locally: their
+    # ``get_or_compute`` serves the process copy with no shared read, so
+    # prefetching them wastes a Redis round trip on every warm render.
+    entries = _drop_locally_held(entries)
+    if not entries:
         return
     held = memo.setdefault(_PREFETCH_MEMO_KEY, {})
     pairs = [(cache._generation_key(), cache._entry_key(key)) for cache, key in entries]
