@@ -339,6 +339,7 @@ def _source_with_latest(slug: str) -> dict[str, Any] | None:
             "last_sync_status",
             "last_synced_commit",
             "last_synced_at",
+            "sync_locked_at",
             "latest__status",
             "latest__commit_sha",
             "latest__started_at",
@@ -399,15 +400,34 @@ def _request_options(request: HttpRequest) -> tuple[str, bool, str | None]:
     return str(payload.get("source", "")), force, commit
 
 
-def _is_stale_running(source: dict[str, Any]) -> bool:
-    """Whether the latest log is old enough for the interruption check."""
+def _may_be_interrupted(source: dict[str, Any]) -> bool:
+    """Whether the read shows a ``running`` latest log that no live process owns.
+
+    The status poll reads the standby.  While a sync runs, its heartbeat
+    refreshes ``sync_locked_at`` every ``HEARTBEAT_SECONDS``; a lock fresher
+    than ``STALE_AFTER_SECONDS`` on the standby is at least that fresh on the
+    primary (the heartbeat only moves forward, and the lock is released only
+    after the terminal status is written), so the run is alive and the poll
+    answers from the standby alone.  Only a missing or stale lock goes on to
+    :func:`reap_interrupted_sync`, whose compare-and-swap on the primary
+    decides.  A lagging standby can only make a lock look older, never
+    fresher, so it can cost a primary check but never hide an orphan.
+
+    dtc-content syncs run ~160 s at p50 and the workflow polls every 10 s, so
+    before this check every poll past 90 s sent a no-op UPDATE, a re-read and
+    a WAL-position lookup to the primary (3.4 SQL, 1.8 primary per poll in
+    prod), and the UPDATE could queue behind the sync's own row lock.
+    """
 
     started_at = source["latest__started_at"]
-    return (
-        source["latest__status"] == SyncStatus.RUNNING
-        and started_at is not None
-        and started_at < timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
-    )
+    if (
+        source["latest__status"] != SyncStatus.RUNNING
+        or started_at is None
+        or started_at >= timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
+    ):
+        return False
+    locked_at = source["sync_locked_at"]
+    return locked_at is None or locked_at < timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
 
 
 @csrf_exempt
@@ -428,8 +448,7 @@ def content_sync(request: HttpRequest) -> JsonResponse:
     source = _source_with_latest(slug)
     if source is None:
         return _error("source_not_found", 404)
-    if _is_stale_running(source):
-        reap_interrupted_sync(source["pk"])
+    if _may_be_interrupted(source) and reap_interrupted_sync(source["pk"]):
         # Re-read after the reap so the source and log report the same outcome.
         source = _source_with_latest(slug)
         if source is None:

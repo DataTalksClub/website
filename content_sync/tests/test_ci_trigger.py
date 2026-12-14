@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -889,3 +890,176 @@ class CITriggerQueryBudgetTests(TestCase):
         self.assertEqual(response.json()["latest_sync"]["status"], "failed")
         log.refresh_from_db()
         self.assertEqual(log.status, SyncStatus.FAILED)
+
+
+class CITriggerStandbyRoutingTests(TestCase):
+    """Status polls read only the standby, including during a long running sync.
+
+    Prod (14 Dec 2026, 30 min): ``GET /api/content-sync/ci/`` averaged 3.4 SQL
+    with 1.8 on the primary, p95 1776 ms.  dtc-content syncs run ~160 s at
+    p50 and the workflow polls every 10 s; each poll past 90 s ran the reap's
+    no-op compare-and-swap UPDATE on the primary, re-read there, and set the
+    read-your-own-writes pin (one more primary WAL lookup).  The heartbeat the
+    standby already returns now settles a live run without the primary.
+    """
+
+    def setUp(self):
+        self.source, _ = ContentSource.objects.update_or_create(
+            slug="dtc-content",
+            defaults={
+                "repo_name": "DataTalksClub/content",
+                "webhook_secret": "synthetic",
+                "is_enabled": True,
+                "sync_locked_at": None,
+            },
+        )
+        patcher = patch.object(ci_trigger, "signing_key", return_value=PRIVATE_KEY.public_key())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.url = reverse("content-sync-ci")
+
+    @contextmanager
+    def standby_routing(self):
+        """Run the production router with a standby; record where each statement would go.
+
+        The test database has one alias, so every statement still executes on
+        it; the spy records the alias production would pick.  Reads the router
+        sends to ``replica`` are standby reads, everything else (writes, reads
+        after a write or inside a transaction the request opened) is primary.
+        """
+
+        from django.db import router
+
+        from core import db_router
+
+        routed: dict[str, list[str]] = {"replica": [], "primary": []}
+        outer_atomic_depth = len(connection.atomic_blocks)
+
+        class SpyRouter(db_router.PrimaryReplicaRouter):
+            def db_for_read(self, model, **hints):
+                reads_standby = (
+                    db_router._use_replica.get()
+                    and not db_router._wrote_in_request.get()
+                    and len(connection.atomic_blocks) <= outer_atomic_depth
+                )
+                routed["replica" if reads_standby else "primary"].append(
+                    f"read:{model._meta.label_lower}"
+                )
+                return "default"
+
+            def db_for_write(self, model, **hints):
+                routed["primary"].append(f"write:{model._meta.label_lower}")
+                return "default"
+
+        databases = {**settings.DATABASES, "replica": {}}
+        with (
+            patch.dict(router.__dict__, {"routers": [SpyRouter()]}),
+            patch.object(db_router.settings, "DATABASES", databases),
+            patch.object(db_router, "primary_wal_lsn", return_value=None) as wal,
+        ):
+            yield routed
+        routed["primary_wal_lookups"] = [str(call) for call in wal.mock_calls]
+
+    def poll(self, *, warm=True):
+        # Warm once (URL resolver, lazy imports), then measure the steady
+        # poll; a poll that is expected to reap must be the first one.
+        if warm:
+            self.client.get(
+                self.url, {"source": "dtc-content"}, HTTP_AUTHORIZATION=f"Bearer {token()}"
+            )
+        with (
+            CaptureQueriesContext(connection) as queries,
+            self.standby_routing() as routed,
+        ):
+            response = self.client.get(
+                self.url, {"source": "dtc-content"}, HTTP_AUTHORIZATION=f"Bearer {token()}"
+            )
+        self.assertEqual(response.status_code, 200)
+        return response, routed, len(queries)
+
+    def running_log(self, *, age_seconds, lock_age_seconds):
+        now = timezone.now()
+        log = SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
+        SyncLog.objects.filter(pk=log.pk).update(started_at=now - timedelta(seconds=age_seconds))
+        ContentSource.objects.filter(pk=self.source.pk).update(
+            sync_locked_at=None
+            if lock_age_seconds is None
+            else now - timedelta(seconds=lock_age_seconds)
+        )
+        return log
+
+    def assert_standby_only(self, response, routed, statements):
+        self.assertEqual(statements, 1)
+        self.assertEqual(routed["primary"], [])
+        self.assertEqual(routed["primary_wal_lookups"], [])
+        self.assertEqual(len(routed["replica"]), 1)
+        # Nothing was written, so the CI client is not pinned to the primary.
+        self.assertNotIn("_dtc_rw", response.cookies)
+
+    def test_idle_source_poll_is_one_standby_statement(self):
+        SyncLog.objects.create(source=self.source, status=SyncStatus.SUCCESS)
+
+        response, routed, statements = self.poll()
+
+        self.assert_standby_only(response, routed, statements)
+        self.assertEqual(response.json()["latest_sync"]["status"], "success")
+
+    def test_long_running_sync_with_live_heartbeat_polls_only_the_standby(self):
+        """The prod case: a 160 s dtc-content sync polled past the 90 s mark."""
+
+        log = self.running_log(age_seconds=160, lock_age_seconds=5)
+
+        with patch.object(ci_trigger, "reap_interrupted_sync") as reap:
+            response, routed, statements = self.poll()
+
+        reap.assert_not_called()
+        self.assert_standby_only(response, routed, statements)
+        self.assertEqual(response.json()["latest_sync"]["status"], "running")
+        log.refresh_from_db()
+        self.assertEqual(log.status, SyncStatus.RUNNING)
+
+    def test_long_running_sync_without_patching_the_reap_stays_on_the_standby(self):
+        self.running_log(age_seconds=600, lock_age_seconds=ci_trigger.HEARTBEAT_SECONDS)
+
+        response, routed, statements = self.poll()
+
+        self.assert_standby_only(response, routed, statements)
+
+    def test_stale_heartbeat_still_reaps_on_the_primary(self):
+        """Freshness: an orphaned run is still failed by the very next poll."""
+
+        for name, lock_age in {"stale lock": 200, "no lock": None}.items():
+            with self.subTest(name):
+                SyncLog.objects.all().delete()
+                log = self.running_log(age_seconds=300, lock_age_seconds=lock_age)
+
+                response, routed, _ = self.poll(warm=False)
+
+                latest = response.json()["latest_sync"]
+                self.assertEqual(latest["status"], "failed")
+                self.assertTrue(latest["errors"][-1]["error"].startswith("interrupted:"))
+                self.assertIn("write:cb_content_sync.contentsource", routed["primary"])
+                log.refresh_from_db()
+                self.assertEqual(log.status, SyncStatus.FAILED)
+
+    def test_reap_that_finds_a_live_lock_on_the_primary_skips_the_re_read(self):
+        # The standby showed a stale lock, the primary's compare-and-swap kept
+        # the run (a heartbeat landed in between): nothing changed, no re-read.
+        self.running_log(age_seconds=300, lock_age_seconds=200)
+
+        with patch.object(ci_trigger, "reap_interrupted_sync", return_value=0) as reap:
+            response, routed, statements = self.poll(warm=False)
+
+        reap.assert_called_once_with(self.source.pk)
+        self.assertEqual(statements, 1)
+        self.assertEqual(routed["primary"], [])
+        self.assertEqual(response.json()["latest_sync"]["status"], "running")
+
+    def test_a_fresh_sync_never_consults_the_heartbeat_or_the_primary(self):
+        self.running_log(age_seconds=10, lock_age_seconds=None)
+
+        with patch.object(ci_trigger, "reap_interrupted_sync") as reap:
+            response, routed, statements = self.poll()
+
+        reap.assert_not_called()
+        self.assert_standby_only(response, routed, statements)
