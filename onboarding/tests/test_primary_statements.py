@@ -92,8 +92,9 @@ SUBMIT_MAILS_LINK_WARM_BUDGET = 2
 #: Verified+confirmed course member completing at once: single CTE + session + WAL LSN.
 SUBMIT_COURSE_AT_ONCE_BUDGET = 3
 #: Wave 21+: graph lock, Slack writes, intent+follow-up CTE, and WAL position.
-SUBMIT_SLACK_AT_ONCE_BUDGET = 4
-SUBMIT_SLACK_TOTAL_BUDGET = 8
+# +1: the rules-acknowledgement INSERT (three mandatory community-rules boxes).
+SUBMIT_SLACK_AT_ONCE_BUDGET = 5
+SUBMIT_SLACK_TOTAL_BUDGET = 9
 FOLLOWUP_HANDLER = jobs.FOLLOWUP_HANDLER
 
 
