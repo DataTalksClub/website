@@ -198,10 +198,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # breadcrumb / schedule / footer / section-link targets, tighter phone
     # schedule density, full-width phone hero CTAs, merged pagination-step
     # rule covering the disabled marker.  Owner t4431u dc52b337 adds
-    # .cta-status + catalogue flex-facts above (+382 B); this change nets
-    # +33 B on top: closing-band full-width phone CTAs (measured 87790 B /
-    # 16550 B gz).
-    "design-system.css": (87_800, 16_600),
+    # .cta-status + catalogue flex-facts above (+382 B); this change moves
+    # the phone editions grid here as one shared rule for the cohort and
+    # family pages (+~300 B; measured 88093 B / 16611 B gz).
+    "design-system.css": (88_400, 16_700),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

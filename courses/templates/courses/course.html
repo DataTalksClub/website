@@ -241,25 +241,6 @@
         min-height: 2.75rem;
       }
 
-      /* Other editions: 4+ year pills already fill a 360px row, and 5-6
-         cohorts wrap orphans onto a second row.  On a phone they flow into
-         as many balanced columns as fit, so every row stays full (Neon P2#7). */
-      @media (max-width: 47.99rem) {
-        .course-editions {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
-        }
-
-        .course-editions > li {
-          min-width: 0;
-        }
-
-        .course-editions .filter-pill {
-          justify-content: center;
-          width: 100%;
-        }
-      }
-
       .course-faq-line {
         color: var(--body-text);
         font-size: 0.94rem;

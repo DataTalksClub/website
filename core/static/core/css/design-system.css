@@ -3933,6 +3933,30 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
   }
 }
 
+/* Edition pills (the cohort page's "Other editions", the family landing's
+   "Previous cohorts"): 4+ year pills already fill a 360px flex row, and 5-6
+   cohorts wrap orphans onto a second row.  On a phone they flow in as many
+   balanced columns as fit, so every row stays full (Neon P2#7).  One shared
+   rule — the two pages wear the same grid rather than restating it. */
+@media (max-width: 47.99rem) {
+  .course-editions,
+  .family-past-cohorts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+  }
+
+  .course-editions > li,
+  .family-past-cohorts > li {
+    min-width: 0;
+  }
+
+  .course-editions .filter-pill,
+  .family-past-cohorts .filter-pill {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
 .filter-pill.is-active,
 .filter-pill[aria-pressed="true"],
 .filter-pill[aria-current="page"] {
