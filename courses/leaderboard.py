@@ -56,9 +56,7 @@ def _rank_enrollments(enrollments):
         started = rank_among(0, visible_scores) is not None
         for enrollment in hidden:
             enrollment.position_on_leaderboard = (
-                bisect_left(negated_scores, -(enrollment.total_score or 0)) + 1
-                if started
-                else None
+                bisect_left(negated_scores, -(enrollment.total_score or 0)) + 1 if started else None
             )
     return enrollments
 
@@ -75,9 +73,8 @@ def _update_enrollment_totals(course):
     enrollments = list(enrollment_queryset)
 
     for enrollment in enrollments:
-        enrollment.total_score = (
-            homework_scores.get(enrollment.id, 0)
-            + project_scores.get(enrollment.id, 0)
+        enrollment.total_score = homework_scores.get(enrollment.id, 0) + project_scores.get(
+            enrollment.id, 0
         )
 
     enrollments = _rank_enrollments(enrollments)
@@ -136,9 +133,7 @@ def _register_breakdown_cache_signals() -> None:
         if instance.course_id:
             invalidate_leaderboard_cache(instance.course_id)
 
-    def _on_profile_change(
-        sender, instance, created=False, update_fields=None, **kwargs
-    ):
+    def _on_profile_change(sender, instance, created=False, update_fields=None, **kwargs):
         from courses.services.member_home_cache import is_request_created_user
         from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 
@@ -153,25 +148,32 @@ def _register_breakdown_cache_signals() -> None:
             return
         if update_fields is not None and "certificate_name" not in update_fields:
             return
-        public_course_ids = list(
-            Enrollment.objects.filter(
-                student_id=instance.user_id,
-                display_public_profile=True,
+        from core.db_router import post_write_standby_reads
+
+        # The welcome POST wrote the profile/user row, never enrollments: the
+        # public-course lookup rides the local standby instead of a primary
+        # round trip (intake 00087aae).  Pinned/lagging requests stay primary.
+        with post_write_standby_reads():
+            public_course_ids = list(
+                Enrollment.objects.filter(
+                    student_id=instance.user_id,
+                    display_public_profile=True,
+                )
+                .values_list("course_id", flat=True)
+                .distinct()
             )
-            .values_list("course_id", flat=True)
-            .distinct()
-        )
         for course_id in public_course_ids:
             invalidate_leaderboard_cache(course_id)
         if public_course_ids:
-            project_ids = list(
-                ProjectSubmission.objects.filter(
-                    enrollment__student_id=instance.user_id,
-                    enrollment__display_public_profile=True,
+            with post_write_standby_reads():
+                project_ids = list(
+                    ProjectSubmission.objects.filter(
+                        enrollment__student_id=instance.user_id,
+                        enrollment__display_public_profile=True,
+                    )
+                    .values_list("project_id", flat=True)
+                    .distinct()
                 )
-                .values_list("project_id", flat=True)
-                .distinct()
-            )
             for project_id in project_ids:
                 PROJECT_LIST_ROWS_CACHE.bump_on_write(project_id)
 
@@ -183,12 +185,8 @@ def _register_breakdown_cache_signals() -> None:
         (Project, _on_course_item_change, "leaderboard_breakdown_proj"),
         (LearnerProfile, _on_profile_change, "leaderboard_breakdown_prof"),
     ):
-        post_save.connect(
-            handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_save"
-        )
-        post_delete.connect(
-            handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_delete"
-        )
+        post_save.connect(handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_save")
+        post_delete.connect(handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_delete")
 
 
 _register_breakdown_cache_signals()

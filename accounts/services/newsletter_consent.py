@@ -215,6 +215,10 @@ def _save_pending_with_mail_job(user, now) -> bool:
     users_table = ops.quote_name(get_user_model()._meta.db_table)
     jobs_table = ops.quote_name(JobIntent._meta.db_table)
     now_db = ops.adapt_datetimefield_value(timezone.now())
+    # The trailing LSN folds the read-your-own-writes pin lookup into the
+    # write itself (``accounts.session_store`` pattern): the middleware
+    # reuses ``_committed_lsn`` instead of a separate
+    # ``SELECT pg_current_wal_lsn()`` round trip (intake 00087aae).
     sql = (
         f"WITH updated_user AS ("
         f"UPDATE {users_table} SET "
@@ -232,7 +236,7 @@ def _save_pending_with_mail_job(user, now) -> bool:
         '"external_id", "last_error", "created_at", "updated_at"'
         ") SELECT %s::uuid, %s, %s, %s::jsonb, %s, %s, 0, %s, %s, NULL, NULL, %s, '', '', %s, %s "
         'WHERE EXISTS (SELECT 1 FROM updated_user) ON CONFLICT ("key_hash") DO NOTHING '
-        'RETURNING "id"'
+        'RETURNING "id", pg_current_wal_insert_lsn()::text'
     )
     params = [
         ops.adapt_datetimefield_value(user.newsletter_confirmation_sent_at),
@@ -253,7 +257,12 @@ def _save_pending_with_mail_job(user, now) -> bool:
     ]
     with connections[using].cursor() as cursor:
         cursor.execute(sql, params)
-        created = cursor.fetchone() is not None
+        row = cursor.fetchone()
+        created = row is not None
+        if row is not None and len(row) > 1 and row[1]:
+            from accounts.session_store import _note_primary_autocommit_lsn
+
+            _note_primary_autocommit_lsn(connections[using], row[1])
     if created:
         transaction.on_commit(lambda: _best_effort_submit(intent_id), using=using, robust=True)
     return True
@@ -626,7 +635,7 @@ def _activate_and_enqueue_confirmation(user, *, moment, registration_ids: list[i
                 "WHERE EXISTS (SELECT 1 FROM updated_user) "
                 'ON CONFLICT ("key_hash") DO NOTHING '
                 'RETURNING "id"::text'
-                ') SELECT "id" FROM inserted_jobs'
+                ') SELECT "id", pg_current_wal_insert_lsn()::text FROM inserted_jobs'
             )
             params: list[Any] = [
                 changed_db,
@@ -653,7 +662,12 @@ def _activate_and_enqueue_confirmation(user, *, moment, registration_ids: list[i
                 )
             with connection.cursor() as cursor:
                 cursor.execute(sql, params)
-                created_ids = [uuid.UUID(str(row[0])) for row in cursor.fetchall()]
+                rows = cursor.fetchall()
+                created_ids = [uuid.UUID(str(row[0])) for row in rows]
+                if rows and rows[0][1]:
+                    from accounts.session_store import _note_primary_autocommit_lsn
+
+                    _note_primary_autocommit_lsn(connection, rows[0][1])
         else:
             from accounts.models import User
 

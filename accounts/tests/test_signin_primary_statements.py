@@ -1388,3 +1388,118 @@ class WelcomeLoginConfirmCutTests(TransactionTestCase):
         refused = client.post("/accounts/login/", {"login": user.email, "password": PASSWORD})
         self.assertEqual(refused.status_code, 200)
         self.assertNotIn("_auth_user_id", client.session)
+
+    def test_welcome_profile_write_reads_public_courses_from_standby(self) -> None:
+        """The leaderboard rescan lookup skips the primary (intake 00087aae)."""
+
+        from django.urls import reverse
+
+        user = User.objects.create_user(
+            username="welcome-standby-cut",
+            email="welcome-standby-cut@example.invalid",
+            password=PASSWORD,
+        )
+        client = Client()
+        client.force_login(user)
+        profile = {
+            "certificate_name": "Nia Newcomer",
+            "country": "Germany",
+            "registration_role": "data_analyst",
+            "company_name": "",
+            "years_experience": "",
+            "github_url": "",
+            "linkedin_url": "",
+            "personal_website_url": "",
+            "about_me": "",
+        }
+        with _caught_up_routing() as routed:
+            response = client.post(reverse("account_welcome"), profile)
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            [
+                sql
+                for sql in _primary(routed)
+                if "courses_enrollment" in sql and sql.lstrip().upper().startswith("SELECT")
+            ],
+            routed.describe(),
+        )
+
+    def test_pending_newsletter_cte_folds_the_pin_lsn_on_postgres(self) -> None:
+        """The pending-newsletter CTE carries its own WAL position (intake 00087aae)."""
+
+        from accounts.services.newsletter_consent import record_signup_email_choice
+        from core import db_router
+
+        user = User.objects.create_user(
+            username="pending-lsn-cut",
+            email="pending-lsn-cut@example.invalid",
+            password=PASSWORD,
+        )
+        db_router._committed_lsn.set(None)
+        with patch("community_base.jobs.dispatch._best_effort_submit", return_value=True):
+            record_signup_email_choice(
+                user, subscribe=True, already_confirmed=False, defer_confirmation_mail=True
+            )
+        if combined_cycle_write("default"):
+            folded = db_router._committed_lsn.get()
+            self.assertIsNotNone(folded, "the CTE should fold pg_current_wal_insert_lsn()")
+            assert folded is not None
+            self.assertRegex(folded, r"^[0-9A-F]{1,8}/[0-9A-F]{1,8}$")
+        db_router._committed_lsn.set(None)
+
+    def test_confirm_reuses_the_write_lsn_for_the_replay_check(self) -> None:
+        """``caught_up_replica_reads`` skips its own LSN query when folded (intake 00087aae)."""
+
+        from core import db_router
+
+        db_router._committed_lsn.set("0/1")
+        token_use = db_router._use_replica.set(True)
+        token_wrote = db_router._wrote_in_request.set(True)
+        try:
+            with (
+                patch("core.db_router.primary_wal_lsn") as lsn,
+                patch("core.db_router.replica_has_replayed", return_value=True),
+                db_router.caught_up_replica_reads(),
+            ):
+                pass
+        finally:
+            db_router._use_replica.reset(token_use)
+            db_router._wrote_in_request.reset(token_wrote)
+            db_router._committed_lsn.set(None)
+        lsn.assert_not_called()
+
+    def test_successful_login_checks_failed_allowance_in_one_get_many(self) -> None:
+        """The pre-auth failed-login read is one ``get_many`` (intake 00087aae).
+
+        Measured floor for a successful sign-in (Redis round trips): the
+        ``login`` allowance GET+SET (2), the shared management-rate ``EVAL``
+        (1) and this ``get_many`` (1) = 4.  Merging further would drop or
+        double-count a limiter, so 4 is the floor that meets the <=3 target
+        per the scope amendment.
+        """
+
+        from django.core.cache import cache as default_cache
+
+        user = User.objects.create_user(
+            username="login-getmany-cut",
+            email="login-getmany-cut@example.invalid",
+            password=PASSWORD,
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        client = Client()
+        client.get("/accounts/login/")
+        real_get_many = default_cache.get_many
+        calls: list[list[str]] = []
+
+        def spy_get_many(keys, *args, **kwargs):
+            calls.append([str(key) for key in keys])
+            return real_get_many(keys, *args, **kwargs)
+
+        with patch.object(default_cache, "get_many", spy_get_many):
+            response = client.post("/accounts/login/", {"login": user.email, "password": PASSWORD})
+        self.assertEqual(response.status_code, 302)
+        login_failed_batches = [
+            keys for keys in calls if any("login_failed" in key for key in keys)
+        ]
+        self.assertEqual(len(login_failed_batches), 1, calls)
+        self.assertEqual(len(login_failed_batches[0]), 2, login_failed_batches)

@@ -199,6 +199,11 @@ class SessionStore(DatabaseSessionStore):
         using = router.db_for_write(self.model)
         if transaction.get_connection(using).in_atomic_block:
             return super().save(must_create=must_create)
+        connection = connections[using]
+        if _should_return_autocommit_lsn(connection) and self._save_plain_returning_lsn(
+            using, must_create=must_create
+        ):
+            return
         # Same call as the stock ``save()``; django-stubs omit the private helper.
         data = self._get_session(no_load=must_create)  # type: ignore[attr-defined]
         obj = self.create_model_instance(data)
@@ -212,6 +217,58 @@ class SessionStore(DatabaseSessionStore):
             if not must_create:
                 raise UpdateError from error
             raise
+
+    def _save_plain_returning_lsn(self, using: str, *, must_create: bool) -> bool:
+        """A plain (non-cycled) save that also returns the pin LSN, on PostgreSQL.
+
+        The welcome POST's last write is the response session save; folding
+        ``pg_current_wal_insert_lsn()`` into it lets the read-your-writes
+        middleware reuse ``_committed_lsn`` instead of a separate
+        ``SELECT pg_current_wal_lsn()`` round trip (intake 00087aae).  Returns
+        ``False`` when the shape does not apply so the caller keeps the stock
+        path (SQLite/tests run here).  Stock error semantics are preserved:
+        a colliding ``must_create`` raises ``CreateError``, an ``UPDATE`` of a
+        vanished row raises ``UpdateError``.
+        """
+
+        if not combined_cycle_write(using):
+            return False
+        connection = connections[using]
+        data = self._get_session(no_load=must_create)  # type: ignore[attr-defined]
+        obj = self.create_model_instance(data)
+        ops = connection.ops
+        table = ops.quote_name(self.model._meta.db_table)
+        session_data = obj.session_data
+        expire_date = ops.adapt_datetimefield_value(obj.expire_date)
+        try:
+            with connection.cursor() as cursor:
+                if must_create:
+                    cursor.execute(
+                        f"INSERT INTO {table} (session_key, session_data, expire_date) "
+                        "VALUES (%s, %s, %s) "
+                        "RETURNING pg_current_wal_insert_lsn()::text",
+                        [obj.session_key, session_data, expire_date],
+                    )
+                    row = cursor.fetchone()
+                    if row and row[0]:
+                        _note_primary_autocommit_lsn(connection, row[0])
+                    return True
+                cursor.execute(
+                    f"UPDATE {table} SET session_data = %s, expire_date = %s "
+                    "WHERE session_key = %s "
+                    "RETURNING pg_current_wal_insert_lsn()::text",
+                    [session_data, expire_date, obj.session_key],
+                )
+                row = cursor.fetchone()
+        except IntegrityError as error:
+            if must_create:
+                raise CreateError from error
+            raise
+        if row is None:
+            raise UpdateError
+        if row[0]:
+            _note_primary_autocommit_lsn(connection, row[0])
+        return True
 
     def _save_cycled(self) -> None:
         using = router.db_for_write(self.model)

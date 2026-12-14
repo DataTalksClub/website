@@ -1877,18 +1877,41 @@ class AccountAdapter(DefaultAccountAdapter):
         address: a cache read and write each) before authenticating, then
         rolls it back (the same again) when the password was right, so every
         successful sign-in cost eight process-cache operations.  Here the
-        sign-in only *reads* the allowance, which still refuses an exhausted
-        address or IP before the password is tried, and :meth:`authentication_failed`
-        spends it, so a failed attempt counts exactly as before and a
-        successful one touches the cache twice instead of ten times.
+        sign-in only *reads* the allowance in one ``get_many`` round trip,
+        which still refuses an exhausted address or IP before the password is
+        tried, and :meth:`authentication_failed` spends it, so a failed
+        attempt counts exactly as before and a successful one touches the
+        cache once for this check instead of twice.
         """
 
-        from allauth.core import ratelimit
+        import time
+
+        from allauth.account import app_settings
+        from allauth.core.internal.ratelimit import (
+            apply_rate,
+            get_cache_key,
+            parse_rates,
+        )
+        from django.core.cache import cache
 
         self._login_failed_rl_usage = None
         cache_key = self._get_login_attempts_cache_key(request, **credentials)
-        if not ratelimit.consume(request, action="login_failed", key=cache_key, dry_run=True):
-            raise self.validation_error("too_many_login_attempts")
+        rates = parse_rates(app_settings.RATE_LIMITS.get("login_failed"))
+        if not rates:
+            return
+        keys = [
+            get_cache_key(request, action="login_failed", rate=rate, key=cache_key)
+            for rate in rates
+        ]
+        # One round trip for both allowances (per IP + per address) instead
+        # of one ``cache.get`` each (intake 00087aae).
+        histories = cache.get_many(keys)
+        now = time.time()
+        for key, rate in zip(keys, rates, strict=True):
+            history = histories.get(key, [])
+            allowed, _ = apply_rate(history, now, rate, dry_run=True)
+            if not allowed:
+                raise self.validation_error("too_many_login_attempts")
 
     def authentication_failed(self, request, **credentials):
         from allauth.core import ratelimit

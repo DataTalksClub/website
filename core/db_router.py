@@ -173,6 +173,34 @@ def replica_reads() -> Iterator[None]:
 
 
 @contextmanager
+def post_write_standby_reads() -> Iterator[None]:
+    """Read tables this request never writes from the standby, after its write.
+
+    ``replica_reads()`` goes inert once the request has written, so a
+    post-save signal that reads an untouched table (the leaderboard's public
+    enrollments on a welcome profile write) would pay a primary round trip.
+    This request wrote the profile/user row, never enrollments or projects,
+    and the route started on the standby (``_use_replica``): those rows are
+    exactly as fresh on the standby as at request start.  When the request
+    started pinned (lagging standby) or runs in a transaction, the block is
+    inert and the reads stay on the primary.
+    """
+
+    if (
+        "replica" not in settings.DATABASES
+        or not _use_replica.get()
+        or connections["default"].in_atomic_block
+    ):
+        yield
+        return
+    token = _wrote_in_request.set(False)
+    try:
+        yield
+    finally:
+        _wrote_in_request.reset(token)
+
+
+@contextmanager
 def caught_up_replica_reads() -> Iterator[None]:
     """Read the standby again once it has replayed this request's own writes.
 
@@ -195,7 +223,11 @@ def caught_up_replica_reads() -> Iterator[None]:
     ):
         yield
         return
-    lsn = primary_wal_lsn()
+    # A write that folded its own LSN (data-modifying WITH ... RETURNING
+    # pg_current_wal_insert_lsn(), intake 00087aae) already proved this
+    # position: reuse it instead of a separate ``SELECT pg_current_wal_lsn()``
+    # round trip.  The pin cookie reuses it the same way.
+    lsn = _committed_lsn.get() or primary_wal_lsn()
     if lsn is None or not replica_has_replayed(lsn):
         yield
         return
