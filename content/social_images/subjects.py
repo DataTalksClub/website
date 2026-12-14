@@ -185,12 +185,24 @@ def event_card_from_record(event: dict[str, Any]) -> SocialCard:
 
 
 def _event_record(key: str) -> dict[str, Any] | None:
-    from content.event_content import event_groups
-    from events.identity import EventIdentityNotFound, resolve_public_id
-    from events.queries import event_public_record
+    import re
 
+    from content.event_content import decorate_event_record, event_groups
+    from core.request_cache import current_memo
+    from events.identity import MAX_PUBLIC_ID, EventIdentityNotFound, resolve_public_id
+    from events.queries import event_public_record, published_event_records_by_path
+
+    if not re.fullmatch(r"[1-9][0-9]*", key):
+        return None
+    parsed = int(key)
+    if parsed < 1 or parsed > MAX_PUBLIC_ID:
+        return None
+    if current_memo() is not None:
+        records = published_event_records_by_path((f"/events/{parsed}/_",))
+        if records:
+            return decorate_event_record(next(iter(records.values())))
     try:
-        identity = resolve_public_id(key)
+        identity = resolve_public_id(parsed)
     except EventIdentityNotFound:
         return None
     grouped = event_groups()
@@ -198,7 +210,7 @@ def _event_record(key: str) -> dict[str, Any] | None:
         if item.get("identity_id") == str(identity.content_id):
             return dict(item)
     try:
-        return dict(event_public_record(identity))
+        return decorate_event_record(dict(event_public_record(identity)))
     except EventIdentityNotFound:
         return None
 
@@ -544,47 +556,17 @@ def all_subjects() -> Iterable[tuple[str, str]]:
 
 
 def shared_card_digest(kind: str, key: str) -> str | None:
-    """The current card digest of ``(kind, key)`` from the shared cache, or ``None``.
+    """The current card digest of ``(kind, key)`` from the two-tier cache, or ``None``.
 
-    Caches the digest under the subject's invalidation families so repeat image
-    requests and redirects do not re-load the full catalogue or event index just
-    to verify whether a digest URL is still current.
+    Caches the digest in the process-local LRU and shared ``CACHES["default"]``
+    under the subject's invalidating model group so repeat image requests and
+    redirects do not re-load the catalogue or event index to verify whether a
+    digest URL is still current.
     """
 
-    if kind not in KINDS:
-        return None
-    if kind == "page":
-        card = page_card(key)
-        return card.digest() if card is not None else None
+    from .store import get_or_compute_subject_digest
 
-    from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
-    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
-
-    if kind in {"event", "series"}:
-        families: tuple[str, ...] = (EVENTS_FAMILY, CONTENT_FAMILY)
-    elif kind == "course":
-        families = (COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY)
-    else:
-        families = (CONTENT_FAMILY,)
-
-    bucket = timezone.localdate().isoformat() if kind == "course" else ""
-
-    def build() -> str:
-        from content.public_prefetch import prefetch_public_stamps
-
-        prefetch_public_stamps()
-        card = card_for(kind, key)
-        return card.digest() if card is not None else ""
-
-    digest = shared_public_value(
-        "social-card-digest",
-        build,
-        parts=(kind, key),
-        bucket=bucket,
-        families=families,
-        ttl=CONTENT_VALUE_TTL_SECONDS,
-    )
-    return digest or None
+    return get_or_compute_subject_digest(kind, key)
 
 
 def og_image_url(kind: str, key: str, card: SocialCard | None = None) -> str:

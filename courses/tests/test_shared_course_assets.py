@@ -19,6 +19,7 @@ from courses.models import (
     SharedModule,
 )
 from courses.views.shared_course_assets import (
+    clear_local_variant_cache,
     clear_variant_cache,
     course_asset_variant_url,
 )
@@ -248,3 +249,135 @@ class CourseAssetVariantStorageReadTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/webp")
+
+
+class CourseAssetVariantTwoTierCacheTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        clear_variant_cache()
+
+    def tearDown(self) -> None:
+        clear_variant_cache()
+        super().tearDown()
+
+    def test_warm_process_lru_hit_executes_zero_sql_zero_cache_ops_and_no_decode(self) -> None:
+        from django.core.cache import caches
+
+        _, checksum = make_raster_asset(width=1800, height=900, filename="tier1.jpg")
+        url = course_asset_variant_url(LESSON_ID, checksum, "tier1.jpg", 800)
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        etag = f'"{checksum}-w800"'
+        self.assertEqual(first["ETag"], etag)
+        self.assertEqual(first["Cache-Control"], "public, max-age=31536000, immutable")
+        self.assertNotIn("cookie", first.get("Vary", "").casefold())
+
+        backend = caches["default"]
+        with (
+            mock.patch.object(
+                backend, "get", side_effect=AssertionError("Tier 1 hit touched Redis")
+            ),
+            mock.patch.object(
+                backend, "get_many", side_effect=AssertionError("Tier 1 hit touched Redis")
+            ),
+            mock.patch.object(
+                default_storage, "open", side_effect=AssertionError("Tier 1 hit opened storage")
+            ),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            second = self.client.get(url)
+            not_modified = self.client.get(url, HTTP_IF_NONE_MATCH=etag)
+
+        self.assertEqual(captured.captured_queries, [])
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
+        self.assertEqual(second["ETag"], etag)
+        self.assertEqual(second["Cache-Control"], "public, max-age=31536000, immutable")
+        self.assertNotIn("cookie", second.get("Vary", "").casefold())
+        self.assertEqual(not_modified.status_code, 304)
+        self.assertEqual(not_modified.content, b"")
+        self.assertEqual(not_modified["ETag"], etag)
+        self.assertEqual(not_modified["Cache-Control"], "public, max-age=31536000, immutable")
+
+    def test_cold_worker_shared_cache_hit_executes_zero_sql_and_at_most_one_cache_op(self) -> None:
+        from django.core.cache import caches
+
+        _, checksum = make_raster_asset(width=1800, height=900, filename="tier2.jpg")
+        url = course_asset_variant_url(LESSON_ID, checksum, "tier2.jpg", 800)
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        etag = f'"{checksum}-w800"'
+
+        # Simulate a second Gunicorn worker whose process LRU is empty while Redis is warm.
+        clear_local_variant_cache()
+        backend = caches["default"]
+        ops = 0
+        orig_get = backend.get
+        orig_get_many = backend.get_many
+        orig_set = backend.set
+
+        def count_get(*args: object, **kwargs: object) -> object:
+            nonlocal ops
+            ops += 1
+            return orig_get(*args, **kwargs)  # type: ignore[arg-type]
+
+        def count_get_many(*args: object, **kwargs: object) -> object:
+            nonlocal ops
+            ops += 1
+            return orig_get_many(*args, **kwargs)  # type: ignore[arg-type]
+
+        def count_set(*args: object, **kwargs: object) -> object:
+            nonlocal ops
+            ops += 1
+            return orig_set(*args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            mock.patch.object(backend, "get", side_effect=count_get),
+            mock.patch.object(backend, "get_many", side_effect=count_get_many),
+            mock.patch.object(backend, "set", side_effect=count_set),
+            mock.patch.object(
+                default_storage, "open", side_effect=AssertionError("Tier 2 hit opened storage")
+            ),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            second = self.client.get(url)
+
+        self.assertEqual(captured.captured_queries, [])
+        self.assertLessEqual(ops, 1)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
+        self.assertEqual(second["ETag"], etag)
+        self.assertEqual(second["Cache-Control"], "public, max-age=31536000, immutable")
+        self.assertNotIn("cookie", second.get("Vary", "").casefold())
+
+        # Conditional GET on another cold worker also runs 0 SQL and <=1 cache op.
+        clear_local_variant_cache()
+        ops = 0
+        with (
+            mock.patch.object(backend, "get", side_effect=count_get),
+            mock.patch.object(backend, "get_many", side_effect=count_get_many),
+            mock.patch.object(backend, "set", side_effect=count_set),
+            CaptureQueriesContext(connection) as cond_captured,
+        ):
+            not_modified = self.client.get(url, HTTP_IF_NONE_MATCH=etag)
+
+        self.assertEqual(cond_captured.captured_queries, [])
+        self.assertLessEqual(ops, 1)
+        self.assertEqual(not_modified.status_code, 304)
+        self.assertEqual(not_modified["ETag"], etag)
+        self.assertEqual(not_modified["Cache-Control"], "public, max-age=31536000, immutable")
+
+    def test_mismatched_filename_or_deleted_row_returns_404_and_evicts_both_tiers(self) -> None:
+        asset, checksum = make_raster_asset(width=1800, height=900, filename="valid.jpg")
+        url = course_asset_variant_url(LESSON_ID, checksum, "valid.jpg", 800)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+        # Same checksum under an unregistered filename is still a 404.
+        wrong_name = course_asset_variant_url(LESSON_ID, checksum, "other.jpg", 800)
+        self.assertEqual(self.client.get(wrong_name).status_code, 404)
+
+        # Deleting the row evicts both process LRU and shared cache.
+        asset.delete()
+        self.assertEqual(self.client.get(url).status_code, 404)
+        clear_local_variant_cache()
+        self.assertEqual(self.client.get(url).status_code, 404)

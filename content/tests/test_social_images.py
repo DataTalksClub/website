@@ -1060,3 +1060,226 @@ class SocialImageCachingTests(_ReferenceData):
             healed = self.client.get(path)
             self.assertEqual(healed.status_code, 200)
             self.assertEqual(healed.content, stored_new.png)
+
+    def test_event_and_blog_digest_pngs_hit_two_tier_cache_with_zero_sql_and_at_most_one_cache_op(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+        from django.db import connection
+        from django.test import override_settings
+        from django.test.utils import CaptureQueriesContext
+
+        from content.social_images.store import (
+            clear_local_social_image_cache,
+            clear_social_image_cache,
+        )
+
+        event = self._event()
+        event_key = str(event["public_id"])
+        event_digest = subjects.event_card_from_record(event).digest()
+        event_path = f"/events/{event_key}/social/{event_digest}.png"
+
+        article = next(item for item in catalogue.articles() if item.get("slug"))
+        article_key = str(article["slug"])
+        article_digest = subjects.article_card_from_record(article).digest()
+        blog_path = f"/blog/{article_key}/social/{article_digest}.png"
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            clear_social_image_cache(shared=True)
+            page_cache.reset_page_cache_state()
+
+            default_backend = caches["default"]
+            anon_backend = caches["anonymous_pages"]
+            cache_ops = 0
+            in_batch = False
+            orig_get = default_backend.get
+            orig_get_many = default_backend.get_many
+            orig_set = default_backend.set
+            orig_set_many = default_backend.set_many
+
+            def count_get(*args: Any, **kwargs: Any) -> Any:
+                nonlocal cache_ops
+                if not in_batch:
+                    cache_ops += 1
+                return orig_get(*args, **kwargs)
+
+            def count_get_many(*args: Any, **kwargs: Any) -> Any:
+                nonlocal cache_ops, in_batch
+                cache_ops += 1
+                prev = in_batch
+                in_batch = True
+                try:
+                    return orig_get_many(*args, **kwargs)
+                finally:
+                    in_batch = prev
+
+            def count_set(*args: Any, **kwargs: Any) -> Any:
+                nonlocal cache_ops
+                if not in_batch:
+                    cache_ops += 1
+                return orig_set(*args, **kwargs)
+
+            def count_set_many(*args: Any, **kwargs: Any) -> Any:
+                nonlocal cache_ops, in_batch
+                cache_ops += 1
+                prev = in_batch
+                in_batch = True
+                try:
+                    return orig_set_many(*args, **kwargs)
+                finally:
+                    in_batch = prev
+
+            for label, path, digest in (
+                ("event", event_path, event_digest),
+                ("blog", blog_path, article_digest),
+            ):
+                with self.subTest(route=label):
+                    etag = f'"{digest}"'
+                    first = self.client.get(path)
+                    self.assertEqual(first.status_code, 200)
+                    self.assertEqual(first["Content-Type"], "image/png")
+                    self.assertEqual(first["Cache-Control"], "public, max-age=31536000, immutable")
+                    self.assertEqual(first["ETag"], etag)
+                    self.assertNotIn("cookie", first.get("Vary", "").casefold())
+                    self.assertEqual(_size(first.content), (1200, 630))
+
+                    # Tier 1 (process LRU warm): 0 SQL, 0 cache ops, no card rebuild or resvg.
+                    with (
+                        patch.object(
+                            default_backend,
+                            "get",
+                            side_effect=AssertionError("Tier 1 hit touched default cache"),
+                        ),
+                        patch.object(
+                            default_backend,
+                            "get_many",
+                            side_effect=AssertionError("Tier 1 hit touched default cache"),
+                        ),
+                        patch.object(
+                            anon_backend,
+                            "get",
+                            side_effect=AssertionError("Tier 1 hit touched anonymous_pages cache"),
+                        ),
+                        patch.object(
+                            anon_backend,
+                            "get_many",
+                            side_effect=AssertionError("Tier 1 hit touched anonymous_pages cache"),
+                        ),
+                        patch(
+                            "content.social_images.subjects.card_for",
+                            side_effect=AssertionError("Tier 1 hit rebuilt card"),
+                        ),
+                        patch(
+                            "content.social_images.store.render_png",
+                            side_effect=AssertionError("Tier 1 hit rendered PNG"),
+                        ),
+                        CaptureQueriesContext(connection) as tier1_queries,
+                    ):
+                        tier1 = self.client.get(path)
+                        tier1_304 = self.client.get(path, HTTP_IF_NONE_MATCH=etag)
+
+                    self.assertEqual(tier1_queries.captured_queries, [])
+                    self.assertEqual(tier1.status_code, 200)
+                    self.assertEqual(tier1.content, first.content)
+                    self.assertEqual(tier1["ETag"], etag)
+                    self.assertEqual(tier1["Cache-Control"], "public, max-age=31536000, immutable")
+                    self.assertNotIn("cookie", tier1.get("Vary", "").casefold())
+                    self.assertIn("render;dur=0,", tier1["Server-Timing"])
+                    self.assertEqual(tier1_304.status_code, 304)
+                    self.assertEqual(tier1_304.content, b"")
+                    self.assertEqual(tier1_304["ETag"], etag)
+                    self.assertEqual(
+                        tier1_304["Cache-Control"], "public, max-age=31536000, immutable"
+                    )
+
+                    # Tier 2 (cold worker: drop process LRU, shared cache warm): 0 SQL, <=1 op.
+                    clear_local_social_image_cache()
+                    cache_ops = 0
+
+                    with (
+                        patch.object(default_backend, "get", side_effect=count_get),
+                        patch.object(default_backend, "get_many", side_effect=count_get_many),
+                        patch.object(default_backend, "set", side_effect=count_set),
+                        patch.object(default_backend, "set_many", side_effect=count_set_many),
+                        patch.object(
+                            anon_backend,
+                            "get",
+                            side_effect=AssertionError("Tier 2 hit touched anonymous_pages"),
+                        ),
+                        patch.object(
+                            anon_backend,
+                            "get_many",
+                            side_effect=AssertionError("Tier 2 hit touched anonymous_pages"),
+                        ),
+                        patch(
+                            "content.social_images.subjects.card_for",
+                            side_effect=AssertionError("Tier 2 hit rebuilt card"),
+                        ),
+                        patch(
+                            "content.social_images.store.render_png",
+                            side_effect=AssertionError("Tier 2 hit rendered PNG"),
+                        ),
+                        CaptureQueriesContext(connection) as tier2_queries,
+                    ):
+                        tier2 = self.client.get(path)
+
+                    self.assertEqual(tier2_queries.captured_queries, [])
+                    self.assertLessEqual(cache_ops, 1)
+                    self.assertEqual(tier2.status_code, 200)
+                    self.assertEqual(tier2.content, first.content)
+                    self.assertEqual(tier2["ETag"], etag)
+                    self.assertEqual(tier2["Cache-Control"], "public, max-age=31536000, immutable")
+                    self.assertNotIn("cookie", tier2.get("Vary", "").casefold())
+                    self.assertIn("render;dur=0,", tier2["Server-Timing"])
+
+                    # Conditional GET on a cold worker also runs 0 SQL and <=1 cache op.
+                    clear_local_social_image_cache()
+                    cache_ops = 0
+                    with (
+                        patch.object(default_backend, "get", side_effect=count_get),
+                        patch.object(default_backend, "get_many", side_effect=count_get_many),
+                        patch.object(default_backend, "set", side_effect=count_set),
+                        patch.object(default_backend, "set_many", side_effect=count_set_many),
+                        CaptureQueriesContext(connection) as tier2_304_queries,
+                    ):
+                        tier2_304 = self.client.get(path, HTTP_IF_NONE_MATCH=etag)
+
+                    self.assertEqual(tier2_304_queries.captured_queries, [])
+                    self.assertLessEqual(cache_ops, 1)
+                    self.assertEqual(tier2_304.status_code, 304)
+                    self.assertEqual(tier2_304["ETag"], etag)
+
+            # Stale digest with matching If-None-Match still redirects 302 to current digest.
+            stale_digest = "0" * 20
+            stale_resp = self.client.get(
+                f"/events/{event_key}/social/{stale_digest}.png",
+                HTTP_IF_NONE_MATCH=f'"{stale_digest}"',
+            )
+            self.assertEqual(stale_resp.status_code, 302)
+            self.assertEqual(stale_resp["Location"], event_path)
+
+            # Unknown blog/event keys remain 404s.
+            self.assertEqual(
+                self.client.get(
+                    f"/blog/not-a-published-article/social/{stale_digest}.png"
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.get(f"/events/999999/social/{stale_digest}.png").status_code,
+                404,
+            )
+
+            # Unrelated Course writes do not churn event or blog social PNG caches.
+            Course.objects.create(slug="unrelated-family", title="Unrelated Family")
+            clear_local_social_image_cache()
+            with (
+                patch(
+                    "content.social_images.subjects.card_for",
+                    side_effect=AssertionError("Course write churned event/blog social cache"),
+                ),
+                CaptureQueriesContext(connection) as after_course_queries,
+            ):
+                self.assertEqual(self.client.get(event_path).status_code, 200)
+                self.assertEqual(self.client.get(blog_path).status_code, 200)
+            self.assertEqual(after_course_queries.captured_queries, [])
