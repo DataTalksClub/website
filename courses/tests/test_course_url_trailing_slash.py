@@ -137,3 +137,30 @@ class CourseTrailingSlashTests(TestCase):
             self.client.get("/no-such-course", HTTP_HOST="courses.datatalks.club").status_code,
             404,
         )
+
+
+class DatedEditionSlugRedirectTests(TestCase):
+    """``/courses/<family>-<year>`` duplicates the evergreen family page."""
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        Cohort.objects.create(
+            title="Dated Camp 2026",
+            slug="dated-camp-2026",
+            description="Dated edition slug fixture",
+            visible=True,
+        )
+
+    def test_dated_edition_slug_redirects_to_evergreen_family(self) -> None:
+        response = self.client.get("/courses/dated-camp-2026")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/courses/dated-camp")
+
+    def test_dated_edition_slug_keeps_query_string(self) -> None:
+        response = self.client.get("/courses/dated-camp-2026?utm_source=x")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/courses/dated-camp?utm_source=x")
+
+    def test_cohort_archive_path_is_not_redirected(self) -> None:
+        response = self.client.get("/courses/dated-camp/2026")
+        self.assertEqual(response.status_code, 200)

@@ -101,6 +101,17 @@ def _render_cohort_page(
 def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
     context = course_family_request_context(course_slug, request.user, request.path)
     if context is None:
+        # A dated edition slug (``/courses/de-zoomcamp-2026``) duplicates the
+        # family page and its cohort archive, so it answers with the same
+        # permanent redirect to the evergreen family URL as the root alias
+        # (``/de-zoomcamp-2026``), keeping citations on one URL.
+        from courses.views.course_aliases import _cohort_by_slug, _permanent_redirect
+
+        pair = _cohort_by_slug(course_slug)
+        if pair is not None:
+            return _permanent_redirect(
+                request, reverse("course_family", kwargs={"course_slug": pair[0]})
+            )
         # A small fixture/management shim for old edition-slug requests. Public
         # links are generated from the family/identifier route below.
         request.cache_view_override = "courses.views.course.course_view"  # type: ignore[attr-defined]
