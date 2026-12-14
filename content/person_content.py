@@ -617,7 +617,38 @@ def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
     from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
     from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 
+    people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+    wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+    event_credit_stamp = catalogue._event_credit_stamp()
+
     def build() -> tuple[dict[str, Any], Person]:
+        from core.ttl_cache import prefetch_shared_entries
+        from events import queries as event_queries
+
+        from . import wiki_content
+
+        entries: list[tuple[Any, Any]] = []
+        if people_stamp[0]:
+            entries.append((catalogue._PERSON_PATHS_CACHE, people_stamp))
+        if wiki_stamp[0] and editorial_stamp[0]:
+            entries.append(
+                (
+                    wiki_content._EPISODE_GRAPH_DERIVED_CACHE._shared,
+                    (wiki_stamp, editorial_stamp, people_stamp),
+                )
+            )
+        try:
+            pub_stamp = event_queries._published_records_stamp()
+        except Exception:
+            pub_stamp = ()
+        if pub_stamp:
+            pos = event_queries._REGISTRATION_STAMP_POSITIONS
+            base_stamp = tuple(p for i, p in enumerate(pub_stamp) if i not in pos)
+            reg_stamp = tuple(pub_stamp[i] for i in pos)
+            entries.append((event_queries._REGISTRATION_COUNTS_SHARED, (base_stamp, reg_stamp)))
+        if entries:
+            prefetch_shared_entries(entries)
         record = catalogue.person(slug)
         if record is None:
             raise _PersonNotPublished
@@ -629,10 +660,10 @@ def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
             build,
             parts=(
                 slug,
-                catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG),
-                catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG),
-                catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG),
-                catalogue._event_credit_stamp(),
+                people_stamp,
+                editorial_stamp,
+                wiki_stamp,
+                event_credit_stamp,
             ),
             bucket=timezone.now().strftime("%Y-%m-%dT%H"),
             families=(EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),

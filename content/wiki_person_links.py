@@ -29,6 +29,7 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from django.utils.html import escape
@@ -239,11 +240,16 @@ def _unambiguous(found: Iterable[tuple[str, str] | None]) -> dict[str, str]:
     }
 
 
-def _name_pattern(names: Iterable[str]) -> re.Pattern[str] | None:
-    escaped = sorted({str(escape(name)) for name in names}, key=len, reverse=True)
+@lru_cache(maxsize=64)
+def _compiled_name_pattern(escaped: tuple[str, ...]) -> re.Pattern[str] | None:
     if not escaped:
         return None
     return re.compile(r"(?<![\w])(" + "|".join(re.escape(name) for name in escaped) + r")(?![\w])")
+
+
+def _name_pattern(names: Iterable[str]) -> re.Pattern[str] | None:
+    escaped = tuple(sorted({str(escape(name)) for name in names}, key=len, reverse=True))
+    return _compiled_name_pattern(escaped)
 
 
 def person_link(name_html: str, path: str) -> str:

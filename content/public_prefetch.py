@@ -14,7 +14,7 @@ def _stamp_entries(path: str, *, editorial_only: bool, event_detail: bool) -> li
     from content import catalogue
 
     entries: list[SharedRead] = [(catalogue._SYNCED_STAMPS_CACHE._shared, "all")]
-    if editorial_only:
+    if editorial_only or path.startswith("/books/"):
         return entries
     if path.startswith("/docs/"):
         from content.docs_reader import docs_stamp_shared_read
@@ -22,15 +22,35 @@ def _stamp_entries(path: str, *, editorial_only: bool, event_detail: bool) -> li
         entries.append(docs_stamp_shared_read())
         return entries
 
-    from events.queries import _PUBLISHED_RECORDS_STAMP_CACHE
+    from events import queries as event_queries
+
+    if path.startswith("/people/"):
+        entries.extend(
+            (
+                (catalogue._EVENT_CREDIT_STAMP_CACHE._shared, "event_credit"),
+                (event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
+            )
+        )
+        return entries
+
+    if path.startswith("/wiki/"):
+        from content import wiki_reader
+
+        entries.extend(
+            (
+                (event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
+                (wiki_reader._WIKI_STAMP_CACHE._shared, "wiki"),
+            )
+        )
+        return entries
 
     entries.extend(
         (
             (catalogue._EVENT_CREDIT_STAMP_CACHE._shared, "event_credit"),
-            (_PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
+            (event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
         )
     )
-    if not event_detail and not path.startswith("/people/"):
+    if not event_detail:
         from content import wiki_reader
 
         entries.append((wiki_reader._WIKI_STAMP_CACHE._shared, "wiki"))

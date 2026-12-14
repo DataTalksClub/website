@@ -672,12 +672,74 @@ def _current_episode_concepts() -> tuple[dict[str, dict[str, str]], dict[str, di
     return nodes, _episode_concepts(nodes, links, tuple(podcasts))
 
 
+_CATALOGUE_WIKI_GRAPH = catalogue.wiki_graph
+_CATALOGUE_PODCASTS = catalogue.podcasts
+
+_EPISODE_GRAPH_DERIVED_CACHE: TieredTTLCache[
+    Any, tuple[dict[str, dict[str, int]], dict[str, tuple[SharedConcept, ...]]]
+] = TieredTTLCache(
+    "wiki-episode-graph-derived",
+    shared_ttl_seconds=600.0,
+    invalidated_by_labels=WIKI_DERIVED_SOURCE_LABELS,
+)
+
+
+def _build_episode_graph_derived(
+    wiki_stamp: tuple[int, str],
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> tuple[dict[str, dict[str, int]], dict[str, tuple[SharedConcept, ...]]]:
+    nodes, concepts = _published_episode_concepts(wiki_stamp, editorial_stamp, people_stamp)
+    by_topic: dict[str, dict[str, int]] = {}
+    by_episode: dict[str, tuple[SharedConcept, ...]] = {}
+    for slug, episode_weights in concepts.items():
+        if not episode_weights:
+            continue
+        ranked = sorted(
+            episode_weights.items(),
+            key=lambda item: (-item[1], nodes[item[0]]["label"], item[0]),
+        )
+        by_episode[slug] = tuple(
+            SharedConcept(label=nodes[concept_id]["label"], url=nodes[concept_id]["url"])
+            for concept_id, _ in ranked
+        )
+        for concept_id, weight in episode_weights.items():
+            wiki_path = nodes[concept_id]["url"]
+            if not wiki_path:
+                continue
+            topic_weights = by_topic.setdefault(wiki_path, {})
+            topic_weights[slug] = topic_weights.get(slug, 0) + weight
+    return by_topic, by_episode
+
+
+def _episode_graph_derived(
+    wiki_stamp: tuple[int, str],
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> tuple[dict[str, dict[str, int]], dict[str, tuple[SharedConcept, ...]]]:
+    return _EPISODE_GRAPH_DERIVED_CACHE.get_or_compute(
+        (wiki_stamp, editorial_stamp, people_stamp),
+        lambda: _build_episode_graph_derived(wiki_stamp, editorial_stamp, people_stamp),
+    )
+
+
 def episode_topics(slug: str, *, limit: int = RELATED_CONCEPT_CHIPS) -> tuple[SharedConcept, ...]:
     """The wiki pages an episode is filed under most strongly, strongest first.
 
     The same concept index the related-episode band reads; an episode the
     graph does not file anywhere has no topics.
     """
+
+    if catalogue.wiki_graph is _CATALOGUE_WIKI_GRAPH and catalogue.podcasts is _CATALOGUE_PODCASTS:
+        try:
+            wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+            editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+            people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+        except Exception:
+            wiki_stamp = editorial_stamp = people_stamp = (0, "")
+        if wiki_stamp[0] and editorial_stamp[0]:
+            _, by_episode = _episode_graph_derived(wiki_stamp, editorial_stamp, people_stamp)
+            return by_episode.get(slug, ())[:limit]
 
     nodes, concepts = _current_episode_concepts()
     weights = concepts.get(slug)
@@ -719,6 +781,17 @@ def topic_episode_weights(wiki_path: str) -> dict[str, int]:
     weight 2) outweighs one the page merely cites (``wiki-chip``, weight 1);
     one that is both scores 3.
     """
+
+    if catalogue.wiki_graph is _CATALOGUE_WIKI_GRAPH and catalogue.podcasts is _CATALOGUE_PODCASTS:
+        try:
+            wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+            editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+            people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+        except Exception:
+            wiki_stamp = editorial_stamp = people_stamp = (0, "")
+        if wiki_stamp[0] and editorial_stamp[0]:
+            by_topic, _ = _episode_graph_derived(wiki_stamp, editorial_stamp, people_stamp)
+            return dict(by_topic.get(wiki_path, {}))
 
     graph = catalogue.wiki_graph()
     podcasts = catalogue.podcasts()
@@ -1616,6 +1689,36 @@ def _build_wiki_detail_fragments(
     )
 
 
+def _prefetch_wiki_miss_dependencies(stamps: tuple[Any, ...]) -> None:
+    """Batch shared-cache reads needed only when building a cold wiki page."""
+
+    from core.ttl_cache import prefetch_shared_entries
+    from events import queries as event_queries
+
+    _, wiki_singleton_stamp, editorial_stamp, people_stamp, _ = stamps
+    entries: list[tuple[Any, Any]] = []
+    if wiki_singleton_stamp[0] and editorial_stamp[0]:
+        entries.append(
+            (
+                _EPISODE_GRAPH_DERIVED_CACHE._shared,
+                (wiki_singleton_stamp, editorial_stamp, people_stamp),
+            )
+        )
+    if people_stamp[0]:
+        entries.append((catalogue._PERSON_PATHS_CACHE, people_stamp))
+    try:
+        pub_stamp = event_queries._published_records_stamp()
+    except Exception:
+        pub_stamp = ()
+    if pub_stamp:
+        pos = event_queries._REGISTRATION_STAMP_POSITIONS
+        base_stamp = tuple(p for i, p in enumerate(pub_stamp) if i not in pos)
+        reg_stamp = tuple(pub_stamp[i] for i in pos)
+        entries.append((event_queries._REGISTRATION_COUNTS_SHARED, (base_stamp, reg_stamp)))
+    if entries:
+        prefetch_shared_entries(entries)
+
+
 def wiki_detail_fragments(
     page: Mapping[str, Any],
     *,
@@ -1630,11 +1733,16 @@ def wiki_detail_fragments(
 
     def read() -> WikiDetailFragments:
         stamps = _wiki_detail_stamps()
+
+        def compute() -> WikiDetailFragments:
+            _prefetch_wiki_miss_dependencies(stamps)
+            return _build_wiki_detail_fragments(
+                page, topic_chips=topic_chips, episodes_fold=episodes_fold
+            )
+
         return _WIKI_DETAIL_CACHE.get_or_compute(
             ("wiki-detail", slug, topic_chips, episodes_fold, stamps),
-            lambda: _build_wiki_detail_fragments(
-                page, topic_chips=topic_chips, episodes_fold=episodes_fold
-            ),
+            compute,
         )
 
     return memoized(
@@ -1672,6 +1780,7 @@ def wiki_detail_fragments_by_slug(
             page = wiki_reader.wiki_page(slug)
             if page is None:
                 raise _WikiPageNotFound
+            _prefetch_wiki_miss_dependencies(stamps)
             return _build_wiki_detail_fragments(
                 page, topic_chips=topic_chips, episodes_fold=episodes_fold
             )

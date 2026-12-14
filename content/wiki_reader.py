@@ -109,6 +109,7 @@ def wiki_event_stamp() -> tuple[Any, ...]:
 # source rows the aggregate reads replace it: a sync or webhook log row does not.
 _WIKI_STAMP_CACHE: TieredTTLCache[str, tuple[int, str]] = TieredTTLCache(
     "wiki-sync-stamp",
+    shared_ttl_seconds=600.0,
     invalidated_by_labels=frozenset({"cb_content_sync.contentsource"}),
     invalidated_by_apps=frozenset({"cb_knowledge_base"}),
 )

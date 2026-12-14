@@ -563,3 +563,135 @@ class WikiCacheMissChurnTests(TestCase):
             invalidate_ttl_caches_for_model(self._model("events.event"))
             self.assertEqual(self.client.get(wiki_path).status_code, 200)
             self.assertEqual(build.call_count, 2)
+
+    def test_wiki_stamp_cache_uses_long_shared_ttl_and_zero_warm_sql(self) -> None:
+        self.assertGreaterEqual(wiki_reader._WIKI_STAMP_CACHE.shared_ttl_seconds, 600.0)
+        _drop_process_caches()
+        clear_all_read_caches()
+        first = wiki_reader.wiki_sync_stamp()
+        _drop_process_caches()
+        with CaptureQueriesContext(connection) as ctx:
+            second = wiki_reader.wiki_sync_stamp()
+        self.assertEqual(first, second)
+        self.assertEqual(len(ctx), 0)
+
+    def test_public_prefetch_tailors_entries_for_wiki_people_and_books(self) -> None:
+        from content import public_prefetch
+        from events import queries as event_queries
+
+        book_entries = public_prefetch._stamp_entries(
+            "/books/some-book.html", editorial_only=False, event_detail=False
+        )
+        self.assertEqual(book_entries, [(catalogue._SYNCED_STAMPS_CACHE._shared, "all")])
+
+        people_entries = public_prefetch._stamp_entries(
+            "/people/some-person.html", editorial_only=False, event_detail=False
+        )
+        people_caches = [cache for cache, _ in people_entries]
+        self.assertIn(catalogue._SYNCED_STAMPS_CACHE._shared, people_caches)
+        self.assertIn(catalogue._EVENT_CREDIT_STAMP_CACHE._shared, people_caches)
+        self.assertIn(event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, people_caches)
+        self.assertNotIn(wiki_reader._WIKI_STAMP_CACHE._shared, people_caches)
+
+        wiki_entries = public_prefetch._stamp_entries(
+            "/wiki/some-topic", editorial_only=False, event_detail=False
+        )
+        wiki_caches = [cache for cache, _ in wiki_entries]
+        self.assertIn(catalogue._SYNCED_STAMPS_CACHE._shared, wiki_caches)
+        self.assertIn(event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, wiki_caches)
+        self.assertIn(wiki_reader._WIKI_STAMP_CACHE._shared, wiki_caches)
+        self.assertNotIn(catalogue._EVENT_CREDIT_STAMP_CACHE._shared, wiki_caches)
+
+    def test_cold_slug_wiki_and_person_batch_shared_reads_and_skip_graph_rescan(self) -> None:
+        from content import person_content
+        from core.ttl_cache import prefetch_shared_entries
+
+        pages = wiki_reader.wiki_pages()
+        people = catalogue.people()
+        books = catalogue.books()
+        if len(pages) < 2 or len(people) < 2 or not books:
+            self.skipTest("need at least 2 wiki pages, 2 people, and 1 book in fixture")
+
+        # 1. Warm shared episode-graph-derived + person-paths + registration-counts via first slug.
+        _drop_process_caches()
+        clear_all_read_caches()
+        self.assertEqual(self.client.get(pages[0]["public_path"]).status_code, 200)
+        self.assertEqual(self.client.get(people[0]["public_path"]).status_code, 200)
+
+        # 2. Cold second wiki slug on a cold worker: must not re-read/validate wiki_graph,
+        #    and must batch miss dependencies in one prefetch_shared_entries call.
+        _drop_process_caches()
+        with (
+            mock.patch.object(
+                wiki_content,
+                "_published_episode_concepts",
+                side_effect=AssertionError(
+                    "warm _EPISODE_GRAPH_DERIVED_CACHE must skip _published_episode_concepts"
+                ),
+            ),
+            mock.patch(
+                "core.ttl_cache.prefetch_shared_entries",
+                wraps=prefetch_shared_entries,
+            ) as spy_prefetch,
+        ):
+            cold_wiki = self.client.get(pages[1]["public_path"])
+        self.assertEqual(cold_wiki.status_code, 200)
+        self.assertTrue(
+            any(
+                any(c is wiki_content._EPISODE_GRAPH_DERIVED_CACHE._shared for c, _ in call.args[0])
+                for call in spy_prefetch.call_args_list
+            )
+        )
+        warm_wiki = self.client.get(pages[1]["public_path"])
+        self.assertEqual(cold_wiki.content, warm_wiki.content)
+
+        # 3. Cold second person slug on a cold worker: must skip wiki_graph and batch dependencies.
+        _drop_process_caches()
+        with (
+            mock.patch.object(
+                wiki_content,
+                "_published_episode_concepts",
+                side_effect=AssertionError(
+                    "warm _EPISODE_GRAPH_DERIVED_CACHE must skip _published_episode_concepts"
+                ),
+            ),
+            mock.patch(
+                "core.ttl_cache.prefetch_shared_entries",
+                wraps=prefetch_shared_entries,
+            ) as spy_prefetch_person,
+        ):
+            cold_person = self.client.get(people[1]["public_path"])
+        self.assertEqual(cold_person.status_code, 200)
+        self.assertTrue(
+            any(
+                any(c is catalogue._PERSON_PATHS_CACHE for c, _ in call.args[0])
+                for call in spy_prefetch_person.call_args_list
+            )
+        )
+        warm_person = self.client.get(people[1]["public_path"])
+        self.assertEqual(cold_person.content, warm_person.content)
+        self.assertIsNotNone(person_content.shared_person_view(people[1]["slug"]))
+
+        # 4. Book HTML identical cold vs warm.
+        _drop_process_caches()
+        clear_all_read_caches()
+        cold_book = self.client.get(books[0]["public_path"])
+        warm_book = self.client.get(books[0]["public_path"])
+        self.assertEqual(cold_book.status_code, 200)
+        self.assertEqual(cold_book.content, warm_book.content)
+
+    def test_episode_graph_derived_cache_invalidates_only_on_source_writes(self) -> None:
+        cache = wiki_content._EPISODE_GRAPH_DERIVED_CACHE
+        for label in (
+            "cb_knowledge_base.knowledgebasepage",
+            "content.synceddocument",
+            "cb_content_sync.contentsource",
+            "events.event",
+        ):
+            self.assertTrue(cache.matches_model(self._model(label)), label)
+        for noisy in (
+            "events.eventregistration",
+            "event_registrants.eventregistration",
+            "cb_content_sync.webhooklog",
+        ):
+            self.assertFalse(cache.matches_model(self._model(noisy)), noisy)
