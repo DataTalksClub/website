@@ -10,6 +10,7 @@ from __future__ import annotations
 from community_base.jobs import schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 
+from .health import STALL_CHECK_HANDLER, STALL_CHECK_SCHEDULE
 from .services import reconcile_due
 
 RECONCILE_HANDLER = "events.livestream_reconcile"
@@ -22,4 +23,20 @@ def run_reconcile(context: JobContext, payload: JobPayload) -> None:
     reconcile_due()
 
 
+@register_handler(STALL_CHECK_HANDLER)
+def run_stall_check(context: JobContext, payload: JobPayload) -> None:
+    """Every 5 minutes: alert the ops channel if the reconcile stopped ticking."""
+
+    del context, payload
+    from .health import check_and_alert
+
+    check_and_alert()
+
+
 schedule(RECONCILE_HANDLER, cron="* * * * *", payload={}, name=RECONCILE_SCHEDULE)
+schedule(
+    STALL_CHECK_HANDLER,
+    cron="*/5 * * * *",
+    payload={},
+    name=STALL_CHECK_SCHEDULE,
+)
