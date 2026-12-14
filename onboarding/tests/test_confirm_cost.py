@@ -55,7 +55,13 @@ from test_support.cache_calls import count_cache_calls
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 ANSWERS = {"about_me": "Synthetic data"}
-SLACK_PROFILE = {"about_me": "Synthetic data", "public_profile_consent": "on"}
+SLACK_PROFILE = {
+    "about_me": "Synthetic data",
+    "public_profile_consent": "on",
+    "rules_guidelines": "on",
+    "rules_asking": "on",
+    "rules_promotion": "on",
+}
 SLACK_JOIN = "/slack?join=1"
 
 #: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 3 lower).

@@ -99,7 +99,17 @@ def _slack_join(client: Client, email: str, **extra: str) -> Any:
         user = User.objects.create_user(username=email, email=email)
         EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     client.force_login(user)
-    return client.post("/slack?join=1", {**PROFILE, "public_profile_consent": "on", **extra})
+    return client.post(
+        "/slack?join=1",
+        {
+            **PROFILE,
+            "public_profile_consent": "on",
+            "rules_guidelines": "on",
+            "rules_asking": "on",
+            "rules_promotion": "on",
+            **extra,
+        },
+    )
 
 
 def _ready_member_for(user: User) -> User:

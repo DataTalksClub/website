@@ -36,7 +36,15 @@ class PartnerCodeOnboardingTests(TestCase):
         self.client.force_login(_member(name, verified=False))
         self.client.post(
             f"/slack?join=1{query}",
-            {**PROFILE, "partner": "SYNTH-ONB", "public_profile_consent": "on", **data},
+            {
+                **PROFILE,
+                "partner": "SYNTH-ONB",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+                **data,
+            },
         )
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
@@ -124,11 +132,25 @@ class PartnerCodeOnboardingTests(TestCase):
         self.client.force_login(member)
         self.client.post(
             "/slack?join=1&partner=SYNTH-ONB",
-            {"partner": "SYNTH-ONB", "public_profile_consent": "on", **PROFILE},
+            {
+                "partner": "SYNTH-ONB",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+                **PROFILE,
+            },
         )
         self.client.post(
             "/slack?join=1&partner=SYNTH-ONB",
-            {"partner": "SYNTH-ONB", "public_profile_consent": "on", **PROFILE},
+            {
+                "partner": "SYNTH-ONB",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+                **PROFILE,
+            },
         )
         self.assertEqual(PartnerRedemption.objects.filter(user=member).count(), 1)
         self.assertEqual(PartnerCode.objects.get().redemption_count, 1)

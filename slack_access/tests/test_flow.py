@@ -62,7 +62,13 @@ class FlowTests(TestCase):
             )
         )
         # The request page's form is the profile-completion step (intake 2955fb98).
-        self.profile = {"about_me": "Study data", "public_profile_consent": "on"}
+        self.profile = {
+            "about_me": "Study data",
+            "public_profile_consent": "on",
+            "rules_guidelines": "on",
+            "rules_asking": "on",
+            "rules_promotion": "on",
+        }
 
     def apply(self, user=None, sponsor=True):
         from slack_access import request_details

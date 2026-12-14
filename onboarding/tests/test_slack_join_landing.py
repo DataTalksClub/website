@@ -204,7 +204,14 @@ class SlackLandingJoinTests(TestCase):
         self.assertContains(form, f'name="invite" value="{token}"')
         self.client.post(
             f"{JOIN}&invite={token}",
-            {"about_me": "Invited bio", "invite": token, "public_profile_consent": "on"},
+            {
+                "about_me": "Invited bio",
+                "invite": token,
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+            },
         )
         self.assertEqual(Application.objects.get(user=applicant).sponsor_id, sponsor.pk)
 
@@ -229,6 +236,9 @@ class SlackLandingJoinTests(TestCase):
                         "about_me": "Partner bio",
                         "partner": "SYNTH-JOIN",
                         "public_profile_consent": "on",
+                        "rules_guidelines": "on",
+                        "rules_asking": "on",
+                        "rules_promotion": "on",
                     },
                 )
                 intent = PendingIntent.objects.get(user=user, action="slack")

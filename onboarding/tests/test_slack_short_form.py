@@ -21,7 +21,12 @@ from slack_access.models import Application, LinkedInEvidence
 
 User = get_user_model()
 JOIN = "/slack?join=1"
-CONSENT = {"public_profile_consent": "on"}
+CONSENT = {
+    "public_profile_consent": "on",
+    "rules_guidelines": "on",
+    "rules_asking": "on",
+    "rules_promotion": "on",
+}
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 

@@ -538,3 +538,20 @@ class JoinFlowAppeal(models.Model):
 
     def __str__(self):
         return f"slack-join-appeal:{self.pk}"
+
+
+class RulesAcknowledgement(models.Model):
+    """When a person ticked the three community-rules boxes on the Slack join form.
+
+    One row per account: the first acknowledgement is kept, a later submit does
+    not move it. ``documents`` names the guideline pages the boxes linked to.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    acknowledged_at = models.DateTimeField(default=timezone.now)
+    documents = models.JSONField(default=list)
+
+    def __str__(self):
+        return f"slack-rules-acknowledgement:{self.pk}"

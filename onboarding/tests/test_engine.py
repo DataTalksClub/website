@@ -116,7 +116,16 @@ JOIN = "/slack?join=1"
 def _join(client, data, query: str = ""):
     """Post the Join Slack form on /slack (AC revisions 4-5: the only Slack form)."""
 
-    return client.post(f"{JOIN}{query}", {"public_profile_consent": "on", **data})
+    return client.post(
+        f"{JOIN}{query}",
+        {
+            "public_profile_consent": "on",
+            "rules_guidelines": "on",
+            "rules_asking": "on",
+            "rules_promotion": "on",
+            **data,
+        },
+    )
 
 
 class SlackEntryTests(TestCase):

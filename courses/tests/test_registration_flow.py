@@ -32,7 +32,13 @@ from slack_access.models import Application
 #: The Slack request is the profile step on /slack (intake 2955fb98), and so
 #: is the questionnaire the course form continues to.
 SLACK_JOIN = "/slack?join=1"
-SLACK_PROFILE = {"about_me": "Study data", "public_profile_consent": "on"}
+SLACK_PROFILE = {
+    "about_me": "Study data",
+    "public_profile_consent": "on",
+    "rules_guidelines": "on",
+    "rules_asking": "on",
+    "rules_promotion": "on",
+}
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)

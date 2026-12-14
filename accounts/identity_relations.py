@@ -22,6 +22,7 @@ _MANDATORY_RELATIONS = (
     # collisions fail a merge closed; approval and decision actors remain provenance.
     AccountRelationSpec("slack_access.Application", "user", "reparent"),
     AccountRelationSpec("slack_access.Membership", "user", "reparent"),
+    AccountRelationSpec("slack_access.RulesAcknowledgement", "user", "reparent"),
     AccountRelationSpec("slack_access.Application", "approved_by", "provenance_alias"),
     AccountRelationSpec("slack_access.Decision", "actor", "provenance_alias"),
     AccountRelationSpec("slack_access.InviteDestination", "rotated_by", "provenance_alias"),

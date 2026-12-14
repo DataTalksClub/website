@@ -95,7 +95,16 @@ class SlackPostRoundTripTests(TestCase):
         # takes a questionnaire.
         self.client.force_login(self.applicant)
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.post(JOIN, {"about_me": "c", "public_profile_consent": "on"})
+            response = self.client.post(
+                JOIN,
+                {
+                    "about_me": "c",
+                    "public_profile_consent": "on",
+                    "rules_guidelines": "on",
+                    "rules_asking": "on",
+                    "rules_promotion": "on",
+                },
+            )
         self.assertRedirects(
             response, reverse("slack-access:application"), fetch_redirect_response=False
         )
@@ -293,7 +302,16 @@ class SlackPostRoundTripTests(TestCase):
         self.assertContains(invalid, "Request access")
         self.assertContains(invalid, "a11y-error-summary")
         self.assertFalse(Application.objects.filter(user=self.applicant).exists())
-        applied = self.client.post(JOIN, {"about_me": "c", "public_profile_consent": "on"})
+        applied = self.client.post(
+            JOIN,
+            {
+                "about_me": "c",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+            },
+        )
         self.assertEqual(applied.status_code, 302)
         pending = self.client.get(url)
         self.assertContains(pending, "Option 1: ask a member to vouch for you")
@@ -308,7 +326,16 @@ class SlackPostRoundTripTests(TestCase):
         self.assertContains(response, "Option 1: ask a member to vouch for you")
         self.assertNotContains(response, "Request access")
         # The join form refuses too: it sends the person back to the panel.
-        again = self.client.post(JOIN, {"about_me": "z", "public_profile_consent": "on"})
+        again = self.client.post(
+            JOIN,
+            {
+                "about_me": "z",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+            },
+        )
         self.assertEqual(again["Location"], "/slack?join=1#join")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
         application.refresh_from_db()
@@ -328,7 +355,16 @@ class SlackPostRoundTripTests(TestCase):
         self.client.force_login(unverified)
         url = reverse("slack-access:application")
         self.assertEqual(self.client.post(url, {"about_me": "z"})["Location"], "/slack?join=1#join")
-        response = self.client.post(JOIN, {"about_me": "z", "public_profile_consent": "on"})
+        response = self.client.post(
+            JOIN,
+            {
+                "about_me": "z",
+                "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
+            },
+        )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/onboarding/sent/"))
         self.assertFalse(Application.objects.filter(user=unverified).exists())
@@ -490,6 +526,9 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
         answers = {
             "action": "shared_links",
             "public_profile_consent": "on",
+            "rules_guidelines": "on",
+            "rules_asking": "on",
+            "rules_promotion": "on",
             "display_name": "Ada L",
             "about_me": "Data engineer",
             "github_url": "https://github.com/ada",
@@ -524,6 +563,9 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
             {
                 "action": "shared_links",
                 "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
                 "display_name": "Ada L",
                 "about_me": "Analytics engineer",
                 "linkedin_url": "https://www.linkedin.com/in/ada/",
@@ -555,6 +597,9 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
         return {
             "action": "shared_links",
             "public_profile_consent": "on",
+            "rules_guidelines": "on",
+            "rules_asking": "on",
+            "rules_promotion": "on",
             "display_name": "Ada L",
             "about_me": "Data engineer",
             **links,
@@ -620,6 +665,9 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
             {
                 "action": "shared_links",
                 "public_profile_consent": "on",
+                "rules_guidelines": "on",
+                "rules_asking": "on",
+                "rules_promotion": "on",
                 "display_name": "Ada",
                 "about_me": "Bio",
             }

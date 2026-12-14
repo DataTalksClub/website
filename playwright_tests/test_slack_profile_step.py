@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 SCREENSHOTS = Path(".tmp/screenshots/slack-profile-step")
 SCREENSHOTS.mkdir(parents=True, exist_ok=True)
 WORKSPACE = "TSYNTHPW01"
-WIDTHS = [390, 1440, 1920]
+WIDTHS = [360, 390, 1440, 1920]
 
 
 def _person(name, **profile):
@@ -182,6 +182,23 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
     page.get_by_label("GitHub profile URL").fill("https://github.com/synth-person")
     page.get_by_label("Personal website").fill("https://synthetic.example/")
     consent.check()
+    # The three community-rules boxes are mandatory: one left unticked blocks the request.
+    rules = [
+        panel.locator(f'[name="{n}"]')
+        for n in ("rules_guidelines", "rules_asking", "rules_promotion")
+    ]
+    for box in rules[:2]:
+        box.check()
+    panel.get_by_role("button", name="Request access", exact=True).click()
+    expect(
+        panel.locator(".a11y-error").get_by_text(
+            "Confirm that you have read the rules for promoting"
+        )
+    ).to_be_visible()
+    _shot(page, "rules-error", width)
+    assert not Application.objects.filter(user=user).exists()
+    for box in rules:
+        box.check()
     page.locator('[data-slack-join="form"]').get_by_role(
         "button", name="Request access", exact=True
     ).click()

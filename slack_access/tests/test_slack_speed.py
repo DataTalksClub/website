@@ -204,10 +204,18 @@ class SlackJoinRouteTests(TestCase):
         # This TestCase includes savepoints and the database rate-limit fallback.
         with CaptureQueriesContext(connection) as ctx:
             response = client.post(
-                "/slack?join=1", {"about_me": "hello bio", "public_profile_consent": "on"}
+                "/slack?join=1",
+                {
+                    "about_me": "hello bio",
+                    "public_profile_consent": "on",
+                    "rules_guidelines": "on",
+                    "rules_asking": "on",
+                    "rules_promotion": "on",
+                },
             )
         self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(ctx), 15)
+        # One of these is the rules-acknowledgement INSERT (three mandatory boxes).
+        self.assertLessEqual(len(ctx), 16)
         self.assertTrue(Application.objects.filter(user=applicant).exists())
 
     def test_rate_limit_admit_does_not_pin_subsequent_reads_to_primary(self):

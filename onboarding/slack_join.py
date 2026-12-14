@@ -161,6 +161,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     gets the account-verification link first.
     """
 
+    from slack_access.rules import record_acknowledgement
     from slack_access.services import ApplicationAlreadyExists
 
     from .views import OUTCOME_ENVIRON_KEY, _finish, _remember
@@ -177,6 +178,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     if not form.is_valid():
         return form
     cleaned = form.cleaned_data
+    record_acknowledgement(user)
     try:
         result = services.start_intent(
             action="slack",

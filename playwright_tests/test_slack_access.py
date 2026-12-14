@@ -55,6 +55,8 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     expect(page.locator(".a11y-error-summary")).to_be_visible()
     page.get_by_label("Short bio").fill("Study data")
     page.locator('[name="public_profile_consent"]').check()
+    for rule in ("rules_guidelines", "rules_asking", "rules_promotion"):
+        page.locator(f'[name="{rule}"]').check()
     page.get_by_role("button", name="Request access", exact=True).click()
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     application = Application.objects.get(user=applicant)

@@ -14,7 +14,12 @@ GITHUB = "https://github.com/synthetic-public"
 X = "https://x.com/synthetic_x"
 BIO = "I want to discuss data pipelines"
 NAME = "Synthetic Display Name"
-CONSENT = {"public_profile_consent": "on"}
+CONSENT = {
+    "public_profile_consent": "on",
+    "rules_guidelines": "on",
+    "rules_asking": "on",
+    "rules_promotion": "on",
+}
 
 
 def rows(application):

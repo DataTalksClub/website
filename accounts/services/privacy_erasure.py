@@ -58,6 +58,7 @@ _ACCOUNT_RECORDS = (
     ("accounts.UserSession", "user_id"),
     ("partners.PartnerRedemption", "user_id"),
     ("slack_access.Application", "user_id"),
+    ("slack_access.RulesAcknowledgement", "user_id"),
     ("events.SeriesRegistration", "user_id"),
     ("courses.LeaderboardComplaint", "reporter_id"),
     ("cb_coursework.LeaderboardComplaint", "reporter_id"),

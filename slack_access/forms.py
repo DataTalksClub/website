@@ -1,6 +1,8 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
+from django.urls import reverse
+from django.utils.html import format_html
 
 from . import linkedin_short_links, services, shared_links
 
@@ -263,3 +265,44 @@ class VouchLinksForm(SlackProfileForm):
             for name in self.field_order
             if self.add_prefix(name) in self.data
         }
+
+
+#: The existing community docs the join form's three rules boxes link to (the
+#: pages under /docs/general/guidelines/; no rules are restated here).
+RULES_DOCUMENTS = (
+    (
+        "rules_guidelines",
+        "general/guidelines/",
+        "community guidelines",
+        "I have read and agree to follow the",
+    ),
+    ("rules_asking", "general/guidelines/asking-for-help/", "how to ask questions", "I have read"),
+    (
+        "rules_promotion",
+        "general/guidelines/promotion/",
+        "rules for promoting my own content",
+        "I have read the",
+    ),
+)
+RULES_FIELD_NAMES = tuple(name for name, *_ in RULES_DOCUMENTS)
+RULES_DOCUMENT_PATHS = tuple(path for _, path, *_ in RULES_DOCUMENTS)
+
+
+def rules_acknowledgement_fields():
+    """The three mandatory checkboxes, each labelled with a link to its existing doc."""
+
+    fields = {}
+    for name, path, text, lead in RULES_DOCUMENTS:
+        fields[name] = forms.BooleanField(
+            label=format_html(
+                '{} <a href="{}" target="_blank" rel="noopener">{}</a>',
+                lead,
+                reverse("docs-page", args=[path]),
+                text,
+            ),
+            error_messages={"required": f"Confirm that you have read the {text}."},
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        )
+        # The summary lists the message alone: the label carries a link.
+        fields[name].error_only = True  # type: ignore[attr-defined]
+    return fields

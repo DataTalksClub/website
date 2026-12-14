@@ -16,7 +16,7 @@ from typing import Any
 
 from django import forms
 
-from slack_access.forms import SlackProfileForm, VouchLinksForm
+from slack_access.forms import SlackProfileForm, VouchLinksForm, rules_acknowledgement_fields
 
 NEWSLETTER_LABEL = "Send me the weekly DataTalks.Club newsletter. I can unsubscribe at any time."
 NEWSLETTER_REQUIRED_ERROR = "Tick the box to subscribe to the newsletter."
@@ -66,6 +66,7 @@ class SlackEntranceForm(VouchLinksForm):
         self.fields = _with_contact_fields(
             self.fields, ask_email=ask_email, ask_newsletter=ask_newsletter
         )
+        self.fields.update(rules_acknowledgement_fields())
         self.fields["public_profile_consent"] = consent
 
 
