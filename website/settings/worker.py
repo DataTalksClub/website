@@ -6,10 +6,25 @@ from .production import *  # noqa: F403
 
 # jobs_run_due calls the existing fenced runner in this dedicated process.
 # Never use this settings module for Gunicorn: sync runs handlers inline.
+# Slow attendee/launch mail runs on the package ThreadPoolExecutor
+# (``community_base.jobs.operations.run_due``) alongside the serial
+# deadline ticks: marking a handler parallel also defers its inline
+# ``on_commit`` submit, so the 5-minute reminder planner stays a fast
+# DB-only claim and the per-minute livestream reconcile never waits
+# behind a Relay mail batch (intake 9bc3b086; parent 9bd73a78).
 COMMUNITY_BASE = {
     **COMMUNITY_BASE,  # noqa: F405
     "JOBS_BACKEND": "sync",
-    "JOBS_PARALLEL_HANDLERS": ("coursework.deadline_action", "coursework.deadline_reminder"),
+    "JOBS_PARALLEL_HANDLERS": (
+        "coursework.deadline_action",
+        "coursework.deadline_reminder",
+        "event_registrants.send_reminder",
+        "event_registrants.registration_confirmed",
+        "event_registrants.seat_verification",
+        "event_registrants.stream_calendar_update",
+        "events.dtc_launch_mail_batch",
+        "cb_mail.deliver",
+    ),
 }
 
 # Relay hosts the site's schedules only where the boot step syncs them

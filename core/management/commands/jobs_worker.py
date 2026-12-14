@@ -14,6 +14,7 @@ from core import page_refresh_process
 from core.job_handoffs import poll_handoffs
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
+from core.worker_priority import run_priority_due
 from core.worker_schedules import dispatch_due_schedules
 from events.launch_mail import recover_launches_from_old_workers
 
@@ -73,6 +74,20 @@ class Command(BaseCommand):
                 except Exception as error:
                     logger.error(
                         "worker schedules failed (%s); retry next poll",
+                        type(error).__name__,
+                        extra={"exception_type": type(error).__name__},
+                    )
+                try:
+                    # Deadline ticks first: a bulk reminder/mail batch queued
+                    # earlier must not hold the per-minute livestream
+                    # reconcile behind it. Reuses the durable claim/lease
+                    # path; jobs_run_due below skips what is already done.
+                    # No heartbeat touch here: liveness stays honest, the
+                    # stall check proves deadline progress.
+                    run_priority_due()
+                except Exception as error:
+                    logger.error(
+                        "worker priority failed (%s); retry next poll",
                         type(error).__name__,
                         extra={"exception_type": type(error).__name__},
                     )
