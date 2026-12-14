@@ -289,10 +289,14 @@ def _suppress(context: JobContext, ids: list, reason: str) -> None:
 
 
 def recover_launches_from_old_workers() -> None:
-    """Requeue only launches an old rolling worker rejected before doing any work."""
+    """Recover launch and calendar jobs an old worker did not recognize."""
+    from event_registrants.registrant_mail import STREAM_CALENDAR_HANDLER
+
     now = timezone.now()
     JobIntent.objects.filter(
-        handler=HANDLER, status=JobIntent.Status.DEAD, last_error="unknown_handler"
+        handler__in=(HANDLER, STREAM_CALENDAR_HANDLER),
+        status=JobIntent.Status.DEAD,
+        last_error="unknown_handler",
     ).update(
         status=JobIntent.Status.PENDING,
         attempts=0,

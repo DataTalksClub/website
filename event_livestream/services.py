@@ -5,10 +5,10 @@ Timeline for an ``auto`` row (all provider work goes through Dapier):
 * before start − 60 min: ``waiting``;
 * from start − 60 min: ``prepare`` creates or reconciles the YouTube broadcast
   and stream and points the Zoom meeting's custom livestream at them
-  (``prepared``); a reschedule re-prepares against the same ids;
+  (``prepared``). The event and its attendee calendar invites then point at
+  the YouTube link. A reschedule re-prepares against the same ids;
 * from start − 10 min: when the row holds a real prepared watch URL, the
-  existing launch path (``events.admin_services.launch_event``) points the
-  event's Join link at it and queues the one launch email batch.  The row
+  existing launch path queues the one launch email batch. The row
   stays ``prepared``: the notice is tracked by ``published_ref``, never by the
   lifecycle, so it can neither end the row nor hold the start back;
 * from the scheduled start: ``start`` asks Dapier to start Zoom's livestream,
@@ -59,6 +59,7 @@ HORIZON_PAST = timedelta(hours=6)
 HORIZON_FUTURE = timedelta(days=30)
 #: After this long without YouTube reporting live, record it for the operator.
 LIVE_GRACE = timedelta(minutes=10)
+HOST_START_ALERT_DELAY = timedelta(minutes=5)
 _ZOOM_ID = re.compile(r"[0-9]{9,12}")
 _SOURCE_REF = re.compile(r"[a-z0-9:._-]{0,120}")
 _TITLE_UNSAFE = re.compile(r"[<>]")
@@ -121,6 +122,9 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
         "state": row.state,
         "state_label": EventLivestream.State(row.state).label,
         "provider_ready": row.provider_ready,
+        "zoom_livestream_configured": bool(
+            row.provider_ready and row.prepared_for_start == event.start_datetime
+        ),
         "watch_url": row.watch_url or None,
         "studio_url": row.studio_url or None,
         "prepare_at": _iso(prepare_at(event)),
@@ -373,6 +377,8 @@ def _prepare(row: EventLivestream, event: Event, now: datetime) -> None:
     row.studio_url = str(result.get("studio_url") or "")[:300]
     if not row.broadcast_id or not row.watch_url:
         raise DapierError("dapier_error", "Dapier prepared no broadcast.")
+    if result.get("zoom_livestream_configured") is not True:
+        raise DapierError("dapier_error", "Zoom did not confirm the custom streaming setup.")
     row.provider_ready = True
     row.prepared_for_start = event.start_datetime
     row.prepared_at = now
@@ -458,6 +464,27 @@ def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
         return False
 
 
+def _record_waiting_for_host(row: EventLivestream, now: datetime) -> None:
+    if row.last_error_code == "meeting_not_started" or now < (
+        row.event.start_datetime + HOST_START_ALERT_DELAY
+    ):
+        return
+    row.last_error_code = "meeting_not_started"
+    row.last_error_message = "Zoom has not reported the host meeting as started."
+    row.last_error_at = now
+    logger.warning("livestream_waiting_for_zoom_host", extra={"event_ref": event_ref(row.event)})
+    try:
+        from accounts.services.newsletter_sync_health import send_ops_alert
+
+        send_ops_alert(
+            f"Zoom host meeting not started for event {row.event.public_id or row.event.slug}",
+            {"livestream_waiting_for_zoom_host": 1},
+            period=f"livestream-wait-{row.event.content_id}-{row.event.start_datetime.isoformat()}",
+        )
+    except Exception:
+        logger.exception("livestream_host_start_alert_failed")
+
+
 def _start(row: EventLivestream, now: datetime) -> bool:
     try:
         dapier.call(
@@ -469,7 +496,16 @@ def _start(row: EventLivestream, now: datetime) -> bool:
             },
         )
     except DapierError as error:
+        # The host can start the preconfigured custom stream from Zoom before
+        # the worker's request reaches it. Keep the existing broadcast in use.
+        try:
+            _check(row, now)
+        except DapierError:
+            pass
+        if row.state in {State.LIVE, State.FINISHED}:
+            return True
         if error.code in dapier.WAITING_CODES:
+            _record_waiting_for_host(row, now)
             return False
         raise
     row.started_at = now
@@ -479,9 +515,22 @@ def _start(row: EventLivestream, now: datetime) -> bool:
 
 def _check(row: EventLivestream, now: datetime) -> None:
     result = dapier.call("check", {"broadcast_id": row.broadcast_id, "stream_id": row.stream_id})
-    if result.get("life_cycle_status") == "live":
-        row.live_at = now
+    provider_state = result.get("life_cycle_status")
+    actual_start = result.get("actual_start_time")
+    if isinstance(actual_start, str):
+        try:
+            observed = datetime.fromisoformat(actual_start)
+        except ValueError:
+            observed = None
+        if observed is not None and observed.utcoffset() is not None:
+            row.live_at = observed
+    if provider_state == "live":
+        row.live_at = row.live_at or now
         row.state = State.LIVE
+    elif provider_state == "complete":
+        row.state = State.FINISHED
+        if row.live_at is not None:
+            _clear_error(row)
     elif row.started_at and now - row.started_at > LIVE_GRACE:
         raise DapierError(
             "not_live",
@@ -505,6 +554,30 @@ def _studio_launch(row: EventLivestream, event: Event, ref: str) -> bool:
     latest = _latest_launch(event.pk)
     launched = latest.payload.get("stream_ref") if latest is not None else None
     return launched is not None and launched not in {ref, row.published_ref}
+
+
+def _publish_prepared_calendar(row: EventLivestream, event: Event) -> Event:
+    from events.admin_services import EventAdminError, publish_prepared_stream
+    from events.stream_location import youtube_stream_url
+
+    watch = youtube_stream_url(row.watch_url)
+    if (
+        not watch
+        or row.prepared_for_start != event.start_datetime
+        or (event.platform == "custom" and event.location == watch)
+        or _studio_launch(row, event, _link_ref(row))
+    ):
+        return event
+    try:
+        return publish_prepared_stream(
+            event.content_id,
+            watch,
+            expected_sequence=event.ics_sequence,
+            context=ServiceContext.from_current(actor_ref="system:event-livestream"),
+        )
+    except EventAdminError:
+        logger.warning("livestream_calendar_update_deferred", extra={"event_ref": event_ref(event)})
+        return event
 
 
 def _publish_link(row: EventLivestream, event: Event, ref: str) -> None:
@@ -671,6 +744,14 @@ def advance(row: EventLivestream, now: datetime) -> None:
         if row.mode == Mode.MANUAL or row.state in {State.SENT, State.FAILED}:
             return
         if has_ended(event.start_datetime, event.end_datetime, now):
+            if row.broadcast_id and not row.live_at and row.state != State.FINISHED:
+                try:
+                    _check(row, now)
+                except DapierError:
+                    logger.warning(
+                        "livestream_final_provider_check_failed",
+                        extra={"event_ref": event_ref(event)},
+                    )
             if row.state != State.FINISHED:
                 row.state = State.FINISHED
             return
@@ -694,6 +775,9 @@ def advance(row: EventLivestream, now: datetime) -> None:
         ):
             # Resumed from manual with resources still prepared for this start.
             row.state = State.PREPARED
+        if row.state == State.PREPARED:
+            event = _publish_prepared_calendar(row, event)
+            row.event = event
         if row.state in {State.PREPARED, State.STARTING, State.LIVE} and row.broadcast_id:
             ensure_thumbnail(row, event, now)
         noticed = True

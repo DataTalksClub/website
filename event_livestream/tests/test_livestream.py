@@ -28,6 +28,7 @@ from event_livestream.services import (
     retry_livestream,
     serialize,
 )
+from event_registrants.registrant_mail import STREAM_CALENDAR_HANDLER
 from events.launch_mail import HANDLER
 from events.tests.cohort_fixtures import make_event
 from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
@@ -75,6 +76,7 @@ class FakeDapier:
                 "stream_id": payload.get("stream_id") or "stream-1",
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
+                "zoom_livestream_configured": True,
                 **created,
             }
         if op == "delete":
@@ -180,14 +182,19 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(prepare["zoom_meeting_id"], ZOOM)
         self.assertEqual(prepare["event_ref"], f"dtc-event-{self.event.content_id}")
 
-        # Up to T-10 attendees get nothing.
+        # At preparation, the event link changes and one calendar update is queued.
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
+        join = self.client.get(reverse("public-event-join", args=[self.event.public_id]))
+        self.assertRedirects(join, WATCH, fetch_redirect_response=False)
+
+        # Up to T-10 there is no separate "starting soon" email.
         row = self._tick(self.start - timedelta(minutes=11))
         self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
-        self.event.refresh_from_db()
-        self.assertNotEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
 
-        # At T-10 the prepared link becomes the Join link and its one batch is queued;
-        # the lifecycle stays prepared.
+        # At T-10 the separate launch notice is queued; the lifecycle stays prepared.
         row = self._tick(self.start - timedelta(minutes=10))
         self.assertEqual(row.state, "prepared")
         self.assertEqual(row.sent_at, None)
@@ -241,6 +248,51 @@ class LivestreamStateMachineTests(TestCase):
         # Later ticks do not upload it again.
         self._tick(self.start - timedelta(minutes=30))
         self.assertEqual(len(self.fake.thumbnails), 1)
+
+    def test_waiting_for_zoom_alerts_once_without_stopping_automatic_retries(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        with patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert:
+            row = self._tick(self.start + timedelta(minutes=5))
+            self.assertEqual(row.state, "prepared")
+            self.assertEqual(row.last_error_code, "meeting_not_started")
+            self._tick(self.start + timedelta(minutes=6))
+            self.assertEqual(alert.call_count, 1)
+            self.fake.meeting_started = True
+            row = self._tick(self.start + timedelta(minutes=7))
+        self.assertEqual(row.state, "starting")
+        self.assertEqual(row.last_error_code, "")
+
+    def test_zoom_manual_custom_launch_preserves_the_prepared_link(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        self._tick(self.start - timedelta(minutes=10))
+        self.fake.youtube_live = True
+        self.fake.fail["start"] = DapierError("provider_error", "Zoom is already streaming.")
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "sent")
+        self.assertEqual(row.last_error_code, "")
+        self.assertEqual(self._location(), WATCH)
+        self.assertEqual(self._batches(), 1)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
+
+    def test_completed_youtube_broadcast_records_actual_start_without_sending_a_launch(
+        self,
+    ) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        started = self.start + timedelta(minutes=2)
+
+        def ended_broadcast(op, payload, **kwargs):
+            if op == "check":
+                return {"life_cycle_status": "complete", "actual_start_time": started.isoformat()}
+            return self.fake(op, payload, **kwargs)
+
+        with patch.object(dapier, "call", ended_broadcast):
+            row = self._tick(self.start + timedelta(hours=2))
+        self.assertEqual(row.state, "finished")
+        self.assertEqual(row.live_at, started)
+        self.assertEqual(self._batches(), 0)
 
     def test_thumbnail_failure_is_loud_retried_and_never_blocks_the_stream(self) -> None:
         self._enable()
@@ -350,6 +402,7 @@ class LivestreamStateMachineTests(TestCase):
 
         self._enable()
         self._tick(self.start - timedelta(minutes=30))
+        self.event.refresh_from_db()
         launch_event(
             self.event.content_id,
             "https://www.youtube.com/watch?v=zzzzzzzzzzz",
@@ -387,6 +440,7 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(row.published_ref, "")
         self.assertEqual(self._batches(), 0)
         self.assertEqual(self._location(), before)
+        self.assertFalse(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).exists())
 
     def test_obsolete_preparation_is_never_sent(self) -> None:
         self._enable()
@@ -400,7 +454,7 @@ class LivestreamStateMachineTests(TestCase):
         row = self._tick(new_start - timedelta(minutes=8))
         self.assertEqual(row.published_ref, "")
         self.assertEqual(self._batches(), 0)
-        self.assertNotEqual(self._location(), WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
 
     def test_late_preparation_sends_once_the_link_exists(self) -> None:
         self._enable()
@@ -452,6 +506,7 @@ class LivestreamStateMachineTests(TestCase):
 
         self._enable()
         self._tick(self.start - timedelta(minutes=30))
+        self.event.refresh_from_db()
         other = "https://www.youtube.com/watch?v=zzzzzzzzzzz"
         launch_event(
             self.event.content_id,
@@ -491,6 +546,7 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(row.state, "manual")
         self.assertEqual(self._batches(), 2)
         self.assertEqual(self._location(), other)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 2)
 
     def test_new_prepared_link_after_notice_sends_an_update(self) -> None:
         self._enable()

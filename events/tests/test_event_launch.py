@@ -25,6 +25,7 @@ from django.conf import settings
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from icalendar import Calendar
 from requests.exceptions import ConnectionError
 
 from accounts.models import User
@@ -34,7 +35,13 @@ from core.mail_context import resolve_mail_context, site_url
 from core.models import AuditEvent, MailTemplatePublication
 from courses.models import CourseRegistration, RegistrationCampaign
 from event_registrants.models import CohortSignupEvents
-from event_registrants.registrant_mail import REMINDER_PURPOSE, event_page_url
+from event_registrants.registrant_mail import (
+    REMINDER_PURPOSE,
+    STREAM_CALENDAR_HANDLER,
+    STREAM_CALENDAR_PURPOSE,
+    event_page_url,
+    send_registration_confirmed,
+)
 from events import launch_mail
 from events.cohorts import public_qna_link
 from events.identity import canonical_detail_path
@@ -84,6 +91,34 @@ class StudioEventLaunchTests(TestCase):
                 "sequence": self.event.ics_sequence if sequence is None else sequence,
             },
         )
+
+    def test_stream_link_update_reuses_the_registration_invite_uid(self):
+        seat = self._seat("calendar-guest")
+        self._seat("cancelled", status=EventRegistration.Status.CANCELLED)
+        self._seat("imported", acquisition_metadata={"source": "academy-sessions"})
+        confirmation = send_registration_confirmed(seat)
+        old_ics = Calendar.from_ical(
+            confirmation.transport_options["calendar_alternative"]["content"]
+        )
+        old_event = old_ics.walk("VEVENT")[0]
+
+        response = self._post()
+        self.assertContains(response, "Join link saved.")
+        self._seat("registered-after-update")
+        intent = JobIntent.objects.get(handler=STREAM_CALENDAR_HANDLER)
+        self.assertEqual(run_intent(intent.pk), "succeeded")
+        delivery = EmailDelivery.objects.get(purpose=STREAM_CALENDAR_PURPOSE)
+        self.assertEqual(delivery.recipient_email, seat.normalized_email)
+        invite = Calendar.from_ical(delivery.transport_options["calendar_alternative"]["content"])
+        updated = invite.walk("VEVENT")[0]
+        self.assertEqual(invite["method"], "REQUEST")
+        self.assertEqual(updated["uid"], old_event["uid"])
+        self.assertEqual(int(str(updated["sequence"])), int(str(old_event["sequence"])) + 1)
+        self.assertEqual(str(updated["location"]), VIDEO)
+        self.assertEqual(str(updated["url"]), VIDEO)
+        self.assertNotIn(OLD_ZOOM, updated.to_ical().decode())
+        self.assertEqual(run_intent(intent.pk), "not_claimed")
+        self.assertEqual(EmailDelivery.objects.filter(purpose=STREAM_CALENDAR_PURPOSE).count(), 1)
 
     def _course_invitees(self, series):
         family = make_family("synthetic-launch-course", "Synthetic launch course")

@@ -12,7 +12,7 @@ from ``Event.ics_sequence`` (bumped on every reschedule or cancellation).
 
 The join destination mirrors the mail: a Zoom event points at the gated
 ``public-event-join`` redirect (the raw Zoom link never leaves the server),
-every other event at its public page.
+a prepared YouTube broadcast at its video, and other events at their public page.
 """
 
 from __future__ import annotations
@@ -100,6 +100,7 @@ def build_vevent(
     event: Any, *, attendee_email: str | None = None, method: str = "REQUEST"
 ) -> ICalEvent:
     """Build the single ``VEVENT`` for ``event`` (attendee audience)."""
+    from events.stream_location import youtube_stream_url
 
     vevent = ICalEvent()
     vevent.add("summary", event.title)
@@ -115,8 +116,14 @@ def build_vevent(
     vevent.add("uid", f"event-{event.public_id}@datatalks.club")
 
     detail_url, join_url = event_urls(event)
-    if getattr(event, "platform", "") == "zoom":
+    platform = getattr(event, "platform", "")
+    stream_url = (
+        youtube_stream_url(getattr(event, "location", "")) if platform == "custom" else None
+    )
+    if platform == "zoom":
         community_url = join_url
+    elif stream_url:
+        community_url = stream_url
     else:
         community_url = detail_url
     description = (getattr(event, "description", "") or "").strip()
@@ -126,10 +133,12 @@ def build_vevent(
         body = f"{description}\n\nJoin: {community_url}"
     else:
         body = f"Join: {community_url}"
+    if stream_url:
+        body = f"{body}\nEvent page: {detail_url}"
     vevent.add("description", body)
     vevent.add("url", community_url)
     location = community_url
-    if getattr(event, "platform", "") != "zoom" and getattr(event, "location", ""):
+    if not stream_url and platform != "zoom" and getattr(event, "location", ""):
         location = str(event.location).strip() or community_url
     vevent.add("location", vText(location))
 

@@ -1127,15 +1127,21 @@ def update_event(
 
 
 @transaction.atomic
-def launch_event(
-    event_id: uuid.UUID,
-    stream_url: str,
-    *,
-    expected_sequence: int,
-    context: ServiceContext,
-) -> LaunchResult:
-    """Save this occurrence's join location and enqueue its launch mail together."""
-    from events.launch_mail import launch_available, queue_launch_mail
+def publish_prepared_stream(
+    event_id: uuid.UUID, stream_url: str, *, expected_sequence: int, context: ServiceContext
+) -> Event:
+    """Publish the prepared watch link and update attendees' calendar entries."""
+    event, canonical = _stream_target(event_id, stream_url)
+    before = _save_stream_location(event, canonical, expected_sequence)
+    if before is not None:
+        _audit_event_write(
+            action="events.admin.stream_prepared", event=event, before=before, context=context
+        )
+    return event
+
+
+def _stream_target(event_id: uuid.UUID, stream_url: str) -> tuple[Event, str]:
+    from events.launch_mail import launch_available
     from events.stream_location import youtube_stream_url
 
     canonical = youtube_stream_url(stream_url)
@@ -1144,6 +1150,41 @@ def launch_event(
     event = _resolve_event(event_id, queryset=Event.objects.select_for_update())
     if not launch_available(event):
         raise EventAdminError("Only scheduled or live online events can be launched.", status=409)
+    return event, canonical
+
+
+def _save_stream_location(
+    event: Event, canonical: str, expected_sequence: int
+) -> dict[str, Any] | None:
+    from event_registrants.registrant_mail import queue_stream_calendar_update
+
+    if event.location == canonical and event.platform == "custom":
+        return None
+    if event.ics_sequence != expected_sequence:
+        raise EventAdminError(
+            "The event changed. Check its current link before trying again.", status=409
+        )
+    before = _audit_snapshot(event)
+    event.location = canonical
+    event.platform = "custom"
+    event.ics_sequence += 1
+    event.save(update_fields=("location", "platform", "ics_sequence", "updated_at"))
+    queue_stream_calendar_update(event)
+    return before
+
+
+@transaction.atomic
+def launch_event(
+    event_id: uuid.UUID,
+    stream_url: str,
+    *,
+    expected_sequence: int,
+    context: ServiceContext,
+) -> LaunchResult:
+    """Save this occurrence's join location and enqueue its launch mail together."""
+    from events.launch_mail import queue_launch_mail
+
+    event, canonical = _stream_target(event_id, stream_url)
     if event.event_series_id is not None:
         from event_qna.series_rooms import ensure_series_room
 
@@ -1154,21 +1195,9 @@ def launch_event(
 
         if not EventQnaSession.objects.filter(event=event).exists():
             ensure_event_qna(event_id)
-    changed = event.location != canonical or event.platform != "custom"
-    before = None
-    if changed:
-        if event.ics_sequence != expected_sequence:
-            raise EventAdminError(
-                "The event changed. Check its current link before trying again.",
-                status=409,
-            )
-        before = _audit_snapshot(event)
-        event.location = canonical
-        event.platform = "custom"
-        event.ics_sequence += 1
-        event.save(update_fields=("location", "platform", "ics_sequence", "updated_at"))
+    before = _save_stream_location(event, canonical, expected_sequence)
     result = queue_launch_mail(event)
-    if changed or not result.repeat:
+    if before is not None or not result.repeat:
         _audit_event_write(
             action="events.admin.launched",
             event=event,

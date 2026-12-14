@@ -61,6 +61,7 @@ from event_registrants.sender import mail_sender_kwargs
 
 CONFIRMED_PURPOSE = "event-registration-confirmed"
 REMINDER_PURPOSE = "event-reminder"
+STREAM_CALENDAR_PURPOSE = "event-stream-calendar-update"
 MAIL_CATEGORY = "events"
 DEFAULT_TIMEZONE = "Europe/Berlin"
 #: ``acquisition_metadata["source"]`` values written by import scripts.
@@ -72,6 +73,8 @@ PLAN_HANDLER = "event_registrants.plan_reminders"
 SEND_HANDLER = "event_registrants.send_reminder"
 CONFIRMED_HANDLER = "event_registrants.registration_confirmed"
 VERIFICATION_HANDLER = "event_registrants.seat_verification"
+STREAM_CALENDAR_HANDLER = "event_registrants.stream_calendar_update"
+STREAM_CALENDAR_PAGE_SIZE = 50
 #: The package's own reminder schedule.  It plans fixed 24h/20m reminders for
 #: every event and sends a purpose this site has no template for; the site's
 #: planner above replaces it, so the site drops it from the registry.
@@ -288,6 +291,117 @@ def calendar_alternative_for(registration: Any) -> dict[str, str] | None:
         "method": "REQUEST",
         "name": "event.ics",
     }
+
+
+def queue_stream_calendar_update(event: Any) -> None:
+    """Record an attendee calendar fan-out in the same commit as the watch link."""
+    from community_base.jobs import dispatch_after_commit
+
+    key = f"{STREAM_CALENDAR_HANDLER}:{event.pk}:{event.ics_sequence}"
+    dispatch_after_commit(
+        STREAM_CALENDAR_HANDLER,
+        key,
+        {
+            "event_id": event.pk,
+            "sequence": event.ics_sequence,
+            "cutoff": timezone.now().isoformat(),
+        },
+    )
+
+
+@transaction.atomic
+def stream_calendar_update_job(context: Any, payload: dict) -> None:
+    from community_base.events.models import Event, EventRegistration, SeriesOccurrenceOptOut
+    from community_base.jobs import dispatch_after_commit
+    from community_base.jobs.runner import PermanentJobError, RetryableJobError, renew_lease
+    from community_base.kernel.access import can_access
+    from community_base.kernel.conf import get
+    from django.db.models.functions import Coalesce
+    from django.utils.dateparse import parse_datetime
+
+    from core.models import MailTemplatePublication
+    from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from events.launch_mail import launch_available
+    from events.stream_location import youtube_stream_url
+
+    event_id = payload.get("event_id")
+    sequence = payload.get("sequence")
+    cutoff_value = payload.get("cutoff")
+    cursor = payload.get("after")
+    cutoff = parse_datetime(cutoff_value) if isinstance(cutoff_value, str) else None
+    if type(event_id) is not int or type(sequence) is not int or cutoff is None:
+        raise PermanentJobError("invalid_stream_calendar_update_payload")
+    event = Event.objects.select_related("event_series").filter(pk=event_id).first()
+    if event is None or event.ics_sequence != sequence or not launch_available(event):
+        return
+    watch = youtube_stream_url(event.location) if event.platform == "custom" else None
+    if watch is None:
+        return
+
+    seats = (
+        EventRegistration.objects.filter(event=event, status=EventRegistration.Status.CONFIRMED)
+        .annotate(confirmed_at=Coalesce("verified_at", "created_at"))
+        .filter(confirmed_at__lte=cutoff)
+        .select_related("user")
+        .order_by("pk")
+    )
+    if cursor:
+        seats = seats.filter(pk__gt=cursor)
+    page = list(seats[: STREAM_CALENDAR_PAGE_SIZE + 1])
+    if not page or not renew_lease(context.job_id, context.lease_token):
+        return
+    if (
+        get("MAIL_BACKEND") == "relay"
+        and not MailTemplatePublication.objects.filter(key=STREAM_CALENDAR_PURPOSE).exists()
+    ):
+        raise RetryableJobError("stream_calendar_update_template_not_published")
+
+    opt_outs = SeriesOccurrenceOptOut.objects.filter(event=event).values_list(
+        "user_id", "user__email"
+    )
+    exclusions = list(opt_outs)
+    skipped_users = {user_id for user_id, _ in exclusions}
+    skipped_emails = {email.strip().lower() for _, email in exclusions if email}
+    sender = mail_sender_kwargs(event)
+    for registration in page[:STREAM_CALENDAR_PAGE_SIZE]:
+        user = registration.user
+        email = registration.normalized_email.strip().lower()
+        if (
+            not email
+            or is_imported(registration)
+            or registration.user_id in skipped_users
+            or email in skipped_emails
+            or (
+                user is not None
+                and (not user.is_active or (user.email or "").strip().lower() != email)
+            )
+            or not can_access(user, event)
+            or (event.event_series_id is not None and not can_access(user, event.event_series))
+        ):
+            continue
+        calendar = calendar_alternative_for(registration)
+        if calendar is None:
+            raise RetryableJobError("stream_calendar_update_invite_unavailable")
+        send_package_mail(
+            purpose=STREAM_CALENDAR_PURPOSE,
+            to=email,
+            context={"event_title": event.title, "stream_url": watch},
+            idempotency_key=mail_idempotency_key(
+                STREAM_CALENDAR_PURPOSE, str(event_id), str(sequence), str(registration.pk)
+            ),
+            category=MAIL_CATEGORY,
+            user=user,
+            sender=sender.get("sender"),
+            extra={**(sender.get("extra") or {}), "calendar_alternative": calendar},
+        )
+
+    if len(page) > STREAM_CALENDAR_PAGE_SIZE:
+        after = str(page[STREAM_CALENDAR_PAGE_SIZE - 1].pk)
+        dispatch_after_commit(
+            STREAM_CALENDAR_HANDLER,
+            f"{STREAM_CALENDAR_HANDLER}:{event_id}:{sequence}:{after}",
+            {**payload, "after": after},
+        )
 
 
 def send_registration_confirmed(registration: Any):
@@ -941,7 +1055,7 @@ def send_reminder_job(context: Any, payload: dict) -> None:
 
 
 def register_jobs() -> None:
-    """Register the three handlers and the five-minute schedule (app ready)."""
+    """Register attendee-mail handlers and the five-minute schedule (app ready)."""
 
     from community_base.jobs import registry
 
@@ -949,6 +1063,7 @@ def register_jobs() -> None:
     registry.register_handler(SEND_HANDLER)(send_reminder_job)
     registry.register_handler(CONFIRMED_HANDLER)(registration_confirmed_job)
     registry.register_handler(VERIFICATION_HANDLER)(seat_verification_job)
+    registry.register_handler(STREAM_CALENDAR_HANDLER)(stream_calendar_update_job)
     registry.schedule(
         PLAN_HANDLER, "*/5 * * * *", {}, name="event_registrants.plan_reminders.every_5_minutes"
     )
