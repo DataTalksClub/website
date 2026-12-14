@@ -1377,8 +1377,10 @@ class HomepageSchemaTests(TestCase):
         self.assertEqual(node["@id"], "https://datatalks.club/#organization")
         self.assertIn("https://www.instagram.com/datatalksclub/", node["sameAs"])
         self.assertIn("https://www.tiktok.com/@datatalksclub", node["sameAs"])
+        self.assertIn("https://bsky.app/profile/datatalksclub.bsky.social", node["sameAs"])
+        self.assertIn("https://mastodon.social/@datatalksclub", node["sameAs"])
         self.assertIn("https://www.meetup.com/berlin-datatalks-club/", node["sameAs"])
-        self.assertEqual(len(node["sameAs"]), 8)
+        self.assertEqual(len(node["sameAs"]), 10)
         self.assertNotIn("Offer", found[0])
 
 

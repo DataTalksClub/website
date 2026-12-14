@@ -74,6 +74,8 @@ SOCIAL_LINKS = (
     ("GitHub", "https://github.com/DataTalksClub"),
     ("Instagram", "https://www.instagram.com/datatalksclub/"),
     ("TikTok", "https://www.tiktok.com/@datatalksclub"),
+    ("Bluesky", "https://bsky.app/profile/datatalksclub.bsky.social"),
+    ("Mastodon", "https://mastodon.social/@datatalksclub"),
 )
 
 

@@ -763,6 +763,8 @@ class AcademyPageTests(TestCase):
                         "https://github.com/DataTalksClub",
                         "https://www.instagram.com/datatalksclub/",
                         "https://www.tiktok.com/@datatalksclub",
+                        "https://bsky.app/profile/datatalksclub.bsky.social",
+                        "https://mastodon.social/@datatalksclub",
                         "https://www.meetup.com/berlin-datatalks-club/",
                         "https://datatalks.club/slack.html",
                     ],
