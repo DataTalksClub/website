@@ -372,6 +372,17 @@ class PastPodcastEventLinkTests(StableEventClockTestCase):
 
 
 class PastPodcastEventQueryTests(StableEventClockTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._cached_event_episodes.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+        podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear()
+        self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._cached_event_episodes.cache_clear)
+        self.addCleanup(podcast_hub._EVENT_INDEX_STAMP_CACHE.clear)
+        self.addCleanup(podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear)
+
     def test_a_page_of_cards_resolves_its_episodes_from_one_index(self) -> None:
         with patch(
             "content.podcast_hub.ordered_podcasts", wraps=podcast_hub.ordered_podcasts

@@ -495,9 +495,11 @@ def _note_update(model: type[Any], count: int) -> None:
 
     if count:
         from core.page_cache import note_model_write
+        from core.ttl_cache import invalidate_ttl_caches_for_model
         from courses.services.member_home_cache import note_member_home_structure_write
 
         note_model_write(model)
+        invalidate_ttl_caches_for_model(model)
         note_member_home_structure_write(model)
 
 

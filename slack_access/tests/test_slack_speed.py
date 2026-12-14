@@ -69,7 +69,8 @@ class SlackSpeedReviewTests(TestCase):
             Application.objects.create(user=_person(f"listed{index}"))
         self._review_queries()  # Warms per-process caches, like production workers.
         client = authenticated_studio_client(self.reviewer)
-        with self.assertNumQueries(14):
+        # 772b8f24 coalesced staff nav permission checks into 1 query (14 -> 11).
+        with self.assertNumQueries(11):
             response = client.get(reverse("studio:slack-review"))
         self.assertEqual(response.status_code, 200)
 
