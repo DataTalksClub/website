@@ -192,8 +192,13 @@ class PublicSurfaceTests(CohortFixture):
 
 class QnaReadBudgetTests(CohortFixture):
     def test_public_board_and_qr_read_the_event_and_room_once(self) -> None:
+        # 36628289 rides the own Q&A session on the event row, so a
+        # standalone room resolves in memory via _preloaded_standalone_room
+        # with no separate session read: one event FROM, zero session FROM,
+        # with the session JOINed into that single event read.
         path = f"/events/{self.first.public_id}/{self.first.slug}/qna/"
-        tables = (self.first._meta.db_table, EventQnaSession._meta.db_table)
+        event_table = self.first._meta.db_table
+        session_table = EventQnaSession._meta.db_table
         for suffix in ("", "qr.svg", "qr.png"):
             with self.subTest(suffix=suffix), CaptureQueriesContext(connection) as queries:
                 response = self.client.get(path + suffix)
@@ -202,8 +207,10 @@ class QnaReadBudgetTests(CohortFixture):
             statements = [query["sql"] for query in queries.captured_queries]
             self.assertTrue(all(sql.startswith("SELECT ") for sql in statements))
             self.assertFalse(any(EventQnaRateLimit._meta.db_table in sql for sql in statements))
-            for table in tables:
-                self.assertEqual(sum(f'FROM "{table}"' in sql for sql in statements), 1)
+            self.assertEqual(sum(f'FROM "{event_table}"' in sql for sql in statements), 1)
+            self.assertEqual(sum(f'FROM "{session_table}"' in sql for sql in statements), 0)
+            event_sql = next(sql for sql in statements if f'FROM "{event_table}"' in sql)
+            self.assertIn(session_table, event_sql)
 
     @patch("event_qna.views._PUBLIC_RATE_LIMIT", 1)
     @patch("event_qna.views.time", return_value=3_000_001)
