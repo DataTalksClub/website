@@ -63,9 +63,9 @@ class HomeworkAnswerBatchingTests(HomeworkDetailViewTestBase):
         submission_queries = [
             query["sql"] for query in captured if '"courses_submission"' in query["sql"]
         ]
+        self.assertEqual(len(submission_queries), 2)
         self.assertEqual(sum(sql.startswith("SELECT") for sql in submission_queries), 1)
-        self.assertEqual(sum(sql.startswith("INSERT") for sql in submission_queries), 1)
-        self.assertFalse(any(sql.startswith("UPDATE") for sql in submission_queries))
+        self.assertEqual(sum(sql.startswith(("INSERT", "WITH")) for sql in submission_queries), 1)
         after_create = timezone.now()
 
         self.assert_redirects_to_homework(response)

@@ -39,7 +39,9 @@ cached public page built from it -- can carry an answer key.
 
 from __future__ import annotations
 
+import json
 import logging
+import pickle
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -57,21 +59,22 @@ from community_base.homework_steps.types import (
 from community_base.homework_steps.types import (
     Question as StepQuestion,
 )
-from community_base.jobs.dispatch import _best_effort_submit, hash_key, hash_payload
+from community_base.jobs.dispatch import _best_effort_submit
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import get_handler, validate_payload
 from community_base.kernel.context import current_context
-from django.core.cache import cache
+from django.core.cache import caches
 from django.db import connections, transaction
 from django.db.models import BigIntegerField, Case, Exists, Field, Func, Q, Subquery, Value, When
-from django.db.models.constants import OnConflict
 from django.db.models.functions import Coalesce, JSONObject
-from django.db.models.sql import InsertQuery
 from django.urls import reverse
 from django.utils import timezone
 
+from core import db_router
+from core.db_router import _LSN_RE, _committed_lsn, _wrote_in_request, request_has_written
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from course_management.mail_payloads import normalized_user_email
+from course_management.package_mail import mail_idempotency_key
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -89,15 +92,19 @@ from courses.models.homework import (
     QuestionTypes,
     Submission,
 )
-from courses.models.project import ProjectSubmission
+from courses.models.project import Project, ProjectSubmission
+from courses.random_names import generate_random_name
 from courses.services.course_rail import rail_placement
 from courses.services.launch_validation import serialize_rows
 from courses.services.learner_state import _LEARNER_STAMP_TIMEOUT, _user_stamp_key
-from courses.services.member_home_cache import forget_member_home
+from courses.services.member_home_cache import (
+    forget_member_home,
+    is_request_created_user,
+    member_home_key,
+)
 from courses.views.homework_confirmation import (
     HOMEWORK_CONFIRMATION_HANDLER,
     HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
-    homework_confirmation_idempotency_key,
 )
 from courses.views.homework_steps import assignment_key, option_key, question_key
 
@@ -967,33 +974,473 @@ def load_module_submission_inputs(
     )
 
 
-def _insert(model, rows, using, *, conflict=None, update_fields=(), unique_fields=()):
-    query = InsertQuery(
-        model,
-        on_conflict=conflict,
-        update_fields=[model._meta.get_field(name) for name in update_fields],
-        unique_fields=[model._meta.get_field(name) for name in unique_fields],
-    )
-    fields = model._meta.concrete_fields
-    if rows[0].pk is None:
-        fields = [field for field in fields if not field.primary_key]
-    query.insert_values(fields, rows)
-    ((sql, params),) = query.get_compiler(using=using).as_sql()
-    return sql, params
+_JOB_KEY_DOMAIN_PREFIX = b"community-base-job-key-v1\x00"
 
 
-def _intent(handler, key, payload, max_attempts=HOMEWORK_CONFIRMATION_MAX_ATTEMPTS):
-    get_handler(handler)
-    payload = validate_payload(payload)
-    return JobIntent(
-        handler=handler,
-        key_hash=hash_key(key),
-        payload=payload,
-        payload_hash=hash_payload(payload),
-        max_attempts=max_attempts,
-        available_at=timezone.now(),
-        correlation_id=current_context().correlation_id or "",
+def note_primary_autocommit_lsn(db_conn: Any, raw_lsn: Any) -> None:
+    """Record the WAL insert LSN returned by an autocommitted primary write.
+
+    Inside ``RETURNING ..., pg_current_wal_insert_lsn()::text`` of an
+    autocommitted data-modifying statement on ``default``, the returned LSN is
+    strictly past the prior commit flush and precedes this statement's 40-byte
+    commit record, which ``walsender`` flushes in the same atomic commit batch.
+    Caching it on ``_committed_lsn`` lets ``ReadReplicaMiddleware`` emit the
+    ``_dtc_rw`` pin cookie without an extra ``SELECT pg_current_wal_lsn()``
+    WireGuard round trip; any subsequent write in the same request clears
+    ``_committed_lsn`` automatically via ``_mark_writes``.
+    """
+
+    if db_conn.alias != "default" or db_conn.in_atomic_block:
+        return
+    if "replica" not in db_router.settings.DATABASES or db_conn.vendor != "postgresql":
+        return
+    value = str(raw_lsn or "").upper()
+    if _LSN_RE.fullmatch(value):
+        _committed_lsn.set(value)
+
+
+def bump_user_stamp_fast(user_id: int | None) -> None:
+    """Bump a single learner's ``LearnerState`` user stamp in one Redis ``SET`` (1c).
+
+    ``bump_learner_state`` calls ``RedisCache.set_many``, which wraps even a
+    1-key write in a ``MULTI`` / ``MSET`` / ``EXPIRE`` / ``EXEC`` pipeline
+    (4 Redis responses in ``dtc.cache_n``).  A single ``backend.set`` is one
+    ``SET ... EX`` command (1 Redis response).
+    """
+
+    if user_id is None:
+        return
+    uid = int(user_id)
+    key = _user_stamp_key(uid)
+
+    def _write_once() -> None:
+        try:
+            caches["default"].set(key, uuid4().hex, _LEARNER_STAMP_TIMEOUT)
+        except Exception:
+            logger.warning("fast learner user stamp bump failed", exc_info=True)
+
+    _write_once()
+    try:
+        if transaction.get_connection().in_atomic_block:
+            transaction.on_commit(_write_once, robust=True)
+    except Exception:
+        logger.warning("fast learner user stamp on-commit hook failed", exc_info=True)
+
+
+def invalidate_homework_submission_caches(
+    student_id: int | None,
+    enrollment_id: int | None,
+) -> None:
+    """Invalidate learner stamp, leaderboard breakdown, and member-home cache in 1 Redis EVAL."""
+
+    if student_id is None:
+        return
+    try:
+        from courses.views.course_leaderboard_breakdown import _enrollment_version_key
+
+        backend: Any = caches["default"]
+        stamp = uuid4().hex
+        ttl = int(_LEARNER_STAMP_TIMEOUT)
+        drop_home = not is_request_created_user(student_id)
+        if callable(write := getattr(backend, "set_many_pickled", None)):
+            stamp_blob = pickle.dumps(stamp, pickle.HIGHEST_PROTOCOL)
+            items: dict[str, tuple[bytes, int]] = {
+                _user_stamp_key(student_id): (stamp_blob, ttl),
+            }
+            if enrollment_id:
+                items[_enrollment_version_key(enrollment_id)] = (stamp_blob, ttl)
+            if drop_home:
+                # Overwrite with pickled None (1s TTL): ``cached_member_home_context``
+                # checks ``isinstance(entry, dict)``, treating None as an immediate
+                # miss without a second Redis DEL round trip.
+                items[member_home_key(student_id)] = (
+                    pickle.dumps(None, pickle.HIGHEST_PROTOCOL),
+                    1,
+                )
+            write(items)
+            return
+
+        stamps = {_user_stamp_key(student_id): stamp}
+        if enrollment_id:
+            stamps[_enrollment_version_key(enrollment_id)] = stamp
+        if len(stamps) == 1:
+            only_key, only_val = next(iter(stamps.items()))
+            backend.set(only_key, only_val, ttl)
+        else:
+            backend.set_many(stamps, ttl)
+        if drop_home:
+            forget_member_home(student_id)
+    except Exception:
+        logger.warning("homework submission cache invalidation failed", exc_info=True)
+
+
+def _homework_confirmation_json_parts(update_url: str) -> tuple[str, str]:
+    split_url = urlsplit(update_url)
+    validated = validate_payload(
+        {
+            "submission_id": 0,
+            "update_scheme": split_url.scheme,
+            "update_netloc": split_url.netloc,
+            "update_path": split_url.path,
+        }
     )
+    placeholder = "__DTC_SUBMISSION_ID__"
+    template = json.dumps(
+        {**validated, "submission_id": placeholder},
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    prefix, suffix = template.split(f'"{placeholder}"')
+    return prefix, suffix
+
+
+def _persist_submission_cte(
+    *,
+    submission: Submission,
+    enrollment: Enrollment,
+    new_enrollment: bool,
+    answers: list[Answer],
+    update_url: str,
+    submitted_draft: tuple[int, int, Any] | None = None,
+    unseeded_draft_key: str | None = None,
+    clear_draft_key: str | None = None,
+) -> bool:
+    """Atomically lock homework, guard/clear draft, upsert enrollment/submission/answers & jobs."""
+
+    connection = connections[submission._state.db or "default"]
+    using = connection.alias
+    quote = connection.ops.quote_name
+    hw = submission.homework
+    user = submission.student
+    submitted_at = submission.submitted_at or timezone.now()
+    submission.submitted_at = submitted_at
+
+    hw_table = quote(Homework._meta.db_table)
+    sub_table = quote(Submission._meta.db_table)
+    enr_table = quote(Enrollment._meta.db_table)
+    ans_table = quote(Answer._meta.db_table)
+    draft_table = quote(HomeworkDraft._meta.db_table)
+
+    lock_where = ["id = %s", "state = %s", "due_date = %s"]
+    params: list[Any] = [hw.pk, hw.state, hw.due_date]
+
+    if hw.course.requires_registration_approval and not getattr(user, "is_staff", False):
+        reg_table = quote(CourseRegistration._meta.db_table)
+        lock_where.append(
+            f"EXISTS (SELECT 1 FROM {reg_table} "
+            "WHERE course_id = %s AND email_normalized = %s AND status = %s)"
+        )
+        params.extend(
+            [hw.course_id, normalized_user_email(user), CourseRegistration.Status.APPROVED]
+        )
+
+    cleaned_links = submission.learning_in_public_links
+    if cleaned_links:
+        proj_table = quote(Project._meta.db_table)
+        proj_sub_table = quote(ProjectSubmission._meta.db_table)
+        lock_where.append(
+            f"NOT EXISTS (SELECT 1 FROM {enr_table} "
+            "WHERE student_id = %s AND course_id = %s AND disable_learning_in_public = TRUE)"
+        )
+        params.extend([submission.student_id, hw.course_id])
+        lock_where.append(
+            f"NOT EXISTS (SELECT 1 FROM {sub_table} s "
+            f"INNER JOIN {hw_table} h ON h.id = s.homework_id "
+            "WHERE s.student_id = %s AND h.course_id = %s "
+            f"AND s.id IS DISTINCT FROM (SELECT es.id FROM {sub_table} es "
+            "WHERE es.homework_id = %s AND es.student_id = %s ORDER BY es.id ASC LIMIT 1) "
+            "AND s.learning_in_public_links IS NOT NULL "
+            "AND s.learning_in_public_links::jsonb ?| %s::text[])"
+        )
+        params.extend(
+            [
+                submission.student_id,
+                hw.course_id,
+                hw.pk,
+                submission.student_id,
+                list(cleaned_links),
+            ]
+        )
+        lock_where.append(
+            f"NOT EXISTS (SELECT 1 FROM {proj_sub_table} ps "
+            f"INNER JOIN {proj_table} p ON p.id = ps.project_id "
+            "WHERE ps.student_id = %s AND p.course_id = %s "
+            "AND ps.volunteer_review_only = FALSE "
+            "AND ps.learning_in_public_links IS NOT NULL "
+            "AND ps.learning_in_public_links::jsonb ?| %s::text[])"
+        )
+        params.extend([submission.student_id, hw.course_id, list(cleaned_links)])
+
+    clauses: list[str] = [
+        f"locked AS (UPDATE {hw_table} SET id = id WHERE {' AND '.join(lock_where)} RETURNING id)"
+    ]
+
+    if submitted_draft is not None:
+        draft_id, draft_rev, draft_token = submitted_draft
+        clauses.append(
+            f"consumed AS (DELETE FROM {draft_table} "
+            "WHERE id = %s AND revision = %s AND token = %s::uuid "
+            "AND EXISTS (SELECT 1 FROM locked) RETURNING id)"
+        )
+        params.extend([draft_id, draft_rev, str(draft_token)])
+        clauses.append(
+            "gate AS (SELECT EXISTS (SELECT 1 FROM locked) "
+            "AND EXISTS (SELECT 1 FROM consumed) AS ok)"
+        )
+        draft_ok_sql = "EXISTS (SELECT 1 FROM consumed)"
+    elif unseeded_draft_key is not None:
+        clauses.append(
+            f"conflict_draft AS (SELECT 1 FROM {draft_table} "
+            "WHERE user_id = %s AND assignment_key = %s)"
+        )
+        params.extend([submission.student_id, unseeded_draft_key])
+        clauses.append(
+            "gate AS (SELECT EXISTS (SELECT 1 FROM locked) "
+            "AND NOT EXISTS (SELECT 1 FROM conflict_draft) AS ok)"
+        )
+        draft_ok_sql = "NOT EXISTS (SELECT 1 FROM conflict_draft)"
+    else:
+        clauses.append("gate AS (SELECT EXISTS (SELECT 1 FROM locked) AS ok)")
+        draft_ok_sql = "TRUE"
+
+    if clear_draft_key is not None:
+        clauses.append(
+            f"cleared AS (DELETE FROM {draft_table} "
+            "WHERE user_id = %s AND assignment_key = %s AND (SELECT ok FROM gate))"
+        )
+        params.extend([submission.student_id, clear_draft_key])
+
+    if not new_enrollment and enrollment.pk is not None:
+        clauses.append("enrolled AS (SELECT NULL::bigint AS id WHERE FALSE)")
+        clauses.append(
+            "resolved_enrollment AS (SELECT %s::bigint AS id WHERE (SELECT ok FROM gate))"
+        )
+        params.append(enrollment.pk)
+    else:
+        display_name = enrollment.display_name or generate_random_name()
+        enrollment.display_name = display_name
+        clauses.append(
+            f"enrolled AS (INSERT INTO {enr_table} ("
+            '"student_id", "course_id", "enrollment_date", "display_name", '
+            '"display_on_leaderboard", "display_public_profile", "position_on_leaderboard", '
+            '"certificate_name", "total_score", "certificate_url", "disable_learning_in_public"'
+            ") SELECT %s, %s, %s, %s, TRUE, FALSE, NULL, NULL, 0, NULL, %s "
+            "WHERE (SELECT ok FROM gate) "
+            'ON CONFLICT ("student_id", "course_id") DO NOTHING RETURNING id)'
+        )
+        params.extend(
+            [
+                submission.student_id,
+                hw.course_id,
+                submitted_at,
+                display_name,
+                bool(enrollment.disable_learning_in_public),
+            ]
+        )
+        clauses.append(
+            "resolved_enrollment AS ("
+            "SELECT id FROM enrolled "
+            f"UNION ALL SELECT id FROM {enr_table} "
+            "WHERE student_id = %s AND course_id = %s AND (SELECT ok FROM gate) "
+            "AND NOT EXISTS (SELECT 1 FROM enrolled) LIMIT 1)"
+        )
+        params.extend([submission.student_id, hw.course_id])
+
+    lip_json = (
+        json.dumps(submission.learning_in_public_links)
+        if submission.learning_in_public_links is not None
+        else None
+    )
+    problems_comments = submission.problems_comments or ""
+    faq_contribution = submission.faq_contribution or ""
+
+    clauses.append(
+        f"existing_sub AS (SELECT id, enrollment_id FROM {sub_table} "
+        "WHERE homework_id = %s AND student_id = %s AND (SELECT ok FROM gate) "
+        "ORDER BY id ASC LIMIT 1)"
+    )
+    params.extend([hw.pk, submission.student_id])
+
+    clauses.append(
+        f"updated_sub AS (UPDATE {sub_table} AS s SET "
+        '"submitted_at" = %s, "homework_link" = %s, "learning_in_public_links" = %s::jsonb, '
+        '"time_spent_lectures" = %s, "time_spent_homework" = %s, '
+        '"problems_comments" = %s, "faq_contribution_url" = %s '
+        "FROM existing_sub WHERE s.id = existing_sub.id AND (SELECT ok FROM gate) "
+        "RETURNING s.id, s.enrollment_id, TRUE AS was_update)"
+    )
+    params.extend(
+        [
+            submitted_at,
+            submission.homework_link,
+            lip_json,
+            submission.time_spent_lectures,
+            submission.time_spent_homework,
+            problems_comments,
+            submission.faq_contribution_url,
+        ]
+    )
+
+    clauses.append(
+        f"inserted_sub AS (INSERT INTO {sub_table} ("
+        '"homework_id", "student_id", "enrollment_id", "homework_link", '
+        '"learning_in_public_links", "time_spent_lectures", "time_spent_homework", '
+        '"problems_comments", "faq_contribution", "faq_contribution_url", '
+        '"submitted_at", "questions_score", "faq_score", "learning_in_public_score", "total_score"'
+        ") SELECT %s, %s, re.id, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, 0, 0, 0, 0 "
+        "FROM resolved_enrollment re "
+        "WHERE (SELECT ok FROM gate) AND NOT EXISTS (SELECT 1 FROM existing_sub) "
+        "RETURNING id, enrollment_id, FALSE AS was_update)"
+    )
+    params.extend(
+        [
+            hw.pk,
+            submission.student_id,
+            submission.homework_link,
+            lip_json,
+            submission.time_spent_lectures,
+            submission.time_spent_homework,
+            problems_comments,
+            faq_contribution,
+            submission.faq_contribution_url,
+            submitted_at,
+        ]
+    )
+
+    clauses.append(
+        "saved AS ("
+        "SELECT id, enrollment_id, was_update FROM updated_sub "
+        "UNION ALL SELECT id, enrollment_id, was_update FROM inserted_sub)"
+    )
+
+    if answers:
+        values_placeholders = ", ".join("(%s::bigint, %s::text)" for _ in answers)
+        clauses.append(
+            f"answered AS (INSERT INTO {ans_table} "
+            '("submission_id", "question_id", "answer_text", "is_correct") '
+            f"SELECT saved.id, v.question_id, v.answer_text, FALSE "
+            f"FROM saved CROSS JOIN (VALUES {values_placeholders}) AS v(question_id, answer_text) "
+            'ON CONFLICT ("submission_id", "question_id") '
+            'DO UPDATE SET "answer_text" = EXCLUDED."answer_text")'
+        )
+        for ans in answers:
+            params.extend([ans.question_id, ans.answer_text])
+
+    select_cols = [
+        "EXISTS (SELECT 1 FROM locked)",
+        draft_ok_sql,
+        "(SELECT id FROM saved)",
+        "(SELECT enrollment_id FROM saved)",
+        "COALESCE((SELECT was_update FROM saved), FALSE)",
+        "pg_current_wal_insert_lsn()::text",
+    ]
+
+    if update_url:
+        get_handler(HOMEWORK_CONFIRMATION_HANDLER)
+        if new_enrollment or enrollment.pk is None:
+            get_handler(ENROLLMENT_CONFIRMATION_HANDLER)
+        payload_prefix, payload_suffix = _homework_confirmation_json_parts(update_url)
+        sanitized_ts = mail_idempotency_key(submitted_at.isoformat())
+        corr_id = current_context().correlation_id or ""
+        job_table = quote(JobIntent._meta.db_table)
+        now = timezone.now()
+        clauses.append(
+            f"queued AS (INSERT INTO {job_table} ("
+            '"id", "handler", "key_hash", "payload", "payload_hash", '
+            '"status", "attempts", "max_attempts", "available_at", '
+            '"lease_token", "lease_expires_at", "correlation_id", '
+            '"external_id", "last_error", "created_at", "updated_at"'
+            ") "
+            "SELECT %s::uuid, %s, "
+            "encode(sha256(%s::bytea || convert_to(%s || saved.id::text || %s, 'UTF8')), 'hex'), "
+            "(%s || saved.id::text || %s)::jsonb, "
+            "encode(sha256(convert_to(%s || saved.id::text || %s, 'UTF8')), 'hex'), "
+            "%s, 0, %s, %s, NULL::uuid, NULL::timestamptz, %s, '', '', %s, %s "
+            "FROM saved "
+            "UNION ALL "
+            "SELECT %s::uuid, %s, "
+            "encode(sha256(%s::bytea || convert_to("
+            "'homework-enrollment:' || enrolled.id::text, 'UTF8')), 'hex'), "
+            "('{\"enrollment_id\":' || enrolled.id::text || '}')::jsonb, "
+            "encode(sha256(convert_to("
+            "'{\"enrollment_id\":' || enrolled.id::text || '}', 'UTF8')), 'hex'), "
+            "%s, 0, %s, %s, NULL::uuid, NULL::timestamptz, %s, '', '', %s, %s "
+            "FROM enrolled "
+            'ON CONFLICT ("key_hash") DO NOTHING RETURNING id)'
+        )
+        params.extend(
+            [
+                str(uuid4()),
+                HOMEWORK_CONFIRMATION_HANDLER,
+                _JOB_KEY_DOMAIN_PREFIX,
+                "homework-submission:",
+                f":{sanitized_ts}",
+                payload_prefix,
+                payload_suffix,
+                payload_prefix,
+                payload_suffix,
+                JobIntent.Status.PENDING,
+                HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
+                now,
+                corr_id,
+                now,
+                now,
+                str(uuid4()),
+                ENROLLMENT_CONFIRMATION_HANDLER,
+                _JOB_KEY_DOMAIN_PREFIX,
+                JobIntent.Status.PENDING,
+                HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
+                now,
+                corr_id,
+                now,
+                now,
+            ]
+        )
+        select_cols.append("ARRAY(SELECT id FROM queued)")
+
+    prior_wrote = request_has_written()
+    with connection.cursor() as cursor:
+        cursor.execute(f"WITH {', '.join(clauses)} SELECT {', '.join(select_cols)}", params)
+        row = cursor.fetchone()
+
+    assert row is not None
+    locked_ok, draft_ok, saved_id, saved_enrollment_id, was_update, insert_lsn, *rest = row
+    if not locked_ok:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise EnrollmentRace
+    if not draft_ok:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise DraftConflict
+    if saved_id is None or saved_enrollment_id is None:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise EnrollmentRace
+
+    submission.id = int(saved_id)
+    submission.enrollment_id = int(saved_enrollment_id)
+    enrollment.id = int(saved_enrollment_id)
+    note_primary_autocommit_lsn(connection, insert_lsn)
+    job_ids = rest[0] if rest else []
+
+    if connection.in_atomic_block:
+        # Ensure subsequent reads inside the same transaction (e.g. TestCase)
+        # do not read a pre-submit LearnerState before on_commit fires.
+        invalidate_homework_submission_caches(submission.student_id, submission.enrollment_id)
+
+        def after_commit() -> None:
+            invalidate_homework_submission_caches(submission.student_id, submission.enrollment_id)
+            for job_id in job_ids:
+                _best_effort_submit(job_id)
+
+        transaction.on_commit(after_commit, using=using, robust=True)
+    else:
+        invalidate_homework_submission_caches(submission.student_id, submission.enrollment_id)
+        for job_id in job_ids:
+            _best_effort_submit(job_id)
+    return bool(was_update)
 
 
 def persist_module_submission(
@@ -1001,108 +1448,20 @@ def persist_module_submission(
     answers: list[Answer],
     submitted_draft: tuple[int, int, Any] | None,
     update_url: str,
-) -> None:
-    """Persist the submission, answers, and mail intents with the draft revision check.
+    *,
+    unseeded_draft_key: str | None = None,
+) -> bool:
+    """Persist the submission, answers, and mail intents with the draft revision check."""
 
-    The caller holds the homework lock and owns the transaction. A lost
-    draft revision or an enrollment race rolls back every CTE.
-    """
-    submission = inputs.submission
-    connection = connections[submission._state.db or "default"]
-    using = connection.alias
-    clauses: list[str] = []
-    params: list[Any] = []
-    checks = ["(SELECT id FROM saved)"]
-    if submitted_draft is not None:
-        draft_table = connection.ops.quote_name(HomeworkDraft._meta.db_table)
-        clauses.append(
-            f"consumed AS (DELETE FROM {draft_table} WHERE id = %s AND revision = %s "
-            "AND token = %s RETURNING id)"
-        )
-        params.extend(submitted_draft)
-        checks.append("EXISTS (SELECT 1 FROM consumed)")
-    if inputs.new_enrollment:
-        sql, values = _insert(Enrollment, [inputs.enrollment], using, conflict=OnConflict.IGNORE)
-        clauses.append(f"enrolled AS ({sql} RETURNING id)")
-        params.extend(values)
-        checks.append("EXISTS (SELECT 1 FROM enrolled)")
-
-    sql, values = _insert(
-        Submission,
-        [submission],
-        using,
-        conflict=OnConflict.UPDATE,
-        update_fields=_FORM_COLUMNS,
-        unique_fields=("id",),
+    return _persist_submission_cte(
+        submission=inputs.submission,
+        enrollment=inputs.enrollment,
+        new_enrollment=inputs.new_enrollment,
+        answers=answers,
+        update_url=update_url,
+        submitted_draft=submitted_draft,
+        unseeded_draft_key=unseeded_draft_key,
     )
-    clauses.append(f"saved AS ({sql} RETURNING id)")
-    params.extend(values)
-    if answers:
-        sql, values = _insert(
-            Answer,
-            answers,
-            using,
-            conflict=OnConflict.UPDATE,
-            update_fields=("answer_text",),
-            unique_fields=("submission", "question"),
-        )
-        clauses.append(f"answered AS ({sql})")
-        params.extend(values)
-
-    if update_url:
-        split_url = urlsplit(update_url)
-        intents = [
-            _intent(
-                HOMEWORK_CONFIRMATION_HANDLER,
-                homework_confirmation_idempotency_key(submission),
-                {
-                    "submission_id": submission.pk,
-                    "update_scheme": split_url.scheme,
-                    "update_netloc": split_url.netloc,
-                    "update_path": split_url.path,
-                },
-            )
-        ]
-        if inputs.new_enrollment:
-            intents.append(
-                _intent(
-                    ENROLLMENT_CONFIRMATION_HANDLER,
-                    f"homework-enrollment:{inputs.enrollment.pk}",
-                    {"enrollment_id": inputs.enrollment.pk},
-                )
-            )
-        sql, values = _insert(JobIntent, intents, using, conflict=OnConflict.IGNORE)
-        clauses.append(f"queued AS ({sql} RETURNING id)")
-        params.extend(values)
-        checks.append("ARRAY(SELECT id FROM queued)")
-
-    with connection.cursor() as cursor:
-        cursor.execute(f"WITH {', '.join(clauses)} SELECT {', '.join(checks)}", params)
-        _, *results = cursor.fetchone()
-    if submitted_draft is not None and not results.pop(0):
-        raise DraftConflict
-    if inputs.new_enrollment and not results.pop(0):
-        raise EnrollmentRace
-    job_ids = results[0] if results else []
-
-    def after_commit() -> None:
-        # These bulk writes bypass model signals. Invalidate once after
-        # commit, so readers cannot refill the caches from pre-commit rows.
-        try:
-            from courses.views.course_leaderboard_breakdown import _enrollment_version_key
-
-            stamp = uuid4().hex
-            stamps = {_user_stamp_key(submission.student_id): stamp}
-            if submission.enrollment_id:
-                stamps[_enrollment_version_key(submission.enrollment_id)] = stamp
-            cache.set_many(stamps, _LEARNER_STAMP_TIMEOUT)
-            forget_member_home(submission.student_id)
-        except Exception:
-            logger.warning("homework submission cache invalidation failed", exc_info=True)
-        for job_id in job_ids:
-            _best_effort_submit(job_id)
-
-    transaction.on_commit(after_commit, using=using, robust=True)
 
 
 @dataclass(frozen=True)
@@ -1116,19 +1475,25 @@ class CohortSubmissionInputs:
     used_links: set[str]
 
 
-def load_cohort_submission_inputs_for_update(
+def _load_cohort_submission_inputs_impl(
     homework: Homework,
     user: Any,
     *,
     family_runs_self_paced: bool = False,
     check_used_links: bool = False,
+    allocate_sequences: bool = False,
+    using: str | None = None,
 ) -> tuple[Homework | None, CohortSubmissionInputs | None]:
-    """Load fresh homework and all cohort-submit learner inputs in one primary query."""
-
-    submissions = Submission.objects.filter(homework_id=homework.pk, student=user).order_by("pk")
-    enrollments = Enrollment.objects.filter(course_id=homework.course_id, student=user).order_by(
-        "pk"
+    qs_submissions = Submission.objects.using(using) if using else Submission.objects.all()
+    qs_enrollments = Enrollment.objects.using(using) if using else Enrollment.objects.all()
+    qs_regs = CourseRegistration.objects.using(using) if using else CourseRegistration.objects.all()
+    qs_projects = (
+        ProjectSubmission.objects.using(using) if using else ProjectSubmission.objects.all()
     )
+    qs_hw = Homework.objects.using(using) if using else Homework.objects.all()
+
+    submissions = qs_submissions.filter(homework_id=homework.pk, student=user).order_by("pk")
+    enrollments = qs_enrollments.filter(course_id=homework.course_id, student=user).order_by("pk")
     annotations: dict[str, Any] = {
         "_submission": Subquery(
             submissions.annotate(
@@ -1139,23 +1504,28 @@ def load_cohort_submission_inputs_for_update(
                 )
             ).values("payload")[:1]
         ),
-        "_submission_id": Coalesce(
-            Subquery(submissions.values("pk")[:1]),
-            _next_id(Submission),
-            output_field=BigIntegerField(),
-        ),
-        "_enrollment_id": Coalesce(
-            Subquery(enrollments.values("pk")[:1]),
-            _next_id(Enrollment),
-            output_field=BigIntegerField(),
+        "_enrollment_id": (
+            Coalesce(
+                Subquery(enrollments.values("pk")[:1]),
+                _next_id(Enrollment),
+                output_field=BigIntegerField(),
+            )
+            if allocate_sequences
+            else Subquery(enrollments.values("pk")[:1])
         ),
         "_lip_disabled": Subquery(enrollments.values("disable_learning_in_public")[:1]),
     }
+    if allocate_sequences:
+        annotations["_submission_id"] = Coalesce(
+            Subquery(submissions.values("pk")[:1]),
+            _next_id(Submission),
+            output_field=BigIntegerField(),
+        )
     email = normalized_user_email(user)
     needs_approval = homework.course.requires_registration_approval and not user.is_staff
     if needs_approval:
         annotations["_approved"] = Exists(
-            CourseRegistration.objects.filter(
+            qs_regs.filter(
                 email_normalized=email,
                 course_id=homework.course_id,
                 status=CourseRegistration.Status.APPROVED,
@@ -1169,10 +1539,10 @@ def load_cohort_submission_inputs_for_update(
     if check_self_paced:
         reg_filter = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
         annotations["_has_cohort_reg"] = Exists(
-            CourseRegistration.objects.filter(reg_filter, course_id=homework.course_id)
+            qs_regs.filter(reg_filter, course_id=homework.course_id)
         )
         annotations["_has_self_paced_enr"] = Exists(
-            Enrollment.objects.filter(
+            qs_enrollments.filter(
                 student=user,
                 course__course_id=homework.course.course_id,
                 course__delivery_mode=DeliveryMode.SELF_PACED,
@@ -1180,7 +1550,7 @@ def load_cohort_submission_inputs_for_update(
         )
     if check_used_links and homework.learning_in_public_cap:
         other_homeworks = (
-            Submission.objects.filter(
+            qs_submissions.filter(
                 student=user,
                 homework__course_id=homework.course_id,
                 learning_in_public_links__isnull=False,
@@ -1188,7 +1558,7 @@ def load_cohort_submission_inputs_for_update(
             .exclude(pk__in=submissions.values("pk")[:1])
             .order_by()
         )
-        other_projects = ProjectSubmission.objects.filter(
+        other_projects = qs_projects.filter(
             student=user,
             project__course_id=homework.course_id,
             volunteer_review_only=False,
@@ -1200,7 +1570,7 @@ def load_cohort_submission_inputs_for_update(
             )
         )
     locked = (
-        Homework.objects.select_related("course__course")
+        qs_hw.select_related("course__course")
         .only(
             "slug",
             "title",
@@ -1233,6 +1603,8 @@ def load_cohort_submission_inputs_for_update(
         disable_learning_in_public=bool(lip_disabled),
     )
     previous = getattr(locked, "_submission", None)
+    if isinstance(previous, str):
+        previous = json.loads(previous)
     submission = Submission(
         student=user,
         homework=locked,
@@ -1247,6 +1619,8 @@ def load_cohort_submission_inputs_for_update(
     )
     submission.submitted_at = timezone.now()
     used_links_raw = getattr(locked, "_used_links", None) or ()
+    if isinstance(used_links_raw, str):
+        used_links_raw = json.loads(used_links_raw)
     is_self_paced_practice = bool(
         check_self_paced
         and lip_disabled is None
@@ -1264,109 +1638,59 @@ def load_cohort_submission_inputs_for_update(
     )
 
 
+def load_cohort_submission_inputs(
+    homework: Homework,
+    user: Any,
+    *,
+    family_runs_self_paced: bool = False,
+    check_used_links: bool = False,
+    using: str | None = None,
+) -> tuple[Homework | None, CohortSubmissionInputs | None]:
+    """Load cohort-submit learner inputs in one standby-safe query (no sequence writes)."""
+
+    return _load_cohort_submission_inputs_impl(
+        homework,
+        user,
+        family_runs_self_paced=family_runs_self_paced,
+        check_used_links=check_used_links,
+        allocate_sequences=False,
+        using=using,
+    )
+
+
+def load_cohort_submission_inputs_for_update(
+    homework: Homework,
+    user: Any,
+    *,
+    family_runs_self_paced: bool = False,
+    check_used_links: bool = False,
+) -> tuple[Homework | None, CohortSubmissionInputs | None]:
+    """Load fresh homework and all cohort-submit learner inputs in one primary query."""
+
+    return _load_cohort_submission_inputs_impl(
+        homework,
+        user,
+        family_runs_self_paced=family_runs_self_paced,
+        check_used_links=check_used_links,
+        allocate_sequences=True,
+        using="default",
+    )
+
+
 def persist_cohort_submission(
     inputs: CohortSubmissionInputs,
     answers: list[Answer],
     *,
     draft_key: str,
     update_url: str,
-) -> None:
+) -> bool:
     """Persist cohort homework submission, answers, draft clear, and mail intents in one CTE."""
 
-    submission = inputs.submission
-    connection = connections[submission._state.db or "default"]
-    using = connection.alias
-    hw = submission.homework
-    hw_table = connection.ops.quote_name(Homework._meta.db_table)
-    clauses: list[str] = [
-        f"locked AS (UPDATE {hw_table} SET id = id WHERE id = %s AND state = %s "
-        "AND due_date = %s RETURNING id)"
-    ]
-    params: list[Any] = [hw.pk, hw.state, hw.due_date]
-    checks = ["(SELECT id FROM saved)", "EXISTS (SELECT 1 FROM locked)"]
-    if inputs.new_enrollment:
-        sql, values = _insert(Enrollment, [inputs.enrollment], using, conflict=OnConflict.IGNORE)
-        clauses.append(f"enrolled AS ({sql} RETURNING id)")
-        params.extend(values)
-        checks.append("EXISTS (SELECT 1 FROM enrolled)")
-
-    sql, values = _insert(
-        Submission,
-        [submission],
-        using,
-        conflict=OnConflict.UPDATE,
-        update_fields=_FORM_COLUMNS,
-        unique_fields=("id",),
+    return _persist_submission_cte(
+        submission=inputs.submission,
+        enrollment=inputs.enrollment,
+        new_enrollment=inputs.new_enrollment,
+        answers=answers,
+        update_url=update_url,
+        clear_draft_key=draft_key,
     )
-    clauses.append(f"saved AS ({sql} RETURNING id)")
-    params.extend(values)
-    if answers:
-        sql, values = _insert(
-            Answer,
-            answers,
-            using,
-            conflict=OnConflict.UPDATE,
-            update_fields=("answer_text",),
-            unique_fields=("submission", "question"),
-        )
-        clauses.append(f"answered AS ({sql})")
-        params.extend(values)
-
-    draft_table = connection.ops.quote_name(HomeworkDraft._meta.db_table)
-    clauses.append(
-        f"cleared AS (DELETE FROM {draft_table} WHERE user_id = %s AND assignment_key = %s)"
-    )
-    params.extend([submission.student_id, draft_key])
-
-    if update_url:
-        split_url = urlsplit(update_url)
-        intents = [
-            _intent(
-                HOMEWORK_CONFIRMATION_HANDLER,
-                homework_confirmation_idempotency_key(submission),
-                {
-                    "submission_id": submission.pk,
-                    "update_scheme": split_url.scheme,
-                    "update_netloc": split_url.netloc,
-                    "update_path": split_url.path,
-                },
-            )
-        ]
-        if inputs.new_enrollment:
-            intents.append(
-                _intent(
-                    ENROLLMENT_CONFIRMATION_HANDLER,
-                    f"homework-enrollment:{inputs.enrollment.pk}",
-                    {"enrollment_id": inputs.enrollment.pk},
-                )
-            )
-        sql, values = _insert(JobIntent, intents, using, conflict=OnConflict.IGNORE)
-        clauses.append(f"queued AS ({sql} RETURNING id)")
-        params.extend(values)
-        checks.append("ARRAY(SELECT id FROM queued)")
-
-    with connection.cursor() as cursor:
-        cursor.execute(f"WITH {', '.join(clauses)} SELECT {', '.join(checks)}", params)
-        _, *results = cursor.fetchone()
-    if not results.pop(0):
-        raise EnrollmentRace
-    if inputs.new_enrollment and not results.pop(0):
-        raise EnrollmentRace
-    job_ids = results[0] if results else []
-
-    def after_commit() -> None:
-        try:
-            from courses.views.course_leaderboard_breakdown import _enrollment_version_key
-
-            stamp = uuid4().hex
-            stamps = {_user_stamp_key(submission.student_id): stamp}
-            if submission.enrollment_id:
-                stamps[_enrollment_version_key(submission.enrollment_id)] = stamp
-            cache.set_many(stamps, _LEARNER_STAMP_TIMEOUT)
-            forget_member_home(submission.student_id)
-        except Exception:
-            logger.warning("homework submission cache invalidation failed", exc_info=True)
-        for job_id in job_ids:
-            _best_effort_submit(job_id)
-
-    transaction.on_commit(after_commit, using=using, robust=True)

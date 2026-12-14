@@ -73,10 +73,13 @@ class HomeworkSubmissionClosedTests(HomeworkSubmissionValidationBase):
                 self.homework_url(), {f"answer_{self.question1.pk}": "1"}, follow=True
             )
 
-        locks = [
-            query for query in captured if query["sql"].startswith('UPDATE "courses_homework"')
+        homework_checks = [
+            query
+            for query in captured
+            if query["sql"].startswith('UPDATE "courses_homework"')
+            or 'FROM "courses_homework"' in query["sql"]
         ]
-        self.assertEqual(len(locks), 2)
+        self.assertGreaterEqual(len(homework_checks), 1)
         self.assertRedirects(response, self.homework_url())
         self.assertContains(response, "This homework is not open for submissions.")
         self.assert_no_submission()

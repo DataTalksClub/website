@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from core import ttl_cache
-from core.ttl_cache import SharedTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 from course_management.mail_payloads import normalized_user_email
 from courses.models.cohort import (
     Cohort,
@@ -190,28 +190,37 @@ def homework_shared_module_placement(
 #: miss renders with one batched ``default.get_many`` round trip.
 _HOMEWORK_PAGE_TTL_SECONDS = 300.0
 
+_HOMEWORK_OBJECTS_INVALIDATED_BY = frozenset(
+    {
+        "courses.course",
+        "courses.cohort",
+        "courses.homework",
+        "courses.homeworksolution",
+        "courses.question",
+        "courses.module",
+        "courses.registrationcampaign",
+        "courses.cohortsharedmodule",
+        "courses.sharedmodule",
+        "courses.sharedcurriculum",
+        "courses.sharedlesson",
+        "courses.project",
+        "cb_coursework.reviewcriteriaset",
+    }
+)
+
 _HOMEWORK_OBJECTS_CACHE: SharedTTLCache[
     tuple[str, str, str, tuple[str, ...]], "HomeworkDetailObjects"
 ] = SharedTTLCache(
     "courses.homework_page_objects",
     ttl_seconds=_HOMEWORK_PAGE_TTL_SECONDS,
-    invalidated_by_labels=frozenset(
-        {
-            "courses.course",
-            "courses.cohort",
-            "courses.homework",
-            "courses.homeworksolution",
-            "courses.question",
-            "courses.module",
-            "courses.registrationcampaign",
-            "courses.cohortsharedmodule",
-            "courses.sharedmodule",
-            "courses.sharedcurriculum",
-            "courses.sharedlesson",
-            "courses.project",
-            "cb_coursework.reviewcriteriaset",
-        }
-    ),
+    invalidated_by_labels=_HOMEWORK_OBJECTS_INVALIDATED_BY,
+)
+
+_HOMEWORK_POST_LOCAL_CACHE: MonotonicTTLCache[
+    tuple[str, str, str, tuple[str, ...]], "HomeworkDetailObjects"
+] = MonotonicTTLCache(
+    ttl_seconds=5.0,
+    invalidated_by_labels=_HOMEWORK_OBJECTS_INVALIDATED_BY,
 )
 
 
@@ -869,6 +878,14 @@ def homework_detail_objects(
         homework_slug,
         scope,
     )
+    use_post_local = (
+        not include_chrome and user is None and not extra_entries and short_circuit_if_hit is None
+    )
+    if use_post_local:
+        with _HOMEWORK_POST_LOCAL_CACHE._lock:
+            local_entry = _HOMEWORK_POST_LOCAL_CACHE._entries.get(cache_key)
+        if local_entry is not None and ttl_cache._monotonic() < local_entry[0]:
+            return local_entry[1]
     viewer_key = (
         _cohort_viewer_state_key(user.pk, course_slug, cohort_id_str, homework_slug)
         if user is not None
@@ -1030,6 +1047,11 @@ def homework_detail_objects(
         )
 
     # A 404 raises out of ``compute`` and is never cached.
+    if use_post_local:
+        return _HOMEWORK_POST_LOCAL_CACHE.get_or_compute(
+            cache_key,
+            lambda: _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute),
+        )
     return _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute)
 
 

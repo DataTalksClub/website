@@ -238,7 +238,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertFalse(Submission.objects.exists())
 
     def test_homework_draft_autosave_stays_within_sql_and_cache_budgets(self) -> None:
-        """POST /api/homework-drafts/<id>/questions/<key> runs <=4 SQL and <=2 cache ops."""
+        """POST /api/homework-drafts/<id>/questions/<key> runs <=3 SQL (PG) / <=4 SQL and <=1-2c."""
         from test_support.cache_calls import count_cache_calls
 
         unsaved = self._page_draft()
@@ -255,7 +255,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             for sql in _app_queries(first_captured)
             if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
         ]
-        # Warm metadata on subsequent save (revision 1 -> 2): <=4 SQL, 1 write, <=2 cache ops.
+        # Warm metadata on subsequent save (revision 1 -> 2): <=3 SQL on PG (<=4 SQLite), 1c.
         with (
             CaptureQueriesContext(connection) as second_captured,
             count_cache_calls() as second_cache,
@@ -264,6 +264,9 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertEqual(second.status_code, 200, second.content)
         self.assertEqual(second.json(), {"revision": 2, "saved": True})
 
+        from django.db import transaction
+
+        is_pg = transaction.get_connection().vendor == "postgresql"
         all_sql = [
             sql
             for sql in _app_queries(second_captured)
@@ -271,10 +274,73 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         ]
         write_sql = _writes(second_captured)
         default_ops = [op for op in second_cache.calls if op.startswith("default.")]
-        self.assertLessEqual(len(all_sql), 4, all_sql)
+        self.assertLessEqual(len(all_sql), 3 if is_pg else 4, all_sql)
         self.assertEqual(len(write_sql), 1, write_sql)
-        self.assertLessEqual(len(default_ops), 2, default_ops)
+        self.assertLessEqual(len(default_ops), 1 if is_pg else 2, default_ops)
         # Even the cold first save stays compact.
-        self.assertLessEqual(len(first_all), 6, first_all)
+        self.assertLessEqual(len(first_all), 5 if is_pg else 6, first_all)
         first_default_ops = [op for op in first_cache.calls if op.startswith("default.")]
         self.assertLessEqual(len(first_default_ops), 3, first_default_ops)
+
+    def test_practice_draft_autosave_updates_canonical_practice_key_within_budget(self) -> None:
+        """Self-paced practice autosave writes dtc:practice:module:<id> and resumes on GET."""
+        from django.db import transaction
+
+        from test_support.cache_calls import count_cache_calls
+
+        Enrollment.objects.all().delete()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
+
+        page = self.client.get(self.homework_page())
+        self.assertEqual(page.context["embedded_mode"], "practice")
+        unsaved = page.context["embedded_draft"]
+        expected_key = f"dtc:practice:module:{self.module.pk}"
+        self.assertEqual(unsaved.assignment_key, expected_key)
+
+        first = self._autosave(unsaved, "practice-one")
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(first.json(), {"revision": 1, "saved": True})
+        draft_row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(draft_row.assignment_key, expected_key)
+
+        with (
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as cache_calls,
+        ):
+            second = self._autosave(unsaved, "practice-two", revision=1)
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(second.json(), {"revision": 2, "saved": True})
+
+        is_pg = transaction.get_connection().vendor == "postgresql"
+        all_sql = [
+            sql
+            for sql in _app_queries(captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        self.assertLessEqual(len(all_sql), 3 if is_pg else 4, all_sql)
+        self.assertEqual(len(_writes(captured)), 1, _writes(captured))
+        self.assertLessEqual(len(default_ops), 1 if is_pg else 2, default_ops)
+
+        reloaded = self.client.get(self.homework_step_page(self.key(self.free_form)))
+        self.assertContains(reloaded, 'value="practice-two"')
+
+    def test_blocked_draft_autosave_returns_403_without_writing_or_pinning(self) -> None:
+        """Wall-blocked learner gets 403 on draft autosave, writes 0 rows, sets no pin cookie."""
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+
+        self.cohort_2026.requires_registration_approval = True
+        self.cohort_2026.save(update_fields=["requires_registration_approval"])
+        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+
+        response = self.client.post(
+            self.save_url(self.key(self.free_form)),
+            {
+                "draft_token": "11111111-1111-1111-1111-111111111111",
+                "revision": "0",
+                "answer": "blocked-attempt",
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(HomeworkDraft.objects.exists())
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)

@@ -21,6 +21,8 @@ signed-in reader sees is private.
 from __future__ import annotations
 
 import contextlib
+import copy
+import json
 import posixpath
 import re
 import uuid
@@ -55,8 +57,9 @@ from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from core.db_router import _wrote_in_request, request_has_written
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
-from core.ttl_cache import SharedTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from course_management.observability import record_event
 from courses.course_state import cohort_last_deadlines, homework_is_live, live_cohort_is_running
 from courses.models import (
@@ -71,7 +74,7 @@ from courses.models import (
 )
 from courses.models.cohort import User
 from courses.models.homework import Answer, Homework, HomeworkState, Question, Submission
-from courses.models.project import Project, ProjectState
+from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.registration_wall import registration_wall_blocks_user
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
@@ -92,6 +95,7 @@ from courses.services.learner_state import (
 )
 from courses.services.module_homework import (
     _FENCED_CODE_RE,
+    _FORM_COLUMNS,
     _MARKDOWN_LINK_RE,
     BLOCKED,
     CLOSEST_MATCH_NOTE,
@@ -104,9 +108,11 @@ from courses.services.module_homework import (
     PgArraySubquery,
     PublicQuestion,
     ReaderEnrollments,
+    SubmissionInputs,
     _PgJsonArraySubquery,
     answer_mode,
     archive_placement,
+    bump_user_stamp_fast,
     embedded_homework_enabled,
     homework_github_url,
     homework_sections,
@@ -118,6 +124,7 @@ from courses.services.module_homework import (
     module_homework_step_path,
     module_homework_write_placement,
     next_cohort_start,
+    note_primary_autocommit_lsn,
     persist_module_submission,
     practice_assignment,
     public_questions,
@@ -582,11 +589,18 @@ def _module_homework_bundle(
                 questions_by_hw[q.homework_id].append(q)
 
         homework_bundles: dict[int, ModuleHomeworkItemBundle] = {}
+        full_by_hw_meta: dict[int, tuple[Question, ...]] = {}
+        pub_by_hw_meta: dict[int, tuple[PublicQuestion, ...]] = {}
+        prac_by_hw_meta: dict[int, Assignment] = {}
         for hw_id, hw in distinct_homeworks.items():
             full_qs = tuple(questions_by_hw[hw_id])
             pub_qs = tuple(
                 serialize_public_question(q, idx) for idx, q in enumerate(full_qs, start=1)
             )
+            prac_assign = practice_assignment(module, list(pub_qs))
+            full_by_hw_meta[hw_id] = full_qs
+            pub_by_hw_meta[hw_id] = pub_qs
+            prac_by_hw_meta[hw_id] = prac_assign
             sections = _build_sections_from_rewritten(course, hw, pub_qs, public_urls)
             q_meta: list[PreparedQuestionMeta] = []
             for pub_q in pub_qs:
@@ -618,7 +632,7 @@ def _module_homework_bundle(
                 full_questions=full_qs,
                 sections=sections,
                 question_meta=tuple(q_meta),
-                practice_assignment=practice_assignment(module, list(pub_qs)),
+                practice_assignment=prac_assign,
                 github_url=homework_github_url(hw),
                 lip_save_url=reverse(
                     "embedded_homework_answer",
@@ -688,6 +702,20 @@ def _module_homework_bundle(
             f"{archive.terminal_homework.slug}?homework_view=classic"
             if archive is not None and archive.terminal_homework is not None
             else ""
+        )
+
+        _seed_module_homework_write_meta(
+            course_slug,
+            module_slug,
+            _ModuleHomeworkWriteMeta(
+                course=course,
+                module=module,
+                placements=placements,
+                full_questions_by_hw=full_by_hw_meta,
+                public_questions_by_hw=pub_by_hw_meta,
+                practice_assignments_by_hw=prac_by_hw_meta,
+                family_runs_self_paced=family_runs_self_paced,
+            ),
         )
 
         return ModuleHomeworkPublicBundle(
@@ -1282,14 +1310,11 @@ def dispatch_module_homework_step(
     """Answer ``<family>/<segment>/homework/<step>`` when ``segment`` is a shared module."""
 
     if request.method == "POST":
-        from courses.views.shared_course import _course_or_404, _published_module
-
-        if _published_module(_course_or_404(course_slug), segment) is None:
+        write_meta = _module_homework_write_meta(course_slug, segment)
+        if write_meta is None:
             return None
         request.cache_view_override = "courses.views.module_homework.module_homework_view"  # type: ignore[attr-defined]
-        return module_homework_view(
-            request, course_slug=course_slug, module_slug=segment, homework_step=homework_step
-        )
+        return _handle_module_homework_post(request, write_meta)
 
     try:
         bundle = _module_homework_bundle(course_slug, segment, user=request.user)
@@ -1610,23 +1635,804 @@ def _render_module_homework_get(
     )
 
 
-def _module_for_post(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
-    # The form needs these two rows, so avoid deserializing a render bundle or
-    # probing two public caches on a miss.
-    module = (
-        SharedModule.objects.filter(
-            curriculum__course__slug=course_slug,
-            curriculum__course__visible=True,
-            slug=module_slug,
-            published=True,
+@dataclass(frozen=True)
+class _ModuleHomeworkWriteMeta:
+    course: Course
+    module: SharedModule
+    placements: tuple[CohortSharedModule, ...]
+    full_questions_by_hw: dict[int, tuple[Question, ...]]
+    public_questions_by_hw: dict[int, tuple[PublicQuestion, ...]]
+    practice_assignments_by_hw: dict[int, Assignment]
+    family_runs_self_paced: bool
+
+
+_MODULE_HOMEWORK_WRITE_META_CACHE: TieredTTLCache[
+    tuple[str, str, tuple[str, ...]], _ModuleHomeworkWriteMeta | None
+] = TieredTTLCache(
+    "courses.module_homework_write_meta",
+    ttl_seconds=5.0,
+    shared_ttl_seconds=_HOMEWORK_PAGE_TTL_SECONDS,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.course",
+            "courses.cohort",
+            "courses.homework",
+            "courses.question",
+            "courses.cohortsharedmodule",
+            "courses.sharedmodule",
+            "courses.sharedcurriculum",
+        }
+    ),
+)
+
+
+def _seed_module_homework_write_meta(
+    course_slug: str,
+    module_slug: str,
+    value: _ModuleHomeworkWriteMeta,
+) -> None:
+    """Warm the lightweight POST write-meta cache when GET builds the module bundle."""
+
+    from time import monotonic as _monotonic
+    from time import time as _wall_clock
+
+    cache_key = (course_slug, module_slug, _savepoint_scope())
+    with _MODULE_HOMEWORK_WRITE_META_CACHE._lock:
+        _MODULE_HOMEWORK_WRITE_META_CACHE._entries[cache_key] = (
+            _monotonic() + _MODULE_HOMEWORK_WRITE_META_CACHE.ttl_seconds,
+            value,
         )
-        .select_related("curriculum__course")
-        .defer(*RAIL_MODULE_DEFERRED_FIELDS)
-        .first()
+    with contextlib.suppress(Exception):
+        shared = _MODULE_HOMEWORK_WRITE_META_CACHE._shared
+        backend = shared._backend()
+        gen = backend.get(shared._generation_key()) or ""
+        backend.set(
+            shared._entry_key(cache_key),
+            (gen, repr(cache_key), (_wall_clock(), value)),
+            shared.ttl_seconds,
+        )
+
+
+def _module_homework_write_meta(
+    course_slug: str, module_slug: str
+) -> _ModuleHomeworkWriteMeta | None:
+    cache_key = (course_slug, module_slug, _savepoint_scope())
+
+    def compute() -> _ModuleHomeworkWriteMeta | None:
+        self_paced_qs = Cohort.objects.filter(
+            course_id=OuterRef("curriculum__course_id"),
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
+        module = (
+            SharedModule.objects.filter(
+                curriculum__course__slug=course_slug,
+                curriculum__course__visible=True,
+                slug=module_slug,
+                published=True,
+            )
+            .select_related("curriculum__course")
+            .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+            .annotate(_family_runs_self_paced=Exists(self_paced_qs))
+            .first()
+        )
+        if module is None:
+            return None
+        course = module.curriculum.course
+        family_runs_self_paced = bool(getattr(module, "_family_runs_self_paced", False))
+        placements = tuple(
+            CohortSharedModule.objects.filter(
+                shared_module_id=module.pk,
+                cohort__visible=True,
+                terminal_homework__isnull=False,
+            )
+            .select_related("cohort", "terminal_homework")
+            .order_by("-cohort__year", "-cohort__identifier")
+        )
+        hw_ids: list[int] = []
+        for placement in placements:
+            placement.shared_module = module
+            if placement.cohort.course_id == course.pk:
+                placement.cohort.course = course
+            hw = placement.terminal_homework
+            if hw is not None:
+                if hw.course_id == placement.cohort_id:
+                    hw.course = placement.cohort
+                if hw.pk not in hw_ids:
+                    hw_ids.append(hw.pk)
+        full_by_hw: dict[int, list[Question]] = {hid: [] for hid in hw_ids}
+        if hw_ids:
+            for q in Question.objects.filter(homework_id__in=hw_ids).order_by("id"):
+                full_by_hw[q.homework_id].append(q)
+        full_tuples = {hid: tuple(rows) for hid, rows in full_by_hw.items()}
+        pub_tuples = {
+            hid: tuple(serialize_public_question(q, idx) for idx, q in enumerate(rows, start=1))
+            for hid, rows in full_tuples.items()
+        }
+        practice_by_hw = {
+            hid: practice_assignment(module, list(pub_qs)) for hid, pub_qs in pub_tuples.items()
+        }
+        return _ModuleHomeworkWriteMeta(
+            course=course,
+            module=module,
+            placements=placements,
+            full_questions_by_hw=full_tuples,
+            public_questions_by_hw=pub_tuples,
+            practice_assignments_by_hw=practice_by_hw,
+            family_runs_self_paced=family_runs_self_paced,
+        )
+
+    return _MODULE_HOMEWORK_WRITE_META_CACHE.get_or_compute(cache_key, compute)
+
+
+def _pg_upsert_module_draft(
+    user_id: int,
+    assignment_key_str: str,
+    *,
+    token: uuid.UUID,
+    original_revision: int,
+    new_revision: int,
+    answers: dict[str, Any],
+    final_fields: dict[str, Any],
+    saved_at: Any,
+    had_existing_row: bool,
+) -> int:
+    """Persist a module homework draft in 1 primary query (INSERT ... ON CONFLICT / UPDATE)."""
+
+    from django.db import connections
+
+    primary = router.db_for_write(HomeworkDraft)
+    conn = connections[primary]
+    table = conn.ops.quote_name(HomeworkDraft._meta.db_table)
+    answers_json = json.dumps(answers, ensure_ascii=False)
+    fields_json = json.dumps(final_fields, ensure_ascii=False)
+    prior_wrote = request_has_written()
+
+    if had_existing_row:
+        sql = (
+            f"UPDATE {table} "
+            "SET answers = %s::jsonb, final_fields = %s::jsonb, revision = %s, saved_at = %s "
+            "WHERE user_id = %s AND assignment_key = %s AND token = %s::uuid AND revision = %s "
+            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+        )
+        params: list[Any] = [
+            answers_json,
+            fields_json,
+            new_revision,
+            saved_at,
+            user_id,
+            assignment_key_str,
+            str(token),
+            original_revision,
+        ]
+    else:
+        sql = (
+            f"INSERT INTO {table} "
+            '("user_id", "assignment_key", "answers", "final_fields", '
+            '"token", "revision", "saved_at") '
+            "VALUES (%s, %s, %s::jsonb, %s::jsonb, %s::uuid, %s, %s) "
+            'ON CONFLICT ("user_id", "assignment_key") DO UPDATE SET '
+            '"answers" = EXCLUDED."answers", '
+            '"final_fields" = EXCLUDED."final_fields", '
+            '"revision" = EXCLUDED."revision", '
+            '"saved_at" = EXCLUDED."saved_at" '
+            f'WHERE {table}."token" = EXCLUDED."token" AND {table}."revision" = %s '
+            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+        )
+        params = [
+            user_id,
+            assignment_key_str,
+            answers_json,
+            fields_json,
+            str(token),
+            new_revision,
+            saved_at,
+            original_revision,
+        ]
+
+    with conn.cursor() as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
+    if row is None:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise DraftConflict
+    note_primary_autocommit_lsn(conn, row[1])
+    return int(row[0])
+
+
+@dataclass(frozen=True)
+class _PgModulePostUserState:
+    placement: CohortSharedModule
+    homework: Homework
+    mode: str
+    enrollment: Enrollment
+    new_enrollment: bool
+    existing_submission: Submission | None
+    existing_submission_answers: list[Answer]
+    draft: HomeworkDraft | None
+    wall_clear: bool
+    used_links: set[str]
+
+
+def _load_module_post_user_state(
+    user: Any,
+    meta: _ModuleHomeworkWriteMeta,
+    *,
+    include_used_links: bool,
+    include_submission_answers: bool,
+    using: str | None = None,
+) -> _PgModulePostUserState:
+    """Load all per-learner rows for module homework POST in one PostgreSQL query."""
+
+    from django.db.models import Value
+    from django.db.models.functions import JSONObject
+    from django.utils.dateparse import parse_datetime
+
+    from course_management.mail_payloads import normalized_user_email
+    from courses.views.homework_steps import assignment_key
+
+    course = meta.course
+    module = meta.module
+    placements = meta.placements
+    if using == "default":
+        refreshed: list[CohortSharedModule] = []
+        for p in placements:
+            p_copy = copy.copy(p)
+            assert p_copy.terminal_homework is not None
+            fresh_hw = (
+                Homework.objects.using("default")
+                .select_related("course__course")
+                .filter(pk=p_copy.terminal_homework.pk)
+                .first()
+            )
+            if fresh_hw is not None:
+                p_copy.cohort = fresh_hw.course
+                p_copy.terminal_homework = fresh_hw
+                refreshed.append(p_copy)
+        placements = tuple(refreshed)
+
+    cohort_ids = list({p.cohort_id for p in placements})
+    hw_ids = list({p.terminal_homework.pk for p in placements if p.terminal_homework is not None})
+    practice_key = f"dtc:practice:module:{module.pk}"
+    candidate_keys = [
+        practice_key,
+        *(assignment_key(p.terminal_homework) for p in placements if p.terminal_homework),
+    ]
+    email = normalized_user_email(user)
+
+    qs_user = User.objects.using(using) if using else User.objects
+    qs_enr = Enrollment.objects.using(using) if using else Enrollment.objects
+    qs_reg = CourseRegistration.objects.using(using) if using else CourseRegistration.objects
+    qs_sub = Submission.objects.using(using) if using else Submission.objects
+    qs_ans = Answer.objects.using(using) if using else Answer.objects
+    qs_draft = HomeworkDraft.objects.using(using) if using else HomeworkDraft.objects
+    qs_proj = ProjectSubmission.objects.using(using) if using else ProjectSubmission.objects
+
+    annotations: dict[str, Any] = {
+        "_enrollments": _PgJsonArraySubquery(
+            qs_enr.filter(student_id=user.pk, course__course_id=course.pk)
+            .order_by("pk")
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    course_id="course_id",
+                    delivery_mode="course__delivery_mode",
+                    disable_learning_in_public="disable_learning_in_public",
+                )
+            )
+            .values("payload")
+        ),
+        "_submissions": _PgJsonArraySubquery(
+            qs_sub.filter(student_id=user.pk, homework_id__in=hw_ids)
+            .order_by("pk")
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    homework_id="homework_id",
+                    enrollment_id="enrollment_id",
+                    submitted_at="submitted_at",
+                    **{name: name for name in _FORM_COLUMNS if name != "submitted_at"},
+                )
+            )
+            .values("payload")
+        ),
+        "_drafts": _PgJsonArraySubquery(
+            qs_draft.filter(user_id=user.pk, assignment_key__in=candidate_keys)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    assignment_key="assignment_key",
+                    token="token",
+                    revision="revision",
+                    answers="answers",
+                    final_fields="final_fields",
+                )
+            )
+            .values("payload")
+        ),
+    }
+
+    needs_regs = not user.is_staff and (
+        meta.family_runs_self_paced
+        or any(p.cohort.requires_registration_approval for p in placements)
     )
-    if module is None:
-        raise Http404(f"No published module named {module_slug!r}.")
-    return module.curriculum.course, module
+    if needs_regs:
+        reg_filter = Q(user_id=user.pk) | Q(email_normalized=email) if email else Q(user_id=user.pk)
+        annotations["_registrations"] = _PgJsonArraySubquery(
+            qs_reg.filter(reg_filter, course_id__in=cohort_ids)
+            .annotate(
+                payload=JSONObject(
+                    course_id="course_id",
+                    status="status",
+                    email_normalized="email_normalized",
+                )
+            )
+            .values("payload")
+        )
+
+    if include_submission_answers:
+        annotations["_submission_answers"] = _PgJsonArraySubquery(
+            qs_ans.filter(
+                submission__student_id=user.pk,
+                submission__homework_id__in=hw_ids,
+            )
+            .order_by("pk")
+            .annotate(
+                payload=JSONObject(
+                    submission_id="submission_id",
+                    question_id="question_id",
+                    answer_text="answer_text",
+                )
+            )
+            .values("payload")
+        )
+
+    lip_cohort_ids = list(
+        {
+            p.cohort_id
+            for p in placements
+            if p.terminal_homework is not None and p.terminal_homework.learning_in_public_cap > 0
+        }
+    )
+    if include_used_links and lip_cohort_ids:
+        hw_links = (
+            qs_sub.filter(
+                student_id=user.pk,
+                homework__course_id__in=lip_cohort_ids,
+                learning_in_public_links__isnull=False,
+            )
+            .order_by()
+            .annotate(
+                payload=JSONObject(
+                    course_id="homework__course_id",
+                    sub_id="pk",
+                    links="learning_in_public_links",
+                )
+            )
+            .values("payload")
+        )
+        proj_links = (
+            qs_proj.filter(
+                student_id=user.pk,
+                project__course_id__in=lip_cohort_ids,
+                volunteer_review_only=False,
+                learning_in_public_links__isnull=False,
+            )
+            .order_by()
+            .annotate(
+                payload=JSONObject(
+                    course_id="project__course_id",
+                    sub_id=Value(0),
+                    links="learning_in_public_links",
+                )
+            )
+            .values("payload")
+        )
+        annotations["_used_links"] = _PgJsonArraySubquery(hw_links.union(proj_links, all=True))
+
+    row = (
+        qs_user.filter(pk=user.pk).annotate(**annotations).values(*annotations.keys()).first() or {}
+    )
+    enr_rows = _decode_json_value(row.get("_enrollments")) or []
+    reg_rows = _decode_json_value(row.get("_registrations")) or []
+    sub_rows = _decode_json_value(row.get("_submissions")) or []
+    ans_rows = _decode_json_value(row.get("_submission_answers")) or []
+    draft_rows = _decode_json_value(row.get("_drafts")) or []
+    used_link_rows = _decode_json_value(row.get("_used_links")) or []
+
+    live_enrolled_cohorts = {
+        int(e["course_id"]) for e in enr_rows if e.get("delivery_mode") == DeliveryMode.LIVE
+    }
+    has_self_paced_enr = any(e.get("delivery_mode") == DeliveryMode.SELF_PACED for e in enr_rows)
+
+    chosen = placements[0]
+    if live_enrolled_cohorts:
+        for p in placements:
+            hw_candidate = p.terminal_homework
+            if (
+                p.cohort_id in live_enrolled_cohorts
+                and p.cohort.delivery_mode == DeliveryMode.LIVE
+                and hw_candidate is not None
+                and hw_candidate.state == HomeworkState.OPEN.value
+            ):
+                chosen = p
+                break
+
+    chosen_copy = copy.copy(chosen)
+    homework = chosen_copy.terminal_homework
+    assert homework is not None
+    cohort = chosen_copy.cohort
+
+    enr_dict = next((e for e in enr_rows if int(e["course_id"]) == cohort.pk), None)
+    sub_dict = next((s for s in sub_rows if int(s["homework_id"]) == homework.pk), None)
+
+    has_cohort_reg = any(int(r["course_id"]) == cohort.pk for r in reg_rows)
+    wall_approved = bool(
+        email
+        and any(
+            int(r["course_id"]) == cohort.pk
+            and r.get("email_normalized") == email
+            and r.get("status") == CourseRegistration.Status.APPROVED
+            for r in reg_rows
+        )
+    )
+    needs_approval = cohort.requires_registration_approval and not user.is_staff
+    wall_clear = not needs_approval or wall_approved
+
+    accepting = homework_accepting_submissions(homework)
+    if not accepting:
+        mode = SUBMITTED if sub_dict is not None else PRACTICE
+    elif cohort.delivery_mode != DeliveryMode.LIVE:
+        mode = PRACTICE
+    elif not user.is_staff and enr_dict is None and has_self_paced_enr and not has_cohort_reg:
+        mode = PRACTICE
+    elif not wall_clear:
+        mode = BLOCKED
+    else:
+        mode = LIVE
+
+    enrollment = Enrollment(
+        id=int(enr_dict["id"]) if enr_dict is not None else None,
+        student=user,
+        course=cohort,
+        disable_learning_in_public=bool(
+            enr_dict.get("disable_learning_in_public") if enr_dict is not None else False
+        ),
+    )
+
+    existing_submission: Submission | None = None
+    existing_answers: list[Answer] = []
+    if sub_dict is not None:
+        raw_sub_at = sub_dict.get("submitted_at")
+        existing_submission = Submission(
+            id=int(sub_dict["id"]),
+            student=user,
+            homework=homework,
+            enrollment_id=int(sub_dict["enrollment_id"]),
+            submitted_at=(
+                (parse_datetime(raw_sub_at) if isinstance(raw_sub_at, str) else raw_sub_at)
+                or timezone.now()
+            ),
+            homework_link=sub_dict.get("homework_link"),
+            learning_in_public_links=_decode_json_value(sub_dict.get("learning_in_public_links")),
+            time_spent_lectures=sub_dict.get("time_spent_lectures"),
+            time_spent_homework=sub_dict.get("time_spent_homework"),
+            problems_comments=sub_dict.get("problems_comments") or "",
+            faq_contribution_url=sub_dict.get("faq_contribution_url"),
+        )
+        if include_submission_answers:
+            existing_answers = [
+                Answer(
+                    submission_id=existing_submission.id,
+                    question_id=int(a["question_id"]),
+                    answer_text=a.get("answer_text"),
+                )
+                for a in ans_rows
+                if int(a["submission_id"]) == existing_submission.id
+            ]
+
+    is_live_embedded = mode == LIVE and embedded_homework_enabled(course)
+    target_key = assignment_key(homework) if is_live_embedded else practice_key
+    draft_dict = next((d for d in draft_rows if d.get("assignment_key") == target_key), None)
+    draft: HomeworkDraft | None = None
+    if isinstance(draft_dict, dict):
+        tok_val = draft_dict.get("token")
+        draft = HomeworkDraft(
+            id=int(draft_dict["id"]),
+            user_id=user.pk,
+            assignment_key=target_key,
+            token=uuid.UUID(tok_val) if isinstance(tok_val, str) else tok_val,
+            revision=int(draft_dict["revision"]),
+            answers=_decode_json_value(draft_dict.get("answers")) or {},
+            final_fields=_decode_json_value(draft_dict.get("final_fields")) or {},
+        )
+        HomeworkDraft.user.field.set_cached_value(draft, user)
+
+    existing_sub_id = existing_submission.id if existing_submission is not None else 0
+    used_links: set[str] = set()
+    for item in used_link_rows:
+        if (
+            int(item.get("course_id") or 0) == cohort.pk
+            and int(item.get("sub_id") or 0) != existing_sub_id
+        ):
+            for link in _decode_json_value(item.get("links")) or ():
+                if link:
+                    used_links.add(link)
+
+    return _PgModulePostUserState(
+        placement=chosen_copy,
+        homework=homework,
+        mode=mode,
+        enrollment=enrollment,
+        new_enrollment=(existing_submission is None and enr_dict is None),
+        existing_submission=existing_submission,
+        existing_submission_answers=existing_answers,
+        draft=draft,
+        wall_clear=wall_clear,
+        used_links=used_links,
+    )
+
+
+def _handle_module_homework_post_postgresql(
+    request: HttpRequest,
+    meta: _ModuleHomeworkWriteMeta,
+) -> HttpResponse:
+    course = meta.course
+    module = meta.module
+    if not meta.placements:
+        raise Http404("This module sets no homework.")
+    page = module_homework_path(course, module)
+    if not request.user.is_authenticated:
+        messages.error(request, "This homework is not open for submissions.", extra_tags="homework")
+        return redirect(page)
+
+    request.private_response_required = True  # type: ignore[attr-defined]
+    intent = _post_intent(request)
+    next_step = request.POST.get("next_step", "").strip()
+    has_any_lip_cap = any(
+        p.terminal_homework is not None and p.terminal_homework.learning_in_public_cap > 0
+        for p in meta.placements
+    )
+    include_used_links = (
+        intent == "submit"
+        and has_any_lip_cap
+        and (
+            LEARNING_IN_PUBLIC_KEY not in request.POST
+            or bool(request.POST.get(LEARNING_IN_PUBLIC_KEY, "").strip())
+        )
+    )
+
+    for attempt in range(2):
+        state = _load_module_post_user_state(
+            request.user,
+            meta,
+            include_used_links=include_used_links,
+            include_submission_answers=(intent != "submit"),
+            using="default" if attempt > 0 else None,
+        )
+        homework = state.homework
+        cohort = state.placement.cohort
+        if not embedded_homework_enabled(course) and state.mode in {LIVE, BLOCKED}:
+            return redirect("cohort_homework", course.slug, cohort.identifier, homework.slug)
+        if state.mode == BLOCKED:
+            raise PermissionDenied("Registration approval is required before submitting.")
+        if state.mode not in EDITABLE_MODES:
+            messages.error(
+                request, "This homework is not open for submissions.", extra_tags="homework"
+            )
+            return redirect(page)
+        if intent == "submit" and state.mode != LIVE:
+            messages.error(
+                request, "Practice answers are saved, never submitted.", extra_tags="homework"
+            )
+            return redirect(page)
+
+        token = _posted_token(request)
+        if token is None:
+            return _changed_elsewhere(request, page)
+
+        questions = list(meta.full_questions_by_hw.get(homework.pk, ()))
+        if state.mode == PRACTICE:
+            assignment = meta.practice_assignments_by_hw[homework.pk]
+        else:
+            assignment = _live_assignment(
+                state.placement,
+                homework,
+                questions,
+                state.existing_submission if intent != "submit" else None,
+                state.enrollment if not state.new_enrollment else None,
+                answers=state.existing_submission_answers if intent != "submit" else [],
+            )
+
+        had_existing_draft = state.draft is not None
+        if state.draft is not None:
+            draft = state.draft
+            if request.POST.get("draft_token", "") != str(draft.token):
+                if attempt == 0:
+                    # Re-verify against primary in case standby draft lagged.
+                    continue
+                return _changed_elsewhere(request, page)
+        else:
+            draft = _unsaved_draft(request.user, assignment)
+            draft.token = token
+
+        original_revision = draft.revision
+
+        if intent != "submit":
+            try:
+                _save_posted(request, assignment, draft, bump_learner=False, persist=False)
+                if draft.revision != original_revision or not had_existing_draft:
+                    saved_at = draft.saved_at or timezone.now()
+                    _pg_upsert_module_draft(
+                        request.user.pk,
+                        assignment.key,
+                        token=token,
+                        original_revision=original_revision,
+                        new_revision=draft.revision,
+                        answers=draft.answers,
+                        final_fields=draft.final_fields,
+                        saved_at=saved_at,
+                        had_existing_row=had_existing_draft,
+                    )
+                    bump_user_stamp_fast(request.user.pk)
+            except DraftConflict:
+                if attempt == 0 and had_existing_draft:
+                    continue
+                return _changed_elsewhere(request, page)
+            except ValidationError as error:
+                if draft.revision != original_revision:
+                    with contextlib.suppress(DraftConflict):
+                        _pg_upsert_module_draft(
+                            request.user.pk,
+                            assignment.key,
+                            token=token,
+                            original_revision=original_revision,
+                            new_revision=draft.revision,
+                            answers=draft.answers,
+                            final_fields=draft.final_fields,
+                            saved_at=draft.saved_at or timezone.now(),
+                            had_existing_row=had_existing_draft,
+                        )
+                        bump_user_stamp_fast(request.user.pk)
+                for message in error.messages:
+                    messages.error(request, message, extra_tags="homework")
+                return redirect(page)
+
+            step_qs = assignment.questions
+            if _assignment_has_public_links(assignment):
+                step_qs = step_qs[:-1]
+            valid_keys = {"intro", "review"} | {item.key for item in step_qs}
+            if next_step and next_step in valid_keys:
+                return redirect(module_homework_step_path(course, module, next_step))
+            messages.success(request, "Your answers are saved.", extra_tags="homework")
+            return redirect(_return_path(request, page))
+
+        # intent == "submit" and state.mode == LIVE
+        draft_version = (draft.pk, original_revision, draft.token) if draft.pk is not None else None
+        submission = (
+            copy.copy(state.existing_submission)
+            if state.existing_submission is not None
+            else Submission(
+                student=request.user,
+                homework=homework,
+                enrollment=state.enrollment,
+            )
+        )
+        submission.submitted_at = timezone.now()
+        inputs = SubmissionInputs(
+            submission=submission,
+            is_update=state.existing_submission is not None,
+            enrollment=state.enrollment,
+            new_enrollment=state.new_enrollment,
+            draft=state.draft,
+            wall_clear=state.wall_clear,
+            used_links=state.used_links,
+        )
+        try:
+            if cohort.delivery_mode != DeliveryMode.LIVE or not homework_accepting_submissions(
+                homework
+            ):
+                raise ValidationError("This homework is not open for submissions.")
+            if not inputs.wall_clear:
+                raise ValidationError("Registration approval is required.")
+            _save_posted(request, assignment, draft, bump_learner=False, persist=False)
+            _validate_submission_draft(assignment, draft)
+            links: list[str] | None = None
+            if _assignment_has_public_links(assignment):
+                links = learning_in_public_links_from_answer(
+                    draft.answers.get(LEARNING_IN_PUBLIC_KEY, "")
+                )
+            elif homework.learning_in_public_cap > 0:
+                links = submission.learning_in_public_links or []
+            if links and not include_used_links and attempt == 0:
+                include_used_links = True
+                continue
+            apply_module_submission_fields(
+                homework, submission, draft.final_fields, links, inputs.used_links
+            )
+            was_update = persist_module_submission(
+                inputs,
+                _module_submission_answers(submission, questions, draft),
+                draft_version,
+                build_homework_update_url(request, cohort, homework)
+                if getattr(request.user, "email", "")
+                else "",
+                unseeded_draft_key=assignment.key if draft_version is None else None,
+            )
+        except EnrollmentRace:
+            include_used_links = include_used_links or has_any_lip_cap
+            continue
+        except DraftConflict:
+            if attempt == 0 and draft_version is None:
+                # Standby may not yet have replayed the user's own recent draft save.
+                continue
+            bump_user_stamp_fast(request.user.pk)
+            return _changed_elsewhere(request, page)
+        except ValidationError as error:
+            if draft.revision != original_revision:
+                try:
+                    _pg_upsert_module_draft(
+                        request.user.pk,
+                        assignment.key,
+                        token=token,
+                        original_revision=original_revision,
+                        new_revision=draft.revision,
+                        answers=draft.answers,
+                        final_fields=draft.final_fields,
+                        saved_at=draft.saved_at or timezone.now(),
+                        had_existing_row=had_existing_draft,
+                    )
+                except (DraftConflict, IntegrityError):
+                    bump_user_stamp_fast(request.user.pk)
+                    return _changed_elsewhere(request, page)
+                bump_user_stamp_fast(request.user.pk)
+            for message in error.messages:
+                messages.error(request, message, extra_tags="homework")
+            return redirect(page)
+
+        record_event(
+            "homework.submitted",
+            request=request,
+            properties={
+                "course_slug": cohort.slug,
+                "homework_slug": homework.slug,
+                "homework_id": homework.pk,
+                "submission_id": submission.pk,
+                "enrollment_id": submission.enrollment_id,
+                "is_update": bool(was_update) if was_update is not None else inputs.is_update,
+                "question_count": len(questions),
+            },
+        )
+        messages.success(
+            request,
+            "Saved. You can update it at any point before the deadline.",
+            extra_tags="homework",
+        )
+        return redirect(page)
+
+    return _changed_elsewhere(request, page)
+
+
+def _handle_module_homework_post(
+    request: HttpRequest,
+    write_meta: _ModuleHomeworkWriteMeta,
+) -> HttpResponse:
+    if _is_postgresql():
+        return _handle_module_homework_post_postgresql(request, write_meta)
+
+    course = write_meta.course
+    module = write_meta.module
+    if request.user.is_authenticated:
+        request.private_response_required = True  # type: ignore[attr-defined]
+    with coalesce_learner_invalidation():
+        found = _module_homework_for_write(request, course, module, write_meta=write_meta)
+        if found is None:
+            raise Http404("This module sets no homework.")
+        if _answered_on_cohort_page(course, found):
+            return redirect(
+                "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
+            )
+        return _submit(request, found)
 
 
 def module_homework_view(
@@ -1639,20 +2445,10 @@ def module_homework_view(
         bundle = _module_homework_bundle(course_slug, module_slug, user=request.user)
         return _render_module_homework_get(request, bundle, homework_step=homework_step)
 
-    course, module = _module_for_post(course_slug, module_slug)
-    if request.user.is_authenticated:
-        request.private_response_required = True  # type: ignore[attr-defined]
-    with coalesce_learner_invalidation():
-        found = _module_homework_for_write(request, course, module)
-        if found is None:
-            raise Http404("This module sets no homework.")
-        if _answered_on_cohort_page(course, found):
-            return redirect(
-                "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
-            )
-        if found.mode == LIVE and _post_intent(request) == "submit" and _is_postgresql():
-            return _submit_postgresql(request, found)
-        return _submit(request, found)
+    write_meta = _module_homework_write_meta(course_slug, module_slug)
+    if write_meta is None:
+        raise Http404(f"No published module named {module_slug!r}.")
+    return _handle_module_homework_post(request, write_meta)
 
 
 def _write_answer_mode(
@@ -1707,11 +2503,36 @@ def _seed_live_draft(
 
 
 def _module_homework_for_write(
-    request: HttpRequest, course: Course, module: SharedModule
+    request: HttpRequest,
+    course: Course,
+    module: SharedModule,
+    *,
+    write_meta: _ModuleHomeworkWriteMeta | None = None,
 ) -> EmbeddedHomework | None:
     user = request.user
     enrollments = reader_enrollments(user, course)
-    placement = module_homework_write_placement(module, enrollments)
+    placement: CohortSharedModule | None
+    if write_meta is not None:
+        if not write_meta.placements:
+            return None
+        live_ids = {
+            cohort_id
+            for cohort_id, enrollment in enrollments.by_cohort.items()
+            if enrollment.course.delivery_mode == DeliveryMode.LIVE
+        }
+        placement = next(
+            (
+                p
+                for p in write_meta.placements
+                if p.cohort_id in live_ids
+                and p.cohort.delivery_mode == DeliveryMode.LIVE
+                and p.terminal_homework is not None
+                and p.terminal_homework.state == HomeworkState.OPEN.value
+            ),
+            write_meta.placements[0],
+        )
+    else:
+        placement = module_homework_write_placement(module, enrollments)
     if placement is None:
         return None
     homework = placement.terminal_homework
@@ -1734,11 +2555,19 @@ def _module_homework_for_write(
     if mode not in EDITABLE_MODES or _answered_on_cohort_page(course, found):
         return found
     if mode == PRACTICE:
-        found.assignment = practice_assignment(module, public_questions(homework))
+        found.assignment = (
+            write_meta.practice_assignments_by_hw[homework.pk]
+            if write_meta is not None and homework.pk in write_meta.practice_assignments_by_hw
+            else practice_assignment(module, public_questions(homework))
+        )
         found.draft = _reader_draft(request, found.assignment)
         return found
 
-    full = _full_questions(homework)
+    full = (
+        list(write_meta.full_questions_by_hw[homework.pk])
+        if write_meta is not None and homework.pk in write_meta.full_questions_by_hw
+        else _full_questions(homework)
+    )
     found.full_questions = full
     if _post_intent(request) == "submit" and _is_postgresql():
         return found
@@ -2120,16 +2949,24 @@ class _DraftHomeworkMeta:
     placement: CohortSharedModule
     full_questions: list[Question]
     public_questions: list[PublicQuestion]
+    live_key: str = ""
+    practice_key: str = ""
+    family_runs_self_paced: bool = False
+    live_step_questions_with_lip: dict[str, StepQuestion] = field(default_factory=dict)
+    live_step_questions_no_lip: dict[str, StepQuestion] = field(default_factory=dict)
+    practice_step_questions: dict[str, StepQuestion] = field(default_factory=dict)
+    practice_assignment_cached: Assignment | None = None
 
 
 class _DraftHomeworkNotFound(Exception):
     pass
 
 
-_DRAFT_HOMEWORK_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], _DraftHomeworkMeta] = (
-    SharedTTLCache(
+_DRAFT_HOMEWORK_CACHE: TieredTTLCache[tuple[int, tuple[str, ...]], _DraftHomeworkMeta] = (
+    TieredTTLCache(
         "courses.homework_draft_meta",
-        ttl_seconds=300.0,
+        ttl_seconds=5.0,
+        shared_ttl_seconds=300.0,
         invalidated_by_labels=frozenset(
             {
                 "courses.course",
@@ -2147,10 +2984,19 @@ _DRAFT_HOMEWORK_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], _DraftHomewor
 
 def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
     from courses.services.module_homework import serialize_public_question
+    from courses.views.homework_steps import (
+        _learning_in_public_question,
+        _step_question,
+        assignment_key,
+    )
 
     cache_key = (homework_id, _savepoint_scope())
 
     def compute() -> _DraftHomeworkMeta:
+        self_paced_qs = Cohort.objects.filter(
+            course_id=OuterRef("shared_module__curriculum__course_id"),
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
         placement = (
             CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
             .select_related(
@@ -2159,24 +3005,42 @@ def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
                 "shared_module",
                 "shared_module__curriculum__course",
             )
+            .annotate(_family_runs_self_paced=Exists(self_paced_qs))
             .first()
         )
         if placement is None or placement.terminal_homework is None:
             raise _DraftHomeworkNotFound
         course = placement.shared_module.curriculum.course
+        module = placement.shared_module
+        homework = placement.terminal_homework
         if placement.cohort.course_id == course.pk:
             placement.cohort.course = course
-        if placement.terminal_homework.course_id == placement.cohort_id:
-            placement.terminal_homework.course = placement.cohort
+        if homework.course_id == placement.cohort_id:
+            homework.course = placement.cohort
         full = list(Question.objects.filter(homework_id=homework_id).order_by("id"))
         public = [
             serialize_public_question(question, number)
             for number, question in enumerate(full, start=1)
         ]
+        live_no_lip = {q_step.key: q_step for q_step in (_step_question(q) for q in full)}
+        live_with_lip = dict(live_no_lip)
+        if homework.learning_in_public_cap > 0:
+            lip_q = _learning_in_public_question()
+            live_with_lip[lip_q.key] = lip_q
+        prac_assign = practice_assignment(module, public)
+        prac_qs = {q.key: q for q in prac_assign.questions}
+        family_sp = bool(getattr(placement, "_family_runs_self_paced", False))
         return _DraftHomeworkMeta(
             placement=placement,
             full_questions=full,
             public_questions=public,
+            live_key=assignment_key(homework),
+            practice_key=prac_assign.key,
+            family_runs_self_paced=family_sp,
+            live_step_questions_with_lip=live_with_lip,
+            live_step_questions_no_lip=live_no_lip,
+            practice_step_questions=prac_qs,
+            practice_assignment_cached=prac_assign,
         )
 
     try:
@@ -2546,6 +3410,262 @@ def _autosave_draft(
     return draft, False
 
 
+def _pg_try_single_statement_autosave(
+    request: HttpRequest,
+    meta: _DraftHomeworkMeta,
+    *,
+    question_key_str: str,
+    revision: int,
+    token: uuid.UUID,
+) -> int | None:
+    """Save one draft answer on PostgreSQL in 1 primary query with inline eligibility guards.
+
+    Returns the new ``revision`` when the fast write succeeded, or ``None`` when
+    0 rows matched (falling back to ``_load_draft_autosave_user_state`` to
+    classify 403/404/409 or seed from an existing live ``Submission``).
+    """
+
+    from community_base.homework_steps.services import MAX_ANSWER_BYTES
+    from django.db import connections
+
+    from course_management.mail_payloads import normalized_user_email
+
+    placement = meta.placement
+    course = placement.shared_module.curriculum.course
+    cohort = placement.cohort
+    homework = placement.terminal_homework
+    assert homework is not None
+    user = request.user
+    is_staff = bool(getattr(user, "is_staff", False))
+    email = normalized_user_email(user)
+    accepting = homework_accepting_submissions(homework)
+
+    primary = router.db_for_write(HomeworkDraft)
+    conn = connections[primary]
+    quote = conn.ops.quote_name
+    table = quote(HomeworkDraft._meta.db_table)
+    sub_table = quote(Submission._meta.db_table)
+    enr_table = quote(Enrollment._meta.db_table)
+    cohort_table = quote(Cohort._meta.db_table)
+    reg_table = quote(CourseRegistration._meta.db_table)
+
+    # Resolve candidate StepQuestion and SQL target assignment_key + eligibility predicate.
+    key_sql = "%s"
+    key_params: list[Any] = []
+    guard_clauses: list[str] = []
+    guard_params: list[Any] = []
+    candidate_question: StepQuestion | None = None
+    may_target_live = False
+
+    if not accepting:
+        candidate_question = meta.practice_step_questions.get(question_key_str)
+        if candidate_question is None:
+            return None
+        key_params.append(meta.practice_key)
+        guard_clauses.append(
+            f'NOT EXISTS (SELECT 1 FROM {sub_table} WHERE "homework_id" = %s AND "student_id" = %s)'
+        )
+        guard_params.extend([homework.pk, user.pk])
+    elif cohort.delivery_mode != DeliveryMode.LIVE:
+        candidate_question = meta.practice_step_questions.get(question_key_str)
+        if candidate_question is None:
+            return None
+        key_params.append(meta.practice_key)
+    else:
+        embedded_ok = embedded_homework_enabled(course)
+        is_lip_q = question_key_str == LEARNING_IN_PUBLIC_KEY
+        candidate_question = (
+            meta.live_step_questions_with_lip.get(question_key_str)
+            if embedded_ok
+            else meta.practice_step_questions.get(question_key_str)
+        )
+        if candidate_question is None:
+            return None
+
+        check_sp = meta.family_runs_self_paced and not is_staff
+        needs_wall = cohort.requires_registration_approval and not is_staff
+
+        if needs_wall and not email and not check_sp:
+            return None
+        if not embedded_ok and not check_sp:
+            return None
+
+        sp_sql = "FALSE"
+        sp_params: list[Any] = []
+        if check_sp:
+            reg_cond = '("user_id" = %s OR "email_normalized" = %s)' if email else '"user_id" = %s'
+            reg_vals: list[Any] = [user.pk, email] if email else [user.pk]
+            sp_sql = (
+                f"(NOT EXISTS (SELECT 1 FROM {enr_table} "
+                'WHERE "student_id" = %s AND "course_id" = %s) '
+                f"AND EXISTS (SELECT 1 FROM {enr_table} e "
+                f'INNER JOIN {cohort_table} c ON c."id" = e."course_id" '
+                'WHERE e."student_id" = %s AND c."course_id" = %s AND c."delivery_mode" = %s) '
+                f"AND NOT EXISTS (SELECT 1 FROM {reg_table} "
+                f'WHERE "course_id" = %s AND {reg_cond}))'
+            )
+            sp_params = [
+                user.pk,
+                cohort.pk,
+                user.pk,
+                course.pk,
+                DeliveryMode.SELF_PACED,
+                cohort.pk,
+                *reg_vals,
+            ]
+
+        wall_sql = "TRUE"
+        wall_params: list[Any] = []
+        if needs_wall:
+            if email:
+                wall_sql = (
+                    f"EXISTS (SELECT 1 FROM {reg_table} "
+                    'WHERE "course_id" = %s AND "email_normalized" = %s AND "status" = %s)'
+                )
+                wall_params = [cohort.pk, email, CourseRegistration.Status.APPROVED]
+            else:
+                wall_sql = "FALSE"
+
+        if is_lip_q:
+            # Learning-in-public exists only in embedded LIVE mode when not disabled.
+            if not embedded_ok or homework.learning_in_public_cap <= 0:
+                return None
+            may_target_live = True
+            key_params.append(meta.live_key)
+            if check_sp:
+                guard_clauses.append(f"NOT {sp_sql}")
+                guard_params.extend(sp_params)
+            if needs_wall:
+                guard_clauses.append(wall_sql)
+                guard_params.extend(wall_params)
+            guard_clauses.append(
+                f"NOT EXISTS (SELECT 1 FROM {enr_table} "
+                'WHERE "student_id" = %s AND "course_id" = %s '
+                'AND "disable_learning_in_public" = TRUE)'
+            )
+            guard_params.extend([user.pk, cohort.pk])
+        elif not embedded_ok:
+            # Only self-paced practice readers may save here when embedded_homework is off.
+            key_params.append(meta.practice_key)
+            guard_clauses.append(sp_sql)
+            guard_params.extend(sp_params)
+        elif not check_sp:
+            may_target_live = True
+            key_params.append(meta.live_key)
+            if needs_wall:
+                guard_clauses.append(wall_sql)
+                guard_params.extend(wall_params)
+        else:
+            may_target_live = True
+            key_sql = f"(CASE WHEN {sp_sql} THEN %s ELSE %s END)"
+            key_params.extend([*sp_params, meta.practice_key, meta.live_key])
+            if needs_wall:
+                guard_clauses.append(f"({sp_sql} OR {wall_sql})")
+                guard_params.extend([*sp_params, *wall_params])
+
+    answer: list[str] | str = (
+        request.POST.getlist("answer")
+        if candidate_question.type == "checkbox"
+        else request.POST.get("answer", "")
+    )
+    try:
+        validate_answer(candidate_question, answer)
+    except ValidationError:
+        return None
+
+    saved_at = timezone.now()
+    prior_wrote = request_has_written()
+
+    if revision == 0:
+        initial_answers = {} if answer in ("", []) else {question_key_str: answer}
+        initial_answers_json = json.dumps(initial_answers, ensure_ascii=False)
+        if len(json.dumps({"answers": initial_answers, "final_fields": {}}).encode("utf-8")) > (
+            MAX_ANSWER_BYTES
+        ):
+            return None
+        if answer in ("", []):
+            conflict_answers_expr = f'{table}."answers" - %s'
+            conflict_answer_params: list[Any] = [question_key_str]
+        else:
+            conflict_answers_expr = f'{table}."answers" || %s::jsonb'
+            conflict_answer_params = [json.dumps({question_key_str: answer}, ensure_ascii=False)]
+
+        insert_guards = list(guard_clauses)
+        insert_guard_params = list(guard_params)
+        if may_target_live:
+            # If a live submission already exists, let the slow path seed from its answers.
+            insert_guards.append(
+                f"({key_sql} != %s OR NOT EXISTS (SELECT 1 FROM {sub_table} "
+                'WHERE "homework_id" = %s AND "student_id" = %s))'
+            )
+            insert_guard_params.extend([*key_params, meta.live_key, homework.pk, user.pk])
+
+        where_sql = f" WHERE {' AND '.join(insert_guards)}" if insert_guards else ""
+        sql = (
+            f"INSERT INTO {table} "
+            '("user_id", "assignment_key", "answers", "final_fields", '
+            '"token", "revision", "saved_at") '
+            f"SELECT %s, {key_sql}, %s::jsonb, '{{}}'::jsonb, %s::uuid, 1, %s{where_sql} "
+            'ON CONFLICT ("user_id", "assignment_key") DO UPDATE SET '
+            f'"answers" = {conflict_answers_expr}, '
+            '"revision" = 1, '
+            '"saved_at" = EXCLUDED."saved_at" '
+            f'WHERE {table}."token" = EXCLUDED."token" AND {table}."revision" = 0 '
+            f"AND octet_length(jsonb_build_object('answers', {conflict_answers_expr}, "
+            f"'final_fields', {table}.\"final_fields\")::text) <= %s "
+            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+        )
+        params = [
+            user.pk,
+            *key_params,
+            initial_answers_json,
+            str(token),
+            saved_at,
+            *insert_guard_params,
+            *conflict_answer_params,
+            *conflict_answer_params,
+            MAX_ANSWER_BYTES,
+        ]
+    else:
+        if answer in ("", []):
+            new_answers_expr = "answers - %s"
+            answer_params = [question_key_str]
+        else:
+            new_answers_expr = "answers || %s::jsonb"
+            answer_params = [json.dumps({question_key_str: answer}, ensure_ascii=False)]
+        extra_guard = f" AND {' AND '.join(guard_clauses)}" if guard_clauses else ""
+        sql = (
+            f"UPDATE {table} "
+            f"SET answers = {new_answers_expr}, revision = revision + 1, saved_at = %s "
+            f"WHERE user_id = %s AND assignment_key = {key_sql} "
+            "AND token = %s::uuid AND revision = %s "
+            f"AND octet_length(jsonb_build_object('answers', {new_answers_expr}, "
+            f"'final_fields', final_fields)::text) <= %s{extra_guard} "
+            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+        )
+        params = [
+            *answer_params,
+            saved_at,
+            user.pk,
+            *key_params,
+            str(token),
+            revision,
+            *answer_params,
+            MAX_ANSWER_BYTES,
+            *guard_params,
+        ]
+
+    with conn.cursor() as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
+    if row is None:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        return None
+    note_primary_autocommit_lsn(conn, row[1])
+    return int(row[0])
+
+
 @require_POST
 def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: str) -> JsonResponse:
     """Autosave exactly one answer at the caller's draft revision (AISL's endpoint)."""
@@ -2564,8 +3684,29 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     from courses.views.homework_steps import assignment_key
 
     raw_revision = request.POST.get("revision", "")
-    live_key = assignment_key(homework)
-    practice_key = f"practice-module:{module.pk}"
+    token = _posted_token(request)
+    parsed_revision: int | None = None
+    try:
+        candidate_rev = int(raw_revision)
+        if candidate_rev >= 0:
+            parsed_revision = candidate_rev
+    except ValueError:
+        parsed_revision = None
+
+    if _is_postgresql() and token is not None and parsed_revision is not None:
+        fast_rev = _pg_try_single_statement_autosave(
+            request,
+            meta,
+            question_key_str=question_key,
+            revision=parsed_revision,
+            token=token,
+        )
+        if fast_rev is not None:
+            bump_user_stamp_fast(request.user.pk)
+            return JsonResponse({"revision": fast_rev, "saved": True})
+
+    live_key = meta.live_key or assignment_key(homework)
+    practice_key = meta.practice_key or f"dtc:practice:module:{module.pk}"
     user = request.user
     user_state = _load_draft_autosave_user_state(
         user,
@@ -2582,21 +3723,19 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         assignment = _live_assignment(placement, homework, full, None, enrollment)
     elif mode == PRACTICE:
         full = []
-        assignment = practice_assignment(module, meta.public_questions)
+        assignment = meta.practice_assignment_cached or practice_assignment(
+            module, meta.public_questions
+        )
     else:
         return JsonResponse({"error": "This homework is not open for answers."}, status=403)
     question = next((item for item in assignment.questions if item.key == question_key), None)
     if question is None:
         return JsonResponse({"error": "Question does not belong to this homework"}, status=404)
-    token = _posted_token(request)
     if token is None:
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
-    try:
-        revision = int(raw_revision)
-        if revision < 0:
-            raise ValueError
-    except ValueError:
+    if parsed_revision is None:
         return JsonResponse({"error": "Invalid revision"}, status=400)
+    revision = parsed_revision
     answer: list[str] | str = (
         request.POST.getlist("answer")
         if question.type == "checkbox"
@@ -2632,7 +3771,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
                 return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
             except ValidationError as error:
                 return JsonResponse({"error": " ".join(error.messages)}, status=400)
-            bump_learner_state(user_ids=[user.pk])
+            bump_user_stamp_fast(user.pk)
             return JsonResponse({"revision": draft.revision, "saved": True})
         updated_revision = _pg_atomic_update_draft_answer(
             user.pk,
@@ -2644,7 +3783,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         )
         if updated_revision is None:
             return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
-        bump_learner_state(user_ids=[user.pk])
+        bump_user_stamp_fast(user.pk)
         return JsonResponse({"revision": updated_revision, "saved": True})
 
     try:
@@ -2682,7 +3821,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
-    bump_learner_state(user_ids=[request.user.pk])
+    bump_user_stamp_fast(request.user.pk)
     return JsonResponse({"revision": draft.revision, "saved": True})
 
 

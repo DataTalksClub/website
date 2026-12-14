@@ -263,13 +263,20 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(first.status_code, 200, first.content)
         revision = first.json()["revision"]
 
-        with self.assertNumQueries(4):
-            # Warm cached homework metadata + single user-state query + single draft UPDATE
-            # (plus session and auth user).
+        with CaptureQueriesContext(connection) as captured:
+            # Warm cached homework metadata + single draft UPDATE on PostgreSQL (3 queries)
+            # or user-state query + draft UPDATE on SQLite (4 queries).
             saved = self.client.post(
                 url,
                 {"draft_token": str(draft.token), "revision": revision, "answer": "forty-three"},
             )
+        self.assertIn(len(captured), (3, 4))
+        self.assertFalse(
+            any(
+                "courses_submission" in q["sql"] or "courses_answer" in q["sql"]
+                for q in captured.captured_queries
+            )
+        )
         self.assertEqual(saved.status_code, 200, saved.content)
         self.assertEqual(saved.json()["revision"], revision + 1)
         # The other question's seeded answer survives the merge.
@@ -355,7 +362,8 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(response.status_code, 302)
         sections.assert_not_called()
         queries = _app_queries(captured)
-        self.assertEqual(_reads_of(queries, "courses_question"), 1, queries)
+        # The preceding GET warmed the write-meta cache, so POST needs 0 question SQL reads.
+        self.assertEqual(_reads_of(queries, "courses_question"), 0, queries)
         self.assertEqual(
             sum(
                 sql.startswith(
@@ -1703,12 +1711,16 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
         return primary, default_ops
 
     def test_seeded_and_unseeded_autocommit_submit_within_primary_and_cache_budgets(self) -> None:
+        from community_base.jobs.dispatch import hash_key, hash_payload
         from community_base.jobs.models import JobIntent
 
-        from courses.views.homework_confirmation import HOMEWORK_CONFIRMATION_HANDLER
+        from courses.views.homework_confirmation import (
+            HOMEWORK_CONFIRMATION_HANDLER,
+            homework_confirmation_idempotency_key,
+        )
 
         sql_limit, cache_limit = (
-            (4, 4) if transaction.get_connection().vendor == "postgresql" else (7, 7)
+            (2, 3) if transaction.get_connection().vendor == "postgresql" else (7, 7)
         )
         primary_unseeded, cache_unseeded = self._run_submit_and_measure(seeded=False)
         self.assertEqual(
@@ -1723,6 +1735,12 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
         )
 
         submission = Submission.objects.get(student=self.learner)
+        intent = JobIntent.objects.get(handler=HOMEWORK_CONFIRMATION_HANDLER)
+        self.assertEqual(
+            intent.key_hash, hash_key(homework_confirmation_idempotency_key(submission))
+        )
+        self.assertEqual(intent.payload_hash, hash_payload(intent.payload))
+
         Submission.objects.filter(pk=submission.pk).update(questions_score=4, total_score=4)
         Answer.objects.filter(submission=submission, question=self.choice).update(is_correct=True)
         primary_seeded, cache_seeded = self._run_submit_and_measure(seeded=True)
@@ -1747,6 +1765,7 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
     def test_first_post_enrolls_and_persists_both_confirmations(self) -> None:
         if transaction.get_connection().vendor != "postgresql":
             self.skipTest("PostgreSQL write transaction")
+        from community_base.jobs.dispatch import hash_key, hash_payload
         from community_base.jobs.models import JobIntent
 
         from courses.services.module_homework import ENROLLMENT_CONFIRMATION_HANDLER
@@ -1754,15 +1773,16 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
 
         Enrollment.objects.filter(student=self.learner).delete()
         primary, cache_ops = self._run_submit_and_measure(seeded=False)
-        self.assertLessEqual(len(primary), 4, primary)
-        self.assertLessEqual(len(cache_ops), 4, cache_ops)
+        self.assertLessEqual(len(primary), 2, primary)
+        self.assertLessEqual(len(cache_ops), 3, cache_ops)
         enrollment = Enrollment.objects.get(student=self.learner, course=self.cohort)
+        self.assertTrue(bool(enrollment.display_name))
         submission = Submission.objects.get(student=self.learner, homework=self.homework)
         self.assertEqual(submission.enrollment_id, enrollment.pk)
-        self.assertEqual(
-            JobIntent.objects.get(handler=ENROLLMENT_CONFIRMATION_HANDLER).payload,
-            {"enrollment_id": enrollment.pk},
-        )
+        enr_intent = JobIntent.objects.get(handler=ENROLLMENT_CONFIRMATION_HANDLER)
+        self.assertEqual(enr_intent.payload, {"enrollment_id": enrollment.pk})
+        self.assertEqual(enr_intent.key_hash, hash_key(f"homework-enrollment:{enrollment.pk}"))
+        self.assertEqual(enr_intent.payload_hash, hash_payload(enr_intent.payload))
         self.assertEqual(
             JobIntent.objects.get(handler=HOMEWORK_CONFIRMATION_HANDLER).payload["submission_id"],
             submission.pk,
@@ -1801,10 +1821,72 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
         if transaction.get_connection().vendor != "postgresql":
             self.skipTest("PostgreSQL request budget")
         primary, cache_ops = self._run_submit_and_measure(seeded=False, intent="save")
-        self.assertLessEqual(len(primary), 4, primary)
-        self.assertLessEqual(len(cache_ops), 4, cache_ops)
+        self.assertLessEqual(len(primary), 2, primary)
+        self.assertLessEqual(len(cache_ops), 2, cache_ops)
         self.assertFalse(Submission.objects.filter(student=self.learner).exists())
         self.assertEqual(HomeworkDraft.objects.get(user=self.learner).revision, 2)
+
+    def test_stepped_module_post_dispatches_directly_within_sql_and_cache_budget(self) -> None:
+        """POST /courses/<slug>/<module>/homework/<step> skips cohort homework_detail_objects."""
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL request budget")
+        from accounts.tests.test_signin_phases import routed_statements
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+        from course_management.observability.events import event_schema_version
+        from courses.services.module_homework import module_homework_step_path
+        from courses.views.url_utils import absolute_public_base_url
+        from test_support.cache_calls import count_cache_calls
+
+        client = self.client_class()
+        client.force_login(self.learner)
+        page = client.get(self._page_url())
+        draft = page.context["embedded_draft"]
+        k1 = f"q-{self.choice.pk}"
+        step_url = module_homework_step_path(self.course, self.module, k1)
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+        absolute_public_base_url("/")
+        event_schema_version()
+
+        def fail_if_wal_queried() -> str:
+            raise AssertionError("Expected note_primary_autocommit_lsn to avoid primary_wal_lsn()")
+
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", fail_if_wal_queried),
+            routed_statements() as statements,
+            count_cache_calls() as cache_calls,
+        ):
+            response = client.post(
+                step_url,
+                {
+                    "draft_token": str(draft.token),
+                    "intent": "save",
+                    "next_step": "review",
+                    f"present-{k1}": "1",
+                    f"answer-{k1}": "2",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+        all_sql = [
+            sql
+            for _, sql in statements.statements
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        primary_sql = [
+            sql
+            for sql in statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        anon_ops = [op for op in cache_calls.calls if op.startswith("anonymous_pages.")]
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        self.assertEqual(anon_ops, [])
+        self.assertFalse(any("homework_page_objects" in k for k in cache_calls.keys), cache_calls)
+        self.assertLessEqual(len(all_sql), 5, all_sql)
+        self.assertEqual(len(primary_sql), 1, primary_sql)
+        self.assertLessEqual(len(default_ops), 2, default_ops)
+        self.assertEqual(HomeworkDraft.objects.get(user=self.learner).answers[k1], "2")
 
     def test_duplicate_public_link_keeps_the_draft_without_a_submission(self) -> None:
         if transaction.get_connection().vendor != "postgresql":

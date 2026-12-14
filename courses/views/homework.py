@@ -10,8 +10,9 @@ from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
+from core import db_router
 from course_management.observability import record_event
-from courses.models.cohort import Cohort, DeliveryMode
+from courses.models.cohort import Cohort, DeliveryMode, Enrollment
 from courses.models.homework import (
     Answer,
     Homework,
@@ -27,7 +28,7 @@ from courses.services.learner_state import built_learner_state, coalesce_learner
 from courses.services.module_homework import (
     EnrollmentRace,
     embedded_homework_enabled,
-    load_cohort_submission_inputs_for_update,
+    load_cohort_submission_inputs,
     module_homework_path,
     persist_cohort_submission,
 )
@@ -35,6 +36,7 @@ from courses.services.self_paced import practice_notice
 from courses.views.homework_confirmation import build_homework_update_url
 from courses.views.homework_context import (
     _HOMEWORK_OBJECTS_CACHE,
+    _HOMEWORK_POST_LOCAL_CACHE,
     CohortHomeworkViewerState,
     HomeworkDetailObjects,
     _savepoint_scope,
@@ -300,62 +302,65 @@ def _authenticated_homework_post_postgresql(data: HomeworkRequestData):
     }
 
     last_inputs = None
-    for _ in range(2):
+    for attempt in range(2):
         try:
-            with transaction.atomic():
-                locked_hw, inputs = load_cohort_submission_inputs_for_update(
-                    data.homework,
-                    user,
-                    family_runs_self_paced=family_runs_self_paced,
-                    check_used_links=has_non_blank_links,
+            locked_hw, inputs = load_cohort_submission_inputs(
+                data.homework,
+                user,
+                family_runs_self_paced=family_runs_self_paced,
+                check_used_links=has_non_blank_links,
+                using="default" if attempt > 0 else None,
+            )
+            last_inputs = inputs
+            if locked_hw is None or inputs is None:
+                if attempt == 0 and "replica" in db_router.settings.DATABASES:
+                    continue
+                return closed_homework_submission_response(data.request, data.course, data.homework)
+            if not inputs.wall_clear:
+                if attempt == 0 and "replica" in db_router.settings.DATABASES:
+                    continue
+                raise PermissionDenied("Registration approval is required before submitting.")
+            if inputs.is_self_paced_practice:
+                if attempt == 0 and "replica" in db_router.settings.DATABASES:
+                    continue
+                return redirect(
+                    data.canonical_url
+                    or cohort_url(data.course, "cohort_homework", homework_slug=data.homework.slug)
                 )
-                last_inputs = inputs
-                if locked_hw is None or inputs is None:
-                    return closed_homework_submission_response(
-                        data.request, data.course, data.homework
-                    )
-                if not inputs.wall_clear:
-                    raise PermissionDenied("Registration approval is required before submitting.")
-                if inputs.is_self_paced_practice:
-                    return redirect(
-                        data.canonical_url
-                        or cohort_url(
-                            data.course, "cohort_homework", homework_slug=data.homework.slug
-                        )
-                    )
-                if not homework_accepting_submissions(locked_hw):
-                    return closed_homework_submission_response(
-                        data.request, data.course, data.homework
-                    )
-                submission = inputs.submission
-                apply_module_submission_fields(
-                    locked_hw,
-                    submission,
-                    final_fields,
-                    raw_links,
-                    inputs.used_links,
+            if not homework_accepting_submissions(locked_hw):
+                if attempt == 0 and "replica" in db_router.settings.DATABASES:
+                    continue
+                return closed_homework_submission_response(data.request, data.course, data.homework)
+            submission = inputs.submission
+            apply_module_submission_fields(
+                locked_hw,
+                submission,
+                final_fields,
+                raw_links,
+                inputs.used_links,
+            )
+            answers_dict = homework_answers_from_post(data.request)
+            answers = [
+                Answer(
+                    submission=submission,
+                    question=question,
+                    answer_text=answers_dict.get(f"answer_{question.id}"),
                 )
-                answers_dict = homework_answers_from_post(data.request)
-                answers = [
-                    Answer(
-                        submission=submission,
-                        question=question,
-                        answer_text=answers_dict.get(f"answer_{question.id}"),
-                    )
-                    for question in data.questions
-                ]
-                update_url = (
-                    build_homework_update_url(data.request, data.course, data.homework)
-                    if getattr(user, "email", "")
-                    else ""
-                )
-                persist_cohort_submission(
-                    inputs,
-                    answers,
-                    draft_key=assignment_key(locked_hw),
-                    update_url=update_url,
-                )
+                for question in data.questions
+            ]
+            update_url = (
+                build_homework_update_url(data.request, data.course, data.homework)
+                if getattr(user, "email", "")
+                else ""
+            )
+            was_update = persist_cohort_submission(
+                inputs,
+                answers,
+                draft_key=assignment_key(locked_hw),
+                update_url=update_url,
+            )
         except EnrollmentRace:
+            has_non_blank_links = has_non_blank_links or bool(data.homework.learning_in_public_cap)
             continue
         except ValidationError as error:
             record_event(
@@ -376,9 +381,11 @@ def _authenticated_homework_post_postgresql(data: HomeworkRequestData):
                 submission=last_inputs.submission
                 if last_inputs and last_inputs.is_update
                 else None,
-                enrollment=last_inputs.enrollment
-                if last_inputs and not last_inputs.new_enrollment
-                else None,
+                enrollment=(
+                    last_inputs.enrollment
+                    if last_inputs is not None
+                    else Enrollment(student=user, course=data.course)
+                ),
             )
             return render(
                 data.request,
@@ -394,7 +401,7 @@ def _authenticated_homework_post_postgresql(data: HomeworkRequestData):
                 "homework_id": data.homework.id,
                 "submission_id": submission.id,
                 "enrollment_id": submission.enrollment_id,
-                "is_update": inputs.is_update,
+                "is_update": bool(was_update) if was_update is not None else inputs.is_update,
                 "question_count": len(data.questions),
             },
         )
@@ -566,6 +573,23 @@ def homework_view(
     # short-circuits out before touching ``courses_homework`` when warm.
     try:
         if request.method == "POST":
+            if may_dispatch_module_step and "assignment_key" not in request.POST:
+                segment = str(cohort_identifier)
+                detail_key = (course_slug, segment, homework_slug, _savepoint_scope())
+                if (
+                    "draft_token" in request.POST
+                    or "intent" in request.POST
+                    or "next_step" in request.POST
+                    or (not segment.isdigit() and not _HOMEWORK_POST_LOCAL_CACHE.holds(detail_key))
+                ):
+                    from courses.views.module_homework import dispatch_module_homework_step
+
+                    checked_module = True
+                    dispatched_step = dispatch_module_homework_step(
+                        request, course_slug, segment, homework_slug
+                    )
+                    if dispatched_step is not None:
+                        return dispatched_step
             detail_objects = homework_detail_objects(
                 course_slug,
                 homework_slug,

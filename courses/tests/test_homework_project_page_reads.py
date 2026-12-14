@@ -1209,6 +1209,16 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
 
         default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
         if transaction.get_connection().vendor == "postgresql":
+            from community_base.jobs.dispatch import hash_key, hash_payload
+
+            from courses.views.homework_confirmation import homework_confirmation_idempotency_key
+
+            intent = JobIntent.objects.get(handler=HOMEWORK_CONFIRMATION_HANDLER)
+            self.assertEqual(
+                intent.key_hash,
+                hash_key(homework_confirmation_idempotency_key(submission)),
+            )
+            self.assertEqual(intent.payload_hash, hash_payload(intent.payload))
             app_sql = [
                 sql
                 for sql in all_sql
@@ -1217,3 +1227,56 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
             self.assertLessEqual(len(all_sql), 5, all_sql)
             self.assertLessEqual(len(app_sql), 2, app_sql)
             self.assertLessEqual(len(default_ops), 3, default_ops)
+
+    def test_cohort_homework_post_coalesces_redis_invalidation_to_one_eval(self) -> None:
+        """With FailOpenRedisCache.set_many_pickled, warm cohort POST uses 1 Redis EVAL write."""
+        import pickle
+
+        from django.core.cache import caches
+        from django.db import transaction
+
+        from courses.services.member_home_cache import member_home_key
+        from test_support.cache_calls import count_cache_calls
+
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL coalesced cohort POST path")
+
+        self.learner.email = "hw-redis-eval@example.invalid"
+        self.learner.save(update_fields=["email"])
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        question = Question.objects.get(homework=self.homework)
+        self.client.force_login(self.learner)
+        # Warm viewer-independent objects AND POST 5s local read tier.
+        from courses.views.homework_context import homework_detail_objects
+
+        homework_detail_objects(
+            self.course.slug,
+            self.homework.slug,
+            self.cohort_2026.identifier,
+            include_chrome=False,
+        )
+        backend = caches["default"]
+        backend.set(member_home_key(self.learner.pk), {"user": self.learner.pk, "context": {}}, 300)
+        pickled_batches: list[dict[str, tuple[bytes, int]]] = []
+
+        def spy_set_many_pickled(items: dict[str, tuple[bytes, int]]) -> None:
+            pickled_batches.append(dict(items))
+
+        with (
+            mock.patch("courses.services.module_homework._best_effort_submit"),
+            count_cache_calls() as cache_calls,
+            mock.patch.object(backend, "set_many_pickled", spy_set_many_pickled, create=True),
+        ):
+            response = self.client.post(
+                self.homework_url(),
+                {f"answer_{question.pk}": "redis-eval-answer"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        # Warm local read tier + 1 set_many_pickled EVAL = 0 fallback default.* calls, 1 EVAL batch!
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        self.assertEqual(default_ops, [])
+        self.assertEqual(len(pickled_batches), 1, pickled_batches)
+        batch = pickled_batches[0]
+        self.assertIn(member_home_key(self.learner.pk), batch)
+        self.assertIsNone(pickle.loads(batch[member_home_key(self.learner.pk)][0]))
