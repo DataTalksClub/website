@@ -124,7 +124,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
     assert graph_digest(graph) == graph_digest(deepcopy(graph))
     assert application_test_labels(graph) == {
         "api": ("api",),
-        "academy": ("academy", "content.tests", "core"),
+        "academy": ("academy", "content.tests", "core", "management_api"),
         "slack_access": (
             "accounts",
             "core",
@@ -177,6 +177,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
         ),
         "management_api": ("api", "management_api", "slack_access", "studio"),
         "management_auth": (
+            "academy",
             "accounts",
             "api",
             "core",

@@ -1034,6 +1034,8 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # 2026 still churned the entire page cache every 30-90 s on homework
         # saves, enrollments, welcome/profile edits, and sync logs).
         "academy.academysignup",
+        # The daily page-view counter: every Academy view writes one row.
+        "academy.academypageview",
         "cb_config.settingchange",
         "cb_content_sync.contentsource",
         "cb_content_sync.synclog",
