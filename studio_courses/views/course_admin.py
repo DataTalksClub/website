@@ -22,11 +22,30 @@ from studio_courses.deadline_extension import (
 
 from .helpers import staff_required
 
+#: Columns the ``studio_courses/course_list.html`` template reads. Every
+#: other column -- notably the large ``description`` / ``outcome`` /
+#: ``promo_summary`` text blobs -- stays in the database. ``course__slug``
+#: covers the per-row ``course.course.slug`` student-view link so the
+#: family row rides the same JOIN instead of one query per cohort.
+COURSE_LIST_COLUMNS = (
+    "id",
+    "slug",
+    "title",
+    "identifier",
+    "visible",
+    "finished",
+    "course__slug",
+)
+
 
 @staff_required
 def course_list(request):
     """List all courses with admin actions"""
-    courses = Cohort.objects.all().order_by("finished", "-id")
+    courses = (
+        Cohort.objects.select_related("course")
+        .only(*COURSE_LIST_COLUMNS)
+        .order_by("finished", "-id")
+    )
 
     context = {
         "courses": courses,

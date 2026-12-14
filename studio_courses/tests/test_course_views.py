@@ -429,3 +429,92 @@ class CourseAdminSpeedTests(TestCase):
         self.assertContains(response, self.course.title)
         # Bounded 1.5s Relay budget plus render; never the 15s sequential tail.
         self.assertLess(wall, 4.0)
+
+
+class CourseListSpeedTests(TestCase):
+    """Route-local speed regressions for GET /studio/courses (t4442u).
+
+    The list rendered ``SELECT *`` plus one family query per cohort for a
+    template that reads seven columns. The view now joins the family and
+    fetches only those columns, so cohort-table traffic stays at one query
+    no matter how many cohorts exist. Role checks and the rendered rows
+    are unchanged.
+    """
+
+    def setUp(self):
+        self.operator = make_studio_user(username="course-list-op", roles=("course_operator",))
+        self.client = authenticated_studio_client(self.operator)
+        self.course = Cohort.objects.create(
+            slug="list-speed-course",
+            title="List Speed Course",
+            description="d",
+        )
+        self.url = reverse("studio_courses_course_list")
+
+    def test_authorized_get_renders_course_list(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Courses")
+        self.assertContains(response, self.course.title)
+        self.assertContains(response, self.course.slug)
+        self.assertIn("private", response.headers["Cache-Control"])
+        self.assertIn("no-store", response.headers["Cache-Control"])
+
+    def test_post_renders_same_list_surface(self):
+        response = self.client.post(self.url, {"probe": "body"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.course.title)
+
+    def test_head_matches_get_status(self):
+        self.assertEqual(self.client.head(self.url).status_code, 200)
+
+    def test_wrong_role_get_is_short_denied(self):
+        learner = make_studio_user(username="course-list-denied", roles=("content_operator",))
+        denied = authenticated_studio_client(learner)
+        with CaptureQueriesContext(connection) as ctx:
+            response = denied.get(self.url)
+        self.assertEqual(response.status_code, 403)
+        # Denied must stay short: auth only, never the list queries.
+        self.assertLessEqual(len(ctx), 6)
+
+    def test_anonymous_get_redirects_to_login(self):
+        self.client.logout()
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response.headers["Location"])
+
+    def test_cohort_queries_stay_constant_as_cohorts_grow(self):
+        for i in range(15):
+            Cohort.objects.create(
+                slug=f"list-budget-{i}",
+                title=f"List Budget {i}",
+                description="d",
+            )
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        cohort_queries = [q for q in ctx if "courses_course" in q["sql"].lower()]
+        # One JOIN (cohorts + family) instead of 1 + N family lookups.
+        self.assertLessEqual(len(cohort_queries), 1)
+
+    def test_rows_match_unnarrowed_baseline(self):
+        for i in range(3):
+            Cohort.objects.create(
+                slug=f"list-row-{i}",
+                title=f"List Row {i}",
+                description="large body",
+                finished=(i == 0),
+            )
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        rendered = list(response.context["courses"])
+        expected = list(Cohort.objects.all().order_by("finished", "-id"))
+        self.assertEqual([c.pk for c in rendered], [c.pk for c in expected])
+        for row in rendered:
+            full = next(c for c in expected if c.pk == row.pk)
+            self.assertEqual(
+                (row.slug, row.title, row.identifier, row.visible, row.finished),
+                (full.slug, full.title, full.identifier, full.visible, full.finished),
+            )
+            self.assertEqual(row.course.slug, full.course.slug)
+            self.assertContains(response, row.title)
