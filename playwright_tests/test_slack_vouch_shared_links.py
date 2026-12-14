@@ -80,6 +80,8 @@ def test_applicant_profile_reaches_the_member_vouch_page(page, live_server, widt
     consent = panel.locator('[name="public_profile_consent"]')
     expect(consent).not_to_be_checked()
     consent.check()
+    for rule in ("rules_guidelines", "rules_asking", "rules_promotion"):
+        panel.locator(f'[name="{rule}"]').check()
     panel.get_by_role("button", name="Request access", exact=True).click()
     expect(page.get_by_role("button", name="Copy vouch link")).to_be_visible()
     application = Application.objects.get(user=applicant)

@@ -185,7 +185,7 @@ def test_consent_keyboard_allow_reopen_escape_withdraw_and_cookie_cleanup(
     menu = page.get_by_role("button", name="Menu")
     menu.click()
     expect(menu).to_have_attribute("aria-expanded", "true")
-    menu.click()
+    page.keyboard.press("Escape")
     expect(menu).to_have_attribute("aria-expanded", "false")
     assert "dtc_analytics_consent" not in _cookie_map(page)
     assert not (_cookie_map(page).keys() & OPTIONAL_COOKIE_NAMES)

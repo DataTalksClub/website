@@ -245,13 +245,17 @@ class ApexCutoverTests(TestCase):
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
 
-        # Legacy edition-slug fallback sets cache_view_override to course_view (shareable for anon).
         course = Course.objects.create(slug="de-zoomcamp", title="DE Zoomcamp", visible=True)
         Cohort.objects.create(
-            course=course, slug="de-zoomcamp-2026", title="DE Zoomcamp 2026", visible=True
+            course=course,
+            slug="de-zoomcamp-2026",
+            identifier="2026",
+            title="DE Zoomcamp 2026",
+            visible=True,
         )
-        legacy = self.get("/courses/de-zoomcamp-2026")
-        self.assertEqual(legacy.status_code, 200)
+        cohort_path = "/courses/de-zoomcamp/2026"
+        cohort = self.get(cohort_path)
+        self.assertEqual(cohort.status_code, 200)
         for directive in (
             "public",
             "max-age=0",
@@ -259,12 +263,12 @@ class ApexCutoverTests(TestCase):
             "stale-while-revalidate=86100",
             "stale-if-error=86400",
         ):
-            self.assertIn(directive, legacy["Cache-Control"].split(", "))
-        self.assertFalse(legacy.cookies)
+            self.assertIn(directive, cohort["Cache-Control"].split(", "))
+        self.assertFalse(cohort.cookies)
 
         # Authenticated/session requests stay private and uncached.
         session_req = self.client.get(
-            "/courses/de-zoomcamp-2026",
+            cohort_path,
             HTTP_HOST="datatalks.club",
             secure=True,
             HTTP_COOKIE="sessionid=opaque",
