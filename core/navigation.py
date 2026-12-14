@@ -505,6 +505,10 @@ def reset_public_navigation_cache() -> None:
     if wait_for_replica_replay():
         _NAVIGATION_CACHE.clear()
         _NAVIGATION_SHARED_CACHE.clear()
+        from core.page_cache import _enabled, invalidate_anonymous_page_cache
+
+        if _enabled():
+            invalidate_anonymous_page_cache(reason="core.sitenavigationmenu.replica_replay")
 
 
 def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
@@ -515,14 +519,18 @@ def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
     return _public_entries(entries)
 
 
-def navigation_shared_read(*, using: str = "default") -> tuple[SharedTTLCache, str] | None:
+def navigation_shared_read(
+    *, using: str = "default", use_local: bool = True
+) -> tuple[SharedTTLCache, str] | None:
     """The shared entry ``public_primary_navigation`` reads now, or ``None`` when held here."""
 
-    return None if _NAVIGATION_CACHE.holds(using) else (_NAVIGATION_SHARED_CACHE, using)
+    return (
+        None if use_local and _NAVIGATION_CACHE.holds(using) else (_NAVIGATION_SHARED_CACHE, using)
+    )
 
 
 def public_primary_navigation(
-    *, using: str = "default", read_using: str | None = None
+    *, using: str = "default", read_using: str | None = None, use_local: bool = True
 ) -> tuple[JsonObject, ...]:
     """Return visible public masthead entries, or fail closed to the code-owned default.
 
@@ -531,14 +539,14 @@ def public_primary_navigation(
     """
 
     load_alias = read_using or using
-    try:
-        public_entries = _NAVIGATION_CACHE.get_or_compute(
-            using,
-            lambda: _NAVIGATION_SHARED_CACHE.get_or_compute(
-                using,
-                lambda: _load_public_primary_navigation(using=load_alias),
-            ),
+
+    def load():
+        return _NAVIGATION_SHARED_CACHE.get_or_compute(
+            using, lambda: _load_public_primary_navigation(using=load_alias)
         )
+
+    try:
+        public_entries = _NAVIGATION_CACHE.get_or_compute(using, load) if use_local else load()
     except (DatabaseError, InvalidSiteNavigation) as error:
         logger.warning(
             "Public site navigation is unavailable (%s).",

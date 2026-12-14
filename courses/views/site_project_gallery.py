@@ -23,6 +23,7 @@ from django.db.models import (
     F,
     FilteredRelation,
     JSONField,
+    OuterRef,
     Q,
     QuerySet,
     Subquery,
@@ -31,7 +32,7 @@ from django.db.models import (
     Window,
 )
 from django.db.models.functions import JSONObject, RowNumber
-from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect, QueryDict
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_http_methods
@@ -46,6 +47,8 @@ from core.page_cache import (
     PAGE_DEPENDENCIES_ATTR,
     PAGE_TTL_CAP_ATTR,
     PROJECT_GALLERY_FAMILY,
+    cache_generation,
+    family_generation,
 )
 from core.request_cache import current_memo
 from core.request_phases import note_shared_value, shared_read
@@ -638,29 +641,35 @@ def _assignment_max_score(project: Project) -> int | None:
 
 
 def _build_assignment_max_scores() -> dict[int, int | None]:
-    """The rubric maximum of every assignment, in a handful of queries.
+    """Read each rubric's maximum with the set, explicit, legacy precedence."""
 
-    The same precedence ``project_max_score`` uses per assignment (criteria
-    set or inline YAML first, else the ordered ReviewCriteria rubric), but
-    batched: one project read (with its criteria set and cohort), one
-    rubric-assignment read and one legacy-criteria read for all of them.
-    """
+    from courses.models.project import ReviewCriteria
 
-    from courses.models.project import Project, ReviewCriteria
+    def options_for(group: str, **filters) -> Subquery:
+        return Subquery(
+            ReviewCriteria.objects.filter(**filters)
+            .order_by()
+            .values(group)
+            .annotate(options_rows=_GalleryJSONAggregate("options"))
+            .values("options_rows")
+        )
 
-    projects = list(
-        Project.objects.select_related("criteria_set", "course").only(
-            "id",
-            "course_id",
-            "evaluation_criteria",
-            "criteria_set_id",
-            "criteria_set__criteria",
-            "course__id",
-            "course__curriculum_format",
+    projects = (
+        Project.objects.select_related("criteria_set")
+        .only("id", "evaluation_criteria", "criteria_set_id", "criteria_set__criteria")
+        .annotate(
+            assigned_options=options_for(
+                "project_assignments__project_id", project_assignments__project_id=OuterRef("pk")
+            ),
+            legacy_options=Case(
+                When(
+                    course__curriculum_format="legacy",
+                    then=options_for("course_id", course_id=OuterRef("course_id")),
+                )
+            ),
         )
     )
     scored: dict[int, int | None] = {}
-    plain: list[Project] = []
     for assignment in projects:
         yaml_criteria = project_yaml_criteria(assignment)
         if yaml_criteria:
@@ -668,47 +677,8 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
                 sum(max_points(criterion) for criterion in yaml_criteria) or None
             )
         else:
-            plain.append(assignment)
-    if plain:
-        pks = [assignment.pk for assignment in plain]
-        grouped: dict[int, list] = {}
-        rows = (
-            ReviewCriteria.objects.filter(project_assignments__project_id__in=pks)
-            .order_by(
-                "project_assignments__project_id",
-                "project_assignments__position",
-                "project_assignments__id",
-            )
-            .values_list("project_assignments__project_id", "options")
-        )
-        for project_id, options in rows:
-            grouped.setdefault(project_id, []).append(options)
-        for project_id, option_lists in grouped.items():
-            scored[project_id] = _options_max_score(option_lists)
-        legacy = [
-            assignment
-            for assignment in plain
-            if assignment.pk not in grouped
-            and getattr(assignment.course, "curriculum_format", "legacy") == "legacy"
-        ]
-        if legacy:
-            by_course: dict[int, list[int]] = {}
-            for assignment in legacy:
-                by_course.setdefault(assignment.course_id, []).append(assignment.pk)
-            options_by_course: dict[int, list] = {}
-            rows = (
-                ReviewCriteria.objects.filter(course_id__in=sorted(by_course))
-                .order_by("course_id", "id")
-                .values_list("course_id", "options")
-            )
-            for course_id, options in rows:
-                options_by_course.setdefault(course_id, []).append(options)
-            for assignment in legacy:
-                scored[assignment.pk] = _options_max_score(
-                    options_by_course.get(assignment.course_id, [])
-                )
-        for assignment in plain:
-            scored.setdefault(assignment.pk, None)
+            options = assignment.assigned_options or assignment.legacy_options or ()
+            scored[assignment.pk] = _options_max_score(options)
     return scored
 
 
@@ -1296,7 +1266,7 @@ def _gallery_batch() -> _GalleryBatch | None:
     return batch if isinstance(batch, _GalleryBatch) else None
 
 
-def _batch_value_key(spec: tuple) -> str | None:
+def _batch_value_key(spec: tuple, tokens: dict[str, str] | None = None) -> str | None:
     """Resolve the same key that the shared public value reader uses."""
 
     name, parts, bucket, builder, families, own_generation = spec
@@ -1308,7 +1278,14 @@ def _batch_value_key(spec: tuple) -> str | None:
         shared_public_cache.value_families(builder, families),
         own_generation,
     )
-    return shared_public_cache._resolve(template)
+    if tokens is None:
+        return shared_public_cache._resolve(template)
+    head, slot, tail = template.split(shared_public_cache._SLOT, 2)
+    if own_generation is not None:
+        generation = family_generation(own_generation, tokens=tokens)
+    else:
+        generation = cache_generation(shared_public_cache._spec_families(slot), tokens=tokens)
+    return f"{head}{generation}{tail}" if generation is not None else None
 
 
 def _course_value_key(name: str, course_slug: str) -> str | None:
@@ -2024,7 +2001,7 @@ def _gallery_selectors(filters) -> tuple:
     return ("invalid",)
 
 
-def _speculative_selection(request) -> tuple[str, tuple, dict[str, str]] | None:
+def _speculative_selection(query: QueryDict) -> tuple[str, tuple, dict[str, str]] | None:
     """The course, selectors and facets a shareable request's filter form will hold.
 
     Read from the raw query before anything is validated, so the request's
@@ -2036,7 +2013,7 @@ def _speculative_selection(request) -> tuple[str, tuple, dict[str, str]] | None:
 
     raw: dict[str, str] = {}
     for key in GALLERY_FILTER_KEYS:
-        values = request.GET.getlist(key)
+        values = query.getlist(key)
         if len(values) > 1:
             return None
         raw[key] = values[0] if values else ""
@@ -2048,23 +2025,16 @@ def _speculative_selection(request) -> tuple[str, tuple, dict[str, str]] | None:
     scope = scope_for_family(raw["course"]) if raw["course"] else ""
     facets: dict[str, str] = {}
     for param in project_gallery_facets.FACET_PARAMS:
-        values = request.GET.getlist(param)
+        values = query.getlist(param)
         if len(values) == 1 and project_gallery_facets.valid_value(param, values[0], scope):
             facets[param] = values[0]
     return raw["course"], tuple(sorted(raw.items())), facets
 
 
-def _prefetch_gallery_selection(request) -> None:
-    """Fetch the public values for this query without filling the path manifest.
-
-    The origin already reads the generation tokens with the HTML lookup.
-    Reuse worker-local values on those tokens; batch all remaining reads.
-    Values built for a miss can share the origin's write of the HTML.
-    """
-
-    speculated = _speculative_selection(request)
+def _gallery_selection_specs(query: QueryDict, *, include_page: bool) -> list[tuple]:
+    speculated = _speculative_selection(query)
     if speculated is None:
-        return
+        return []
     course, selectors, facets = speculated
     sorted_facets = tuple(sorted(facets.items()))
     max_scores = (_MAX_SCORES_NAME, (), "", _speculative_selection, None, _COURSE_ROWS_GENERATION)
@@ -2111,9 +2081,9 @@ def _prefetch_gallery_selection(request) -> None:
             )
         else:
             specs.append((_SITE_ROWS_NAME, (), "", _speculative_selection, None, None))
-    if request.META.get(PAGE_CACHE_ENVIRON_KEY) != "miss":
+    if include_page:
         # An anonymous miss builds its page directly and never reads this.
-        raw_page = request.GET.get("page")
+        raw_page = query.get("page")
         page_part = "" if raw_page is None else str(raw_page)
         specs.append(
             (
@@ -2125,6 +2095,40 @@ def _prefetch_gallery_selection(request) -> None:
                 None,
             )
         )
+    return specs
+
+
+_LOOKUP_MISSING = object()
+
+
+def gallery_lookup_extras(
+    request: HttpRequest, tokens: dict[str, str] | None, canonical_query: str | None
+) -> dict[str, object] | None:
+    """Include selection values in the HTML lookup using this worker's prior tokens.
+
+    The view only uses results whose keys match the newly read generations.
+    If a generation changed, it fetches those keys through the normal batch.
+    """
+    if tokens is None or not shared_public_cache._enabled():
+        return None
+    query = QueryDict(canonical_query) if canonical_query is not None else request.GET
+    specs = _gallery_selection_specs(query, include_page=False)
+    keys = [key for spec in specs if (key := _batch_value_key(spec, tokens)) is not None]
+    local = _GALLERY_LOCAL_VALUES.get_many(keys)
+    # Carry local hits through request entry as well, so an expiry during the
+    # lookup doesn't cause a second read for the same versioned key.
+    extras = dict.fromkeys(set(keys) - local.keys(), _LOOKUP_MISSING)
+    request._gallery_lookup = (extras, local)  # type: ignore[attr-defined]
+    return extras
+
+
+def _prefetch_gallery_selection(request: HttpRequest) -> None:
+    """Reuse the HTML lookup's selection values and fetch any remaining keys."""
+    specs = _gallery_selection_specs(
+        request.GET, include_page=request.META.get(PAGE_CACHE_ENVIRON_KEY) != "miss"
+    )
+    if not specs:
+        return
     memo = current_memo()
     if memo is None or not shared_public_cache._enabled():
         return
@@ -2139,7 +2143,15 @@ def _prefetch_gallery_selection(request) -> None:
             local_keys.append(key)
 
     found = _GALLERY_LOCAL_VALUES.get_many(local_keys)
-    missing = set(keys.values()) - found.keys()
+    looked_up, local = cast(
+        tuple[dict[str, object], dict[str, object]], getattr(request, "_gallery_lookup", ({}, {}))
+    )
+    for key in keys.values():
+        if key in local:
+            found.setdefault(key, local[key])
+        if key in looked_up and looked_up[key] is not _LOOKUP_MISSING:
+            found.setdefault(key, looked_up[key])
+    missing = set(keys.values()) - found.keys() - looked_up.keys()
     if missing:
         try:
             with shared_read():
@@ -2234,12 +2246,20 @@ _GALLERY_ROW_FIELDS = (
 )
 
 
-class _CardEnrichmentAggregate(Aggregate):
+class _GalleryJSONAggregate(Aggregate):
     function = "JSONB_AGG"
     output_field = JSONField()
 
     def as_sqlite(self, compiler, connection, **extra_context):
-        return self.as_sql(compiler, connection, function="JSON_GROUP_ARRAY", **extra_context)
+        # Mark JSONField text as JSON so SQLite aggregates its values without
+        # turning arrays and objects into strings.
+        return self.as_sql(
+            compiler,
+            connection,
+            function="JSON_GROUP_ARRAY",
+            template="%(function)s(JSON(%(expressions)s))",
+            **extra_context,
+        )
 
 
 def _page_enrichment_payload(keys: set[str]) -> Subquery:
@@ -2250,7 +2270,7 @@ def _page_enrichment_payload(keys: set[str]) -> Subquery:
         .annotate(group=Value(1))
         .values("group")
         .annotate(
-            payload=_CardEnrichmentAggregate(
+            payload=_GalleryJSONAggregate(
                 JSONObject(
                     **{
                         field: F(field)

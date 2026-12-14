@@ -806,7 +806,7 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         response, counting = self._miss(base, {"course": "de-zoomcamp", "cloud": "aws"})
         self.assertGreater(response.context["gallery_total"], 0)
         self.assertNotIn("get", counting.calls, counting.calls)
-        self.assertLessEqual(len(counting.calls), 3, counting.calls)
+        self.assertLessEqual(len(counting.calls), 2, counting.calls)
         self.assertEqual(
             len([key for key in counting.read_keys if ":project-gallery-course-matches:" in key]),
             1,
@@ -833,11 +833,11 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
             with self.subTest(query=query):
                 _response, counting = self._miss(base, query)
                 self.assertNotIn("get", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+                self.assertLessEqual(len(counting.calls), 2, counting.calls)
                 # Built once: the next selection under the course finds both.
                 _response, warm = self._miss(base, {**query, "repos": "available"})
                 self.assertNotIn("get", warm.calls, warm.calls)
-                self.assertLessEqual(len(warm.calls), 3, warm.calls)
+                self.assertLessEqual(len(warm.calls), 2, warm.calls)
 
     def test_first_faceted_page_under_a_warm_course_uses_two_sql_statements(self) -> None:
         base = reverse("all_projects")
@@ -846,7 +846,21 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
             response, counting = self._miss(base, {"course": "de-zoomcamp", "cloud": "gcp"})
         self.assertIn(self.folder.pk, [row.pk for row in response.context["submissions"]])
         self.assertEqual(len(_app_queries(captured)), 2, _app_queries(captured))
-        self.assertEqual(counting.calls, ["get_many", "get_many", "set_many_pickled"])
+        self.assertEqual(counting.calls, ["get_many", "set_many_pickled"])
+
+    def test_preview_values_are_rejected_after_a_course_generation_change(self) -> None:
+        from courses.models import Course
+
+        base = reverse("all_projects")
+        self.client.get(base, {"course": "de-zoomcamp"})
+        site_project_gallery._GALLERY_LOCAL_VALUES.clear()
+        family = Course.objects.get(slug="de-zoomcamp")
+        with self.captureOnCommitCallbacks(execute=True):
+            family.title = "Renamed course"
+            family.save(update_fields=["title"])
+        response, counting = self._miss(base, {"course": "de-zoomcamp", "page": "2"})
+        self.assertContains(response, "Renamed course")
+        self.assertGreaterEqual(counting.calls.count("get_many"), 2, counting.calls)
 
     def test_signed_in_readers_share_the_page_value_from_the_same_batch(self) -> None:
         member = get_user_model().objects.create_user(
@@ -924,7 +938,7 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
                 self.assertNotIn("get", counting.calls, counting.calls)
                 self.assertNotIn("set", counting.calls[:-1], counting.calls)
                 self.assertNotIn("set_many", counting.calls, counting.calls)
-                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+                self.assertLessEqual(len(counting.calls), 2, counting.calls)
                 self.assertEqual(counting.calls[0], "get_many")
                 for name in (":project-gallery-site-rows:", ":project-gallery-course-index:"):
                     self.assertFalse([key for key in counting.read_keys if name in key], name)
@@ -940,9 +954,8 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
             with self.subTest(query=query):
                 site_project_gallery._GALLERY_LOCAL_VALUES.clear()  # a second worker
                 _response, counting = self._miss(query)
-                # Page lookup, one batch, the page store.
-                self.assertEqual(counting.calls[:2], ["get_many", "get_many"], counting.calls)
-                self.assertEqual(len(counting.calls), 3, counting.calls)
+                # The selection rides the lookup even without worker-local rows.
+                self.assertEqual(counting.calls, ["get_many", "set"])
                 site_rows = [
                     key for key in counting.read_keys if ":project-gallery-site-rows:" in key
                 ]
@@ -959,10 +972,7 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
             with self.subTest(query=query):
                 _response, counting = self._miss(query)
                 # The final command stores the HTML and derived values together.
-                self.assertEqual(
-                    counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
-                )
-                self.assertEqual(len(counting.calls), 3, counting.calls)
+                self.assertEqual(counting.calls, ["get_many", "set_many_pickled"])
                 self.assertTrue(any("project-gallery-" in key for key in counting.pickled_keys))
                 self.assertTrue(any("/courses/projects" in key for key in counting.pickled_keys))
 
@@ -977,11 +987,8 @@ class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
             with self.subTest(query=query):
                 _response, counting = self._miss(query)
                 # The final command stores the HTML and derived values together.
-                self.assertEqual(
-                    counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
-                )
+                self.assertEqual(counting.calls, ["get_many", "set_many_pickled"])
                 # (A page past the selection's end renders privately: no page store.)
-                self.assertEqual(len(counting.calls), 3, counting.calls)
                 self.assertNotIn("set_many", counting.calls, counting.calls)
 
     def test_site_wide_selections_render_what_the_unbatched_path_renders(self) -> None:

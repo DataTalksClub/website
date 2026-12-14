@@ -194,6 +194,10 @@ def reset_public_announcement_cache() -> None:
     if wait_for_replica_replay():
         _ANNOUNCEMENT_CACHE.clear()
         _ANNOUNCEMENT_SHARED_CACHE.clear()
+        from core.page_cache import _enabled, invalidate_anonymous_page_cache
+
+        if _enabled():
+            invalidate_anonymous_page_cache(reason="core.operationalsetting.replica_replay")
 
 
 def _load_public_announcement(*, using: str) -> JsonObject | None:
@@ -217,18 +221,24 @@ def _load_public_announcement(*, using: str) -> JsonObject | None:
     return {"message": message}
 
 
-def announcement_shared_read(*, using: str = "default") -> tuple[SharedTTLCache, str] | None:
+def announcement_shared_read(
+    *, using: str = "default", use_local: bool = True
+) -> tuple[SharedTTLCache, str] | None:
     """The shared entry ``public_announcement`` would read now, or ``None`` when held locally.
 
     ``core.context_processors.site_context`` reads it together with the
     navigation's (``core.ttl_cache.prefetch_shared_entries``).
     """
 
-    return None if _ANNOUNCEMENT_CACHE.holds(using) else (_ANNOUNCEMENT_SHARED_CACHE, using)
+    return (
+        None
+        if use_local and _ANNOUNCEMENT_CACHE.holds(using)
+        else (_ANNOUNCEMENT_SHARED_CACHE, using)
+    )
 
 
 def public_announcement(
-    *, using: str = "default", read_using: str | None = None
+    *, using: str = "default", read_using: str | None = None, use_local: bool = True
 ) -> JsonObject | None:
     """Return the cached public banner model, or fail closed to no banner.
 
@@ -238,13 +248,13 @@ def public_announcement(
     """
 
     load_alias = read_using or using
-    return _ANNOUNCEMENT_CACHE.get_or_compute(
-        using,
-        lambda: _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(
-            using,
-            lambda: _load_public_announcement(using=load_alias),
-        ),
-    )
+
+    def load():
+        return _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(
+            using, lambda: _load_public_announcement(using=load_alias)
+        )
+
+    return _ANNOUNCEMENT_CACHE.get_or_compute(using, load) if use_local else load()
 
 
 def _settings_factory() -> JsonObject:

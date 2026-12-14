@@ -164,6 +164,9 @@ FEED_VIEW_PATH = "content.feeds.site_feed"
 SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
 ACADEMY_SITEMAP_VIEW_PATH = "academy.views.sitemap"
 
+SITE_PROJECT_GALLERY_VIEW = "courses.views.site_project_gallery.site_project_gallery_view"
+
+
 CACHEABLE_VIEWS = frozenset(
     {
         "core.views.home",
@@ -195,7 +198,7 @@ CACHEABLE_VIEWS = frozenset(
         "content.review_views.course_faq_module",
         "content.review_views.slack",
         "courses.views.course_list.course_list",
-        "courses.views.site_project_gallery.site_project_gallery_view",
+        SITE_PROJECT_GALLERY_VIEW,
         # One assignment's submission list (intake 8885c3d4): the anonymous
         # render has no vote form, CSRF token or viewer flag; its rows are kept
         # on the project's version (PAGE_DEPENDENCIES_ATTR), which a vote,
@@ -647,7 +650,9 @@ def _generation_tokens(families: tuple[str, ...]) -> dict[str, str] | None:
         return None
 
 
-def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
+def cache_generation(
+    families: tuple[str, ...] | None = None, *, tokens: dict[str, str] | None = None
+) -> str | None:
     """A token that changes on every invalidating write of ``families``.
 
     Callers outside the page cache (``core.shared_public_cache``,
@@ -660,7 +665,8 @@ def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
     that as "do not trust stored values".
     """
 
-    tokens = _request_tokens()
+    if tokens is None:
+        tokens = _request_tokens()
     if tokens is None:
         return None
     # Without ``families``: the default set; opt-in families only by name.
@@ -672,7 +678,9 @@ def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
     return hashlib.sha256("|".join(tokens[key] for key in sorted(tokens)).encode()).hexdigest()[:32]
 
 
-def family_generation(families: tuple[str, ...]) -> str | None:
+def family_generation(
+    families: tuple[str, ...], *, tokens: dict[str, str] | None = None
+) -> str | None:
     """A token that changes only when a write to one of ``families`` commits.
 
     For per-viewer values that read only those families (the signed-in member
@@ -681,7 +689,8 @@ def family_generation(families: tuple[str, ...]) -> str | None:
     the request's other tokens (one round trip); ``None`` on a backend outage.
     """
 
-    tokens = _request_tokens()
+    if tokens is None:
+        tokens = _request_tokens()
     if tokens is None:
         return None
     try:
@@ -1224,7 +1233,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.module_homework.module_homework_view",
         "courses.views.homework_statistics.homework_statistics",
         "courses.views.project_statistics.project_statistics",
-        "courses.views.site_project_gallery.site_project_gallery_view",
+        SITE_PROJECT_GALLERY_VIEW,
         "courses.views.site_project_gallery.project_gallery_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
@@ -1981,6 +1990,7 @@ def store_response(
     families: tuple[str, ...] = FAMILIES,
     dependencies: dict[str, Any] | None = None,
     ttl: int | None = None,
+    recent_path: tuple[str, str, float, int] | None = None,
 ) -> None:
     """Store a freshly rendered anonymous page under its lookup key.
 
@@ -1988,7 +1998,8 @@ def store_response(
     the entry carries their tokens and the global one, and stops matching once
     any of them is bumped.  ``dependencies`` (``PAGE_DEPENDENCIES_ATTR``) are
     default-cache version keys re-checked on every hit; ``ttl`` overrides the
-    default lifetime.
+    default lifetime.  ``recent_path`` (``_recent_path_visit``) is marked in
+    the same Redis command as the page, so a recorded miss costs one write.
     """
 
     if not _enabled() or not _storable_response(response):
@@ -2032,7 +2043,7 @@ def store_response(
         except Exception:
             stolen = {}
         pickled_write = getattr(backend, "set_many_pickled", None)
-        if stolen and callable(pickled_write):
+        if (stolen or recent_path) and callable(pickled_write):
             # One round trip for the page and every shared value this request
             # built (plus the grown manifest), instead of one write for the
             # page now and one for the values when the request ends.
@@ -2041,7 +2052,10 @@ def store_response(
             try:
                 items = dict(stolen)
                 items[key] = (_pickle.dumps(entry, _pickle.HIGHEST_PROTOCOL), ttl)
-                pickled_write(items)
+                if recent_path is None:
+                    pickled_write(items)
+                else:
+                    pickled_write(items, recent_path=recent_path)
             except Exception:  # A cache backend outage must never fail a page.
                 logger.warning("anonymous page cache store failed", exc_info=True)
                 return
@@ -2063,6 +2077,9 @@ def store_response(
                 except Exception:
                     _restore_stolen(backend, stolen)
             backend.set(key, entry, ttl)
+            if recent_path is not None:
+                # No single-round-trip writer: mark the visit on its own.
+                backend.record_recent_path(*recent_path)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("anonymous page cache store failed", exc_info=True)
         return
@@ -2204,22 +2221,23 @@ RECENT_PATHS_KEY = f"{_CACHE_KEY_PREFIX}:zzz-recent-paths"
 RECENT_PATHS_SECONDS = 24 * 3600
 
 
-def _record_recent_path(request: HttpRequest) -> None:
-    """Remember a cacheable public path seen by the production WSGI server."""
+def _recent_path_visit(request: HttpRequest) -> tuple[str, str, float, int] | None:
+    """Describe a cacheable public path visit from the production WSGI server."""
     if not request.META.get("SERVER_SOFTWARE", "").startswith("gunicorn/"):
-        return
+        return None
     if request.META.get("HTTP_USER_AGENT", "").startswith("dtc-edge-warm/"):
-        return
+        return None
     from core.cache_backends import FailOpenRedisCache
     from core.middleware import _is_credential_bearing_request
 
-    if _is_credential_bearing_request(request):
-        return
-    backend = _backend()
-    if isinstance(backend, FailOpenRedisCache):
-        backend.record_recent_path(
-            RECENT_PATHS_KEY, request.path_info, time.time(), RECENT_PATHS_SECONDS
-        )
+    if _is_credential_bearing_request(request) or not isinstance(_backend(), FailOpenRedisCache):
+        return None
+    return RECENT_PATHS_KEY, request.path_info, time.time(), RECENT_PATHS_SECONDS
+
+
+def _record_recent_path(request: HttpRequest) -> None:
+    if (visit := _recent_path_visit(request)) is not None:
+        _backend().record_recent_path(*visit)
 
 
 #: Response attribute holding when the page's bytes were rendered into the
@@ -2376,6 +2394,7 @@ def _entry_freshness(
 
 def cached_response_for_candidates(
     candidates: list[tuple[str, tuple[str, ...], bool, str]],
+    extra_values: dict[str, Any] | None = None,
 ) -> tuple[HttpResponse, str, str] | None:
     """Serve the first matching stored page among ``candidates`` in one round trip.
 
@@ -2397,17 +2416,31 @@ def cached_response_for_candidates(
     keys = [key for key, _, _, _ in candidates]
     generation_keys = _all_generation_keys()
     companions = _companion_keys()
+    extra_keys = tuple(extra_values) if extra_values is not None else ()
     try:
         found = _backend().get_many(
-            [*keys, _COUNTS_CHANGED_KEY, *generation_keys, *_pending_keys(), *companions]
+            [
+                *keys,
+                _COUNTS_CHANGED_KEY,
+                *generation_keys,
+                *_pending_keys(),
+                *companions,
+                *extra_keys,
+            ]
         )
     except Exception:  # A cache backend outage renders normally.
+        if extra_values is not None:
+            extra_values.clear()
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
     _settle_throttled(found)
     tokens = _lookup_tokens(found, companions)
     if tokens is None:
         return None
+    if extra_values is not None:
+        for extra_key in extra_keys:
+            if extra_key in found:
+                extra_values[extra_key] = found[extra_key]
     counts_changed_at = found.get(_COUNTS_CHANGED_KEY)
     stale: tuple[HttpResponse, str, str] | None = None
     for key, families, count_sensitive, view_path in candidates:
@@ -2537,6 +2570,7 @@ class AnonymousPageCacheMiddleware:
 
     def __init__(self, get_response: Any) -> None:
         self.get_response = get_response
+        self._gallery_tokens: dict[str, str] | None = None
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
@@ -2549,7 +2583,20 @@ class AnonymousPageCacheMiddleware:
                 if unmatched is not None:
                     return unmatched
             return self.get_response(request)
-        served = cached_response_for_candidates(candidates)
+        if any(view == SITE_PROJECT_GALLERY_VIEW for _, _, _, view in candidates):
+            from courses.views.site_project_gallery import gallery_lookup_extras
+
+            extras = gallery_lookup_extras(
+                request, self._gallery_tokens, getattr(request, _CANONICAL_QUERY_ATTR, None)
+            )
+            served = cached_response_for_candidates(candidates, extras)
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                self._gallery_tokens = memo.get(_GENERATION_MEMO_KEY)
+        else:
+            served = cached_response_for_candidates(candidates)
         if served is not None:
             hit, key, view_path = served
             if hit.headers.get("X-Page-Cache") == "STALE":
@@ -2615,9 +2662,8 @@ class AnonymousPageCacheMiddleware:
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
                 ttl=ttl,
+                recent_path=_recent_path_visit(request),
             )
-            if hasattr(response, STORED_AT_ATTR):
-                _record_recent_path(request)
         return response
 
     def _render_canonical(self, request: HttpRequest) -> HttpResponse:

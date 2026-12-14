@@ -2,9 +2,11 @@ import logging
 from typing import Any
 
 from django.conf import settings
+from django.core.cache.backends.locmem import LocMemCache
 from django.db import DatabaseError, router
 from django.http import HttpRequest
 
+from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.configuration import InvalidOperationalSetting
 from core.models import SiteNavigationMenu
 from core.navigation import (
@@ -12,6 +14,7 @@ from core.navigation import (
     navigation_shared_read,
     public_primary_navigation,
 )
+from core.page_cache import cache_generation
 from core.robots import is_cohort_route, request_is_cohort_page
 from core.sensitive_query import has_sensitive_query_key
 from core.site_settings import announcement_shared_read, public_announcement
@@ -114,17 +117,21 @@ def _show_email_confirm_banner(request: HttpRequest, resolver_match) -> bool:
     return user_needs_email_confirmation(user)
 
 
-def site_context(request: HttpRequest) -> dict[str, Any]:
+# The gallery's HTML lookup already verified the global generation. Keep the
+# public chrome on that version for sparse requests to the same worker.
+_GALLERY_CHROME = LocMemCache("dtc-gallery-chrome", {"OPTIONS": {"MAX_ENTRIES": 16}})
+_GALLERY_CHROME_TTL_SECONDS = 60
+
+
+def _public_chrome(shows_announcement: bool, *, use_local: bool = True):
     announcement = None
-    resolver_match = request.resolver_match
-    shows_announcement = resolver_match is None or resolver_match.namespace != "studio"
     # Both shared entries in one Redis round trip when neither is held by this
     # process any more (intake fa3ac061).
     shared_reads = [
         entry
         for entry in (
-            announcement_shared_read() if shows_announcement else None,
-            navigation_shared_read(),
+            announcement_shared_read(use_local=use_local) if shows_announcement else None,
+            navigation_shared_read(use_local=use_local),
         )
         if entry is not None
     ]
@@ -136,13 +143,34 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
     read_using = router.db_for_read(SiteNavigationMenu)
     if shows_announcement:
         try:
-            announcement = public_announcement(read_using=read_using)
+            announcement = public_announcement(read_using=read_using, use_local=use_local)
         except (DatabaseError, InvalidOperationalSetting) as error:
             logger.warning(
                 "Public site announcement is unavailable (%s).",
                 type(error).__name__,
             )
-    primary_navigation = public_primary_navigation(read_using=read_using)
+    primary_navigation = public_primary_navigation(read_using=read_using, use_local=use_local)
+    return announcement, primary_navigation
+
+
+def site_context(request: HttpRequest) -> dict[str, Any]:
+    resolver_match = request.resolver_match
+    shows_announcement = resolver_match is None or resolver_match.namespace != "studio"
+    gallery_generation = None
+    if (
+        resolver_match is not None
+        and resolver_match.url_name == "all_projects"
+        and request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss"
+    ):
+        gallery_generation = cache_generation(())
+    if gallery_generation is None:
+        announcement, primary_navigation = _public_chrome(shows_announcement)
+    else:
+        chrome = _GALLERY_CHROME.get(gallery_generation)
+        if chrome is None:
+            chrome = _public_chrome(shows_announcement, use_local=False)
+            _GALLERY_CHROME.set(gallery_generation, chrome, _GALLERY_CHROME_TTL_SECONDS)
+        announcement, primary_navigation = chrome
     primary_navigation_current = _primary_navigation_current(request.path)
     primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
         primary_navigation, primary_navigation_current

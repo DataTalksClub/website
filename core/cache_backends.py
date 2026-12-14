@@ -81,6 +81,20 @@ redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1
 """
 
+# Same write as set_many_pickled, plus the recent-path mark. Redis runs
+# both in one request, including the zset trim and expiry.
+_STORE_PAGE_AND_RECORD_PATH_SCRIPT = """
+local path_index = #KEYS
+local offset = 2 * (path_index - 1)
+for index = 1, path_index - 1 do
+  redis.call('SET', KEYS[index], ARGV[2 * index - 1], 'EX', ARGV[2 * index])
+end
+redis.call('ZADD', KEYS[path_index], 'GT', ARGV[offset + 1], ARGV[offset + 2])
+redis.call('ZREMRANGEBYSCORE', KEYS[path_index], '-inf', ARGV[offset + 3])
+redis.call('EXPIRE', KEYS[path_index], ARGV[offset + 4])
+return path_index - 1
+"""
+
 
 class FailOpenRedisCache(RedisCache):
     """Django RedisCache that degrades cleanly to cache misses on Redis outage."""
@@ -174,7 +188,12 @@ class FailOpenRedisCache(RedisCache):
             self._warn_outage("set_many", exc)
             return list(data)
 
-    def set_many_pickled(self, items: dict[str, tuple[bytes, int]]) -> None:
+    def set_many_pickled(
+        self,
+        items: dict[str, tuple[bytes, int]],
+        *,
+        recent_path: tuple[str, str, float, int] | None = None,
+    ) -> None:
         """Store ``{key: (pickled value, seconds)}`` in one round trip (intake fa3ac061).
 
         Django's ``set_many`` is a transaction of ``MSET`` plus one ``EXPIRE``
@@ -191,9 +210,15 @@ class FailOpenRedisCache(RedisCache):
         for key, (blob, seconds) in items.items():
             keys.append(self.make_and_validate_key(key))
             arguments.extend((blob, max(1, int(seconds))))
+        script = _SET_MANY_WITH_TTLS_SCRIPT
+        if recent_path is not None:
+            key, path, now, window = recent_path
+            keys.append(self.make_and_validate_key(key))
+            arguments.extend((repr(now), path, repr(now - window), window))
+            script = _STORE_PAGE_AND_RECORD_PATH_SCRIPT
         try:
             client = cast(Any, self)._cache.get_client(keys[0], write=True)
-            client.eval(_SET_MANY_WITH_TTLS_SCRIPT, len(keys), *keys, *arguments)
+            client.eval(script, len(keys), *keys, *arguments)
         except (RedisError, OSError) as exc:
             self._warn_outage("set_many_pickled", exc)
 

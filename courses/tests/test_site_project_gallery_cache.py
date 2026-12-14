@@ -7,13 +7,19 @@ credentialed readers and the assignment-scoped gallery routes stay
 ``private, no-store``.
 """
 
+import pickle
+from typing import Any, cast
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 
+from core import page_cache
 from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
+from core.cache_backends import FailOpenRedisCache
 from core.page_cache import reset_page_cache_state
 from courses.models import Cohort, Course
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
@@ -289,6 +295,53 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         self.assertEqual(get_calls, [])
         # Page lookup, path manifest values, one selection batch: nothing else.
         self.assertLessEqual(len(get_many_calls), 3, get_many_calls)
+
+    def test_cold_header_is_loaded_once_per_verified_generation(self):
+        from core import context_processors
+
+        context_processors._GALLERY_CHROME.clear()
+        with mock.patch.object(
+            context_processors, "_public_chrome", wraps=context_processors._public_chrome
+        ) as load:
+            self.client.get(self._url("?page=1"))
+            self.client.get(self._url("?page=2"))
+            self.assertEqual(load.call_count, 1)
+            page_cache.invalidate_anonymous_page_cache()
+            self.client.get(self._url("?page=3"))
+            self.assertEqual(load.call_count, 2)
+
+    def test_gunicorn_gallery_miss_bundles_recent_path_and_page_store(self):
+        from django.core.cache import caches
+
+        real = caches["anonymous_pages"]
+        backend = FailOpenRedisCache("redis://127.0.0.1:1", {})
+        redis_client = mock.Mock()
+        url = self._url("?course=de-zoomcamp&page=2")
+        with (
+            mock.patch.object(backend, "get_many", side_effect=real.get_many),
+            mock.patch.object(
+                backend,
+                "add_many_nx",
+                side_effect=lambda items: {
+                    key: real.add(key, value, ttl) for key, (value, ttl) in items.items()
+                },
+            ),
+            mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=redis_client),
+            mock.patch.object(page_cache, "_backend", return_value=backend),
+        ):
+            response = self.client.get(url, SERVER_SOFTWARE="gunicorn/test")
+        self.assertEqual(response.status_code, 200)
+        redis_client.eval.assert_called_once()
+        script, key_count, *args = redis_client.eval.call_args.args
+        self.assertIn("ZADD", script)
+        self.assertEqual(args[key_count - 1], backend.make_key(page_cache.RECENT_PATHS_KEY))
+        self.assertEqual(args[-3], "/courses/projects")
+        self.assertEqual(args[-1], page_cache.RECENT_PATHS_SECONDS)
+        page_position = next(
+            i for i, key in enumerate(args[:key_count]) if "/courses/projects" in key
+        )
+        entry = pickle.loads(args[key_count + 2 * page_position])
+        self.assertEqual(page_cache._entry_body(entry), response.content)
 
     def test_per_selection_values_stay_off_the_path_manifest(self):
         # The facet options and the page below vary by the query string, so
