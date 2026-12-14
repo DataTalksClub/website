@@ -222,6 +222,97 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertNotContains(response, "Type the magic value.")
 
 
+class AnonymousHomeworkAssertionRegressionTests(EmbeddedHomeworkTestCase):
+    """Anonymous homework GETs must not 500 on ``assert user.pk is not None``.
+
+    Regression cover for the c9d62eed production 500s where the assert ran
+    before the ``is_authenticated`` guard in ``_embedded_homework_from_bundle``
+    and ``_embedded_homework``. Covers the bare module page, the stepped
+    module page reached through the ambiguous cohort route, the classic
+    cohort homework page, and the non-bundle ``_embedded_homework`` fallback.
+    """
+
+    def test_anonymous_bare_module_homework_bundle_path(self) -> None:
+        response = self.client.get(self.homework_page())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "courses/module_homework.html")
+        content = response.content.decode()
+        self.assertIn("Which option is the right one?", content)
+        self.assertNotIn(FREE_FORM_KEY, content)
+
+    def test_anonymous_stepped_module_homework_via_ambiguous_cohort_route(self) -> None:
+        # ``<family>/<module>/homework/<step>`` matches the cohort_homework
+        # route and dispatches to the module bundle (production shape:
+        # ``.../ai-native-workflow/homework/reflection``).
+        url = f"/courses/{self.course.slug}/{self.module.slug}/homework/{self.key(self.free_form)}"
+        self.assertEqual(resolve(url).url_name, "cohort_homework")
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "courses/module_homework.html")
+        self.assertContains(response, "Type the magic value.")
+        self.assertNotContains(response, FREE_FORM_KEY)
+
+    def test_anonymous_classic_cohort_homework_page(self) -> None:
+        response = self.client.get(self.cohort_homework_page())
+
+        # The family answers embedded homework on the module page, so the
+        # classic URL redirects there; either way it must not 500.
+        self.assertIn(response.status_code, (200, 302))
+        if response.status_code == 302:
+            followed = self.client.get(self.cohort_homework_page(), follow=True)
+            self.assertEqual(followed.status_code, 200)
+            self.assertNotContains(followed, FREE_FORM_KEY)
+        else:
+            self.assertTemplateUsed(response, "homework/homework.html")
+            self.assertNotContains(response, FREE_FORM_KEY)
+
+    def test_anonymous_lesson_falls_back_to_non_bundle_embedded_homework(self) -> None:
+        from django.http import Http404
+
+        self.free_form.lesson = self.lesson
+        self.free_form.save()
+
+        with mock.patch(
+            "courses.views.module_homework._module_homework_bundle",
+            side_effect=Http404,
+        ):
+            response = self.client.get(self.lesson_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Type the magic value.")
+        self.assertNotContains(response, FREE_FORM_KEY)
+
+    def test_anonymous_helpers_return_public_without_assertion(self) -> None:
+        from django.contrib.auth.models import AnonymousUser
+        from django.test import RequestFactory
+
+        from courses.views.module_homework import (
+            PUBLIC,
+            _embedded_homework,
+            _embedded_homework_from_bundle,
+            _module_homework_bundle,
+        )
+
+        user = AnonymousUser()
+        bundle = _module_homework_bundle(self.course.slug, self.module.slug, user=user)
+        request = RequestFactory().get(self.homework_page())
+        request.user = user  # type: ignore[attr-defined]
+
+        resolved = _embedded_homework_from_bundle(request, bundle)
+        self.assertIsNotNone(resolved)
+        assert resolved is not None
+        found_bundle, _item = resolved
+        self.assertEqual(found_bundle.mode, PUBLIC)
+
+        found = _embedded_homework(request, self.course, self.module)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.mode, PUBLIC)
+
+
 class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def setUp(self) -> None:
         super().setUp()

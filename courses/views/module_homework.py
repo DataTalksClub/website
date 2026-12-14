@@ -1068,7 +1068,6 @@ def _embedded_homework_from_bundle(
     enrollments: ReaderEnrollments | None = None,
 ) -> tuple[EmbeddedHomework, ModuleHomeworkItemBundle] | None:
     user = request.user
-    assert user.pk is not None
     course = bundle.course
     module = bundle.module
     if enrollments is None:
@@ -1089,6 +1088,7 @@ def _embedded_homework_from_bundle(
         )
         return found, item
 
+    assert user.pk is not None
     from courses.services.learner_state import learner_value_active
 
     submission: Any = None
@@ -1215,7 +1215,6 @@ def _embedded_homework(
     enrollments: ReaderEnrollments | None = None,
 ) -> EmbeddedHomework | None:
     user = request.user
-    assert user.pk is not None
     if enrollments is None:
         enrollments = reader_enrollments(user, course)
     placement = module_homework_placement(course, module, enrollments)
@@ -1237,6 +1236,7 @@ def _embedded_homework(
             mode=PUBLIC,
             rows=[QuestionRow(question=question) for question in questions],
         )
+    assert user.pk is not None
     from courses.services.learner_state import learner_value_active
 
     submission: Any = None
@@ -2708,7 +2708,6 @@ def _module_homework_for_write(
     write_meta: _ModuleHomeworkWriteMeta | None = None,
 ) -> EmbeddedHomework | None:
     user = request.user
-    assert user.pk is not None
     enrollments = reader_enrollments(user, course)
     placement: CohortSharedModule | None
     if write_meta is not None:
@@ -2753,6 +2752,7 @@ def _module_homework_for_write(
     )
     if mode not in EDITABLE_MODES or _answered_on_cohort_page(course, found):
         return found
+    assert user.pk is not None
     if mode == PRACTICE:
         found.assignment = (
             write_meta.practice_assignments_by_hw[homework.pk]
