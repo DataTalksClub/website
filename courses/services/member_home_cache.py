@@ -215,6 +215,10 @@ def note_member_home_structure_write(model: Any = None) -> None:
     if label and label not in _STRUCTURE_MODELS:
         return
     _bump_structure_generation()
+    from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE, _PUBLIC_CATALOGUE_CACHE_LABELS
+
+    if not label or label in _PUBLIC_CATALOGUE_CACHE_LABELS:
+        _PUBLIC_CATALOGUE_CACHE.invalidate_for_write()
 
 
 def _stamp() -> tuple[str, str, str] | None:
@@ -281,7 +285,7 @@ def _resolve_generation(
 def _collect_request_shared_reads(
     memo: dict[Any, Any],
     now: Any,
-) -> tuple[list[str], list[tuple[str, str]], bool, bool]:
+) -> tuple[list[str], list[tuple[str, str]], bool, bool, bool]:
     """SharedTTLCache keys to piggyback onto ``GET /``'s ``default.get_many`` call.
 
     On a quiet worker whose 5 s process-local ``MonotonicTTLCache`` /
@@ -303,6 +307,7 @@ def _collect_request_shared_reads(
     pairs: list[tuple[str, str]] = []
     asked_announcement = False
     asked_navigation = False
+    asked_catalogue = False
 
     def _enqueue(cache_obj: Any, cache_key: Any) -> bool:
         gen_key = cache_obj._generation_key()
@@ -339,7 +344,18 @@ def _collect_request_shared_reads(
     except Exception:
         pass
 
-    return extra_keys, pairs, asked_announcement, asked_navigation
+    try:
+        from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE
+
+        with _PUBLIC_CATALOGUE_CACHE._lock:
+            local_cat = _PUBLIC_CATALOGUE_CACHE._entries.get("default")
+        if local_cat is None or _monotonic() >= local_cat[0]:
+            if _enqueue(_PUBLIC_CATALOGUE_CACHE._shared, "default"):
+                asked_catalogue = True
+    except Exception:
+        pass
+
+    return extra_keys, pairs, asked_announcement, asked_navigation, asked_catalogue
 
 
 def _deposit_request_shared_reads(
@@ -349,6 +365,7 @@ def _deposit_request_shared_reads(
     *,
     asked_announcement: bool,
     asked_navigation: bool,
+    asked_catalogue: bool = False,
 ) -> None:
     """Populate ``core.ttl_cache``'s prefetch memo and warm hit chrome caches."""
 
@@ -390,6 +407,14 @@ def _deposit_request_shared_reads(
 
             if _pair_hit(_NAVIGATION_SHARED_CACHE, "default"):
                 public_primary_navigation()
+        except Exception:
+            pass
+    if asked_catalogue:
+        try:
+            from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE, _public_home_catalogue
+
+            if _pair_hit(_PUBLIC_CATALOGUE_CACHE._shared, "default"):
+                _public_home_catalogue()
         except Exception:
             pass
 
@@ -471,9 +496,12 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     pairs: list[tuple[str, str]] = []
     asked_ann = False
     asked_nav = False
+    asked_cat = False
     ls_keys: tuple[str, str, str] | None = None
     if in_read_request and memo is not None:
-        extra_keys, pairs, asked_ann, asked_nav = _collect_request_shared_reads(memo, now)
+        extra_keys, pairs, asked_ann, asked_nav, asked_cat = _collect_request_shared_reads(
+            memo, now
+        )
         ls_keys = _collect_learner_state_keys(memo, user)
         if ls_keys is not None:
             extra_keys.extend(ls_keys)
@@ -492,6 +520,7 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
                 pairs,
                 asked_announcement=asked_ann,
                 asked_navigation=asked_nav,
+                asked_catalogue=asked_cat,
             )
         _deposit_learner_state(memo, found, user, ls_keys)
 

@@ -1285,3 +1285,78 @@ class AboutYouPageTests(TestCase):
         assert resolved is not None
         self.assertEqual(resolved.pk, reg.pk)
         self.assertEqual(resolved.email_normalized, self.member.email)
+
+    def test_warm_learner_state_with_registrations_uses_zero_join_loader(self):
+        """When warm learner_state has registrations, member_home loads them without JOINs."""
+        from django.test import RequestFactory, override_settings
+
+        from core.request_cache import READ_PATH_MEMO_KEY, bind_request_memo, reset_request_memo
+        from courses.models.cohort import CourseRegistration
+        from courses.services.learner_state import get_learner_state
+        from courses.services.member_home import member_home_context
+        from courses.services.member_home_cache import forget_member_home
+
+        family = make_family("warm-reg-course", "Warm Reg Course")
+        cohort = make_cohort(family, 2026)
+        Enrollment.objects.create(student=self.member, course=cohort)
+        campaign = RegistrationCampaign.objects.create(
+            slug="warm-reg-campaign",
+            title="Warm Reg Course",
+            current_course=cohort,
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            user=self.member,
+            email=self.member.email,
+            email_normalized=self.member.email,
+            email_confirmed=True,
+        )
+
+        with override_settings(
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-warm-reg-def",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-warm-reg-anon",
+                },
+            },
+        ):
+            token = bind_request_memo()
+            try:
+                from core.request_cache import current_memo
+
+                memo = current_memo()
+                assert memo is not None
+                memo[READ_PATH_MEMO_KEY] = "/courses/warm-reg-course"
+                self.assertIsNotNone(get_learner_state(self.member))
+            finally:
+                reset_request_memo(token)
+
+            from courses.services.member_home import upcoming_events
+
+            upcoming_events()
+            forget_member_home(self.member.pk)
+            req = RequestFactory().get("/")
+            req.user = self.member
+            token = bind_request_memo("/")
+            try:
+                with self.assertNumQueries(7):
+                    # 5 cold _build_public_catalogue + 1 reg_branch (0 JOINs) + 1 profile
+                    ctx = member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertEqual(len(ctx["active_cards"]), 1)
+            # Second miss on the same worker reuses the process-local TieredTTLCache for catalogue.
+            forget_member_home(self.member.pk)
+            token = bind_request_memo("/")
+            try:
+                with self.assertNumQueries(2):
+                    ctx2 = member_home_context(req)
+            finally:
+                reset_request_memo(token)
+            self.assertEqual(len(ctx2["active_cards"]), 1)

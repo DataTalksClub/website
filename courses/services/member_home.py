@@ -49,9 +49,8 @@ from content.event_content import upcoming_events as next_upcoming_events
 from core.home_content import event_time_display
 from core.shared_public_cache import (
     CONTENT_VALUE_TTL_SECONDS,
-    COURSE_FAMILIES,
-    shared_public_value,
 )
+from core.ttl_cache import TieredTTLCache
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import SubmissionProgress
 from courses.models.cohort import (
@@ -555,18 +554,38 @@ def _build_public_catalogue() -> _PublicHomeCatalogue:
     )
 
 
+_PUBLIC_CATALOGUE_CACHE_LABELS = frozenset(
+    {
+        "courses.course",
+        "courses.cohort",
+        "courses.registrationcampaign",
+        "courses.sharedcurriculum",
+        "courses.sharedmodule",
+        "courses.sharedlesson",
+        "courses.homework",
+        "courses.project",
+        "courses.unit",
+        "courses.module",
+        "courses.cohortsharedmodule",
+    }
+)
+_PUBLIC_CATALOGUE_CACHE: TieredTTLCache[str, _PublicHomeCatalogue] = TieredTTLCache(
+    "courses.member_home.public_catalogue",
+    ttl_seconds=30.0,
+    shared_ttl_seconds=float(CONTENT_VALUE_TTL_SECONDS),
+    invalidated_by_labels=_PUBLIC_CATALOGUE_CACHE_LABELS,
+)
+
+
 def _public_home_catalogue() -> _PublicHomeCatalogue:
+    from django.conf import settings
+
     from core.request_cache import current_memo, memoized
 
     def _load() -> _PublicHomeCatalogue:
-        return shared_public_value(
-            "member-home-catalogue",
-            _build_public_catalogue,
-            ttl=CONTENT_VALUE_TTL_SECONDS,
-            prefetch=False,
-            families=COURSE_FAMILIES,
-            own_generation=COURSE_FAMILIES,
-        )
+        if not getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False):
+            return _build_public_catalogue()
+        return _PUBLIC_CATALOGUE_CACHE.get_or_compute("default", _build_public_catalogue)
 
     if current_memo() is None:
         return _load()
@@ -1698,6 +1717,8 @@ def _load_member_enrollments_and_registrations(
     user,
     catalogue: _PublicHomeCatalogue,
     *,
+    need_enrollments: bool = True,
+    need_registrations: bool = True,
     include_activity: bool = False,
     need_slack: bool = False,
     need_profile: bool = False,
@@ -1709,65 +1730,70 @@ def _load_member_enrollments_and_registrations(
     from the cached catalogue.
     """
 
-    email = normalized_user_email(user)
-    owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
-    enroll_branch = (
-        Enrollment.objects.filter(student=user)
-        .order_by()
-        .annotate(
-            _kind=Value(1, output_field=IntegerField()),
-            _campaign_id=Value(0, output_field=IntegerField()),
-            _email_confirmed=Value(False, output_field=BooleanField()),
-            _email_normalized=Value("", output_field=CharField()),
-            _status=Value("", output_field=CharField()),
-            _rollover=Value(False, output_field=BooleanField()),
-            _created_at=Value(None, output_field=DateTimeField()),
-            _updated_at=Value(None, output_field=DateTimeField()),
-            _rolled_over_at=Value(None, output_field=DateTimeField()),
+    branches: list[Any] = []
+    if need_enrollments:
+        enroll_branch = (
+            Enrollment.objects.filter(student=user)
+            .order_by()
+            .annotate(
+                _kind=Value(1, output_field=IntegerField()),
+                _campaign_id=Value(0, output_field=IntegerField()),
+                _email_confirmed=Value(False, output_field=BooleanField()),
+                _email_normalized=Value("", output_field=CharField()),
+                _status=Value("", output_field=CharField()),
+                _rollover=Value(False, output_field=BooleanField()),
+                _created_at=Value(None, output_field=DateTimeField()),
+                _updated_at=Value(None, output_field=DateTimeField()),
+                _rolled_over_at=Value(None, output_field=DateTimeField()),
+            )
+            .values_list(
+                "_kind",
+                "id",
+                "course_id",
+                "_campaign_id",
+                "_email_confirmed",
+                "_email_normalized",
+                "_status",
+                "total_score",
+                "certificate_url",
+                "_rollover",
+                "_created_at",
+                "_updated_at",
+                "_rolled_over_at",
+            )
         )
-        .values_list(
-            "_kind",
-            "id",
-            "course_id",
-            "_campaign_id",
-            "_email_confirmed",
-            "_email_normalized",
-            "_status",
-            "total_score",
-            "certificate_url",
-            "_rollover",
-            "_created_at",
-            "_updated_at",
-            "_rolled_over_at",
-        )
-    )
-    reg_branch = (
-        CourseRegistration.objects.filter(owner)
-        .order_by()
-        .annotate(
-            _kind=Value(2, output_field=IntegerField()),
-            _course_id=Coalesce("course_id", Value(0), output_field=IntegerField()),
-            _total_score=Value(0, output_field=IntegerField()),
-            _certificate_url=Value("", output_field=CharField()),
-        )
-        .values_list(
-            "_kind",
-            "id",
-            "_course_id",
-            "campaign_id",
-            "email_confirmed",
-            "email_normalized",
-            "status",
-            "_total_score",
-            "_certificate_url",
-            "rollover",
-            "created_at",
-            "updated_at",
-            "rolled_over_at",
-        )
-    )
+        branches.append(enroll_branch)
 
-    branches: list[Any] = [enroll_branch, reg_branch]
+    if need_registrations:
+        email = normalized_user_email(user)
+        owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+        reg_branch = (
+            CourseRegistration.objects.filter(owner)
+            .order_by()
+            .annotate(
+                _kind=Value(2, output_field=IntegerField()),
+                _course_id=Coalesce("course_id", Value(0), output_field=IntegerField()),
+                _total_score=Value(0, output_field=IntegerField()),
+                _certificate_url=Value("", output_field=CharField()),
+            )
+            .values_list(
+                "_kind",
+                "id",
+                "_course_id",
+                "campaign_id",
+                "email_confirmed",
+                "email_normalized",
+                "status",
+                "_total_score",
+                "_certificate_url",
+                "rollover",
+                "created_at",
+                "updated_at",
+                "rolled_over_at",
+            )
+        )
+        branches.append(reg_branch)
+
     submitted_hw_ids: set[int] = set()
     submitted_project_ids: set[int] = set()
     handed_in_project_ids: set[int] = set()
@@ -1794,6 +1820,11 @@ def _load_member_enrollments_and_registrations(
     missing_cohort_ids: set[int] = set()
     missing_campaign_ids: set[int] = set()
 
+    rows: Any = ()
+    if len(branches) == 1:
+        rows = branches[0]
+    elif branches:
+        rows = branches[0].union(*branches[1:], all=True)
     for (
         kind,
         row_id,
@@ -1808,7 +1839,7 @@ def _load_member_enrollments_and_registrations(
         created_at,
         updated_at,
         rolled_over_at,
-    ) in branches[0].union(*branches[1:], all=True):
+    ) in rows:
         if kind == 1:
             cohort = catalogue.cohorts_by_id.get(course_id)
             if cohort is None:
@@ -1933,19 +1964,24 @@ def _member_context(request) -> dict:
             and all(es.course_id in catalogue.cohorts_by_id for es in warm_state.enrollments)
         )
         need_registrations = not (warm_state is not None and not warm_state.registrations)
-        if need_enrollments and need_registrations:
-            enrollments_list, registrations, activity = _load_member_enrollments_and_registrations(
-                user,
-                catalogue,
-                include_activity=warm_state is None,
-                need_slack=need_slack,
-                need_profile=need_profile,
+        if need_enrollments or need_registrations:
+            loaded_enrollments, registrations, activity = (
+                _load_member_enrollments_and_registrations(
+                    user,
+                    catalogue,
+                    need_enrollments=need_enrollments,
+                    need_registrations=need_registrations,
+                    include_activity=warm_state is None,
+                    need_slack=need_slack,
+                    need_profile=need_profile,
+                )
+            )
+            enrollments_list = (
+                loaded_enrollments if need_enrollments else list(warm_state.enrollments)
             )
         else:
-            enrollments_list = (
-                viewer_enrollments(user) if need_enrollments else list(warm_state.enrollments)
-            )
-            registrations = viewer_registrations(user) if need_registrations else []
+            enrollments_list = list(warm_state.enrollments)
+            registrations = []
         cohorts = _my_cohorts_from_viewer(
             user,
             catalogue=catalogue,
