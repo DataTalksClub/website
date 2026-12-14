@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Page
@@ -67,7 +68,12 @@ VIEWPORTS = (
 
 
 def _open(page: Page, url: str) -> int:
-    response = page.goto(url, wait_until="load")
+    if urlsplit(url).path.startswith("/academy/"):
+        with page.expect_response("**/academy/api/pageview") as pageview:
+            response = page.goto(url, wait_until="load")
+        pageview.value.finished()
+    else:
+        response = page.goto(url, wait_until="load")
     page.add_style_tag(content=HIDE_CONSENT)
     return response.status if response is not None else 0
 

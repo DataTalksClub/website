@@ -44,21 +44,22 @@ def academy(live_server):
 
 
 def backend(page: Page, responses: dict[str, dict]) -> list[dict]:
-    """Route the site's form endpoints; return the recorded requests."""
+    """Route the Academy API and record submissions."""
 
     calls: list[dict] = []
 
     def handle(route: Route) -> None:
         request = route.request
         path = urlsplit(request.url).path.removeprefix(API_PREFIX)
-        calls.append(
-            {
-                "method": request.method,
-                "path": path,
-                "url": request.url,
-                "body": json.loads(request.post_data) if request.post_data else None,
-            }
-        )
+        if path != "/pageview":
+            calls.append(
+                {
+                    "method": request.method,
+                    "path": path,
+                    "url": request.url,
+                    "body": json.loads(request.post_data) if request.post_data else None,
+                }
+            )
         route.fulfill(
             status=200,
             content_type="application/json",
@@ -327,7 +328,9 @@ def test_the_qr_form_reaches_the_real_endpoint(page: Page, academy) -> None:
 
     from academy.models import AcademySignup
 
-    page.goto(f"{academy.url}/academy/sessions/materials/?session=1")
+    with page.expect_response("**/academy/api/pageview") as pageview:
+        page.goto(f"{academy.url}/academy/sessions/materials/?session=1")
+    pageview.value.finished()
     form = page.locator("#register")
     form.get_by_label("Synthetic session email").fill("synthetic@example.invalid")
     form.get_by_role("button", name="Synthetic send recording").click()
