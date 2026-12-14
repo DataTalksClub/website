@@ -369,7 +369,7 @@ def test_normal_workflow_uses_versioned_plan_and_trusted_evidence_artifact() -> 
     assert (
         "--server-log ../ci-controller/.tmp/components-screenshots/server.log" in screenshot_script
     )
-    assert "playwright install --with-deps chromium" in screenshot_script
+    assert "ci/install_playwright_chromium.sh -- uv run --frozen playwright" in screenshot_script
     assert "--screenshot .tmp/components-screenshots/screenshots.json" in screenshot_script
     assert "--component screenshots" in screenshot_script
     assert ".components.screenshots.command" in screenshot_script
@@ -822,17 +822,38 @@ def test_scheduled_rerun_restores_artifacts_from_the_attempt_that_produced_them(
         )
 
 
-def test_playwright_installs_retry_transient_apt_failures_without_retrying_tests() -> None:
-    for name in ("ci.yml", "scheduled-full-regression.yml"):
+PLAYWRIGHT_INSTALLER = "ci/install_playwright_chromium.sh"
+PLAYWRIGHT_INSTALL_WORKFLOWS = (
+    "ci.yml",
+    "deploy-coolify.yml",
+    "scheduled-full-regression.yml",
+    "scheduled-heavy.yml",
+)
+
+
+def test_playwright_installs_go_through_the_mirror_failover_installer() -> None:
+    # Scheduled run 43056250477 lost azure.archive.ubuntu.com DNS and deploy run
+    # 49197893148 got a packages.microsoft.com 403 on all five retries of a bare
+    # `playwright install --with-deps`, whose apt-get update reads every runner
+    # source. Every install goes through the shared installer instead, which
+    # reads only Ubuntu mirrors with failover. Only setup is retried.
+    installs = 0
+    for name in PLAYWRIGHT_INSTALL_WORKFLOWS:
         for job_name, job in workflow(name)["jobs"].items():
-            for step in job["steps"]:
+            for step in job.get("steps", []):
                 script = step.get("run", "")
-                if "playwright install --with-deps chromium" not in script:
+                if PLAYWRIGHT_INSTALLER not in script:
                     continue
-                assert 'Acquire::Retries "5";' in script, (name, job_name)
-                assert "for delay in 0 15 30 60 120; do" in script, (name, job_name)
-                assert step["timeout-minutes"] == "20", (name, job_name)
+                installs += 1
+                assert script.strip().count("\n") == 0, (name, job_name)
+                assert script.strip().endswith(" playwright"), (name, job_name)
                 assert "scripts/ci.py" not in script, (name, job_name)
+                assert "pytest" not in script, (name, job_name)
+    assert installs == 9
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "--with-deps" not in text, path.name
+        assert "playwright install-deps" not in text, path.name
 
 
 def test_ci_rerun_restores_the_verification_plan_from_the_attempt_that_produced_it() -> None:

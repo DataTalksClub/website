@@ -180,26 +180,10 @@ jobs:
           path: .tmp/ms-playwright
           key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
       - name: Install Chromium browser & OS dependencies
-        run: |
-          set -euo pipefail
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            cmd=(uv run playwright install-deps chromium)
-          else
-            cmd=(uv run playwright install --with-deps chromium)
-          fi
-          for delay in 0 10 20 40 60; do
-            if (( delay > 0 )); then
-              echo "::warning::Playwright install failed; retrying in ${delay}s"
-              sleep "$delay"
-            fi
-            if "${cmd[@]}"; then
-              exit 0
-            fi
-          done
-          echo "::error::Playwright install failed after 5 attempts"
-          exit 1
+        # A cache hit restores the browser; the OS packages are always needed.
+        env:
+          PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
+        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
       - name: Verify repository contract seals & adoption pins
         run: |
           uv run python scripts/reseal_contracts.py --check
@@ -288,26 +272,10 @@ jobs:
           path: .tmp/ms-playwright
           key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
       - name: Install Chromium browser & OS dependencies
-        run: |
-          set -euo pipefail
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            cmd=(uv run playwright install-deps chromium)
-          else
-            cmd=(uv run playwright install --with-deps chromium)
-          fi
-          for delay in 0 10 20 40 60; do
-            if (( delay > 0 )); then
-              echo "::warning::Playwright install failed; retrying in ${delay}s"
-              sleep "$delay"
-            fi
-            if "${cmd[@]}"; then
-              exit 0
-            fi
-          done
-          echo "::error::Playwright install failed after 5 attempts"
-          exit 1
+        # A cache hit restores the browser; the OS packages are always needed.
+        env:
+          PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
+        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
       - name: Run Playwright shard (${{ matrix.shard }}/4)
         run: |
           mapfile -t all_files < <(find playwright_tests -maxdepth 1 -name 'test_*.py' | sort)
@@ -346,26 +314,10 @@ jobs:
           path: .tmp/ms-playwright
           key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
       - name: Install Chromium browser & OS dependencies
-        run: |
-          set -euo pipefail
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            cmd=(uv run playwright install-deps chromium)
-          else
-            cmd=(uv run playwright install --with-deps chromium)
-          fi
-          for delay in 0 10 20 40 60; do
-            if (( delay > 0 )); then
-              echo "::warning::Playwright install failed; retrying in ${delay}s"
-              sleep "$delay"
-            fi
-            if "${cmd[@]}"; then
-              exit 0
-            fi
-          done
-          echo "::error::Playwright install failed after 5 attempts"
-          exit 1
+        # A cache hit restores the browser; the OS packages are always needed.
+        env:
+          PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
+        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
       - name: Capture and verify screenshot runtime manifest
         env:
           PREV_GREEN_SHA: ${{ needs.change-gate.outputs.prev_sha }}
