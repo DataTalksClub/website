@@ -286,6 +286,9 @@ def retry_livestream(
     # Also re-verify the thumbnail: the next tick renders and uploads it again.
     row.thumbnail_sha256 = ""
     row.thumbnail_attempted_at = None
+    if row.broadcast_id:
+        # Now, not on a later tick: a stream that is already live is no longer reconciled.
+        ensure_thumbnail(row, event, timezone.now())
     row.save()
     return {"livestream": serialize(row)}
 

@@ -289,6 +289,16 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(len(self.fake.thumbnails), 2)
         self.assertEqual(row.thumbnail_sha256, self.poster[1])
 
+    def test_retry_puts_the_poster_on_an_already_sent_stream_at_once(self) -> None:
+        row = self._enable()
+        row.state = "sent"
+        row.broadcast_id = "abcDeFG1234"
+        row.save()
+        self.assertEqual(self.fake.thumbnails, [])
+        result = retry_livestream({}, event_id=self.event.content_id)
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        self.assertTrue(result["livestream"]["thumbnail"]["set"])
+
     def test_reschedule_reprepares_with_the_same_ids(self) -> None:
         self._enable()
         self._tick(self.start - timedelta(minutes=30))
