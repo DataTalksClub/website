@@ -555,7 +555,7 @@ def alert_overdue_bans(*, now: datetime | None = None) -> None:
         enforcement_requested_at__lt=(now or timezone.now()) - BAN_ALERT_AFTER,
         deactivation_confirmed_at__isnull=True,
     )
-    for join_id in overdue.values_list("pk", flat=True).iterator():
+    for join_id in overdue.values_list("pk", flat=True):
         try:
             with transaction.atomic():
                 join = overdue.select_for_update().filter(pk=join_id).first()
