@@ -1093,8 +1093,8 @@ def _rank_gallery_rows(submissions: QuerySet) -> QuerySet:
 
 def _course_rows(
     course_slug: str,
-    facets: dict[str, str] | None = None,
-) -> tuple[_CourseIndex | None, bytes, bytes]:
+    facet_pairs: set[tuple[str, str]] | None = None,
+) -> tuple[_CourseIndex | None, bytes, dict[tuple[str, str], list[int]]]:
     """Build the course index and its project keys; optionally match the active facets."""
 
     scope = (
@@ -1123,15 +1123,15 @@ def _course_rows(
         "github_link",
     )
     records = ordered.union(scope, all=True)
-    if facets:
+    if facet_pairs:
         # Match only the requested values on the first read, without
         # materializing all the other facets each repository carries.
-        keys = project_gallery_facets.matching_project_key_rows(facets).values_list(
+        keys = project_gallery_facets.project_key_rows_for_pairs(facet_pairs).values_list(
             Value(-1),
             Value(None, output_field=BigIntegerField()),
             F("enrichment__repo_lower"),
-            Value(""),
-            Value(""),
+            F("key"),
+            F("value"),
             Value(False),
             Value(False),
             Value(""),
@@ -1143,8 +1143,8 @@ def _course_rows(
     rows = []
     choices: dict[tuple[str, str], dict] = {}
     project_keys: dict[int, str] = {}
-    matching_keys: set[str] = set()
-    matched: list[int] = []
+    pairs_by_key: dict[str, list[tuple[str, str]]] = {}
+    matches: dict[tuple[str, str], list[int]] = {pair: [] for pair in facet_pairs or ()}
     batch = _gallery_batch()
     for (
         rank,
@@ -1157,7 +1157,9 @@ def _course_rows(
         link,
     ) in records.order_by("gallery_position"):
         if rank == -1:
-            matching_keys.add(cohort_or_course)
+            pairs_by_key.setdefault(cohort_or_course, []).append(
+                (project_or_title, title_or_cohort)
+            )
             continue
         if pk is None:
             family = _CourseName(cohort_or_course, project_or_title)
@@ -1170,8 +1172,8 @@ def _course_rows(
         key = _gallery_project_key(link)
         if key:
             project_keys[pk] = key
-            if key in matching_keys:
-                matched.append(pk)
+            for pair in pairs_by_key.get(key, ()):
+                matches[pair].append(pk)
         rows.append((pk, cohort_or_course, project_or_title, passed, bool(gone)))
         choices.setdefault(
             (cohort_or_course, project_or_title),
@@ -1188,7 +1190,7 @@ def _course_rows(
         if family is not None
         else None
     )
-    return index, _pack(tuple(project_keys.items())), _pack_keys(matched)
+    return index, _pack(tuple(project_keys.items())), matches
 
 
 def _course_submissions(course_slug: str, *, ordered: bool = True) -> QuerySet:
@@ -1239,11 +1241,12 @@ class _GalleryBatch:
     responses still flush the public values through the request-end callback.
     """
 
-    __slots__ = ("absent", "blobs", "built", "keys", "links", "project_keys")
+    __slots__ = ("absent", "blobs", "built", "found", "keys", "links", "project_keys")
 
-    def __init__(self, keys: dict[tuple, str], absent: set[str]) -> None:
+    def __init__(self, keys: dict[tuple, str], found: dict[str, Any]) -> None:
         self.keys = keys
-        self.absent = absent
+        self.found = found
+        self.absent = set(keys.values()) - found.keys()
         self.built: dict[str, object] = {}
         self.blobs: dict[str, tuple[bytes, int]] = {}
         self.links: dict[int, str] = {}
@@ -1364,6 +1367,22 @@ def _store_gallery_batch() -> None:
         logger.warning("project gallery shared values store failed", exc_info=True)
 
 
+def _facet_pairs(facets: dict[str, str]) -> set[tuple[str, str]]:
+    return {project_gallery_facets.facet_row_pair(param, value) for param, value in facets.items()}
+
+
+def _missing_course_facet_keys(
+    course_slug: str, pairs: set[tuple[str, str]], batch: _GalleryBatch
+) -> dict[tuple[str, str], str]:
+    return {
+        pair: key
+        for pair in pairs
+        if (key := batch.keys.get((_COURSE_MATCHES_NAME, (course_slug, pair)))) is not None
+        and key in batch.absent
+        and key not in batch.built
+    }
+
+
 def _course_index(course_slug: str, facets: dict[str, str] | None = None) -> _CourseIndex | None:
     """The compact course ordering and select options, reused by every selection."""
 
@@ -1380,10 +1399,9 @@ def _course_index(course_slug: str, facets: dict[str, str] | None = None) -> _Co
         )
     batch = cast(_GalleryBatch, _gallery_batch())
     if key not in batch.built:
-        matches_parts = (course_slug, tuple(sorted((facets or {}).items())))
-        matches_key = _unread_key(_COURSE_MATCHES_NAME, matches_parts)
-        index, project_keys, matched = _audited_gallery_build(
-            _COURSE_INDEX_NAME, lambda: _course_rows(course_slug, facets if matches_key else None)
+        missing = _missing_course_facet_keys(course_slug, _facet_pairs(facets or {}), batch)
+        index, project_keys, matches = _audited_gallery_build(
+            _COURSE_INDEX_NAME, lambda: _course_rows(course_slug, set(missing))
         )
         batch.queue(key, index, GALLERY_INDEX_TTL_SECONDS)
         if index is not None:
@@ -1391,8 +1409,8 @@ def _course_index(course_slug: str, facets: dict[str, str] | None = None) -> _Co
             project_key_cache_key = _course_value_key(_COURSE_KEYS_NAME, course_slug)
             if project_key_cache_key is not None:
                 batch.queue(project_key_cache_key, project_keys, GALLERY_INDEX_TTL_SECONDS)
-            if matches_key is not None:
-                batch.queue(matches_key, matched, GALLERY_PKS_TTL_SECONDS)
+            for pair, match_key in missing.items():
+                batch.queue(match_key, _pack_keys(sorted(matches[pair])), GALLERY_PKS_TTL_SECONDS)
     return cast(_CourseIndex | None, batch.built[key])
 
 
@@ -1411,23 +1429,44 @@ def _course_project_keys(course_slug: str) -> dict[int, str]:
 
 
 def _course_facet_matches(course_slug: str, facets: dict[str, str]) -> set[int]:
-    def build() -> bytes:
-        keys = project_gallery_facets.matching_project_keys(facets)
-        project_keys = _course_project_keys(course_slug)
-        matches = {pk: key for pk, key in project_keys.items() if key in keys}
-        batch = _gallery_batch()
-        if batch is not None:
-            batch.project_keys.update(matches)
-        return _pack_keys(list(matches))
+    """Intersect the stored ID lists for this selection's individual facet values."""
 
-    packed = _batched_value(
-        _COURSE_MATCHES_NAME,
-        build,
-        parts=(course_slug, tuple(sorted(facets.items()))),
-        ttl=GALLERY_PKS_TTL_SECONDS,
-        own_generation=_COURSE_MATCHES_GENERATION,
-    )
-    return set(_unpack_keys(packed))
+    if not facets:
+        return set()
+    pairs = _facet_pairs(facets)
+    project_keys = _course_project_keys(course_slug)
+    batch = _gallery_batch()
+    if batch is None or any(
+        (_COURSE_MATCHES_NAME, (course_slug, pair)) not in batch.keys for pair in pairs
+    ):
+        matching_repos = project_gallery_facets.matching_project_keys(facets)
+        return {pk for pk, repo in project_keys.items() if repo in matching_repos}
+
+    missing = _missing_course_facet_keys(course_slug, pairs, batch)
+    if missing:
+
+        def build() -> dict[tuple[str, str], list[int]]:
+            pks_by_repo: dict[str, list[int]] = {}
+            for pk, repo in project_keys.items():
+                pks_by_repo.setdefault(repo, []).append(pk)
+            matches: dict[tuple[str, str], list[int]] = {pair: [] for pair in missing}
+            rows = project_gallery_facets.project_key_rows_for_pairs(set(missing)).values_list(
+                "key", "value", "enrichment__repo_lower"
+            )
+            for key, value, repo in rows:
+                matches[(key, value)].extend(pks_by_repo.get(repo, ()))
+            return matches
+
+        fresh_matches = _audited_gallery_build(_COURSE_MATCHES_NAME, build)
+        for pair, key in missing.items():
+            batch.queue(key, _pack_keys(sorted(fresh_matches[pair])), GALLERY_PKS_TTL_SECONDS)
+
+    values = batch.found | batch.built
+    keys = [batch.keys[(_COURSE_MATCHES_NAME, (course_slug, pair))] for pair in pairs]
+    id_sets = [set(_unpack_keys(cast(bytes, values[key]))) for key in keys]
+    id_sets.sort(key=len)
+    batch.project_keys = project_keys
+    return id_sets[0].intersection(*id_sets[1:])
 
 
 def _select_from_index(
@@ -2046,18 +2085,17 @@ def _gallery_selection_specs(query: QueryDict, *, include_page: bool) -> list[tu
             max_scores,
         ]
         if facets:
+            specs.append(_course_value_spec(_COURSE_KEYS_NAME, course))
             specs.extend(
                 (
-                    _course_value_spec(_COURSE_KEYS_NAME, course),
-                    (
-                        _COURSE_MATCHES_NAME,
-                        (course, sorted_facets),
-                        "",
-                        _speculative_selection,
-                        None,
-                        _COURSE_MATCHES_GENERATION,
-                    ),
+                    _COURSE_MATCHES_NAME,
+                    (course, pair),
+                    "",
+                    _speculative_selection,
+                    None,
+                    _COURSE_MATCHES_GENERATION,
                 )
+                for pair in sorted(_facet_pairs(facets))
             )
     else:
         # Site-wide: the course names, the score map and the selection's
@@ -2167,7 +2205,7 @@ def _prefetch_gallery_selection(request: HttpRequest) -> None:
     elif found[score_key] is None:
         del found[score_key]
     memo.setdefault(shared_public_cache._BATCH_MEMO_KEY, {}).update(found)
-    memo[_GALLERY_BATCH_MEMO_KEY] = _GalleryBatch(keys, set(keys.values()) - found.keys())
+    memo[_GALLERY_BATCH_MEMO_KEY] = _GalleryBatch(keys, found)
 
 
 def _ordered_gallery_pks(

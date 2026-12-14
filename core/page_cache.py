@@ -2570,10 +2570,11 @@ class AnonymousPageCacheMiddleware:
 
     def __init__(self, get_response: Any) -> None:
         self.get_response = get_response
-        self._gallery_tokens: dict[str, str] | None = None
+        self._last_lookup_tokens: dict[str, str] | None = None
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
+        from core.request_cache import current_memo
 
         candidates = lookup_candidates(request)
         if candidates is None:
@@ -2587,16 +2588,17 @@ class AnonymousPageCacheMiddleware:
             from courses.views.site_project_gallery import gallery_lookup_extras
 
             extras = gallery_lookup_extras(
-                request, self._gallery_tokens, getattr(request, _CANONICAL_QUERY_ATTR, None)
+                request, self._last_lookup_tokens, getattr(request, _CANONICAL_QUERY_ATTR, None)
             )
             served = cached_response_for_candidates(candidates, extras)
-            from core.request_cache import current_memo
-
-            memo = current_memo()
-            if memo is not None:
-                self._gallery_tokens = memo.get(_GENERATION_MEMO_KEY)
         else:
             served = cached_response_for_candidates(candidates)
+        # A worker may serve many other pages between gallery requests. Each
+        # lookup checks all generations, so the gallery can start with the
+        # latest hint. Its view still verifies the keys against its own read.
+        memo = current_memo()
+        if memo is not None:
+            self._last_lookup_tokens = memo.get(_GENERATION_MEMO_KEY)
         if served is not None:
             hit, key, view_path = served
             if hit.headers.get("X-Page-Cache") == "STALE":

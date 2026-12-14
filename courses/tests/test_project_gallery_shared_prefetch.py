@@ -848,6 +848,21 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         self.assertEqual(len(_app_queries(captured)), 2, _app_queries(captured))
         self.assertEqual(counting.calls, ["get_many", "set_many_pickled"])
 
+    def test_new_facet_combination_reuses_cached_matches_and_hydrates_in_one_query(self) -> None:
+        base = reverse("all_projects")
+        course = {"course": "de-zoomcamp"}
+        self.client.get(base, {**course, "cloud": "gcp"})
+        self.client.get(base, {**course, "orchestrator": "airflow"})
+        site_project_gallery._GALLERY_LOCAL_VALUES.clear()
+        with CaptureQueriesContext(connection) as captured:
+            response, counting = self._miss(
+                base, {**course, "cloud": "gcp", "orchestrator": "airflow"}
+            )
+        self.assertIn(self.clone.pk, [row.pk for row in response.context["submissions"]])
+        self.assertNotIn(self.folder.pk, [row.pk for row in response.context["submissions"]])
+        self.assertEqual(len(_app_queries(captured)), 1, _app_queries(captured))
+        self.assertLessEqual(len(counting.calls), 2, counting.calls)
+
     def test_preview_values_are_rejected_after_a_course_generation_change(self) -> None:
         from courses.models import Course
 
@@ -861,6 +876,21 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         response, counting = self._miss(base, {"course": "de-zoomcamp", "page": "2"})
         self.assertContains(response, "Renamed course")
         self.assertGreaterEqual(counting.calls.count("get_many"), 2, counting.calls)
+
+    def test_another_anonymous_page_keeps_gallery_generation_hint_current(self) -> None:
+        from courses.models import Course
+
+        base = reverse("all_projects")
+        self.client.get(base, {"course": "de-zoomcamp"})
+        with self.captureOnCommitCallbacks(execute=True):
+            family = Course.objects.get(slug="de-zoomcamp")
+            family.title = "Renamed course"
+            family.save(update_fields=["title"])
+        self.assertEqual(self.client.get("/").status_code, 200)
+
+        response, counting = self._miss(base, {"course": "de-zoomcamp", "page": "2"})
+        self.assertContains(response, "Renamed course")
+        self.assertEqual(counting.calls, ["get_many", "set_many_pickled"])
 
     def test_signed_in_readers_share_the_page_value_from_the_same_batch(self) -> None:
         member = get_user_model().objects.create_user(

@@ -95,16 +95,23 @@ def matching_project_key_rows(selected: dict[str, str]) -> QuerySet:
     pairs = {facet_row_pair(param, value) for param, value in selected.items()}
     if not pairs:
         return ProjectRepoFacet.objects.none()
-    predicates = Q()
-    for key, value in sorted(pairs):
-        predicates |= Q(key=key, value=value)
     return (
-        ProjectRepoFacet.objects.filter(predicates)
-        .order_by()
+        project_key_rows_for_pairs(pairs)
         .values("enrichment__repo_lower")
         .annotate(matched=Count("pk"))
         .filter(matched=len(pairs))
     )
+
+
+def project_key_rows_for_pairs(pairs: set[tuple[str, str]]) -> QuerySet:
+    """Facet rows matching any requested stored pair, without implicit ordering."""
+
+    if not pairs:
+        return ProjectRepoFacet.objects.none()
+    predicates = Q()
+    for key, value in sorted(pairs):
+        predicates |= Q(key=key, value=value)
+    return ProjectRepoFacet.objects.filter(predicates).order_by()
 
 
 def matching_project_keys(selected: dict[str, str]) -> set[str]:
