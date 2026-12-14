@@ -3,12 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from io import BytesIO
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape as xml_escape
 
@@ -30,6 +30,7 @@ from django.http import (
 from django.http.response import HttpResponseBase
 from django.shortcuts import render
 from django.utils import timezone
+from django.utils.functional import SimpleLazyObject
 from django.utils.http import parse_etags
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
@@ -42,7 +43,6 @@ from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
 from core.shared_public_cache import shared_public_value
-from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import (
     Cohort,
@@ -64,6 +64,7 @@ from events.identity import (
     resolve_public_id,
 )
 from events.lifecycle import accepts_registrations, is_published
+from events.past_archive import past_event_ids, past_event_records
 from events.qna_links import render_native_qna_links
 from events.queries import (
     event_public_record,
@@ -78,7 +79,6 @@ from .article_content import shared_article_view
 from .book_content import book_page_composition, book_page_composition_at
 from .docs_reader import docs_pages
 from .event_content import (
-    EventGroups,
     decorate_event_record,
     event_date_groups,
     event_groups,
@@ -607,7 +607,7 @@ def events(request: HttpRequest) -> HttpResponse:
         page_number = int(match.group(1) or "1")
         target = public_page_url("/events/past", page_number)
         return permanent_public_redirect(request, target=target, preserve_query=False)
-    return _render_events(request, past=False, pagination=None)
+    return _render_events(request, pagination=None)
 
 
 @csrf_exempt
@@ -620,17 +620,18 @@ def events_past(request: HttpRequest) -> HttpResponse:
     event still appears exactly once.
     """
 
+    current = timezone.now()
     prefetch_public_stamps()
-    groups = event_groups()
+    ids = cast(Sequence[int], SimpleLazyObject(lambda: past_event_ids(current)))
     pagination = paginate_public_request(
         request,
-        groups.recent,
+        ids,
         clean_base_path="/events/past",
         catalogue_label="Past event pages",
     )
     if isinstance(pagination, HttpResponse):
         return pagination
-    return _render_events(request, past=True, pagination=pagination, groups=groups)
+    return _render_events(request, pagination=pagination, now=current)
 
 
 def _with_episodes(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -655,39 +656,33 @@ def _with_episodes(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 def _render_events(
     request: HttpRequest,
     *,
-    past: bool,
-    pagination: PublicPagination | None,
-    groups: EventGroups | None = None,
+    pagination: PublicPagination[int] | None,
+    now: datetime | None = None,
 ) -> HttpResponse:
     prefetch_public_stamps()
-    if past:
-        if groups is None:
-            groups = event_groups()
-        assert pagination is not None
-        timeline_groups = event_date_groups(_with_episodes(pagination.items), descending=True)
+    past = pagination is not None
+    if pagination is not None:
+        page_events = [
+            decorate_event_record(record, now) for record in past_event_records(pagination.items)
+        ]
+        timeline_groups = event_date_groups(
+            _with_episodes(event for event in page_events if event["has_started"]),
+            descending=True,
+            now=now,
+        )
         canonical_path = pagination.canonical_path
         title = pagination_title("Past events", pagination.page_number)
         extra_context = _pagination_context(pagination)
         count = pagination.total_items
-        upcoming_events_ctx = groups.upcoming
-        recent_events_ctx = groups.recent
         sponsors_ctx: tuple[Any, ...] = ()
     else:
-        if groups is None:
-            hub = events_upcoming_hub_data()
-            upcoming_events_ctx = hub["upcoming"]
-            recent_events_ctx = ()
-            timeline_groups = hub["upcoming_groups"]
-            sponsors_ctx = hub["events_hub_sponsors"]
-        else:
-            upcoming_events_ctx = groups.upcoming
-            recent_events_ctx = groups.recent
-            timeline_groups = groups.upcoming_groups or event_date_groups(list(groups.upcoming))
-            sponsors_ctx = public_events_hub_sponsors()
+        hub = events_upcoming_hub_data()
+        timeline_groups = hub["upcoming_groups"]
+        sponsors_ctx = hub["events_hub_sponsors"]
         canonical_path = "/events"
         title = "Events — DataTalks.Club"
         extra_context = {}
-        count = len(upcoming_events_ctx)
+        count = len(hub["upcoming"])
 
     response = _render(
         request,
@@ -700,8 +695,6 @@ def _render_events(
             "and AI."
         ),
         context={
-            "upcoming_events": upcoming_events_ctx,
-            "recent_events": recent_events_ctx,
             "timeline_groups": timeline_groups,
             "event_mode": "past" if past else "upcoming",
             "is_past_events": past,

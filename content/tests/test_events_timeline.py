@@ -34,12 +34,9 @@ STABLE_EVENT_NOW = datetime(2026, 8, 12, tzinfo=ZoneInfo("Europe/Berlin"))
 class StableEventClockTestCase(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.event_clock = patch(
-            "content.event_content.timezone.now",
-            return_value=STABLE_EVENT_NOW,
+        self.event_clock = self.enterContext(
+            patch("content.event_content.timezone.now", return_value=STABLE_EVENT_NOW)
         )
-        self.event_clock.start()
-        self.addCleanup(self.event_clock.stop)
 
 
 class EventTimelineDataTests(StableEventClockTestCase):
@@ -272,6 +269,67 @@ class PastEventPaginationTests(StableEventClockTestCase):
         self.assertEqual(len(seen), len(set(seen)))
         self.assertEqual(len(seen), len(recent))
 
+    def test_equal_start_times_keep_unicode_title_uuid_and_pk_order(self) -> None:
+        import uuid
+
+        for public_id, title, identity in (
+            (9801, "Straße", uuid.UUID(int=2)),
+            (9802, "STRASSE", uuid.UUID(int=1)),
+            (9803, "Straße", None),
+            (9804, "STRASSE", None),
+        ):
+            Event.objects.create(
+                public_id=public_id,
+                title=title,
+                content_id=identity,
+                status="completed",
+                start_datetime=STABLE_EVENT_NOW - timedelta(seconds=1),
+            )
+
+        response = self.client.get("/events/past")
+        self.assertEqual(response.status_code, 200)
+        paths = re.findall(r'<h4><a href="/events/(980[1-4])/', response.content.decode())
+        self.assertEqual(paths, ["9802", "9801", "9803", "9804"])
+
+    def test_series_visibility_and_start_boundary_apply_to_signed_in_and_public_cards(self) -> None:
+        from community_base.events.models import EventSeries
+        from django.contrib.auth import get_user_model
+        from django.test import Client
+
+        # Advance beyond the fixture write timestamps so each save moves the
+        # maximum timestamp that backs the public-record stamp.
+        started = STABLE_EVENT_NOW.replace(year=2035)
+        self.event_clock.return_value = started - timedelta(seconds=1)
+        series = EventSeries.objects.create(name="Archive visibility test", visibility="hidden")
+        event = Event.objects.create(
+            public_id=9801,
+            title="Archive visibility test event",
+            slug="archive-visibility-test-event",
+            start_datetime=started,
+            status="completed",
+            event_series=series,
+            series_position=1,
+        )
+        member = Client()
+        member.force_login(get_user_model().objects.create_user(username="archive-member"))
+        path = f"/events/{event.public_id}/{event.slug}"
+        self.event_clock.return_value = started
+        series.visibility = "public"
+        with self.captureOnCommitCallbacks(execute=True):
+            series.save()
+        for viewer in (self.client, member):
+            self.assertNotContains(viewer.get("/events/past"), path)
+
+        self.event_clock.return_value = started + timedelta(microseconds=1)
+        for viewer in (self.client, member):
+            self.assertContains(viewer.get("/events/past"), path)
+
+        series.visibility = "hidden"
+        with self.captureOnCommitCallbacks(execute=True):
+            series.save()
+        for viewer in (self.client, member):
+            self.assertNotContains(viewer.get("/events/past"), path)
+
     def test_a_date_group_spanning_the_boundary_repeats_its_heading_once_per_page(self) -> None:
         """Page size is fixed, so a group is split rather than the page stretched.
 
@@ -280,7 +338,9 @@ class PastEventPaginationTests(StableEventClockTestCase):
         four sessions straddle the boundary between page one and page two.
         """
 
-        template = event_groups().recent[0]
+        import uuid
+
+        Event.objects.all().update(status="draft")
         berlin = ZoneInfo("Europe/Berlin")
         conference_day = datetime(2026, 3, 14, 10, tzinfo=berlin)
         recent = []
@@ -288,24 +348,26 @@ class PastEventPaginationTests(StableEventClockTestCase):
             # Items 19-22 (0-based) share one Berlin date, so the group is cut by the
             # 20-record page.  Everything else gets a day of its own.
             if 18 <= position <= 21:
-                starts_at = conference_day.replace(hour=10 + position - 18)
+                starts_at = conference_day.replace(hour=13 - (position - 18))
+            elif position > 21:
+                starts_at = conference_day - timedelta(days=position)
             else:
                 starts_at = datetime(2026, 6, 1, 10, tzinfo=berlin) - timedelta(days=position)
             recent.append(
-                {
-                    **template,
-                    "title": f"Composed past event {position:02d}",
-                    "public_path": f"/events/{9000 + position}/composed-past-event",
-                    "starts_at_value": starts_at,
-                    "identity_id": f"00000000-0000-4000-8000-0000000{position:05d}",
-                }
+                Event(
+                    content_id=uuid.UUID(int=9000 + position),
+                    public_id=9000 + position,
+                    title=f"Composed past event {position:02d}",
+                    slug="composed-past-event",
+                    start_datetime=starts_at,
+                    status="completed",
+                    kind="standard",
+                )
             )
+        Event.objects.bulk_create(recent)
 
-        with patch.object(
-            public_views, "event_groups", lambda *args: EventGroups((), tuple(recent))
-        ):
-            first = self.client.get("/events/past").content.decode()
-            second = self.client.get("/events/past?page=2").content.decode()
+        first = self.client.get("/events/past").content.decode()
+        second = self.client.get("/events/past?page=2").content.decode()
 
         key = conference_day.date().isoformat()
         # The timeline draws one day heading per page for the group, so the same
@@ -367,9 +429,7 @@ class PastEventPaginationTests(StableEventClockTestCase):
         self.assertNotIn("Page 2 of ", body)
 
     def test_an_empty_archive_says_so_and_offers_no_controls(self) -> None:
-        with patch.object(
-            public_views, "event_groups", lambda *args: EventGroups(event_groups().upcoming, ())
-        ):
+        with patch.object(public_views, "past_event_ids", return_value=()):
             response = self.client.get("/events/past")
             body = response.content.decode()
             beyond = self.client.get("/events/past?page=2")
@@ -861,23 +921,21 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
 
 
 class PastArchiveQueryBudgetTests(StableEventClockTestCase):
-    """`/events/past` reads the event rows once, however many events exist.
-
-    The archive paginates the recent sequence and then renders it, and the
-    render used to call ``event_groups()`` a second time -- doubling the row
-    fetch and the speaker prefetch on every request, which tied up gunicorn
-    workers behind 6s+ past-page responses.  These tests pin the single read
-    and the absence of any per-event query.
-    """
+    """Only the selected page pays for full records, counts and display fields."""
 
     BUDGET_PUBLIC_ID_BASE = 95_000
 
     def setUp(self) -> None:
         super().setUp()
-        from events.queries import _cached_published_records
+        from events import past_archive
 
-        _cached_published_records.cache_clear()
-        self.addCleanup(_cached_published_records.cache_clear)
+        for read in (
+            past_archive._archive_order,
+            past_archive._page_base_records,
+            past_archive._page_registration_counts,
+        ):
+            read.cache_clear()
+            self.addCleanup(read.cache_clear)
         self._seeded = 0
 
     def _seed_past_events(self, count: int) -> None:
@@ -909,16 +967,66 @@ class PastArchiveQueryBudgetTests(StableEventClockTestCase):
         self.assertEqual(response.status_code, 200)
         return [query["sql"] for query in captured.captured_queries]
 
-    def test_past_archive_fetches_full_event_rows_once(self) -> None:
-        self._seed_past_events(25)
+    def test_cold_query_page_hydrates_and_counts_only_its_twenty_events(self) -> None:
+        from events import past_archive
 
-        cold = self._past_queries()
-        event_reads = [sql for sql in cold if '"events_event"."start_datetime"' in sql]
-        # The archive loads full records. Podcast matching uses a separate
-        # narrow index that never selects the description.
-        full = [sql for sql in event_reads if '"events_event"."description"' in sql]
+        self._seed_past_events(75)
+        with (
+            CaptureQueriesContext(connection) as captured,
+            patch.object(past_archive, "_record", wraps=past_archive._record) as hydrate,
+            patch.object(
+                past_archive,
+                "_registration_counts_by_event_id",
+                wraps=past_archive._registration_counts_by_event_id,
+            ) as count,
+            patch.object(
+                public_views, "decorate_event_record", wraps=public_views.decorate_event_record
+            ) as decorate,
+            patch.object(public_views, "event_groups", side_effect=AssertionError),
+        ):
+            response = self.client.get("/events/past?page=2")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(hydrate.call_count, PUBLIC_PAGE_SIZE)
+        self.assertEqual(decorate.call_count, PUBLIC_PAGE_SIZE)
+        count.assert_called_once()
+        self.assertCountEqual(
+            count.call_args.args[0], [call.args[0].pk for call in hydrate.call_args_list]
+        )
+        full = [q for q in captured if '"events_event"."description"' in q["sql"]]
         self.assertEqual(len(full), 1)
-        self.assertLessEqual(len(event_reads), 2)
+
+    def test_rejected_selectors_do_not_load_or_hydrate_the_archive(self) -> None:
+        with (
+            patch.object(public_views, "past_event_ids", side_effect=AssertionError),
+            patch.object(public_views, "past_event_records", side_effect=AssertionError),
+        ):
+            self.assertEqual(self.client.get("/events/past?page=0").status_code, 400)
+            self.assertEqual(self.client.post("/events/past?page=2").status_code, 405)
+
+    def test_registration_write_refreshes_the_count_without_rehydrating_cards(self) -> None:
+        from community_base.events.models import EventRegistration
+
+        from events import past_archive
+
+        event = Event.objects.create(
+            public_id=self.BUDGET_PUBLIC_ID_BASE,
+            slug="archive-registration-count",
+            title="Archive registration count",
+            status="completed",
+            start_datetime=STABLE_EVENT_NOW - timedelta(seconds=1),
+        )
+        path = "/events/past?page=1"
+        self.assertNotContains(self.client.get(path), "<span>1 registered</span>")
+        with self.captureOnCommitCallbacks(execute=True):
+            EventRegistration.objects.create(
+                event=event,
+                original_email="archive-registrant@example.invalid",
+                normalized_email="archive-registrant@example.invalid",
+                status=EventRegistration.Status.CONFIRMED,
+            )
+        with patch.object(past_archive, "_record", side_effect=AssertionError):
+            response = self.client.get(path)
+        self.assertContains(response, "1 registered")
 
     def test_past_archive_query_count_ignores_event_volume(self) -> None:
         self._seed_past_events(25)

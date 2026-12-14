@@ -141,10 +141,11 @@ class ContentEventsPublicBudgetTests(TestCase):
 
     def test_topic_reading_event_title_index_is_memoized_per_request(self) -> None:
         from content import topic_reading as tr
+        from content.event_content import event_groups
 
         _drop_process_caches()
         # Prime the catalogue so the index build is in-memory, not SQL.
-        self.client.get("/events/past")
+        event_groups()
         with CaptureQueriesContext(connection) as first:
             tr._event_paths_by_title(["Some Event Title"])
         with CaptureQueriesContext(connection) as second:
