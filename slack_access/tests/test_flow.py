@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
@@ -212,6 +213,28 @@ class FlowTests(TestCase):
         client.force_login(self.sponsor)
         self.assertEqual(client.post(url, {"acknowledge": "on"}).status_code, 403)
         self.assertEqual(self.client.post(url, {"acknowledge": "on"}).status_code, 403)
+
+    def test_inactive_vouch_links_have_one_public_response(self):
+        application = self.apply(sponsor=False)
+        used_url = reverse("slack-access:vouch", args=[application.vouch_key])
+        self.client.force_login(self.sponsor)
+        self.assertContains(
+            self.client.post(used_url, {"acknowledge": "on"}), "Your vouch is recorded"
+        )
+        self.client.logout()
+
+        for url in (used_url, reverse("slack-access:vouch", args=[uuid4()])):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(
+                    response,
+                    "This vouching link is no longer valid. "
+                    "It's likely that the person who requested a vouch already received it.",
+                )
+                self.assertNotContains(response, "Request for site account")
+                self.assertNotContains(response, "Confirm my vouch")
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
 
     def test_join_invalidates_link_and_preserves_website_sponsor(self):
         application = self.approved()

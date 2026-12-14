@@ -7,8 +7,8 @@ from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
-from django.http import Http404, HttpResponseRedirect
-from django.shortcuts import get_object_or_404, redirect, render
+from django.http import HttpResponseRedirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -325,7 +325,7 @@ def _application_render(
             "vouch_url": request.build_absolute_uri(
                 reverse("slack-access:vouch", args=[current.vouch_key])
             )
-            if current
+            if current is not None and current.vouch_key is not None
             else "",
             **_links_context(request, current, links_form),
         },
@@ -409,7 +409,7 @@ def appeal(request):
             "vouch_url": request.build_absolute_uri(
                 reverse("slack-access:vouch", args=[application.vouch_key])
             )
-            if application is not None
+            if application is not None and application.vouch_key is not None
             else "",
             "route_subject": "appeal",
             **_links_context(request, application, links_form),
@@ -445,7 +445,7 @@ def vouch(request, key):
             try:
                 current = services.vouch(request.user, key)
             except Application.DoesNotExist:
-                raise Http404("This Slack request does not exist.") from None
+                return _invalid_vouch_response(request)
             return _vouch_response(
                 request,
                 current,
@@ -453,15 +453,13 @@ def vouch(request, key):
                 confirmed=True,
                 is_appeal=current.state == Application.State.BANNED and services.appealing(current),
             )
-        current = get_object_or_404(Application, vouch_key=key)
-        is_appeal = current.state == Application.State.BANNED and services.appealing(current)
-        form = (KnownMemberVouchForm if is_appeal else VouchForm)(request.POST)
-        _tune_acknowledgement(form)
-        return _vouch_response(request, current, form, confirmed=False, is_appeal=is_appeal)
-    current = get_object_or_404(Application, vouch_key=key)
+    try:
+        current = Application.objects.get(vouch_key=key)
+    except Application.DoesNotExist:
+        return _invalid_vouch_response(request)
     is_appeal = current.state == Application.State.BANNED and services.appealing(current)
     form_class = KnownMemberVouchForm if is_appeal else VouchForm
-    form = form_class(None)
+    form = form_class(request.POST if request.method == "POST" else None)
     _tune_acknowledgement(form)
     return _vouch_response(request, current, form, confirmed=False, is_appeal=is_appeal)
 
@@ -470,6 +468,14 @@ def _tune_acknowledgement(form):
     acknowledgement = form.fields["acknowledge"]
     acknowledgement.help_text = ""
     acknowledgement.error_messages["required"] = "Check the box before you vouch."
+
+
+def _invalid_vouch_response(request):
+    return render(
+        request,
+        "slack_access/vouch.html",
+        {"invalid_link": True, "show_email_confirm_banner": False},
+    )
 
 
 def _vouch_response(request, current, form, *, confirmed, is_appeal):
@@ -481,6 +487,8 @@ def _vouch_response(request, current, form, *, confirmed, is_appeal):
             and not current.sponsor_id
             and (current.state == Application.State.PENDING or is_appeal)
         )
+        if not (waiting or confirmed):
+            return _invalid_vouch_response(request)
         own_view = request.user.is_authenticated and request.user.pk == current.user_id
         signed_in_voucher = waiting and request.user.is_authenticated and not own_view
         block_reason = _vouch_block_reason(request.user) if signed_in_voucher else ""
@@ -503,7 +511,6 @@ def _vouch_response(request, current, form, *, confirmed, is_appeal):
                 "warning": KNOWN_MEMBER_VOUCH_WARNING if is_appeal else VOUCH_WARNING,
                 "confirmed": confirmed,
                 "is_appeal": is_appeal,
-                "waiting": waiting,
                 "can_vouch": can_vouch,
                 "block_reason": block_reason,
                 "show_email_confirm_banner": False,
