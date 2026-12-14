@@ -39,12 +39,21 @@ PROFILE = {
 
 class ProfileFormTests(SimpleTestCase):
     def test_both_forms_require_explicit_consent_and_the_bio(self):
-        for form in (
-            VouchLinksForm({}),
-            SlackEntranceForm({}, ask_email=False, ask_newsletter=True),
+        for form, required_fields in (
+            (VouchLinksForm({}), {"about_me", "public_profile_consent"}),
+            (
+                SlackEntranceForm({}, ask_email=False, ask_newsletter=True),
+                {
+                    "about_me",
+                    "public_profile_consent",
+                    "rules_guidelines",
+                    "rules_asking",
+                    "rules_promotion",
+                },
+            ),
         ):
             self.assertFalse(form.is_valid())
-            self.assertEqual(set(form.errors), {"about_me", "public_profile_consent"})
+            self.assertEqual(set(form.errors), required_fields)
             self.assertEqual(list(form.fields)[-1], "public_profile_consent")
             self.assertTrue(
                 {"share_linkedin", "slack_profile_url", "post_url"}.isdisjoint(form.fields)

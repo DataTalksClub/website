@@ -284,20 +284,24 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         def blocking_get(
             self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
         ) -> _FakeResponse:
-            if url == GITHUB_EMAILS_URL:
+            if url == GITHUB_PROFILE_URL:
+                # Have the email request in flight before the profile returns.
+                started.wait(timeout=5.0)
+            elif url == GITHUB_EMAILS_URL:
                 started.set()
                 release.wait(timeout=10.0)
                 finished.set()
             return plain_get(self, url, headers=headers, **kwargs)
 
-        with patch.object(_FakeProviderSession, "get", blocking_get):
-            captured = self._complete(_FakeProviderSession(routes))
+        try:
+            with patch.object(_FakeProviderSession, "get", blocking_get):
+                captured = self._complete(_FakeProviderSession(routes))
 
-        # The sign-in returned while ``/user/emails`` was still blocked.
-        self.assertTrue(started.wait(timeout=5.0), "emails fetch was never fired")
-        self.assertFalse(finished.is_set(), "returning sign-in waited for /user/emails")
-        self.assertNotIn("emails", captured)
-        release.set()
+            self.assertTrue(started.is_set(), "emails fetch was never fired")
+            self.assertFalse(finished.is_set(), "returning sign-in waited for /user/emails")
+            self.assertNotIn("emails", captured)
+        finally:
+            release.set()
         self.assertTrue(finished.wait(timeout=5.0), "background emails fetch never finished")
 
     def test_emails_failure_does_not_fail_returning_login(self) -> None:
