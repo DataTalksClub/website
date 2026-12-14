@@ -331,3 +331,20 @@ class SeriesRegisterPostBudgetTests(TestCase):
         self.assertEqual(len(seated), 4)
         self.assertNotIn(gated.pk, seated)
         self.assertNotIn(full.pk, seated)
+
+    def test_standing_insert_leaves_the_identity_id_to_the_database(self) -> None:
+        """PostgreSQL rejects ``id = NULL``; SQLite hid it, so pin the column list."""
+
+        client = Client()
+        client.force_login(self.member)
+        with CaptureQueriesContext(connection) as ctx, self.captureOnCommitCallbacks(execute=True):
+            response = client.post(self.url)
+
+        self.assertEqual(response.status_code, 302)
+        inserts = [q["sql"] for q in ctx if 'INTO "events_seriesregistration"' in q["sql"]]
+        self.assertEqual(len(inserts), 1)
+        columns = inserts[0].split("(", 1)[1].split(")", 1)[0].split(", ")
+        self.assertNotIn('"id"', columns)
+        self.assertTrue(
+            SeriesRegistration.objects.filter(series=self.series, user=self.member).exists()
+        )
