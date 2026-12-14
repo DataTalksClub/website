@@ -1,0 +1,55 @@
+{% extends "core/content_page.html" %}
+{% load static design_system %}
+{% comment %}
+  The community member badge page.  One goal -- a member puts the badge on
+  their own site -- and one primary action, copying the HTML snippet.  The
+  Markdown snippet and the image downloads are secondary.  Wearing the badge
+  is voluntary: the snippets carry no rel attribute and nothing is required.
+{% endcomment %}
+
+{% block document_title %}I'm learning at DataTalks.Club badge — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="Learning with the DataTalks.Club community? Add the community member badge to your site, README or profile with a ready-made HTML or Markdown snippet.">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "community-badge" %}
+{% endblock %}
+
+{% block page_header %}
+  <div class="badge-hero">
+    <h1 class="page-title">Show you're learning with us</h1>
+    <p class="badge-lede">Part of the DataTalks.Club community? Put the badge on your portfolio, blog, GitHub README or profile. It is entirely optional.</p>
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <section class="page-chapter badge-panel" aria-label="Badge and snippets">
+    <div class="badge-preview">
+      <img src="/images/badges/dtc-community-member.svg" width="280" height="80" alt="I'm learning at DataTalks.Club">
+    </div>
+
+    <div class="badge-snippet">
+      <h2>HTML</h2>
+      <pre class="badge-code"><code id="badge-html">&lt;a href="{{ badge_home_url }}"&gt;&lt;img src="{{ badge_svg_url }}" width="280" height="80" alt="I'm learning at DataTalks.Club"&gt;&lt;/a&gt;</code></pre>
+      {% button label="Copy HTML" variant="primary" data_copy_target="badge-html" %}
+    </div>
+
+    <div class="badge-snippet">
+      <h2>Markdown</h2>
+      <pre class="badge-code"><code id="badge-markdown">[![I'm learning at DataTalks.Club]({{ badge_png_url }})]({{ badge_home_url }})</code></pre>
+      {% button label="Copy Markdown" variant="secondary" data_copy_target="badge-markdown" %}
+    </div>
+
+    <p class="badge-note">
+      The link is a plain link to <a href="{{ badge_home_url }}">datatalks.club</a>; you do not have to add or avoid any <code>rel</code> attribute.
+      Need the image file? <a href="{{ badge_svg_url }}" download>SVG</a> · <a href="{{ badge_png_url }}" download>PNG</a>
+    </p>
+  </section>
+{% endblock %}
+
+{% block page_scripts %}
+  <script src="{% static 'core/badge_copy.js' %}" defer></script>
+{% endblock %}

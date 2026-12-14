@@ -210,6 +210,13 @@ urlpatterns = [
         {"target": "/sponsors"},
         name="sponsors-slash-redirect",
     ),
+    path("badge", core_views.community_badge, name="community-badge"),
+    path(
+        "badge/",
+        public_views.permanent_public_redirect,
+        {"target": "/badge"},
+        name="community-badge-slash-redirect",
+    ),
     path("about", core_views.tour, name="about"),
     path(
         "about/",

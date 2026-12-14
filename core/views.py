@@ -382,6 +382,25 @@ def sponsors(request: HttpRequest) -> HttpResponse:
 
 
 @require_safe
+def community_badge(request: HttpRequest) -> HttpResponse:
+    """The "I'm learning at DataTalks.Club" badge members can put on their site.
+
+    Wearing it is voluntary and the pasted snippets carry no rel attribute, so
+    the link counts for whoever follows it; nothing is required in return.
+    """
+    return render(
+        request,
+        "core/community_badge.html",
+        {
+            "canonical_url": "https://datatalks.club/badge",
+            "badge_svg_url": "https://datatalks.club/images/badges/dtc-community-member.svg",
+            "badge_png_url": "https://datatalks.club/images/badges/dtc-community-member.png",
+            "badge_home_url": "https://datatalks.club/",
+        },
+    )
+
+
+@require_safe
 def tour(request: HttpRequest) -> HttpResponse:
     """The About page, distinct from the homepage.
 
