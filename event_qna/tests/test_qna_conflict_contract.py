@@ -62,7 +62,14 @@ class ConflictContractTests(TestCase):
         from unittest.mock import patch
 
         self.client.cookies[security.PARTICIPANT_COOKIE] = self.voter_token
-        with patch.object(services, "_bump_session", self._fail_bump(None)):
+
+        def _conflict(*args, **kwargs):
+            raise RevisionConflict(expected=1, actual=2)
+
+        with (
+            patch.object(services, "_vote_question_write", _conflict),
+            patch.object(services, "_vote_question_cte", _conflict),
+        ):
             response = self.client.post(self.vote_path, REMOTE_ADDR="203.0.113.10")
 
         self.assertEqual(response.status_code, 409, response.content)
@@ -81,7 +88,14 @@ class ConflictContractTests(TestCase):
         from unittest.mock import patch
 
         self.client.cookies[security.PARTICIPANT_COOKIE] = self.voter_token
-        with patch.object(services, "_bump_session", self._fail_bump(None)):
+
+        def _conflict(*args, **kwargs):
+            raise RevisionConflict(expected=1, actual=2)
+
+        with (
+            patch.object(services, "_submit_question_write", _conflict),
+            patch.object(services, "_submit_question_cte", _conflict),
+        ):
             response = self.client.post(
                 self.questions_path,
                 data=json.dumps({"text": "A fresh question"}),

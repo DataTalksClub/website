@@ -113,10 +113,13 @@ def _event(
     include_cohort: bool = True,
     defer_content: bool = False,
 ) -> tuple[Any, HttpResponse | None]:
+    # The own Q&A session rides the event row so standalone rooms resolve in
+    # memory via ``_preloaded_standalone_room`` with no extra session query
+    # (event-qna-vote-post-get-speed: GET poll 3 SQL -> 2 SQL, 304 -> 1 SQL).
     related = (
-        ("event_series", "cohort_link__cohort")
+        ("event_series", "cohort_link__cohort", "qna_session")
         if include_cohort
-        else ("event_series", "cohort_link")
+        else ("event_series", "cohort_link", "qna_session")
     )
     queryset = services.Event.objects.using(using).select_related(*related)
     if defer_content:
@@ -470,13 +473,21 @@ def _api_context(
     slug: str,
     *,
     actor_capability: str = "events.qna.read",
-    using: str = DEFAULT_DB_ALIAS,
+    using: str | None = None,
 ) -> tuple[Any, Any, ModerationActor | None]:
     _rate_public(request)
+    # Pre-write reads ride the standby until the first primary write: the
+    # middleware sets ``_use_replica`` for the Q&A API write routes in
+    # ``DB_REPLICA_UNTIL_WRITE_URL_NAMES``, so ``db_for_read`` returns the
+    # replica here and the primary once the request has written or opened a
+    # transaction. The single-statement vote/submit CTEs re-validate session
+    # state and question status on the primary, so a lagging standby read
+    # costs work, never correctness.
+    resolved_using = using if using is not None else router.db_for_read(services.Event)
     event, redirect = _event(
         event_id,
         slug,
-        using=using,
+        using=resolved_using,
         include_cohort=False,
         defer_content=True,
     )
@@ -486,7 +497,7 @@ def _api_context(
         event,
         request,
         actor_capability=actor_capability,
-        using=using,
+        using=resolved_using,
     )
     return event, session, actor
 
@@ -550,11 +561,13 @@ def _rate_public(request: HttpRequest) -> None:
 def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
         safe = request.method in {"GET", "HEAD"}
-        using = (
-            router.db_for_read(services.Event)
-            if safe and not _may_be_moderator(request)
-            else DEFAULT_DB_ALIAS
-        )
+        if safe and _may_be_moderator(request):
+            using = DEFAULT_DB_ALIAS
+        else:
+            # Safe anonymous polls read the standby; Q&A API writes
+            # (public-event-qna-questions) read the standby until their first
+            # primary write via DB_REPLICA_UNTIL_WRITE_URL_NAMES.
+            using = router.db_for_read(services.Event)
         event, session, actor = _api_context(request, event_id, slug, using=using)
         if safe:
             unknown = set(request.GET) - {"sort", "status"}
@@ -608,6 +621,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 author_name=payload.get("author_name"),
                 participant=participant,
                 expected_session=str(session.pk),
+                session=session,
             )
             response = JsonResponse(
                 services.serialize_question(question, participant=participant, voted=True),
@@ -671,6 +685,7 @@ def qna_vote(request: HttpRequest, event_id: str, slug: str, question_id: str) -
             participant=participant,
             add=request.method == "POST",
             expected_session=str(session.pk),
+            session=session,
         )
         return _with_participant(_private(JsonResponse({"score": score, "voted": voted})), token)
     except (QnaError, RevisionConflict) as error:

@@ -384,6 +384,15 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # primary; repeat or invalid POSTs perform 0 primary writes, and the
         # member's own previous write pins them to the primary for 5 s.
         "dismiss_home_item",
+        # The Q&A API writes read the event, room and session from the standby
+        # until their first primary write (intake event-qna-vote-post-get-speed):
+        # POST/DELETE .../qna/api/questions/<id>/vote/ and POST
+        # .../qna/api/questions/ validate attendance, room and session state on
+        # the standby and re-validate the session state and question status
+        # inside their single primary data-modifying statement, so a lagging
+        # standby read costs work, never a lost vote or a duplicate question.
+        "public-event-qna-questions",
+        "public-event-qna-vote",
     }
 )
 

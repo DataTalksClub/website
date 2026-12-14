@@ -19,6 +19,7 @@ from community_base.events.models import Event
 from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from django.conf import settings
+from django.core.cache import cache
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
@@ -708,6 +709,24 @@ def can_author_edit(question: EventQnaQuestion, participant: str | None, *, now=
     return _can_author_edit_digest(question, digest, now=now or timezone.now())
 
 
+def _is_postgres(using: str) -> bool:
+    from django.db import connections as _connections
+
+    try:
+        return _connections[using].vendor == "postgresql"
+    except Exception:
+        return False
+
+
+def _vote_cte_tables() -> tuple[str, str, str, str]:
+    return (
+        EventQnaSession._meta.db_table,
+        EventQnaQuestion._meta.db_table,
+        EventQnaVote._meta.db_table,
+        "event_registrants_eventcohort",
+    )
+
+
 def submit_question(
     event_id: uuid.UUID | str | int,
     *,
@@ -716,34 +735,191 @@ def submit_question(
     participant: str,
     expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
+    session: EventQnaSession | None = None,
 ) -> EventQnaQuestion:
     if not participant:
         raise QnaError(400, "participant_required", "A participant identity is required.")
+    # Reuse the view's already-resolved session: the pre-write event/room
+    # reads rode the standby, and re-fetching them on the primary would put
+    # ~20 statements back on the WireGuard primary (12.5-17.9s p95).
+    if session is None:
+        with transaction.atomic(using=using):
+            resolved = _qna_session(event_id, using=using)
+            resolved = EventQnaSession.objects.using(using).get(pk=resolved.pk)
+            _check_session_identity(resolved, expected_session)
+            _refresh_expiry(resolved)
+            if resolved.state != EventQnaSession.State.OPEN:
+                raise QnaError(
+                    409, "questions_closed", "This Q&A session is not accepting questions."
+                )
+            clean_text = _validate_text(text)
+            clean_name = _validate_name(author_name, resolved)
+            digest = participant_digest(participant)
+            return _submit_question_write(resolved, clean_text, clean_name, digest, using=using)
+    _check_session_identity(session, expected_session)
+    _refresh_expiry(session)
+    if session.state != EventQnaSession.State.OPEN:
+        raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
+    clean_text = _validate_text(text)
+    clean_name = _validate_name(author_name, session)
+    digest = participant_digest(participant)
+    # Writes always go to the primary even when the reused session object
+    # itself was read from the standby.
+    return _submit_question_write(session, clean_text, clean_name, digest, using=DEFAULT_DB_ALIAS)
+
+
+def _submit_question_write(
+    session: EventQnaSession,
+    clean_text: str,
+    clean_name: str,
+    digest: str,
+    *,
+    using: str,
+) -> EventQnaQuestion:
+    if _is_postgres(using):
+        return _submit_question_cte(session, clean_text, clean_name, digest, using=using)
+    # SQLite/test fallback: no savepoint nesting, no refresh, no extra
+    # exists. Question INSERT + self-vote INSERT + session bump = 3 writes
+    # plus the reused session (0 reads here).
     with transaction.atomic(using=using):
-        session = _qna_session(event_id, using=using)
-        session = EventQnaSession.objects.using(using).get(pk=session.pk)
-        _check_session_identity(session, expected_session)
-        _refresh_expiry(session)
-        if session.state != EventQnaSession.State.OPEN:
-            raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
         question = EventQnaQuestion.objects.using(using).create(
             question_id=opaque_id(),
-            session=session,
-            text=_validate_text(text),
-            author_name=_validate_name(author_name, session),
-            participant_digest=participant_digest(participant),
+            session_id=session.pk,
+            text=clean_text,
+            author_name=clean_name,
+            participant_digest=digest,
             status=EventQnaQuestion.Status.VISIBLE,
-            score=0,
+            score=1,
         )
         EventQnaVote.objects.using(using).create(
-            question=question,
-            participant_digest=question.participant_digest,
+            question_id=question.question_id,
+            participant_digest=digest,
         )
-        question.score = 1
-        question.save(using=using, update_fields=("score",))
-        session.q_total += 1
-        _bump_session(session, fields=("q_total",))
+        previous_revision = session.revision
+        EventQnaSession.objects.using(using).filter(pk=session.pk).update(
+            q_total=F("q_total") + 1,
+            revision=previous_revision + 1,
+            updated_at=timezone.now(),
+        )
+        session.q_total = (session.q_total or 0) + 1
+        session.revision = previous_revision + 1
+        # Mirror _preserve_occurrence_room without an extra read when the
+        # room already overrides or has no event.
+        if session.event_id is not None and not session.is_event_override:
+            needs = (
+                not EventCohort.objects.using(using)
+                .filter(event_id=session.event_id, hosts_cohort_qna=True)
+                .exists()
+            )
+            if needs:
+                EventQnaSession.objects.using(using).filter(pk=session.pk).update(
+                    is_event_override=True
+                )
+                session.is_event_override = True
         return question
+
+
+def _submit_question_cte(
+    session: EventQnaSession,
+    clean_text: str,
+    clean_name: str,
+    digest: str,
+    *,
+    using: str,
+) -> EventQnaQuestion:
+    """Single-statement question submit on PostgreSQL (1 primary round trip)."""
+
+    from django.db import connections as _connections
+
+    session_table, question_table, vote_table, cohort_table = _vote_cte_tables()
+    q = _connections[using].ops.quote_name
+    new_qid = opaque_id()
+    qt = q(question_table)
+    st = q(session_table)
+    vt = q(vote_table)
+    ct = q(cohort_table)
+    override_case = (
+        f"is_event_override = CASE WHEN s.event_id IS NOT NULL "
+        f"AND NOT s.is_event_override "
+        f"AND NOT EXISTS (SELECT 1 FROM {ct} ec "
+        f"WHERE ec.event_id = s.event_id AND ec.hosts_cohort_qna) "
+        f"THEN TRUE ELSE s.is_event_override END "
+    )
+    with _connections[using].cursor() as cursor:
+        cursor.execute(
+            f"WITH sess AS ("
+            f"SELECT id FROM {st} WHERE id = %s AND state = 'open'"
+            f"), new_q AS ("
+            f"INSERT INTO {qt} "
+            f"(question_id, session_id, text, author_name, "
+            f"participant_digest, status, score, pinned, "
+            f"created_at, answered_at) "
+            f"SELECT %s, %s, %s, %s, %s, 'visible', 1, FALSE, "
+            f"NOW(), NULL "
+            f"WHERE EXISTS (SELECT 1 FROM sess) "
+            f"RETURNING question_id, text, author_name, "
+            f"participant_digest, status, score, pinned, "
+            f"created_at, answered_at, session_id"
+            f"), new_v AS ("
+            f"INSERT INTO {vt} (question_id, participant_digest, "
+            f"created_at) "
+            f"SELECT (SELECT question_id FROM new_q), %s, NOW() "
+            f"WHERE EXISTS (SELECT 1 FROM new_q) "
+            f"ON CONFLICT (question_id, participant_digest) "
+            f"DO NOTHING "
+            f"RETURNING question_id"
+            f"), upd_s AS ("
+            f"UPDATE {st} s SET q_total = s.q_total + 1, "
+            f"revision = s.revision + 1, updated_at = NOW(), "
+            + override_case
+            + "WHERE s.id = %s AND EXISTS (SELECT 1 FROM new_q) "
+            "RETURNING revision, q_total, is_event_override"
+            ") SELECT nq.question_id, nq.text, nq.author_name, "
+            "nq.participant_digest, "
+            "nq.status, nq.score, nq.pinned, nq.created_at, "
+            "nq.answered_at, us.revision, us.q_total "
+            "FROM new_q nq, upd_s us",
+            [
+                str(session.pk),
+                new_qid,
+                str(session.pk),
+                clean_text,
+                clean_name,
+                digest,
+                digest,
+                str(session.pk),
+            ],
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
+    (
+        qid,
+        qtext,
+        qname,
+        qdigest,
+        qstatus,
+        qscore,
+        qpinned,
+        qcreated,
+        qanswered,
+        new_revision,
+        new_total,
+    ) = row
+    session.revision = int(new_revision)
+    session.q_total = int(new_total)
+    return EventQnaQuestion(
+        question_id=qid,
+        session_id=session.pk,
+        text=qtext,
+        author_name=qname,
+        participant_digest=qdigest,
+        status=qstatus,
+        score=int(qscore),
+        pinned=bool(qpinned),
+        created_at=qcreated,
+        answered_at=qanswered,
+    )
 
 
 def _set_status_locked(
@@ -889,61 +1065,182 @@ def vote_question(
     add: bool,
     expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
+    session: EventQnaSession | None = None,
 ) -> tuple[int, bool]:
     if not participant:
         raise QnaError(400, "participant_required", "A participant identity is required.")
     digest = participant_digest(participant)
+    # Reuse the view's already-resolved session instead of re-fetching
+    # event + room + session on the primary (the 20.8 dbp pre-write cost).
+    if session is None:
+        with transaction.atomic(using=using):
+            resolved = _qna_session(event_id, using=using)
+            resolved = EventQnaSession.objects.using(using).get(pk=resolved.pk)
+            _check_session_identity(resolved, expected_session)
+            _refresh_expiry(resolved)
+            if resolved.state != EventQnaSession.State.OPEN:
+                raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
+            return _vote_question_write(resolved, question_id, digest, add=add, using=using)
+    _check_session_identity(session, expected_session)
+    _refresh_expiry(session)
+    if session.state != EventQnaSession.State.OPEN:
+        raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
+    # Writes always go to the primary even when the reused session object
+    # itself was read from the standby; the CTE re-validates state and
+    # question status on the primary.
+    return _vote_question_write(session, question_id, digest, add=add, using=DEFAULT_DB_ALIAS)
+
+
+def _vote_question_write(
+    session: EventQnaSession, question_id: str, digest: str, *, add: bool, using: str
+) -> tuple[int, bool]:
+    if _is_postgres(using):
+        return _vote_question_cte(session, question_id, digest, add=add, using=using)
     with transaction.atomic(using=using):
-        session = _qna_session(event_id, using=using)
-        session = EventQnaSession.objects.using(using).get(pk=session.pk)
-        _check_session_identity(session, expected_session)
-        _refresh_expiry(session)
-        if session.state != EventQnaSession.State.OPEN:
-            raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
         try:
             question = EventQnaQuestion.objects.using(using).get(
-                question_id=question_id, session=session
+                question_id=question_id, session_id=session.pk
             )
         except EventQnaQuestion.DoesNotExist as exc:
             raise QnaNotFound() from exc
         if question.status not in PUBLIC_STATUSES:
             raise QnaNotFound()
-        existing = (
-            EventQnaVote.objects.using(using)
-            .filter(question=question, participant_digest=digest)
-            .first()
-        )
-        changed = False
-        if add and existing is None:
+        old_score = int(question.score)
+        if add:
             try:
-                with transaction.atomic(using=using):
-                    EventQnaVote.objects.using(using).create(
-                        question=question, participant_digest=digest
-                    )
+                EventQnaVote.objects.using(using).create(
+                    question_id=question.question_id, participant_digest=digest
+                )
             except IntegrityError:
-                pass
-            else:
-                question.score = F("score") + 1
-                question.save(using=using, update_fields=("score",))
-                changed = True
-        elif not add and existing is not None:
-            existing.delete()
-            question.score = max(0, question.score - 1)
-            question.save(using=using, update_fields=("score",))
-            changed = True
-        question.refresh_from_db(using=using)
-        # A repeated identical vote is a true no-op: the session revision is
-        # the concurrency resource every adapter preconditions on, so burning
-        # it on nothing would invalidate other actors' forms and ETags for no
-        # state change (audit EVT-08).
-        if changed:
-            _bump_session(session)
-        voted = (
+                # Already voted: true no-op, no revision burn (EVT-08).
+                return old_score, True
+            EventQnaQuestion.objects.using(using).filter(pk=question.pk).update(
+                score=F("score") + 1
+            )
+            previous_revision = session.revision
+            EventQnaSession.objects.using(using).filter(pk=session.pk).update(
+                revision=previous_revision + 1, updated_at=timezone.now()
+            )
+            session.revision = previous_revision + 1
+            return old_score + 1, True
+        deleted, _ = (
             EventQnaVote.objects.using(using)
-            .filter(question=question, participant_digest=digest)
-            .exists()
+            .filter(question_id=question.question_id, participant_digest=digest)
+            .delete()
         )
-        return question.score, voted
+        if not deleted:
+            return old_score, False
+        new_score = max(0, old_score - 1)
+        EventQnaQuestion.objects.using(using).filter(pk=question.pk).update(score=new_score)
+        previous_revision = session.revision
+        EventQnaSession.objects.using(using).filter(pk=session.pk).update(
+            revision=previous_revision + 1, updated_at=timezone.now()
+        )
+        session.revision = previous_revision + 1
+        return new_score, False
+
+
+def _vote_question_cte(
+    session: EventQnaSession, question_id: str, digest: str, *, add: bool, using: str
+) -> tuple[int, bool]:
+    """Single-statement vote toggle on PostgreSQL (1 primary round trip).
+
+    The data-modifying CTE validates the question (same session, listable
+    status) and the session state on the primary, inserts or deletes the vote,
+    bumps ``score`` and atomically sets ``revision = revision + 1`` only when
+    the vote actually changed. A repeated identical vote is a true no-op with
+    no revision burn and no extra ``EXISTS`` round trip: ``voted`` equals
+    ``add`` on every success.
+    """
+
+    from django.db import connections as _connections
+
+    session_table, question_table, vote_table, cohort_table = _vote_cte_tables()
+    q = _connections[using].ops.quote_name
+    sid = str(session.pk)
+    st = q(session_table)
+    qt = q(question_table)
+    vt = q(vote_table)
+    ct = q(cohort_table)
+    override_case = (
+        f"is_event_override = CASE WHEN s.event_id IS NOT NULL "
+        f"AND NOT s.is_event_override "
+        f"AND NOT EXISTS (SELECT 1 FROM {ct} ec "
+        f"WHERE ec.event_id = s.event_id AND ec.hosts_cohort_qna) "
+        f"THEN TRUE ELSE s.is_event_override END "
+    )
+    if add:
+        change_cte = (
+            f"ins AS ("
+            f"INSERT INTO {vt} (question_id, participant_digest, "
+            f"created_at) "
+            f"SELECT (SELECT qid FROM target), %s, NOW() "
+            f"WHERE EXISTS (SELECT 1 FROM target) "
+            f"AND EXISTS (SELECT 1 FROM sess) "
+            f"ON CONFLICT (question_id, participant_digest) "
+            f"DO NOTHING "
+            f"RETURNING question_id"
+            f"), upd_q AS ("
+            f"UPDATE {qt} qq SET score = qq.score + 1 "
+            f"WHERE qq.question_id = (SELECT qid FROM target) "
+            f"AND EXISTS (SELECT 1 FROM ins) "
+            f"RETURNING qq.score"
+            f"), upd_s AS ("
+            f"UPDATE {st} s SET revision = s.revision + 1, "
+            f"updated_at = NOW(), "
+            + override_case
+            + "WHERE s.id = %s AND EXISTS (SELECT 1 FROM ins) "
+            "RETURNING s.revision"
+            ")"
+        )
+        change_count = "SELECT COUNT(*) FROM ins"
+        params: list[Any] = [question_id, sid, sid, digest, sid, question_id]
+    else:
+        change_cte = (
+            f"del AS ("
+            f"DELETE FROM {vt} "
+            f"WHERE question_id = (SELECT qid FROM target) "
+            f"AND participant_digest = %s RETURNING question_id"
+            f"), upd_q AS ("
+            f"UPDATE {qt} qq SET score = GREATEST(qq.score - 1, 0) "
+            f"WHERE qq.question_id = (SELECT qid FROM target) "
+            f"AND EXISTS (SELECT 1 FROM del) "
+            f"RETURNING qq.score"
+            f"), upd_s AS ("
+            f"UPDATE {st} s SET revision = s.revision + 1, "
+            f"updated_at = NOW(), "
+            + override_case
+            + "WHERE s.id = %s AND EXISTS (SELECT 1 FROM del) "
+            "RETURNING s.revision"
+            ")"
+        )
+        change_count = "SELECT COUNT(*) FROM del"
+        params = [question_id, sid, sid, digest, sid, question_id]
+    with _connections[using].cursor() as cursor:
+        cursor.execute(
+            f"WITH target AS ("
+            f"SELECT qq.question_id AS qid FROM {q(question_table)} qq "
+            f"WHERE qq.question_id = %s AND qq.session_id = %s "
+            f"AND qq.status IN ('visible', 'answered')"
+            f"), sess AS ("
+            f"SELECT id FROM {q(session_table)} WHERE id = %s AND state = 'open'"
+            f"), {change_cte} "
+            f"SELECT "
+            f"(SELECT score FROM {q(question_table)} WHERE question_id = %s) AS score, "
+            f"(SELECT COUNT(*) FROM target) AS found, "
+            f"(SELECT COUNT(*) FROM sess) AS sess_open, "
+            f"({change_count}) AS changed",
+            params,
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise QnaNotFound()
+    score, found, sess_open, _changed = row
+    if int(found or 0) == 0:
+        raise QnaNotFound()
+    if int(sess_open or 0) == 0:
+        raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
+    return int(score or 0), bool(add)
 
 
 def _rank_questions(
@@ -1044,6 +1341,27 @@ def list_questions(
     effective_sort = sort or session.default_sort
     if effective_sort not in {choice.value for choice in EventQnaSession.DefaultSort}:
         raise QnaError(400, "invalid_sort", "sort must be popular or recent.")
+    # Revision/ETag fast-path: the ETag is a pure function of
+    # (state, revision, placement, sort, question digests), and the revision
+    # bumps on every mutation that can change it. When the client already
+    # holds the ETag for the current revision, answer 304 from the cache
+    # with no question query (GET poll 3 SQL -> 1 SQL, 0 dbp).
+    statuses_key = ",".join(sorted(selected_statuses))
+    etag_cache_key = (
+        f"qna:questions:etag:{session.pk}:{session.revision}:"
+        f"{effective_sort}:{statuses_key}:{int(bool(moderator))}"
+    )
+    if if_none_match is not None:
+        try:
+            cached = cache.get(etag_cache_key)
+        except Exception:
+            cached = None
+        if (
+            isinstance(cached, dict)
+            and cached.get("etag") == if_none_match
+            and isinstance(cached.get("counts"), dict)
+        ):
+            return [], dict(cached["counts"]), str(cached["etag"]), session
     read_db = session._state.db or using
     digest = participant_digest(participant) if participant else None
     questions_qs = EventQnaQuestion.objects.using(read_db).filter(
@@ -1084,6 +1402,10 @@ def list_questions(
     for question in ordered:
         digest_builder.update(_question_digest(question).encode("utf-8"))
     etag = f'W/"{digest_builder.hexdigest()[:20]}"'
+    try:
+        cache.set(etag_cache_key, {"etag": etag, "counts": dict(counts)}, timeout=300)
+    except Exception:
+        pass
     if if_none_match is not None and if_none_match == etag:
         return [], counts, etag, session
     now = timezone.now()
@@ -1246,37 +1568,37 @@ def admit_rate(
     epoch = int(now.timestamp())
     bucket = datetime.fromtimestamp(epoch - (epoch % window_seconds), tz=UTC)
     scope_digest = hashlib.sha256(f"{settings.SECRET_KEY}:{scope}".encode()).hexdigest()
-    with transaction.atomic(using=using):
-        try:
-            row = EventQnaRateLimit.objects.using(using).get(
-                scope_digest=scope_digest,
-                window_seconds=window_seconds,
-                window_started_at=bucket,
-            )
-        except EventQnaRateLimit.DoesNotExist:
-            try:
-                with transaction.atomic(using=using):
-                    row = EventQnaRateLimit.objects.using(using).create(
-                        scope_digest=scope_digest,
-                        window_seconds=window_seconds,
-                        window_started_at=bucket,
-                        hits=0,
-                    )
-            except IntegrityError:
-                row = EventQnaRateLimit.objects.using(using).get(
-                    scope_digest=scope_digest,
-                    window_seconds=window_seconds,
-                    window_started_at=bucket,
-                )
-        if row.hits >= limit:
-            return max(1, window_seconds - (epoch % window_seconds))
-        updated = (
-            EventQnaRateLimit.objects.using(using)
-            .filter(pk=row.pk, hits__lt=limit)
-            .update(hits=F("hits") + 1)
+    # Single-statement UPSERT: one primary round trip per admission instead of
+    # get + create + conditional update (event-qna-vote-post-get-speed). The
+    # conditional UPDATE only fires while the bucket is under budget; when the
+    # row already hit the limit the statement touches it but returns no row,
+    # which is the denial signal. Works on PostgreSQL and SQLite (both support
+    # ON CONFLICT ... WHERE ... RETURNING).
+    from django.db import connections as _connections
+
+    # The ORM stores aware datetimes as naive UTC strings on SQLite; a raw
+    # cursor with an aware value stores a different string, so the ON CONFLICT
+    # target never matches and seeded buckets duplicate instead of denying.
+    # Match the ORM storage exactly on non-PostgreSQL backends.
+    if _connections[using].vendor != "postgresql":
+        bucket = bucket.replace(tzinfo=None)
+    table = EventQnaRateLimit._meta.db_table
+    quoted = _connections[using].ops.quote_name(table)
+    with _connections[using].cursor() as cursor:
+        cursor.execute(
+            f"INSERT INTO {quoted} "
+            "(scope_digest, window_seconds, window_started_at, hits) "
+            "VALUES (%s, %s, %s, 1) "
+            f"ON CONFLICT (scope_digest, window_seconds, "
+            "window_started_at) "
+            f"DO UPDATE SET hits = {quoted}.hits + 1 "
+            f"WHERE {quoted}.hits < %s "
+            "RETURNING hits",
+            [scope_digest, window_seconds, bucket, limit],
         )
-        if updated == 0:
-            return max(1, window_seconds - (epoch % window_seconds))
+        row = cursor.fetchone()
+    if row is None:
+        return max(1, window_seconds - (epoch % window_seconds))
     return None
 
 

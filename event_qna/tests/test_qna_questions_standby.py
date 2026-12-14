@@ -160,7 +160,7 @@ class QnaQuestionsStandbyTests(TestCase):
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, cold.cookies)
         self.assertEqual(_app_sql(primary_raw), [])
         cold_replica = _app_sql(replica_raw)
-        self.assertEqual(len(cold_replica), 3, cold_replica)
+        self.assertEqual(len(cold_replica), 2, cold_replica)
         self.assertFalse(any(EventQnaRateLimit._meta.db_table in sql for sql in cold_replica))
         # Freshly minted participant cookie cannot have existing votes, so no vote subquery runs.
         self.assertFalse(any(EventQnaVote._meta.db_table in sql for sql in cold_replica))
@@ -176,8 +176,9 @@ class QnaQuestionsStandbyTests(TestCase):
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, polled.cookies)
         self.assertEqual(_app_sql(primary_raw), [])
         polled_replica = _app_sql(replica_raw)
-        # Event + session + single batched question+EXISTS(vote) query = 3 standby reads.
-        self.assertEqual(len(polled_replica), 3, polled_replica)
+        # Event+session join + single batched question+EXISTS(vote) query
+        # = 2 standby reads (event-qna-vote-post-get-speed).
+        self.assertEqual(len(polled_replica), 2, polled_replica)
         self.assertEqual(
             sum(f'FROM "{EventQnaQuestion._meta.db_table}"' in sql for sql in polled_replica),
             1,
@@ -196,7 +197,9 @@ class QnaQuestionsStandbyTests(TestCase):
         self.assertEqual(not_modified.status_code, 304)
         self.assertEqual(not_modified.content, b"")
         self.assertEqual(_app_sql(primary_304), [])
-        self.assertEqual(len(_app_sql(replica_304)), 3)
+        # Revision-keyed ETag cache: event+session join only, no question
+        # query on a matching If-None-Match (<=1-2 SQL, 0 dbp).
+        self.assertEqual(len(_app_sql(replica_304)), 1)
 
     def test_signed_in_participants_and_unelevated_staff_read_standby_without_extra_user_queries(
         self,
@@ -258,7 +261,7 @@ class QnaQuestionsStandbyTests(TestCase):
             pinned = client.get(self.api_url)
 
         self.assertEqual(pinned.status_code, 200)
-        self.assertEqual(len(_app_sql(lagging_primary)), 3)
+        self.assertEqual(len(_app_sql(lagging_primary)), 2)
         self.assertEqual(_app_sql(lagging_replica), [])
 
         with (
@@ -269,7 +272,7 @@ class QnaQuestionsStandbyTests(TestCase):
 
         self.assertEqual(replayed.status_code, 200)
         self.assertEqual(_app_sql(caught_up_primary), [])
-        self.assertEqual(len(_app_sql(caught_up_replica)), 3)
+        self.assertEqual(len(_app_sql(caught_up_replica)), 2)
 
     def test_post_question_then_poll_preserves_ryow_pin_and_ownership(self) -> None:
         client = Client(enforce_csrf_checks=True)
@@ -292,7 +295,7 @@ class QnaQuestionsStandbyTests(TestCase):
 
         self.assertEqual(poll.status_code, 200)
         # Plain pin ("1" on SQLite) keeps the immediate follow-up poll on primary.
-        self.assertEqual(len(_app_sql(primary_after_write)), 3)
+        self.assertEqual(len(_app_sql(primary_after_write)), 2)
         self.assertEqual(_app_sql(replica_after_write), [])
         items_by_id = {item["question_id"]: item for item in poll.json()["items"]}
         self.assertIn(new_id, items_by_id)
@@ -364,7 +367,7 @@ class QnaQuestionsStandbyTests(TestCase):
 
         self.assertEqual(forged_poll.status_code, 200)
         self.assertEqual(_app_sql(forged_primary), [])
-        self.assertEqual(len(_app_sql(forged_replica)), 3)
+        self.assertEqual(len(_app_sql(forged_replica)), 2)
 
     def test_expired_session_discovered_on_standby_closes_on_primary_without_writing_replica(
         self,
