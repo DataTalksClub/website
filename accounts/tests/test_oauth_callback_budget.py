@@ -36,6 +36,7 @@ from accounts.auth import (
     _has_unresolved_email_collision,
 )
 from accounts.models import User, UserSession
+from accounts.session_store import combined_cycle_write
 from accounts.tests.test_imported_account_social_matching import (
     SYNTHETIC_ACCESS_TOKEN,
     ImportedAccountSignInTestCase,
@@ -406,6 +407,10 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
     #: it.
     SLOW_BRANCH_TOTAL = 16
     SLOW_BRANCH_CACHE = 2
+    #: PostgreSQL prod budget (<= 6 total SQL incl. the LSN read; measured 5
+    #: captured + 1, with exactly 2 primary write statements).
+    PG_TOTAL = 6
+    PG_PRIMARY_WRITES = 2
 
     def test_first_link_stays_within_the_slow_branch_budget(self) -> None:
         # Warm the per-process caches (provider app, settings) the way any
@@ -467,6 +472,17 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
         ]
         self.assertLessEqual(len(statements), self.SLOW_BRANCH_TOTAL, statements)
         self.assertLessEqual(cache_calls.total, self.SLOW_BRANCH_CACHE, repr(cache_calls))
+        if combined_cycle_write("default"):
+            # The production budget, pinned where it is attainable: <= 6
+            # total SQL and at most 2 primary writes (the activation CTE and
+            # the session-cycle CTE; the WAL LSN read is not a write).
+            self.assertLessEqual(len(statements), self.PG_TOTAL, statements)
+            writes = [
+                sql
+                for sql in statements
+                if not sql.lstrip("( ").upper().startswith(("SELECT", "BEGIN", "COMMIT"))
+            ]
+            self.assertLessEqual(len(writes), self.PG_PRIMARY_WRITES, writes)
         # One candidate statement (UNION as a pk subquery plus per-address
         # and conflict EXISTS probes), not the old UNION-then-fetch pair.
         # The only other accounts_user read is the social lookup miss that
