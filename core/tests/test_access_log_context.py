@@ -112,6 +112,17 @@ def _render(environ_extra: dict[str, str], *, status: str = "200 OK", path: str 
     return stream.getvalue().strip()
 
 
+def test_internal_access_log_preserves_only_the_route_template_or_prefix() -> None:
+    for fields, expected in (
+        ({}, "/internal/*"),
+        ({ROUTE_ENVIRON_KEY: UNMATCHED_ROUTE}, "/internal/*"),
+        ({ROUTE_ENVIRON_KEY: "/internal/<slug:name>"}, "/internal/<slug:name>"),
+    ):
+        line = _render(fields, path="/internal/synthetic-private-path", status="404 Not Found")
+        assert f'"GET {expected} HTTP/1.1"' in line
+        assert "synthetic-private-path" not in line
+
+
 class ResponseTimeFieldsTests(TestCase):
     """duration_ms, status, route template and authenticated on every line (t4291u)."""
 

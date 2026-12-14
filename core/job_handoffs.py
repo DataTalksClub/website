@@ -18,14 +18,18 @@ PRIMARY_SCAN_SECONDS = 60
 WORKER_HANDLERS = frozenset(
     {
         "accounts.newsletter_consent_checked_contacts",
+        "accounts.newsletter_confirm_mail",
         "accounts.newsletter_opt_out_contacts",
         "cb_mail.deliver",
+        "courses.homework-submission-confirmation",
         "courses.registration_contacts",
         "courses.registration_created",
         "courses.registration_confirmation_send",
         "courses.registration_confirmed",
         "event_registrants.cohort_signup_events",
         "event_registrants.newsletter_contacts",
+        "event_registrants.registration_confirmed",
+        "event_registrants.seat_verification",
         "onboarding.send-followup",
     }
 )

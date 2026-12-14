@@ -202,9 +202,7 @@ def _register_handler() -> None:
         submission = (
             Submission.objects.select_related(
                 "student",
-                "homework",
                 "homework__course",
-                "homework__course__course",
             )
             .filter(pk=submission_id)
             .first()

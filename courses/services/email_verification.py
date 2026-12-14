@@ -287,7 +287,7 @@ def confirm_address(
             done["event_seats"] = [
                 str(seat.pk)
                 for seat in seats.select_for_update(of=("self",))
-                .select_related("event", "user")
+                .select_related("event__operator_config", "user")
                 .order_by("pk")
                 if confirm_event_seat(seat, now)
             ]

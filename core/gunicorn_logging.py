@@ -104,8 +104,12 @@ class RecipientTokenSafeLogger(Logger):
         cookie's presence (never its value) stands in for authentication.
         """
 
-        if "{dtc.route}e" not in values:
-            path = environ.get("PATH_INFO") or ""
+        path = environ.get("PATH_INFO") or ""
+        if path.startswith("/internal/") and not values.get("{dtc.route}e", "").startswith(
+            "/internal/"
+        ):
+            values["{dtc.route}e"] = "/internal/*"
+        elif "{dtc.route}e" not in values:
             values["{dtc.route}e"] = "/static/*" if path.startswith("/static/") else "-"
         if "{dtc.authenticated}e" not in values:
             cookies = environ.get("HTTP_COOKIE") or ""

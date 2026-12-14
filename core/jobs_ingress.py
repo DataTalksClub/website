@@ -75,9 +75,9 @@ def _bind_intent(
         return ingress._error("replayed_task", 409)
 
 
-def _worker_already_owns_intent(intent_id: uuid.UUID, task_id: str) -> bool:
+def _worker_owned_handler(intent_id: uuid.UUID, task_id: str) -> str | None:
     if "replica" not in connections or connections["default"].in_atomic_block:
-        return False
+        return None
     try:
         handler = (
             JobIntent.objects.using("replica")
@@ -94,13 +94,13 @@ def _worker_already_owns_intent(intent_id: uuid.UUID, task_id: str) -> bool:
             .first()
         )
     except DatabaseError:
-        return False
+        return None
     if handler is None:
-        return False
+        return None
     try:
-        return not handler_definition(handler).chunked
+        return handler if not handler_definition(handler).chunked else None
     except RegistryError:
-        return False
+        return None
 
 
 def _queued() -> JsonResponse:
@@ -135,12 +135,15 @@ def run_job(request: HttpRequest) -> JsonResponse:
     task_id = request.headers["X-Relay-Task-Id"]
     # When the standby shows this exact binding, the job is already durable.
     # If the worker has since progressed it, this is still a valid receipt.
-    if _worker_already_owns_intent(intent_id, task_id):
+    worker_handler = _worker_owned_handler(intent_id, task_id)
+    if worker_handler is not None:
+        request.META["dtc.job_handler"] = worker_handler
         return _queued()
     bound = _bind_intent(intent_id, task_id, request.headers["X-Relay-Correlation-Id"])
     if isinstance(bound, JsonResponse):
         return bound
     intent, definition = bound
+    request.META["dtc.job_handler"] = intent.handler
     if intent.handler in WORKER_HANDLERS and not definition.chunked:
         if intent.status not in JobIntent.CLAIMABLE_STATUSES:
             return ingress._error("job_retryable", 503)

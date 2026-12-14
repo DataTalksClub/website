@@ -190,11 +190,19 @@ class FirstTouchTests(RegistrantMailTestCase):
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.PENDING_VERIFICATION)
 
         # A course (or account) confirmation click proves the address too.
-        with self.captureOnCommitCallbacks(execute=True):
+        with (
+            CaptureQueriesContext(connection) as captured,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             done = email_verification.confirm_address(
                 email, method=EmailVerification.Method.PENDING_LINK
             )
 
+        self.assertFalse(
+            any(
+                'FROM "event_registrants_eventoperatorconfig"' in query["sql"] for query in captured
+            )
+        )
         self.assertEqual(done["event_seats"], [str(self.seat_of(email).pk)])
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(self.purposes(email).count(registrant_mail_purpose()), 1)

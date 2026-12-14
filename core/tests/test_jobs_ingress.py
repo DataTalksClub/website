@@ -135,6 +135,7 @@ class SignedJobsTests(TransactionTestCase):
             response = self.post(intent)
         using.assert_called_once_with("replica")
         self.assertEqual(response.json()["result"], "queued")
+        self.assertEqual(response.wsgi_request.META["dtc.job_handler"], "cb_mail.deliver")
         # The test points the replica queryset at the test database. There is
         # one read on that queryset and no primary binding or claim SQL.
         self.assertEqual(len(captured), 1)
@@ -155,18 +156,23 @@ class SignedJobsTests(TransactionTestCase):
         self.assertEqual(self.post(intent).json(), {"error": "intent_already_submitted"})
 
     def test_priority_poll_claims_only_bound_ready_handoffs(self):
-        bound = self.make_intent(
-            "cb_mail.deliver", external_id=TASK, status=JobIntent.Status.SUBMITTED
-        )
+        bound = [
+            self.make_intent(
+                handler, external_id=f"scan-{index}", status=JobIntent.Status.SUBMITTED
+            )
+            for index, handler in enumerate(sorted(WORKER_HANDLERS))
+        ]
         self.make_intent("cb_mail.deliver")
         self.make_intent("system.noop", external_id="unrelated-task")
         stop = threading.Event()
         with patch("core.job_handoffs.run_intent") as run:
             run_ready_handoffs(stop, using="default")
-            run.assert_called_once_with(bound.pk, worker_id="relay-handoff")
+            run.assert_has_calls(
+                [call(intent.pk, worker_id="relay-handoff") for intent in bound], any_order=True
+            )
             stop.set()
             run_ready_handoffs(stop, using="default")
-        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_count, len(bound))
 
     def test_priority_poll_respects_the_worker_retry_window(self):
         delivery = self.make_delivery()
@@ -190,6 +196,15 @@ class SignedJobsTests(TransactionTestCase):
         self.assertEqual(intent.attempts, 2)
 
     def test_every_handoff_handler_is_registered_and_meets_the_callback_budget(self):
+        self.assertLessEqual(
+            {
+                "accounts.newsletter_confirm_mail",
+                "courses.homework-submission-confirmation",
+                "event_registrants.registration_confirmed",
+                "event_registrants.seat_verification",
+            },
+            WORKER_HANDLERS,
+        )
         for index, handler in enumerate(sorted(WORKER_HANDLERS)):
             with self.subTest(handler=handler):
                 self.assertFalse(handler_definition(handler).chunked)
@@ -197,6 +212,7 @@ class SignedJobsTests(TransactionTestCase):
                 with CaptureQueriesContext(connection) as captured:
                     response = self.post(intent, task=f"test-task-{index}")
                 self.assertEqual(response.json(), {"status": "ok", "result": "queued"})
+                self.assertEqual(response.wsgi_request.META["dtc.job_handler"], handler)
                 self.assertLessEqual(len(captured), 5)
 
     @override_settings(RELAY_JOB_WORKER_HANDOFF=False)
