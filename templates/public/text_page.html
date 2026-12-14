@@ -93,6 +93,16 @@
         max-width: var(--reading-width);
       }
 
+      /* Studio operator tables built on this document widen to the standard
+         content column and keep 4+ column tables aligned to that shell. */
+      .text-page-wide .text-page-shell {
+        max-width: var(--content-width);
+      }
+
+      .text-page-wide .text-page-body .prose-scroll:has(th:nth-child(4)) {
+        --table-breakout: 100%;
+      }
+
       /* The opening block spaces itself with margins rather than a grid gap:
          margins collapse through an empty element, so a page that carries no
          date or no standfirst loses that line's space with it. */
@@ -193,7 +203,10 @@
         reading takes the cool one, the same seam every other content page has.
         The <article> wraps both so the page is still one document.
       {% endcomment %}
-      <article>
+      <article
+        {% block article_attributes %}
+        {% endblock %}
+      >
         <section class="band band-cream" aria-labelledby="text-page-heading">
           <div class="shell text-page-shell">
             {% block breadcrumbs %}

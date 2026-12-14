@@ -2,9 +2,8 @@
 {% load breadcrumbs %}
 {% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
 {% block title %}Slack join checks{% endblock %}
-{% block page_styles %}
-  .text-page-shell { max-width: var(--content-width); }
-  .text-page-body .prose-scroll:has(th:nth-child(4)) { --table-breakout: 100%; }
+{% block article_attributes %}
+  class="text-page-wide"
 {% endblock %}
 {% block content %}
 <p>Dapier reports new Slack members. Members with approval keep their access. The website sends confirmed unapproved joins to the Moderator ban queue for Slack deactivation.</p>

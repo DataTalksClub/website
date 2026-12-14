@@ -200,7 +200,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "graph.css": (2800, 850),
     "podcast-player.css": (6600, 1800),
     "public-catalog.css": (420, 230),
-    "survey-claim.css": (420, 260),
+    # Two-column certificate preview and profile-name confirmation before
+    # issuing a named tree certificate (0d56cffe, #596: 1258 B / 479 B gz).
+    "survey-claim.css": (1320, 510),
     "wiki-finder.css": (2800, 950),
 }
 
