@@ -16,7 +16,11 @@ member, in the default cache, and is dropped:
   unit, module, campaign or curriculum row (``_STRUCTURE_MODELS``): a shared
   structure token re-stamps, so the next render rebuilds (while the shared
   cache is enabled; with it off, entries retire at most at the next hour or
-  TTL, as before).  Another member's rows (a submission, an enrolment, a
+  TTL, as before).  The re-stamp is content-diffed (intake d9d79ee0): a
+  ``save()`` that changes none of the watched columns the context reads
+  (a sync re-stating identical values) keeps every entry warm, while a
+  create, a delete, or a save that changes a watched value still retires
+  them at once.  Another member's rows (a submission, an enrolment, a
   registration) never touch it: they drop only that member's own entry
   (``forget_member_home``), so one learner's homework save no longer retires
   everyone's entry.  Writes the context never reads (articles, events,
@@ -306,14 +310,49 @@ def _shape_scope() -> str:
     )
 
 
-def _note(outcome: str) -> None:
+def _note(outcome: str, reason: str = "") -> None:
     """One line per cached home render, joined to the access log by request id.
 
     The access log's ``db_n`` alone cannot tell a warm request from a cold one;
-    this line can, without naming the member.
+    this line can, without naming the member.  ``reason`` splits ``miss`` by
+    cause (``absent``, ``expired``, ``fingerprint``, ``shape``,
+    ``generation``) so VictoriaLogs can tell Sync-bump misses from TTL churn.
     """
 
-    logger.info("member_home_context", extra={"member_home_cache": outcome})
+    extra: dict[str, Any] = {"member_home_cache": outcome}
+    if reason:
+        extra["member_home_reason"] = reason
+    logger.info("member_home_context", extra=extra)
+
+
+def _miss_reason(
+    entry: dict[str, Any],
+    stamp: tuple[str, str] | None,
+    fingerprint: str,
+    now_ts: float,
+    ttl: int,
+    user_pk: Any,
+) -> str:
+    """The cause of a member-home miss, for VictoriaLogs per-cause tallies."""
+
+    if entry.get("user") != user_pk:
+        return "absent"
+    entry_stamp = entry.get("stamp")
+    if not isinstance(entry_stamp, (list, tuple)) or tuple(entry_stamp) != stamp:
+        if (
+            isinstance(entry_stamp, (list, tuple))
+            and stamp is not None
+            and len(entry_stamp) == 2
+            and entry_stamp[0] == stamp[0]
+        ):
+            return "generation"
+        return "shape"
+    if entry.get("fingerprint") != fingerprint:
+        return "fingerprint"
+    built_at = entry.get("built_at")
+    if not isinstance(built_at, (int, float)) or not 0 <= (now_ts - float(built_at)) < ttl:
+        return "expired"
+    return "absent"
 
 
 def _resolve_generation(
@@ -724,9 +763,13 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     ):
         _note("hit")
         return dict(entry["context"])
+    if isinstance(entry, dict):
+        reason = _miss_reason(entry, stamp, fingerprint, now_ts, ttl, user.pk)
+    else:
+        reason = "absent"
     if in_read_request and memo is not None:
         _deposit_learner_state(memo, found, user, plan.ls_keys)
-    _note("miss")
+    _note("miss", reason)
     context = build()
     try:
         backend.set(
@@ -851,7 +894,7 @@ _FIELD_BY_MODEL: dict[Any, str] = {}
 def connect_member_home_invalidation() -> None:
     from django.apps import apps
     from django.contrib.auth import get_user_model
-    from django.db.models.signals import post_delete, post_save
+    from django.db.models.signals import post_delete, post_save, pre_save
 
     for app_label, model_name, field in _MEMBER_ROWS:
         model = apps.get_model(app_label, model_name)
@@ -874,6 +917,11 @@ def connect_member_home_invalidation() -> None:
             model = apps.get_model(label)
         except LookupError:
             continue
+        pre_save.connect(
+            _stash_structure_before,
+            sender=model,
+            dispatch_uid=f"member-home-structure:pre:{label}",
+        )
         for signal in (post_save, post_delete):
             signal.connect(
                 _on_structure_write,
@@ -883,14 +931,144 @@ def connect_member_home_invalidation() -> None:
 
 
 def _on_structure_write(sender: Any, instance: Any, **kwargs: Any) -> None:
-    """Retire every cached member context after a course-structure write."""
+    """Retire every cached member context after a course-structure write.
 
-    del instance
-    if kwargs.get("created") is False:
+    The bump is content-diffed (intake d9d79ee0): a ``save()`` that leaves
+    every watched column the context reads untouched -- a sync re-stating
+    identical values -- keeps every entry warm, while a create, a delete, or
+    a save that changes a watched value still re-stamps at once.  The
+    pre-save snapshot comes from ``_stash_structure_before``; without one
+    (fetch failure, fixtures) the write bumps, as before.
+    """
+
+    if kwargs.get("created") is False and not kwargs.get("raw"):
         update_fields = kwargs.get("update_fields")
         if update_fields:
-            label = getattr(getattr(sender, "_meta", None), "label_lower", "")
-            watched = _STRUCTURE_WATCHED_FIELDS.get(label)
-            if watched is not None and watched.isdisjoint(update_fields):
+            attnames = _watched_attnames(sender)
+            if not attnames:
+                _bump_structure_generation()
                 return
+            if _update_fields_disjoint(attnames, sender, update_fields):
+                return
+            if _watched_values_unchanged(sender, instance, update_fields=update_fields):
+                return
+        elif _watched_values_unchanged(sender, instance):
+            return
     _bump_structure_generation()
+
+
+#: Instance attribute holding the pre-save watched-column snapshot
+#: (see ``_stash_structure_before``).
+_STASH_ATTR = "_member_home_old_watched"
+#: Sentinel for "no snapshot stashed".
+_MISSING = object()
+
+
+def _watched_attnames(sender: Any) -> frozenset[str]:
+    """Concrete column names of the watched fields on ``sender``."""
+
+    meta = getattr(sender, "_meta", None)
+    if meta is None:
+        return frozenset()
+    watched = _STRUCTURE_WATCHED_FIELDS.get(getattr(meta, "label_lower", ""), frozenset())
+    try:
+        concrete = {field.attname for field in meta.concrete_fields}
+    except Exception:
+        concrete = set()
+    attnames: set[str] = set()
+    for name in watched:
+        try:
+            attnames.add(meta.get_field(name).attname)
+        except Exception:
+            if name in concrete:
+                attnames.add(name)
+    return frozenset(attnames)
+
+
+def _update_fields_disjoint(attnames: frozenset[str], sender: Any, update_fields: Any) -> bool:
+    """Whether ``update_fields`` touches none of the watched columns."""
+
+    try:
+        names = set(update_fields)
+    except TypeError:
+        return False
+    meta = getattr(sender, "_meta", None)
+    touched: set[str] = set()
+    for name in names:
+        if name in attnames:
+            touched.add(name)
+            continue
+        try:
+            resolved = meta.get_field(name).attname if meta is not None else name
+        except Exception:
+            resolved = name
+        touched.add(resolved)
+    return attnames.isdisjoint(touched)
+
+
+def _current_watched_values(sender: Any, instance: Any) -> dict[str, Any] | None:
+    attnames = _watched_attnames(sender)
+    if not attnames:
+        return None
+    try:
+        return {attname: getattr(instance, attname) for attname in attnames}
+    except Exception:
+        return None
+
+
+def _watched_values_unchanged(sender: Any, instance: Any, update_fields: Any = None) -> bool:
+    """Whether the save left every watched column it wrote untouched."""
+
+    old = getattr(instance, _STASH_ATTR, _MISSING)
+    if not isinstance(old, dict):
+        return False
+    new = _current_watched_values(sender, instance)
+    if new is None:
+        return False
+    if update_fields:
+        try:
+            names = set(update_fields)
+        except TypeError:
+            return False
+        meta = getattr(sender, "_meta", None)
+        wanted: set[str] = set()
+        for name in names:
+            if name in new:
+                wanted.add(name)
+                continue
+            try:
+                resolved = meta.get_field(name).attname if meta is not None else name
+            except Exception:
+                continue
+            if resolved in new:
+                wanted.add(resolved)
+        if not wanted:
+            return True
+        return all(old.get(attname) == new.get(attname) for attname in wanted)
+    return all(old.get(attname) == value for attname, value in new.items())
+
+
+def _stash_structure_before(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """Snapshot watched columns before a structure save for the post-save diff."""
+
+    if not _enabled():
+        return
+    state = getattr(instance, "_state", None)
+    if state is not None and state.adding:
+        return
+    if kwargs.get("raw"):
+        return
+    if getattr(instance, "pk", None) is None:
+        return
+    current = _current_watched_values(sender, instance)
+    if not current:
+        return
+    try:
+        old = sender.objects.filter(pk=instance.pk).values(*sorted(current)).first()
+    except Exception:
+        logger.warning("member home structure snapshot read failed", exc_info=True)
+        return
+    try:
+        setattr(instance, _STASH_ATTR, dict(old) if old else None)
+    except Exception:
+        pass

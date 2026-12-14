@@ -766,6 +766,34 @@ class MemberHomeContextCacheTests(TestCase):
         self.assertEqual(self._outcomes(logs), ["miss"])
         self.assertIn("0 of 3 modules submitted", body)
 
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_a_full_resave_without_changes_keeps_the_entry(self):
+        # Intake d9d79ee0: a sync re-stating identical structure values must
+        # not retire every member's entry (the 10-minute Sync bumps that drove
+        # the 69% miss rate on prod).
+        self._get()
+        self.cohort.save()
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["hit"])
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_a_full_save_that_changes_a_watched_value_misses(self):
+        self._get()
+        self.cohort.title = "Cache Zoomcamp, winter edition"
+        self.cohort.save()
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["miss"])
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_an_update_fields_save_without_changes_keeps_the_entry(self):
+        self._get()
+        self.cohort.save(update_fields=["title"])
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["hit"])
+
     def test_a_new_submission_of_the_member_shows_at_once_on_a_warm_entry(self):
         self._get()
         _, warm = self._get()
