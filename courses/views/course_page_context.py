@@ -927,8 +927,13 @@ _FAMILY_REGISTRATION_FIELDS = {
 }
 
 
-def _family_learner_rows(user: Any, email: str) -> tuple[list[dict], list[dict]]:
-    """Read both ordered snapshots with one portable UNION ALL."""
+def _family_learner_rows(user: Any, email: str) -> tuple[list[dict], list[dict], bool]:
+    """Read both ordered snapshots and the event newsletter tick with one portable UNION ALL.
+
+    The third part answers the event half of ``has_newsletter_decision``
+    (intake 61a4d1af): a member with no newsletter decision who sees a
+    registration form used to pay one live ``EXISTS`` on every request.
+    """
 
     from django.conf import settings
     from django.db import connections
@@ -961,11 +966,27 @@ def _family_learner_rows(user: Any, email: str) -> tuple[list[dict], list[dict]]
         _FAMILY_REGISTRATION_FIELDS,
         ["-updated_at", "-pk"],
     )
-    rows = enrollments.union(registrations, all=True).order_by("snapshot_kind", "snapshot_position")
+    from community_base.events.models import EventRegistration
+
+    event_identity = Q(user_id=user.pk)
+    if email:
+        event_identity |= Q(normalized_email=email)
+    event_consents = snapshot_rows(
+        EventRegistration.objects.filter(event_identity, newsletter_consent=True),
+        "event_consent",
+        {"id": "pk"},
+        ["pk"],
+    )
+    rows = enrollments.union(registrations, event_consents, all=True).order_by(
+        "snapshot_kind", "snapshot_position"
+    )
     enrollment_rows: list[dict] = []
     registration_rows: list[dict] = []
+    event_newsletter_consent = False
     for kind, _, row in rows:
-        if kind == "enrollment":
+        if kind == "event_consent":
+            event_newsletter_consent = True
+        elif kind == "enrollment":
             if row["family_id"] is not None:
                 row["family_id"] = UUID(row["family_id"])
             for field in ("start_date", "end_date"):
@@ -978,7 +999,7 @@ def _family_learner_rows(user: Any, email: str) -> tuple[list[dict], list[dict]]
                 created_at = timezone.make_aware(created_at, connections[rows.db].timezone)
             row["created_at"] = created_at
             registration_rows.append(row)
-    return enrollment_rows, registration_rows
+    return enrollment_rows, registration_rows, event_newsletter_consent
 
 
 def _build_family_learner_state(user: Any, email: str) -> Any:
@@ -990,7 +1011,7 @@ def _build_family_learner_state(user: Any, email: str) -> Any:
         RegistrationSnapshot,
     )
 
-    enrollments, registrations = _family_learner_rows(user, email)
+    enrollments, registrations, event_newsletter_consent = _family_learner_rows(user, email)
     for row in enrollments:
         row["family_slug"] = row["family_slug"] or ""
     for row in registrations:
@@ -1003,6 +1024,7 @@ def _build_family_learner_state(user: Any, email: str) -> Any:
         email=email,
         enrollments=tuple(EnrollmentSnapshot(**row) for row in enrollments),
         registrations=tuple(RegistrationSnapshot(**row) for row in registrations),
+        event_newsletter_consent=event_newsletter_consent,
     )
 
 
@@ -1140,6 +1162,8 @@ def _seed_or_build_family_learner_state(
             email=email,
             enrollments=raw_family["enrollments"],
             registrations=raw_family["registrations"],
+            # Absent from entries stored before it was read: unknown.
+            event_newsletter_consent=raw_family.get("event_newsletter_consent"),
         )
         return
 
@@ -1156,6 +1180,7 @@ def _seed_or_build_family_learner_state(
                 "email_stamp": e_stamp,
                 "enrollments": state.enrollments,
                 "registrations": state.registrations,
+                "event_newsletter_consent": state.event_newsletter_consent,
             },
             ls.LEARNER_STATE_TTL_SECONDS,
         )

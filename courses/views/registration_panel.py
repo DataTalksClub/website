@@ -28,6 +28,7 @@ pending confirmation) bypasses that cache by construction.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -36,6 +37,7 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseBase, HttpResponseRedirect
 from django.middleware.csrf import CsrfViewMiddleware
 from django.urls import reverse
+from django.utils.crypto import get_random_string
 
 from core.countries import ordered_countries
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
@@ -67,6 +69,16 @@ SESSION_LEGACY_PENDING = "registration_pending"
 #: redirect GET without writing ``django_session`` on either request.
 FLASH_COOKIE = "_dtc_reg_flash"
 FLASH_COOKIE_MAX_AGE = 30
+
+#: Records which session flash a ``GET`` already showed (intake 61a4d1af), so
+#: the course family page shows it once without saving the session: popping
+#: it was the GET's one write -- an ``UPDATE django_session`` plus the pin's
+#: WAL position, prod ``dbp_n=2`` on the redirect after every confirm link.
+FLASH_ACK_COOKIE = "_dtc_reg_flash_seen"
+#: A session flash older than this is not shown; also the ack cookie's age.
+FLASH_SESSION_MAX_AGE = 24 * 3600
+_FLASH_ACK_CAPABLE = "_dtc_registration_flash_ack_capable"
+_FLASH_ACK = "_dtc_registration_flash_ack"
 
 FLASH_REGISTERED = "registered"
 FLASH_CONFIRMED = "confirmed"
@@ -115,8 +127,77 @@ def _session_set(request, name, campaign, value) -> None:
     request.session[name] = updated
 
 
+def flash_entry(value: str) -> dict[str, Any]:
+    """The session form of a flash: its value, an id the ack cookie names, its time."""
+
+    return {"value": value, "id": get_random_string(12), "at": int(time.time())}
+
+
 def set_flash(request, campaign, value: str) -> None:
-    _session_set(request, SESSION_FLASH, campaign, value)
+    _session_set(request, SESSION_FLASH, campaign, flash_entry(value))
+
+
+def _flash_value(stored: Any) -> str:
+    if isinstance(stored, dict):
+        return str(stored.get("value") or "")
+    return str(stored or "")
+
+
+def enable_flash_ack(request: HttpRequest) -> None:
+    """Let this ``GET`` show a session flash without saving the session.
+
+    The caller must pass its response to :func:`attach_flash_ack`.
+    """
+
+    setattr(request, _FLASH_ACK_CAPABLE, True)
+
+
+def attach_flash_ack(request: HttpRequest, response: HttpResponse) -> HttpResponse:
+    """Set the cookie that marks the flash this response showed as seen."""
+
+    ack = getattr(request, _FLASH_ACK, "")
+    if ack:
+        response.set_cookie(
+            FLASH_ACK_COOKIE,
+            ack,
+            max_age=FLASH_SESSION_MAX_AGE,
+            httponly=True,
+            samesite="Lax",
+            path="/",
+            secure=request.is_secure(),
+        )
+    return response
+
+
+def _take_session_flash(request, campaign) -> str:
+    """The pending session flash for ``campaign``, consumed once.
+
+    A ``GET`` whose view attaches the ack cookie leaves the session as it is
+    and remembers the flash's id in the cookie instead; anything else pops
+    the flash (a session save), as before.
+    """
+
+    if not hasattr(request, "session"):
+        return ""
+    stored = _session_get(request, SESSION_FLASH, campaign)
+    if stored is None:
+        return ""
+    if (
+        isinstance(stored, dict)
+        and request.method in ("GET", "HEAD")
+        and getattr(request, _FLASH_ACK_CAPABLE, False)
+    ):
+        ack = f"{_key(campaign)}:{stored.get('id', '')}"
+        at = stored.get("at")
+        if (
+            request.COOKIES.get(FLASH_ACK_COOKIE) == ack
+            or not isinstance(at, int)
+            or time.time() - at > FLASH_SESSION_MAX_AGE
+        ):
+            return ""
+        setattr(request, _FLASH_ACK, ack)
+        return _flash_value(stored)
+    return _flash_value(_session_pop(request, SESSION_FLASH, campaign))
 
 
 def _set_flash_cookie(response: HttpResponse, request: HttpRequest, campaign, value: str) -> None:
@@ -435,11 +516,7 @@ def _signed_in_registration(campaign, user):
 
 def _panel_state_unpreset(request, campaign) -> PanelState:
     user = request.user
-    flash = (
-        (_session_pop(request, SESSION_FLASH, campaign) or "")
-        if hasattr(request, "session")
-        else ""
-    )
+    flash = _take_session_flash(request, campaign)
     if not flash and hasattr(request, "COOKIES"):
         flash = _read_flash_cookie(request, campaign)
     if user.is_authenticated:

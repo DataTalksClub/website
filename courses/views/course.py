@@ -134,7 +134,13 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # The course page hosts the registration (owner decision 2026-12-06):
         # its ``#register`` section shows the visitor's state, and its forms
         # post to the campaign URL, which redirects back here.
-        from courses.views.registration_panel import registration_panel_context
+        from courses.views.registration_panel import (
+            enable_flash_ack,
+            registration_panel_context,
+        )
+
+        # Show a pending confirm flash without saving the session on this GET.
+        enable_flash_ack(request)
 
         # The family's state names the section's decision ("Join the 2026
         # cohort", "Start self-paced"); an application course keeps its own.
@@ -186,11 +192,16 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         context["og_image_url"] = og_image_url(
             "course", family.slug, course_card_from_course(family)
         )
-    return render(
+    response = render(
         request,
         "courses/course_family.html",
         context,
     )
+    if context.get("registration_section"):
+        from courses.views.registration_panel import attach_flash_ack
+
+        attach_flash_ack(request, response)
+    return response
 
 
 def _family_cohort_path(family_slug: str, identifier) -> str:

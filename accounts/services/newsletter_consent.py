@@ -701,6 +701,7 @@ def has_newsletter_decision(user) -> bool:
     from courses.models.cohort import CourseRegistration
 
     email = (user.email or "").strip().lower()
+    event_consent: bool | None = None
     if _request_registrations_usable():
         # The course page already loaded the reader's registrations (same
         # owner filter) once for this request; reuse them instead of a second
@@ -718,6 +719,9 @@ def has_newsletter_decision(user) -> bool:
             )
             if any(row.accepted_newsletter for row in rows):
                 return True
+            # The course family page reads the event tick in the same batched
+            # query as the registrations (intake 61a4d1af).
+            event_consent = getattr(built, "event_newsletter_consent", None)
         else:
             from courses.services.viewer_state import viewer_registrations
 
@@ -729,6 +733,8 @@ def has_newsletter_decision(user) -> bool:
             identity |= Q(email_normalized=email)
         if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
             return True
+    if event_consent is not None:
+        return event_consent
     event_identity = Q(user=user)
     if email:
         event_identity |= Q(normalized_email=email)

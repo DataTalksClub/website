@@ -45,7 +45,14 @@ if _read_database_url:
             "READ_DATABASE_POOL_MODE",
         ),
     )
-    DATABASE_ROUTERS = ["core.db_router.PrimaryReplicaRouter"]
+# Installed with or without a standby (intake 61a4d1af).  Shared caches hold
+# model rows pickled by web containers, whose ``_state.db`` is "replica";
+# without a router Django sends a related query on such a row to that alias,
+# and the worker (no READ_DATABASE_URL) raised ConnectionDoesNotExist on 5 of
+# 7 course families every refresh, so signed-in visitors built the family's
+# shared public half themselves (8-21 SQL each).  The router answers
+# "default" whenever no "replica" alias is configured.
+DATABASE_ROUTERS = ["core.db_router.PrimaryReplicaRouter"]
 
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True

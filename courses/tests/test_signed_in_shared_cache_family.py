@@ -511,6 +511,55 @@ class SignedInFamilySharedCacheTests(TestCase):
                         [item.campaign.slug for item in also_open], ["cross-sell-family"]
                     )
 
+    def test_event_newsletter_tick_rides_the_batched_learner_read(self) -> None:
+        """An undecided member's form check spends no live event query (intake 61a4d1af).
+
+        The event half of ``has_newsletter_decision`` is read in the same
+        UNION ALL as the reader's enrollments and registrations and cached
+        with them, so a warm render is authentication SQL only, and the
+        answer -- box shown or not -- is the live helper's.
+        """
+
+        from community_base.events.models import EventRegistration
+
+        from accounts.services.newsletter_consent import has_newsletter_decision
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="Family consent event",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="x",
+            starts_at=timezone.now() + timedelta(days=3),
+        )
+        model = get_user_model()
+        ticked = model.objects.create_user(
+            username="family-event-ticked",
+            email="family-event-ticked@example.invalid",
+            first_name="Tickedmember",
+        )
+        EventRegistration.objects.create(
+            event=event,
+            original_email=ticked.email,
+            normalized_email=ticked.email,
+            status=EventRegistration.Status.CONFIRMED,
+            newsletter_consent=True,
+        )
+        undecided = self.visitor
+        for user, decided in ((ticked, True), (undecided, False)):
+            with self.subTest(user=user.username):
+                self.assertEqual(has_newsletter_decision(user), decided)
+                self._get(user)
+                with CaptureQueriesContext(connection) as warm:
+                    response = self._get(user)
+                event_reads = [
+                    query["sql"] for query in warm if "events_eventregistration" in query["sql"]
+                ]
+                self.assertEqual(event_reads, [])
+                self.assertEqual(b'name="accepted_newsletter"' in response.content, not decided)
+
     def test_family_learner_entry_isolates_cohort_state_and_honors_stamp_bumps(self) -> None:
         from django.core.cache import caches
 
@@ -616,3 +665,76 @@ class CourseFamilyWritePinTests(SimpleTestCase):
                 replayed.assert_called_once_with(
                     write_position, wait_seconds=db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS
                 )
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class WorkerRefreshOfWebPickledRowsTests(TestCase):
+    """The worker's refresher builds every family from rows a web container cached.
+
+    Web containers read the standby, so every model row they put in a shared
+    cache unpickles with ``_state.db == "replica"``.  The worker has no
+    standby alias; without a router Django sent a related query on such a row
+    to "replica" and the refresh raised ``ConnectionDoesNotExist`` for 5 of 7
+    production families on every tick (intake 61a4d1af), leaving signed-in
+    visitors to build the family's shared public half (8-21 SQL) themselves.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        for index in range(2):
+            family = Course.objects.create(
+                slug=f"worker-family-{index}",
+                title=f"Worker Family {index} Zoomcamp",
+                github_repo_url=f"https://github.com/example/worker-family-{index}",
+                visible=True,
+            )
+            start = timezone.localdate() + timedelta(days=30 + index)
+            cohort = make_cohort(family, start.year + 1, project_count=1, start_date=start)
+            RegistrationCampaign.objects.create(
+                slug=family.slug, title=family.title, current_course=cohort, is_active=True
+            )
+        first, second = RegistrationCampaign.objects.order_by("slug")
+        first.suggested_campaigns.add(second)
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _refresh_twice_with_web_pickled_rows(self) -> tuple[list[str], list[str]]:
+        from django.db.models import base
+
+        from courses.views.course_page_context import refresh_course_family_public_entries
+
+        original = base.Model.__getstate__
+
+        def pickled_by_web(instance):
+            state = original(instance)
+            state["_state"].db = "replica"
+            return state
+
+        with mock.patch.object(base.Model, "__getstate__", pickled_by_web):
+            first = refresh_course_family_public_entries()
+            # The next tick reads the entries back from the shared backend.
+            _drop_process_caches()
+            second = refresh_course_family_public_entries()
+        return first, second
+
+    def test_refresher_without_standby_alias_builds_every_family(self) -> None:
+        self.assertNotIn("replica", settings.DATABASES)
+        expected = ["/courses/worker-family-0", "/courses/worker-family-1"]
+        with override_settings(DATABASE_ROUTERS=["core.db_router.PrimaryReplicaRouter"]):
+            with self.assertNoLogs("courses.views.course_page_context", level="WARNING"):
+                first, second = self._refresh_twice_with_web_pickled_rows()
+        self.assertEqual(first, expected)
+        self.assertEqual(second, expected)
+
+    def test_without_the_router_web_pickled_rows_break_the_refresh(self) -> None:
+        # The production failure, kept as the proof this test reproduces it.
+        with override_settings(DATABASE_ROUTERS=[]):
+            with self.assertLogs("courses.views.course_page_context", level="WARNING") as logs:
+                self._refresh_twice_with_web_pickled_rows()
+        self.assertTrue(
+            any("course_family_refresh_failed" in line for line in logs.output), logs.output
+        )

@@ -536,6 +536,33 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         fake.__getitem__.assert_called_with("replica")
         self.assertEqual(cursor.execute.call_args.args[1], ["16/B374D848"])
 
+    def test_waiting_replica_check_polls_in_one_standby_statement(self) -> None:
+        # Production replay lag (intake 61a4d1af): p50 9 ms, p95 104 ms.  The
+        # wait polls every few ms inside one statement, so a caught-up
+        # standby answers at once and a slow one is waited for only as long
+        # as replay takes, within the bound.
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(
+                db_router.replica_has_replayed(
+                    "16/B374D848", wait_seconds=db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS
+                )
+            )
+        cursor.execute.assert_called_once()
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("WITH RECURSIVE", sql)
+        # The sleep names the iteration, or PostgreSQL reuses one sleep.
+        self.assertIn("pg_sleep(%s::float8 + 0 * replay.n)", sql)
+        self.assertEqual(
+            params,
+            ["16/B374D848", "16/B374D848", db_router._REPLAY_POLL_SECONDS, 30],
+        )
+        self.assertGreaterEqual(db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS, 0.105)
+
     def test_primary_position_is_read_only_outside_a_transaction(self) -> None:
         with (
             mock.patch.object(db_router, "_postgres", return_value=True),
@@ -645,7 +672,11 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         )
         self.assertEqual(
             json.loads(without_replica.stdout),
-            {"dbs": ["default"], "replica_host": None, "routers": []},
+            {
+                "dbs": ["default"],
+                "replica_host": None,
+                "routers": ["core.db_router.PrimaryReplicaRouter"],
+            },
         )
 
         with_replica = subprocess.run(

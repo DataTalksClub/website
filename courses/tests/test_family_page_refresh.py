@@ -31,7 +31,12 @@ from core.page_cache import PAGE_CACHE_TABLE, invalidate_anonymous_page_cache
 from courses.models import RegistrationCampaign
 from courses.tests import test_signed_in_shared_cache_family as shared_family_tests
 from courses.views.family_primary_action import REGISTER, REGISTERED
-from courses.views.registration_panel import SESSION_FLASH
+from courses.views.registration_panel import (
+    FLASH_ACK_COOKIE,
+    FLASH_CONFIRMED,
+    SESSION_FLASH,
+    flash_entry,
+)
 
 _FAMILY_BUILD_TABLES = ("courses_project", "courses_sharedmodule", "courses_projectsubmission")
 
@@ -217,25 +222,55 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
             with self.subTest(user=user.username):
                 self.assertEqual(self._writes_on_warm_get(user), [])
 
-    def test_only_a_pending_registration_flash_writes_the_session(self) -> None:
-        """The redirect after a registration POST consumes its flash: one session save.
+    def test_a_pending_registration_flash_shows_once_without_a_session_write(self) -> None:
+        """The redirect after a confirm link shows its flash once and writes nothing.
 
-        This is the remaining ``dbp_n=2`` on signed-in family GETs on prod
-        (one per registration POST), and it is the visitor's own write.
+        Popping the flash was the remaining ``dbp_n=2`` on signed-in family
+        GETs on prod (an ``UPDATE django_session`` plus the pin's WAL
+        position, intake 61a4d1af).  The page now marks the flash seen in a
+        cookie instead of saving the session.
         """
 
         campaign = RegistrationCampaign.objects.get(slug="shared-family")
 
         def leave_a_flash() -> None:
             session = self.client.session
-            session[SESSION_FLASH] = {str(campaign.pk): "registered"}
+            session[SESSION_FLASH] = {str(campaign.pk): flash_entry(FLASH_CONFIRMED)}
             session.save()
 
-        writes = self._writes_on_warm_get(self.visitor, before=leave_a_flash)
-        self.assertEqual(len(writes), 1, writes)
-        self.assertIn('"django_session"', writes[0])
-        self.assertNotIn(str(campaign.pk), self.client.session.get(SESSION_FLASH, {}))
+        self.assertEqual(self._writes_on_warm_get(self.visitor, before=leave_a_flash), [])
+        self.assertIn(FLASH_ACK_COOKIE, self.client.cookies)
+        # The flash is still stored, but it was shown: the next visit has none.
+        self.assertIn(str(campaign.pk), self.client.session.get(SESSION_FLASH, {}))
+        again = self.client.get(self.path)
+        self.assertEqual(again.context["registration_flash"], "")
         self.assertEqual(self._writes_on_warm_get(self.visitor), [])
+
+    def test_the_flash_reaches_the_page_on_its_first_get(self) -> None:
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        self.client.force_login(self.visitor)
+        session = self.client.session
+        session[SESSION_FLASH] = {str(campaign.pk): flash_entry(FLASH_CONFIRMED)}
+        session.save()
+        first = self.client.get(self.path)
+        self.assertEqual(first.context["registration_flash"], FLASH_CONFIRMED)
+        self.assertEqual(self.client.get(self.path).context["registration_flash"], "")
+        # A new flash (a second confirm) has a new id, so it shows again.
+        session = self.client.session
+        session[SESSION_FLASH] = {str(campaign.pk): flash_entry(FLASH_CONFIRMED)}
+        session.save()
+        self.assertEqual(self.client.get(self.path).context["registration_flash"], FLASH_CONFIRMED)
+
+    def test_a_legacy_session_flash_is_still_consumed(self) -> None:
+        """A flash stored before the ack cookie (a plain string) pops as before."""
+
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        self.client.force_login(self.visitor)
+        session = self.client.session
+        session[SESSION_FLASH] = {str(campaign.pk): FLASH_CONFIRMED}
+        session.save()
+        self.assertEqual(self.client.get(self.path).context["registration_flash"], FLASH_CONFIRMED)
+        self.assertNotIn(str(campaign.pk), self.client.session.get(SESSION_FLASH, {}))
 
 
 class RefresherBootTests(SimpleTestCase):

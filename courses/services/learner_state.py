@@ -250,6 +250,10 @@ class LearnerState:
     read_lessons: dict[int, int] = field(default_factory=dict)
     #: Confirmed invitee counts per inviter registration id (current campaign cohort).
     invite_counts: dict[int, int] = field(default_factory=dict)
+    #: Whether an event registration of this learner ticked the newsletter box
+    #: (``accounts.services.newsletter_consent.has_newsletter_decision``);
+    #: ``None`` when the value was built without reading it.
+    event_newsletter_consent: bool | None = None
 
 
 # -- keys ----------------------------------------------------------------------

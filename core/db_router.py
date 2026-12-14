@@ -36,6 +36,7 @@ write.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from collections.abc import Iterator
@@ -54,9 +55,16 @@ _SAFE_METHODS = frozenset({"GET", "HEAD"})
 _PLAIN_PIN = "1"
 # ``pg_lsn`` text form: two hex numbers of up to 8 digits each.
 _LSN_RE = re.compile(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}")
-# Give an immediate post-write course navigation a brief chance to stay on
+# Give an immediate post-write course navigation a bounded chance to stay on
 # the local standby before paying for remote primary authentication reads.
-_COURSE_FAMILY_REPLAY_GRACE_SECONDS = 0.025
+# Production replay lag measured from commit (intake 61a4d1af, 14 Dec 2026):
+# p50 9 ms, p90 76 ms, p95 104 ms, max 131 ms.  The old single 25 ms sleep
+# sent about one post-registration family GET in three to the primary (two
+# WireGuard reads each); polling in one standby statement waits only as long
+# as replay actually takes, up to this bound.
+_COURSE_FAMILY_REPLAY_GRACE_SECONDS = 0.15
+#: Interval between replay checks inside the one waiting standby statement.
+_REPLAY_POLL_SECONDS = 0.005
 
 logger = logging.getLogger(__name__)
 
@@ -227,11 +235,17 @@ def primary_wal_lsn() -> str | None:
     return value if _LSN_RE.fullmatch(value) else None
 
 
+def _replay_poll_rounds(wait_seconds: float) -> int:
+    return max(1, math.ceil(wait_seconds / _REPLAY_POLL_SECONDS))
+
+
 def replica_has_replayed(lsn: str, *, wait_seconds: float = 0) -> bool:
     """Whether the standby has replayed the primary up to ``lsn``.
 
-    One query on the local standby.  Any doubt (bad value, not a standby,
-    error) answers ``False`` so the request stays on the primary.
+    One query on the local standby; with ``wait_seconds`` that one query
+    polls until replay catches up or the wait runs out.  Any doubt (bad
+    value, not a standby, error) answers ``False`` so the request stays on
+    the primary.
     """
 
     if not _LSN_RE.fullmatch(lsn) or not _postgres("replica"):
@@ -239,15 +253,21 @@ def replica_has_replayed(lsn: str, *, wait_seconds: float = 0) -> bool:
     try:
         with connections["replica"].cursor() as cursor:
             if wait_seconds:
-                # CASE skips the sleep when replay has already caught up.
-                # Evaluate the second watermark after the function scan, in
-                # the same local standby round trip.
+                # Poll inside one local standby round trip: check at once,
+                # then every ``_REPLAY_POLL_SECONDS`` until replay reaches
+                # ``lsn`` or ``wait_seconds`` ran out.  The sleep's argument
+                # names the iteration so PostgreSQL re-runs the function scan
+                # each round instead of reusing its first result.  Off a
+                # standby the position is NULL, which ends the loop at once.
                 cursor.execute(
-                    "SELECT CASE WHEN pg_last_wal_replay_lsn() >= %s::pg_lsn THEN TRUE "
-                    "WHEN pg_is_in_recovery() THEN "
-                    "(SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn FROM pg_sleep(%s)) "
-                    "ELSE FALSE END",
-                    [lsn, lsn, wait_seconds],
+                    "WITH RECURSIVE replay(n, ok) AS ("
+                    "SELECT 0, pg_last_wal_replay_lsn() >= %s::pg_lsn "
+                    "UNION ALL "
+                    "SELECT replay.n + 1, (SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn "
+                    "FROM pg_sleep(%s::float8 + 0 * replay.n)) "
+                    "FROM replay WHERE NOT replay.ok AND replay.n < %s"
+                    ") SELECT COALESCE(bool_or(ok), FALSE) FROM replay",
+                    [lsn, lsn, _REPLAY_POLL_SECONDS, _replay_poll_rounds(wait_seconds)],
                 )
             else:
                 cursor.execute("SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn", [lsn])
