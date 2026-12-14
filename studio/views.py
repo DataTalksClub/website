@@ -339,6 +339,67 @@ def _credential_inventory(actor: CredentialBrowserActor) -> dict:
     )
 
 
+def _credential_available_scopes(targets: tuple[APIPrincipal, ...]) -> tuple[str, ...]:
+    """Scope checkboxes for the credentials form without per-scope round trips.
+
+    Every render used to call ``principal_has_permission`` once per
+    (registry capability, target) pair and ``principal_can_hold_scope`` once
+    per (compatibility scope, target) pair -- 100+ sequential EXISTS queries
+    per page open, which is the bulk of the authenticated
+    /studio/access/api-credentials/ latency. All manageable targets are
+    service principals, so their grants load in one query and membership is
+    tested in memory. Anything else (not expected today) falls back to the
+    original per-call checks, so the visible scope set is byte-identical.
+    """
+
+    bulk_targets = [
+        target
+        for target in targets
+        if target.kind == APIPrincipal.Kind.SERVICE and target.user_id is None
+    ]
+    granted: dict[object, set[str]] = {}
+    if bulk_targets:
+        through = APIPrincipal.permissions.through
+        rows = (
+            through.objects.filter(apiprincipal_id__in=[target.pk for target in bulk_targets])
+            .order_by()
+            .values_list(
+                "apiprincipal_id",
+                "permission__content_type__app_label",
+                "permission__codename",
+            )
+        )
+        for principal_id, app_label, codename in rows:
+            granted.setdefault(principal_id, set()).add(f"{app_label}.{codename}")
+
+    def _holds(target: APIPrincipal, permission: str) -> bool:
+        if target.kind == APIPrincipal.Kind.SERVICE and target.user_id is None:
+            return permission in granted.get(target.pk, set())
+        return principal_has_permission(target, permission)
+
+    def _can_hold(target: APIPrincipal, scope: str) -> bool:
+        if target.kind == APIPrincipal.Kind.SERVICE and target.user_id is None:
+            compatibility_permission = COMPATIBILITY_SCOPE_PERMISSIONS.get(scope)
+            if compatibility_permission is None:
+                return False
+            return compatibility_permission in granted.get(target.pk, set())
+        return principal_can_hold_scope(target, scope)
+
+    registry_scopes = tuple(
+        capability.key
+        for capability in CAPABILITY_REGISTRY
+        if not capability.test_only
+        and not capability.admin_api.test_only
+        and any(_holds(target, capability.django_permission) for target in targets)
+    )
+    compatibility_scopes = tuple(
+        scope
+        for scope in COMPATIBILITY_SCOPE_PERMISSIONS
+        if any(_can_hold(target, scope) for target in targets)
+    )
+    return (*registry_scopes, *compatibility_scopes)
+
+
 def _render_credentials(
     request: HttpRequest,
     actor: CredentialBrowserActor,
@@ -349,22 +410,10 @@ def _render_credentials(
     status: int = 200,
 ) -> HttpResponse:
     inventory = _credential_inventory(actor)
-    targets = tuple(manageable_service_principals(actor.principal).order_by("name", "id"))
-    registry_scopes = tuple(
-        capability.key
-        for capability in CAPABILITY_REGISTRY
-        if not capability.test_only
-        and not capability.admin_api.test_only
-        and any(
-            principal_has_permission(target, capability.django_permission) for target in targets
-        )
+    targets = tuple(
+        manageable_service_principals(actor.principal).select_related("user").order_by("name", "id")
     )
-    compatibility_scopes = tuple(
-        scope
-        for scope in COMPATIBILITY_SCOPE_PERMISSIONS
-        if any(principal_can_hold_scope(target, scope) for target in targets)
-    )
-    available_scopes = (*registry_scopes, *compatibility_scopes)
+    available_scopes = _credential_available_scopes(targets)
     now = timezone.now()
     expiry_options = tuple(
         ((now + timedelta(days=days)).isoformat(), f"{days} days") for days in (30, 60, 90)
