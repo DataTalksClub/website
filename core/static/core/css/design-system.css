@@ -1986,6 +1986,33 @@ body:has(main > .band-ink:last-child) .site-footer {
   color: var(--ink);
 }
 
+/* A standing state set beside a call to action, never clickable: "You're
+   registered" next to "Course materials" in a course hero (owner t4431u: the
+   small pill read as broken beside the button).  It shares the CTA's box --
+   height, radius, edge, type -- so the row lines up, and drops the CTA's
+   shadow so it does not read as a button; the check mark and the mint
+   ground say "done".  --green-ship on --mint is >= 6:1 in both themes. */
+.cta-status {
+  align-items: center;
+  background: var(--mint);
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  color: var(--green-ship);
+  display: inline-flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  gap: var(--space-2);
+  justify-content: center;
+  max-width: 100%;
+  min-height: 3.25rem;
+  padding: var(--space-3) var(--space-5);
+  text-align: center;
+}
+
+.cta-status::before {
+  content: "✓" / "";
+}
+
 /* The unstyled action (`{% button %}` / `core/_button.html` variant "text"):
    a submit or link that reads as running copy (an underlined "Skip", a card's
    "×" dismiss) rather than a boxed call to action.  A bare reset the caller's

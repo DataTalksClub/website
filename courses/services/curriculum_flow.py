@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from django.db.models import Prefetch
@@ -41,6 +42,9 @@ class ModuleFlowItem:
     homework: Homework | None
     url: str
     kind: Literal["module"] = "module"
+    # The placement's planned homework deadline while no homework is bound
+    # (cohort.yaml module-only ``due_at``).
+    planned_due: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +166,13 @@ def _shared_flow(
             .select_related("shared_module")
             # The timeline needs the module label and URL. The module page
             # owns the overview, and the homework comes from homeworks_by_id.
-            .only("position", "terminal_homework_id", "shared_module__slug", "shared_module__title")
+            .only(
+                "position",
+                "terminal_homework_id",
+                "homework_due_at",
+                "shared_module__slug",
+                "shared_module__title",
+            )
             .order_by("position", "id")
         ),
         parts=(cohort.pk,),
@@ -182,6 +192,9 @@ def _shared_flow(
                 module=module,
                 units=(),
                 homework=homework,
+                planned_due=(
+                    placement.homework_due_at if placement.terminal_homework_id is None else None
+                ),
                 # The cohort-free module page: visiting this cohort's page
                 # already set the reader's session cohort, so the module page
                 # resolves this delivery (courses/services/course_context.py).

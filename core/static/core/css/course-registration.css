@@ -422,7 +422,8 @@
     width: 100%;
   }
 
-  .registration-hero-actions .cta {
+  .registration-hero-actions .cta,
+  .registration-hero-actions .cta-status {
     justify-content: center;
     width: 100%;
   }

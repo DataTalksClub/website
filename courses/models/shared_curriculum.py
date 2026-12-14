@@ -261,6 +261,10 @@ class CohortSharedModule(TimingOwner, models.Model):
         blank=True,
         related_name="shared_module_placements",
     )
+    # The planned homework deadline of a module whose homework is not written
+    # yet (cohort.yaml module-only entry ``due_at``).  Empty once a homework is
+    # bound: that homework's own ``due_date`` is the deadline then.
+    homework_due_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ("position", "id")

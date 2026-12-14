@@ -1844,9 +1844,9 @@ for this course" alone. "Start module 1" is the way in for a reader who register
 and was not turned away: their status sentence, then that primary action; a
 visitor's self-paced card sends them to the program instead. Every other hero is
 the state's sentence, one quiet meta line ("12 weeks · Free · 19,681 registered")
-and one action row; a registered reader sees one `status-pill-mint` "You're
+and one action row; a registered reader sees one `.cta-status` "You're
 registered" beside a primary "Course materials" / "Start module 1" (the cohort
-page's hero draws the same pill). "How the course works" is two equal cards
+page's hero draws the same status, the CTA's box without its shadow). "How the course works" is two equal cards
 (`courses/_family_join_cards.html`): "Live cohort" and "Self-paced", one fact
 line, three bullets, one action. Past cohorts are one row of year
 `.filter-pill`s under "Previous cohorts", the cohort page's "Other editions"

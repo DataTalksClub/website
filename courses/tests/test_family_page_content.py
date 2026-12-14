@@ -517,11 +517,40 @@ class FamilyProgramScheduleTests(SimpleTestCase):
         self.assertFalse(review.past)
         self.assertFalse(upcoming.done)
 
-    def test_before_the_start_the_pill_sits_on_course_starts(self):
+    def test_before_the_start_the_pill_sits_on_the_first_deadline(self):
+        # Owner t4431u: "Next deadline" on "Course starts" pointed at no
+        # deadline; before the start it is module 1's homework.
         section = self.build(today=date(2026, 8, 1))
 
-        self.assertEqual([row.title for row in section.rows if row.is_next], ["Course starts"])
+        self.assertEqual([row.title for row in section.rows if row.is_next], ["Introduction"])
+        self.assertFalse(section.rows[0].is_next)
         self.assertFalse(any(row.done for row in section.rows))
+
+    def test_every_module_with_a_deadline_shows_it_with_a_countdown(self):
+        from datetime import UTC, datetime
+
+        modules = (
+            ProgramUnit(
+                "Python, SQL, and Ingestion", number="1", due=datetime(2027, 1, 25, 23, tzinfo=UTC)
+            ),
+            ProgramUnit(
+                "Workflow Orchestration", number="2", due=datetime(2027, 2, 1, 23, tzinfo=UTC)
+            ),
+        )
+        section = family_program_schedule(
+            cohort=_program_cohort(),
+            today=date(2026, 8, 1),
+            modules=modules,
+        )
+        assert section is not None
+        module_rows = [row for row in section.rows if row.kind == "module"]
+
+        self.assertEqual([row.when_label for row in module_rows], ["Homework due"] * 2)
+        self.assertEqual(
+            [row.when.deadline_iso for row in module_rows],
+            ["2027-01-25T23:00:00+00:00", "2027-02-01T23:00:00+00:00"],
+        )
+        self.assertEqual([row.is_next for row in module_rows], [True, False])
 
     def test_a_finished_cohort_has_no_next_deadline_and_is_all_past(self):
         section = self.build(today=date(2027, 3, 1))

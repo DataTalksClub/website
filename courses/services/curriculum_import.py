@@ -1413,6 +1413,8 @@ class _CurriculumImporter:
                 defaults={
                     "position": position,
                     "terminal_homework": homework,
+                    # A bound homework carries its own deadline.
+                    "homework_due_at": binding.due_at if homework is None else None,
                 },
             )[0]
             _validate_model(placement)

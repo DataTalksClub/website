@@ -161,6 +161,29 @@ class SharedCurriculumImportTests(TestCase):
         self.assertIsNone(live.terminal_homework)
         self.assertFalse(Homework.objects.filter(course=live.cohort).exists())
 
+    def test_a_planned_deadline_lands_on_the_placement(self) -> None:
+        """Owner t4431u: a module placed before its homework is written keeps its date."""
+
+        from datetime import UTC, datetime
+
+        snapshot = self._without_homework()
+        snapshot["cohorts/2026/cohort.yaml"] = snapshot["cohorts/2026/cohort.yaml"].replace(
+            b"  - module: 01-agentic-rag\n",
+            b'  - module: 01-agentic-rag\n    due_at: "2026-06-15T23:00:00Z"\n',
+        )
+        import_course_repository_curriculum(make_command(snapshot))
+
+        live = CohortSharedModule.objects.get(cohort__identifier="2026")
+        self.assertIsNone(live.terminal_homework)
+        self.assertEqual(live.homework_due_at, datetime(2026, 6, 15, 23, 0, tzinfo=UTC))
+
+        # Binding the written homework later clears the plan: its own
+        # deadline is the one that counts.
+        import_course_repository_curriculum(make_command(fixture_snapshot(), commit_sha="e" * 40))
+        live.refresh_from_db()
+        self.assertIsNotNone(live.terminal_homework)
+        self.assertIsNone(live.homework_due_at)
+
     def test_unbinding_a_homework_deletes_it_and_keeps_the_module(self) -> None:
         self.import_fixture()
 

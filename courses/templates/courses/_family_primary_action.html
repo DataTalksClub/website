@@ -18,12 +18,12 @@
 {% with action=family_action %}
   {% if family_state_driven and action.kind == "registered" %}
     {% comment %}
-      One status, one action: the registered reader sees a single status
-      pill beside the primary way into the course -- "Course materials"
+      One status, one action: the registered reader sees a single `.cta-status`
+      beside the primary way into the course -- "Course materials"
       while a cohort runs or is announced, "Start module 1" when the
       registration is the self-paced path.  The cohort page draws the same.
     {% endcomment %}
-    <span class="status-pill status-pill-mint" role="status">You're registered</span>
+    <span class="cta-status" role="status">You're registered</span>
     {% if materials_url %}
       {% if materials_on_platform and not family_course_state.has_dates %}
         {% include "core/_button.html" with href=materials_url label="Start module 1" variant="primary" %}

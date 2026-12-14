@@ -924,12 +924,18 @@ class SharedCurriculumParserV2:
         seen_modules: set[str] = set()
         for index, item in enumerate(mapping):
             pointer = f"/homework/{index}"
-            if not isinstance(item, dict) or set(item) not in ({"module", "source"}, {"module"}):
+            if not isinstance(item, dict) or set(item) not in (
+                {"module", "source"},
+                {"module"},
+                {"module", "due_at"},
+            ):
                 _fail("homework_mapping_invalid", path, pointer)
             module = item["module"]
             if "source" not in item:
                 # A module this cohort teaches without homework (LLM Zoomcamp 2026 ran
                 # modules 6 and 7 with none): the module is placed, nothing is bound.
+                # Its optional ``due_at`` is the planned homework deadline while the
+                # homework is not written yet (DE Zoomcamp 2027, owner t4431u).
                 if archive or not isinstance(module, str):
                     _fail("homework_mapping_invalid", path, pointer)
                 if module not in module_by_slug:
@@ -937,7 +943,12 @@ class SharedCurriculumParserV2:
                 if module in seen_modules:
                     _fail("duplicate_homework_module", path, pointer)
                 seen_modules.add(module)
-                bindings.append(HomeworkBindingSource(module=module, source=None))
+                due_at = (
+                    _datetime(item["due_at"], path=path, pointer=f"{pointer}/due_at")
+                    if "due_at" in item
+                    else None
+                )
+                bindings.append(HomeworkBindingSource(module=module, source=None, due_at=due_at))
                 continue
             source = _string(item["source"], path=path, pointer=f"{pointer}/source", maximum=1024)
             if archive:

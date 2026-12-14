@@ -809,3 +809,45 @@ def test_project_summary_is_read_when_present_and_none_when_omitted() -> None:
     source = parse_course_repository(snapshot, commit_sha=COMMIT_SHA)
 
     assert source.course.project_summary == "Learners ship an LLM application of their own."
+
+
+def _planned_deadline_snapshot(due_line: str) -> dict[str, bytes]:
+    """The 2026 cohort places its module with a planned deadline, no homework yet."""
+
+    snapshot = {
+        path: data
+        for path, data in shared_snapshot().items()
+        if not path.startswith("cohorts/2026/homework/")
+    }
+    replace_bytes(
+        snapshot,
+        "cohorts/2026/cohort.yaml",
+        "  - module: 01-agentic-rag\n"
+        "    source: cohorts/2026/homework/01-agentic-rag/homework.yaml",
+        f"  - module: 01-agentic-rag\n{due_line}",
+    )
+    return snapshot
+
+
+def test_a_module_without_homework_carries_its_planned_deadline() -> None:
+    # Owner t4431u: DE Zoomcamp 2027 placed its six modules before their
+    # homework was written, and the timeline lost every deadline.
+    from datetime import UTC, datetime
+
+    snapshot = _planned_deadline_snapshot('    due_at: "2026-06-15T23:00:00Z"\n')
+
+    source = parse_course_repository(snapshot, commit_sha=COMMIT_SHA)
+
+    cohort = next(cohort for cohort in source.cohorts if cohort.identifier == "2026")
+    assert [
+        (binding.module, binding.source, binding.due_at) for binding in cohort.homework_bindings
+    ] == [("01-agentic-rag", None, datetime(2026, 6, 15, 23, 0, tzinfo=UTC))]
+
+
+def test_a_planned_deadline_needs_a_timezone() -> None:
+    snapshot = _planned_deadline_snapshot('    due_at: "2026-06-15T23:00:00"\n')
+
+    with pytest.raises(CourseRepositoryValidationError) as raised:
+        parse_course_repository(snapshot)
+
+    assert diagnostic_code(raised) == "timezone_required"

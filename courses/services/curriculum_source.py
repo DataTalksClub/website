@@ -261,10 +261,14 @@ class HomeworkBindingSource:
     ``module`` is the root shared module slug, or ``None`` for an archive
     homework that keeps operating without a shared-module placement.
     ``source`` is ``None`` for a module the cohort teaches without homework.
+    ``due_at`` is the module's planned homework deadline while that homework
+    is not written yet (a module-only entry's optional ``due_at``): the
+    schedule shows the date from the first day, the questions follow later.
     """
 
     module: str | None
     source: str | None
+    due_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

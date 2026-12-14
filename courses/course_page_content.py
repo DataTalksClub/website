@@ -990,7 +990,8 @@ def family_program_schedule(
     row with its attempts' submit and peer-review dates; the course start and
     end are milestone rows.  With a dated ``cohort`` every row carries its
     deadline and the states are decided here, server-side, for ``today``:
-    the first row with a date on or after today is the one "Next deadline",
+    the first homework or project row with a date on or after today is the
+    one "Next deadline" (a start/end milestone never is),
     rows whose dates have all passed are past, and once the cohort is over
     there is no next deadline and everything is past.  Without one the list is
     the plain "Program": no dates, projects as link-only rows.
@@ -1167,13 +1168,15 @@ def family_program_schedule(
     if not rows:
         return None
 
+    # "Next deadline" marks a deadline: a homework or a project, never the
+    # course start or end milestone (owner t4431u: it sat on "Course starts").
     next_index = None
     if dated and not over:
         next_index = next(
             (
                 index
-                for index, (_row, past_flags) in enumerate(rows)
-                if any(not flag for flag in past_flags)
+                for index, (row, past_flags) in enumerate(rows)
+                if row.kind != "milestone" and any(not flag for flag in past_flags)
             ),
             None,
         )
@@ -1443,6 +1446,19 @@ def cohort_module_schedule_rows(
                         timestamp_iso=ts_iso,
                         timezone_label=tz_label,
                     )
+            elif getattr(flow_item, "planned_due", None) is not None:
+                # No homework written yet: the placement's planned deadline.
+                planned = flow_item.planned_due
+                past = _is_past_moment(planned, now)
+                ts_iso, tz_label = _timestamp_fields(planned, viewer)
+                when = ScheduleDate(
+                    label="",
+                    text=_cohort_deadline_text(planned, viewer),
+                    past=past,
+                    deadline_iso="" if past else planned.isoformat(),
+                    timestamp_iso=ts_iso,
+                    timezone_label=tz_label,
+                )
             rows.append(
                 ProgramScheduleRow(
                     kind="module",

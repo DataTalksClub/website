@@ -1018,6 +1018,84 @@ class CourseFamilyProgramScheduleTests(TestCase):
         self.assertNotIn("✓", section)
 
 
+class CourseFamilyPlannedDeadlineTests(TestCase):
+    """An upcoming cohort whose homework is not written yet (owner t4431u).
+
+    DE Zoomcamp 2027 placed its six modules with no homework, and the
+    timeline showed no date beside any module.  The placement's planned
+    deadline (cohort.yaml ``due_at``) is each module's deadline, with its
+    countdown, and "Next deadline" marks module 1, never "Course starts".
+    """
+
+    def setUp(self):
+        today = timezone.localdate()
+        self.family = Course.objects.create(slug="planned-course", title="Planned Course")
+        self.cohort = make_cohort(
+            self.family, today.year + 1, start_date=today + timedelta(days=30)
+        )
+        self.cohort.end_date = today + timedelta(days=120)
+        self.cohort.save(update_fields=["end_date"])
+        curriculum = SharedCurriculum.objects.create(course=self.family)
+        start = timezone.now() + timedelta(days=30)
+        self.dues = []
+        for position, title in enumerate(("Ingestion", "Orchestration", "Warehouses")):
+            module = SharedModule.objects.create(
+                curriculum=curriculum,
+                position=position,
+                slug=f"0{position + 1}-module",
+                title=title,
+                summary=f"Learn {title.lower()}.",
+            )
+            due = (start + timedelta(days=7 * (position + 1))).replace(microsecond=0)
+            self.dues.append(due)
+            CohortSharedModule.objects.create(
+                cohort=self.cohort,
+                shared_module=module,
+                position=position,
+                homework_due_at=due,
+            )
+        self.url = reverse("course_family", args=[self.family.slug])
+
+    def test_every_module_shows_its_planned_deadline_and_countdown(self):
+        response = self.client.get(self.url)
+        body = response.content.decode()
+        start = body.index('id="course-program"')
+        section = body[start : body.index("</section>", start)]
+
+        rows = response.context["family_marketing"].sections[0].rows
+        modules = [row for row in rows if row.kind == "module"]
+        self.assertEqual(len(modules), 3)
+        for row, due in zip(modules, self.dues, strict=True):
+            self.assertIsNotNone(row.when, row.title)
+            self.assertEqual(row.when.timestamp_iso, due.isoformat())
+            self.assertEqual(row.when.deadline_iso, due.isoformat())
+            self.assertIn(f'data-deadline="{due.isoformat()}"', section)
+        self.assertEqual(
+            [(row.kind, row.title) for row in rows if row.is_next],
+            [("module", "Ingestion")],
+        )
+        self.assertEqual(section.count("Next deadline"), 1)
+        self.assertIn('class="steps-item steps-milestone"', section)
+        self.assertNotIn('class="steps-item steps-milestone is-next"', section)
+
+    def test_a_bound_homework_deadline_wins_over_the_plan(self):
+        placement = CohortSharedModule.objects.get(cohort=self.cohort, position=0)
+        homework_due = self.dues[0] + timedelta(days=2)
+        placement.terminal_homework = Homework.objects.create(
+            course=self.cohort, slug="hw1", title="Homework 1", due_date=homework_due
+        )
+        placement.save(update_fields=["terminal_homework"])
+
+        response = self.client.get(self.url)
+
+        first = next(
+            row
+            for row in response.context["family_marketing"].sections[0].rows
+            if row.kind == "module"
+        )
+        self.assertEqual(first.when.timestamp_iso, homework_due.isoformat())
+
+
 class CourseFamilyProjectGalleryTests(TestCase):
     """The inline learner-work gallery: a handful of real project-submission cards
     (courses.views.project_gallery_groups.family_project_submissions), reusing the

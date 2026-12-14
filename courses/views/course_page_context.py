@@ -2120,17 +2120,23 @@ def _family_program_inputs(
             )
             if homework is not None:
                 claimed.add(homework.pk)
+            # A module whose homework is not written yet still has its planned
+            # deadline on the placement (cohort.yaml ``due_at``, owner t4431u).
+            planned_due = (
+                placement.homework_due_at if homework is None and placement is not None else None
+            )
             unit = family_syllabus_rows([module])[0]
             number = module_number(module.slug, position)
-            span = spans.get(number) if homework is None else None
+            span = spans.get(number) if homework is None and planned_due is None else None
             modules.append(
                 ProgramUnit(
                     title=unit.title,
                     summary=unit.summary,
                     url=reverse("shared_module", args=[family.slug, module.slug]),
-                    due=homework.due_date if homework is not None else None,
+                    due=homework.due_date if homework is not None else planned_due,
                     number=str(number),
-                    countdown_active=bool(
+                    countdown_active=planned_due is not None
+                    or bool(
                         homework is not None
                         and homework.state != HomeworkState.CLOSED.value
                         and not (

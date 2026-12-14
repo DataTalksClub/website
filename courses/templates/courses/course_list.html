@@ -312,33 +312,35 @@
         margin-bottom: var(--space-2);
       }
 
+      /* The facts flow as wrapping items: a short fact never breaks inside,
+         and a fact longer than the card ("Next cohort starts Mon 18 Jan
+         2027", "Self-paced until the next cohort") takes its own line and
+         wraps between its own words.  Nothing ever runs past the card's edge
+         (owner t4431u: the line was cut off at every width). */
       .courses-catalog-list .catalog-card-body .catalog-card-facts {
         border-top: var(--rule);
         color: var(--muted);
+        column-gap: 0.45em;
+        display: flex;
+        flex-wrap: wrap;
         font-size: 0.82rem;
         font-weight: 600;
         margin-top: auto;
         padding-top: var(--space-3);
-        text-wrap: balance;
+        row-gap: 0.15em;
       }
 
       .catalog-card-facts span {
-        white-space: nowrap;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
-      /* A fact longer than a phone card's words column ("Self-paced until
-         the next cohort" at 320px) wraps between its own words instead of
-         pushing the page sideways. */
-      @media (max-width: 35.99rem) {
-        .catalog-card-facts span {
-          white-space: normal;
-        }
-      }
-
-      /* The separator rides the end of each fact, so a wrapped line never
-         starts with a dot; its empty alternative keeps it out of speech. */
+      /* The separator rides the end of each fact, spaced on both sides
+         (" · "), so a wrapped line never starts with a dot; its empty
+         alternative keeps it out of speech. */
       .catalog-card-facts span:not(:last-child)::after {
-        content: " ·" / "";
+        content: "·" / "";
+        margin-inline-start: 0.45em;
       }
 
       /* Phone: compact rows, the drawing beside the words. */
