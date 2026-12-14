@@ -55,3 +55,15 @@ class SlackRulesAcknowledgementTests(TestCase):
         self.assertIsNotNone(ack.acknowledged_at)
         self.assertEqual(ack.documents, list(RULES_DOCUMENT_PATHS))
         self.assertTrue(Application.objects.filter(user=self.user).exists())
+
+
+class SlackRulesSignedOutPanelTests(TestCase):
+    """The mandatory boxes live only behind sign-in: the signed-out panel
+    offers the account ways in (returning to the join state) and no form."""
+
+    def test_signed_out_panel_has_no_rules_boxes(self):
+        response = self.client.get(JOIN)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Create a free account")
+        for name in RULES_FIELD_NAMES:
+            self.assertNotContains(response, f'name="{name}"')
