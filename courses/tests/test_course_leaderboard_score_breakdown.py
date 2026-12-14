@@ -625,12 +625,14 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertEqual(anon_resp.status_code, 200)
         # _lesson_public_bundle prefetches cohort_last_deadlines + Question so
         # signed-in and warm requests pay 0 queries for them.
-        self.assertLessEqual(len(anon_ctx), 8)
+        # Cold module bundle (8) plus the lesson's own row (1); the module
+        # bundle is shared by every lesson of the module.
+        self.assertLessEqual(len(anon_ctx), 9)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_course_family"), 0)
         # _lesson_public_bundle runs cohort_last_deadlines (a UNION across
         # courses_homework and courses_project) plus the cohort projects query.
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 2)
-        self.assertEqual(self._count_table_queries(anon_ctx, "courses_sharedmodule"), 1)
+        self.assertEqual(self._count_table_queries(anon_ctx, "courses_sharedmodule"), 2)
 
         with CaptureQueriesContext(connection) as auth_ctx:
             auth_resp = self.auth_client.get(url)

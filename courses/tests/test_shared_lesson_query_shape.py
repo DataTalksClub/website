@@ -41,10 +41,15 @@ class SharedLessonQueryShapeTests(SharedWorldTestCase):
         )
 
     def test_lesson_page_skips_sibling_bodies_and_module_overviews(self) -> None:
-        from courses.views.shared_course import _SHARED_LESSON_PUBLIC_CACHE
+        from courses.views.shared_course import (
+            _SHARED_LESSON_PUBLIC_CACHE,
+            _SHARED_MODULE_PUBLIC_CACHE,
+        )
 
         self.client.get(self.lesson_url())  # warm per-process caches
-        _SHARED_LESSON_PUBLIC_CACHE.clear()  # force cold lesson bundle build to inspect SQL shape
+        # Force a cold module + lesson bundle build to inspect the SQL shape.
+        _SHARED_LESSON_PUBLIC_CACHE.clear()
+        _SHARED_MODULE_PUBLIC_CACHE.clear()
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(self.lesson_url())
 
@@ -74,3 +79,58 @@ class SharedLessonQueryShapeTests(SharedWorldTestCase):
         response = self.client.get(self.module_url())
 
         self.assertEqual(response.status_code, 200)
+
+
+class AnonLessonMissQueryBudgetTests(SharedWorldTestCase):
+    """Anonymous lesson misses on a warm module bundle cost at most one query."""
+
+    def _queries(self, url: str):
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(url)
+        return response, [q["sql"] for q in captured.captured_queries]
+
+    def test_new_lesson_of_warm_module_reads_only_its_own_row(self) -> None:
+        second = SharedLesson.objects.create(
+            module=self.module,
+            position=1,
+            slug="02-lesson",
+            title="Second lesson title",
+            content_markdown="SECOND",
+            rendered_html="<p>SECOND-LESSON-BODY</p>",
+            **provenance(str(uuid.uuid4()), "01-agentic-rag/02-lesson.md"),
+        )
+        self.client.get(self.lesson_url())  # builds the module bundle
+        url = self.lesson_url().rsplit("/", 1)[0] + "/" + second.slug
+        response, sql = self._queries(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("SECOND-LESSON-BODY", response.content.decode())
+        self.assertLessEqual(len(sql), 1, sql)
+        _, warm = self._queries(url)
+        self.assertEqual(warm, [])
+
+    def test_unknown_lesson_of_warm_module_is_a_404_without_queries(self) -> None:
+        self.client.get(self.lesson_url())
+        for slug in ("no-such-lesson", "another-probe"):
+            response, sql = self._queries(self.lesson_url().rsplit("/", 1)[0] + "/" + slug)
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(sql, [])
+
+    def test_unknown_module_404_is_cached(self) -> None:
+        url = f"/courses/{self.course.slug}/no-such-module/01-lesson"
+        first, _ = self._queries(url)
+        self.assertEqual(first.status_code, 404)
+        second, sql = self._queries(url)
+        self.assertEqual(second.status_code, 404)
+        self.assertEqual(sql, [])
+
+    def test_unpublished_lesson_is_not_served(self) -> None:
+        self.client.get(self.lesson_url())
+        SharedLesson.objects.filter(pk=self.lesson.pk).update(published=False)
+        from courses.views.shared_course import (
+            _SHARED_LESSON_PUBLIC_CACHE,
+            _SHARED_MODULE_PUBLIC_CACHE,
+        )
+
+        _SHARED_LESSON_PUBLIC_CACHE.clear()
+        _SHARED_MODULE_PUBLIC_CACHE.clear()
+        self.assertEqual(self.client.get(self.lesson_url()).status_code, 404)

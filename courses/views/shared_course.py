@@ -198,8 +198,35 @@ def _homework_questions(homework) -> list[Question]:
 
 
 @dataclass(frozen=True, slots=True)
+class _ModulePublicBundle:
+    """Viewer-independent data shared by every lesson of one module (one cache entry)."""
+
+    module: SharedModule
+    siblings: list[SharedLesson]
+    curriculum_modules: list[SharedModule]
+    course_cohorts_by_id: dict[int, Cohort]
+    shared_placements_by_cohort: dict[int, list[CohortSharedModule]]
+    default_rail_placement: CohortSharedModule | None
+    last_deadlines: dict[int, object]
+    homework_questions_by_hw_id: dict[int, list[Question]] = field(default_factory=dict)
+    cohort_projects_by_cohort_id: dict[int, list[Project]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _LessonOwnBundle:
+    """The one lesson's own row and derived meta (the only per-lesson cache entry)."""
+
+    lesson: SharedLesson
+    body_html: str
+    description: str
+    document_title: str
+    video_embed_url: str
+    video_watch_url: str
+
+
+@dataclass(frozen=True, slots=True)
 class _LessonPublicBundle:
-    """All viewer-independent data for one shared lesson GET in a single cache entry."""
+    """All viewer-independent data for one shared lesson GET (module part + lesson part)."""
 
     lesson: SharedLesson
     siblings: list[SharedLesson]
@@ -217,25 +244,39 @@ class _LessonPublicBundle:
     cohort_projects_by_cohort_id: dict[int, list[Project]] = field(default_factory=dict)
 
 
+_LESSON_INVALIDATED_BY = frozenset(
+    {
+        "courses.course",
+        "courses.cohort",
+        "courses.homework",
+        "courses.question",
+        "courses.project",
+        "courses.cohortsharedmodule",
+        "courses.sharedmodule",
+        "courses.sharedcurriculum",
+        "courses.sharedlesson",
+        "cb_coursework.reviewcriteriaset",
+    }
+)
+
+# Everything the lesson row itself reads (its module, curriculum, course and the
+# lesson's own fields) -- a write elsewhere (a cohort, a question) leaves it alone.
 _SHARED_LESSON_PUBLIC_CACHE: SharedTTLCache[
-    tuple[str, str, str, str, tuple[str, ...]], _LessonPublicBundle | None
+    tuple[str, str, str, str, tuple[str, ...]], _LessonOwnBundle | None
 ] = SharedTTLCache(
     "courses.shared_lesson_public",
     ttl_seconds=3600.0,
-    invalidated_by_labels=frozenset(
-        {
-            "courses.course",
-            "courses.cohort",
-            "courses.homework",
-            "courses.question",
-            "courses.project",
-            "courses.cohortsharedmodule",
-            "courses.sharedmodule",
-            "courses.sharedcurriculum",
-            "courses.sharedlesson",
-            "cb_coursework.reviewcriteriaset",
-        }
-    ),
+    invalidated_by_labels=_LESSON_INVALIDATED_BY,
+)
+
+# One entry per module, shared by all of its lessons: a sweep over the lessons
+# of a module (or over 404 probes under it) builds it once.
+_SHARED_MODULE_PUBLIC_CACHE: SharedTTLCache[
+    tuple[str, str, str, tuple[str, ...]], _ModulePublicBundle | None
+] = SharedTTLCache(
+    "courses.shared_module_public",
+    ttl_seconds=3600.0,
+    invalidated_by_labels=_LESSON_INVALIDATED_BY,
 )
 
 
@@ -247,7 +288,7 @@ def _lesson_savepoint_scope() -> tuple[str, ...]:
 def _lesson_public_cache_entry(
     course_slug: str, module_slug: str, lesson_slug: str
 ) -> tuple[
-    SharedTTLCache[tuple[str, str, str, str, tuple[str, ...]], _LessonPublicBundle | None],
+    SharedTTLCache[tuple[str, str, str, str, tuple[str, ...]], _LessonOwnBundle | None],
     tuple[str, str, str, str, tuple[str, ...]],
 ]:
     today = timezone.localdate(timezone.now()).isoformat()
@@ -257,55 +298,45 @@ def _lesson_public_cache_entry(
     )
 
 
-def _lesson_public_bundle(
-    course_slug: str, module_slug: str, lesson_slug: str
-) -> _LessonPublicBundle | None:
-    """Load the lesson's complete viewer-independent bundle from ``SharedTTLCache``.
+def _module_public_cache_entry(
+    course_slug: str, module_slug: str
+) -> tuple[
+    SharedTTLCache[tuple[str, str, str, tuple[str, ...]], _ModulePublicBundle | None],
+    tuple[str, str, str, tuple[str, ...]],
+]:
+    today = timezone.localdate(timezone.now()).isoformat()
+    return (
+        _SHARED_MODULE_PUBLIC_CACHE,
+        (course_slug, module_slug, today, _lesson_savepoint_scope()),
+    )
 
-    Batched with ``LearnerState`` and lapsed chrome in one ``default.get_many``
-    at the top of ``shared_lesson_view`` so signed-in lesson GETs make zero
-    ``anonymous_pages`` round trips and zero duplicate question/placement reads.
-    """
 
-    cache_obj, cache_key = _lesson_public_cache_entry(course_slug, module_slug, lesson_slug)
+def _module_public_bundle(course_slug: str, module_slug: str) -> _ModulePublicBundle | None:
+    """The viewer-independent bundle of one published module (``None``: no such module)."""
 
-    def build() -> _LessonPublicBundle | None:
-        from courses.registration import youtube_embed_url
+    cache_obj, cache_key = _module_public_cache_entry(course_slug, module_slug)
 
-        lesson = (
-            SharedLesson.objects.filter(
-                module__curriculum__course__slug=course_slug,
-                module__curriculum__course__visible=True,
-                module__slug=module_slug,
+    def build() -> _ModulePublicBundle | None:
+        module = (
+            SharedModule.objects.filter(
+                curriculum__course__slug=course_slug,
+                curriculum__course__visible=True,
+                slug=module_slug,
                 published=True,
-                slug=lesson_slug,
             )
-            .select_related("module", "module__curriculum", "module__curriculum__course")
-            .defer(*(f"module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS))
+            .select_related("curriculum", "curriculum__course")
+            .defer(*RAIL_MODULE_DEFERRED_FIELDS)
             .first()
         )
-        if lesson is None:
+        if module is None:
             return None
+        course = module.curriculum.course
+        # Siblings feed the rail rows and the previous/next links (title and
+        # slug): never transfer every lesson body of the module for them.
         siblings = list(
-            SharedLesson.objects.filter(module_id=lesson.module_id, published=True)
+            SharedLesson.objects.filter(module_id=module.pk, published=True)
             .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
             .order_by("position", "id")
-        )
-        module = lesson.module
-        course = module.curriculum.course
-        body_html = lesson_body_html(lesson.rendered_html, lesson.title)
-        description = lesson_description(
-            lesson.rendered_html,
-            fallback=lesson.summary
-            or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
-        )
-        document_title = lesson_document_title(lesson, module, course)
-        raw_embed_url = youtube_embed_url(lesson.video_url)
-        video_embed_url = (
-            raw_embed_url if raw_embed_url.startswith("https://www.youtube.com/embed/") else ""
-        )
-        video_watch_url = video_embed_url.replace(
-            "https://www.youtube.com/embed/", "https://www.youtube.com/watch?v=", 1
         )
         published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
         curriculum_modules = list(
@@ -412,14 +443,9 @@ def _lesson_public_bundle(
             ):
                 cohort_projects_by_cohort_id[proj.course_id].append(proj)
 
-        return _LessonPublicBundle(
-            lesson=lesson,
+        return _ModulePublicBundle(
+            module=module,
             siblings=siblings,
-            body_html=body_html,
-            description=description,
-            document_title=document_title,
-            video_embed_url=video_embed_url,
-            video_watch_url=video_watch_url,
             curriculum_modules=curriculum_modules,
             course_cohorts_by_id=course_cohorts_by_id,
             shared_placements_by_cohort=shared_placements_by_cohort,
@@ -430,6 +456,83 @@ def _lesson_public_bundle(
         )
 
     return cache_obj.get_or_compute(cache_key, build)
+
+
+def _lesson_public_bundle(
+    course_slug: str, module_slug: str, lesson_slug: str
+) -> _LessonPublicBundle | None:
+    """Load the lesson's complete viewer-independent bundle from ``SharedTTLCache``.
+
+    Two shared entries -- the module's (siblings, rail, cohorts, homework
+    questions, projects) and the lesson's own row -- read in one batched
+    ``get_many`` at the top of ``shared_lesson_view``.  A warm module costs a
+    lesson miss one query (the lesson row); a lesson slug the module does not
+    list is a 404 with no query at all.  Nothing here depends on the viewer.
+    """
+
+    module_bundle = _module_public_bundle(course_slug, module_slug)
+    if module_bundle is None:
+        return None
+    if all(item.slug != lesson_slug for item in module_bundle.siblings):
+        return None
+    cache_obj, cache_key = _lesson_public_cache_entry(course_slug, module_slug, lesson_slug)
+
+    def build() -> _LessonOwnBundle | None:
+        from courses.registration import youtube_embed_url
+
+        module = module_bundle.module
+        course = module.curriculum.course
+        lesson = SharedLesson.objects.filter(
+            module_id=module.pk, published=True, slug=lesson_slug
+        ).first()
+        if lesson is None:
+            return None
+        lesson.module = module
+        body_html = lesson_body_html(lesson.rendered_html, lesson.title)
+        description = lesson_description(
+            lesson.rendered_html,
+            fallback=lesson.summary
+            or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
+        )
+        document_title = lesson_document_title(lesson, module, course)
+        raw_embed_url = youtube_embed_url(lesson.video_url)
+        video_embed_url = (
+            raw_embed_url if raw_embed_url.startswith("https://www.youtube.com/embed/") else ""
+        )
+        video_watch_url = video_embed_url.replace(
+            "https://www.youtube.com/embed/", "https://www.youtube.com/watch?v=", 1
+        )
+        return _LessonOwnBundle(
+            lesson=lesson,
+            body_html=body_html,
+            description=description,
+            document_title=document_title,
+            video_embed_url=video_embed_url,
+            video_watch_url=video_watch_url,
+        )
+
+    own = cache_obj.get_or_compute(cache_key, build)
+    if own is None:
+        return None
+    # The lesson row was pickled with its own module copy: point it at the
+    # module bundle's so the page holds one module object.
+    own.lesson.module = module_bundle.module
+    return _LessonPublicBundle(
+        lesson=own.lesson,
+        siblings=module_bundle.siblings,
+        body_html=own.body_html,
+        description=own.description,
+        document_title=own.document_title,
+        video_embed_url=own.video_embed_url,
+        video_watch_url=own.video_watch_url,
+        curriculum_modules=module_bundle.curriculum_modules,
+        course_cohorts_by_id=module_bundle.course_cohorts_by_id,
+        shared_placements_by_cohort=module_bundle.shared_placements_by_cohort,
+        default_rail_placement=module_bundle.default_rail_placement,
+        last_deadlines=module_bundle.last_deadlines,
+        homework_questions_by_hw_id=module_bundle.homework_questions_by_hw_id,
+        cohort_projects_by_cohort_id=module_bundle.cohort_projects_by_cohort_id,
+    )
 
 
 def _apply_context(
@@ -807,6 +910,7 @@ def shared_lesson_view(
 
     batch_homework_default_reads(
         [
+            _module_public_cache_entry(course_slug, module_slug),
             _lesson_public_cache_entry(course_slug, module_slug, lesson_slug),
             module_homework_bundle_cache_entry(course_slug, module_slug),
         ],
