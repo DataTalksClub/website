@@ -268,6 +268,8 @@ jobs:
       DTC_TEST_DB_TEMPLATE_CACHE: .tmp/cache/core-template-db.sqlite3
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 20
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
@@ -279,8 +281,12 @@ jobs:
           path: .tmp/cache/core-template-db.sqlite3
           key: core-sqlite-tpl-v1-${{ runner.os }}-${{ hashFiles('**/migrations/*.py', 'test_support/reference_data.py', 'uv.lock') }}
       - name: Run sharded core Django backend & integration modules
+        env:
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
-          mapfile -t modules < <(uv run python -m ci.core_test_gate --django-modules)
+          mapfile -t modules < <(uv run python -m ci.core_test_gate --django-modules --base-sha "$PUSH_BEFORE_SHA" --head-sha "$PUSH_HEAD_SHA")
+          printf 'Selected %d core + touched SQL/cache budget Django module(s)\n' "${#modules[@]}"
           uv run python manage.py test "${modules[@]}" --parallel 4
 
   core-postgres:

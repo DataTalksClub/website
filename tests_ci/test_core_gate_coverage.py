@@ -16,6 +16,9 @@ from ci.core_test_gate import (
     CORE_PLAYWRIGHT_MARKER,
     CORE_POSTGRES_TEST_MODULES,
     CORE_PYTEST_CONTRACT_MODULES,
+    REQUIRED_SQL_CACHE_BUDGET_MODULES,
+    discover_sql_cache_budget_modules,
+    select_core_django_modules,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,3 +200,66 @@ def test_every_repository_test_file_is_executed_by_gate_or_scheduled_heavy() -> 
     assert not uncovered, (
         f"Test files neither discovered by manage.py test nor run by pytest: {uncovered}"
     )
+
+
+def test_required_sql_cache_budget_modules_are_always_in_core_gate() -> None:
+    expected = {
+        "core.tests.test_lesson_render_costs",
+        "core.tests.test_shared_public_cache",
+        "core.tests.test_tour",
+        "courses.tests.test_course_leaderboard_score_breakdown",
+        "courses.tests.test_registration_post_latency",
+        "courses.tests.test_signed_in_shared_cache_home",
+    }
+    assert expected.issubset(set(REQUIRED_SQL_CACHE_BUDGET_MODULES))
+    assert expected.issubset(set(CORE_DJANGO_TEST_MODULES))
+
+
+def test_sql_cache_budget_selector_runs_touched_and_shared_budget_modules() -> None:
+    discovered = discover_sql_cache_budget_modules(ROOT)
+    assert len(discovered) >= 50
+    for dotted in REQUIRED_SQL_CACHE_BUDGET_MODULES:
+        assert dotted in discovered
+
+    # Docs-only and CI-only edits keep the lean baseline core gate.
+    assert select_core_django_modules(["_docs/PROCESS.md"], root=ROOT) == CORE_DJANGO_TEST_MODULES
+    assert (
+        select_core_django_modules(
+            ["ci/core_test_gate.py", "tests_ci/test_core_gate_coverage.py"], root=ROOT
+        )
+        == CORE_DJANGO_TEST_MODULES
+    )
+
+    # Touching an app selects that app's SQL/cache budget modules (and downstream apps').
+    slack_selected = set(select_core_django_modules(["slack_access/views.py"], root=ROOT))
+    assert "slack_access.tests.test_slack_speed" in slack_selected
+    assert "slack_access.tests.test_vouch_redeem_speed" in slack_selected
+
+    courses_selected = set(
+        select_core_django_modules(["courses/views/module_homework.py"], root=ROOT)
+    )
+    assert "courses.tests.test_module_homework" in courses_selected
+    assert "courses.tests.test_project_import_costs" in courses_selected
+
+    # Touching shared caching/runtime selects all discovered SQL/cache budget modules.
+    shared_selected = set(select_core_django_modules(["core/page_cache.py"], root=ROOT))
+    assert set(discovered).issubset(shared_selected)
+
+    # Touching a single budget test file directly adds only that budget test module.
+    direct_test = select_core_django_modules(["slack_access/tests/test_slack_speed.py"], root=ROOT)
+    assert direct_test == (*CORE_DJANGO_TEST_MODULES, "slack_access.tests.test_slack_speed")
+
+
+def test_deploy_coolify_core_django_passes_push_shas_to_budget_selector() -> None:
+    coolify = _load_yaml(ROOT / ".github/workflows/deploy-coolify.yml")
+    core_django = coolify["jobs"]["core-django"]
+    steps = [step for step in core_django["steps"] if isinstance(step, dict)]
+    checkout = next(
+        step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert int((checkout.get("with") or {}).get("fetch-depth", 1)) >= 2
+
+    run_text = "\n".join(step.get("run", "") for step in steps)
+    assert "ci.core_test_gate --django-modules" in run_text
+    assert "--base-sha" in run_text
+    assert "--head-sha" in run_text

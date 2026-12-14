@@ -535,8 +535,15 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         # Intake 28d500c6: the tail attributes to app phases and statements.
         for name in ("form_ms=", "save_ms=", "slow_ms=", "slow_fp="):
             self.assertIn(name, message)
-        for secret in ("latfix-phases", "example.com", self.campaign.slug, "user"):
-            self.assertNotIn(secret, message.replace("<slug:campaign_slug>", ""))
+        sanitized = message.replace("<slug:campaign_slug>", "")
+        for secret in ("latfix-phases", "example.com", self.campaign.slug, "user=", "user_id="):
+            self.assertNotIn(secret, sanitized)
+        # Table names in slow_fp (e.g. select.accounts_user) legitimately
+        # contain "user"; nowhere else in the log line may "user" appear.
+        without_slow_fp = " ".join(
+            part for part in sanitized.split() if not part.startswith("slow_fp=")
+        )
+        self.assertNotIn("user", without_slow_fp)
         # Only the named counters carry numbers, plus the fingerprint list
         # (operation.table shapes, never literals): no user id anywhere.
         for field in message.split()[3:]:
