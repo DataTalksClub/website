@@ -57,7 +57,7 @@ class Application(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
     sponsor = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT)
-    vouch_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    vouch_key = models.UUIDField(default=uuid.uuid4, null=True, unique=True, editable=False)
     approval_source = models.CharField(max_length=16, blank=True)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

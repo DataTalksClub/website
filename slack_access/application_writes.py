@@ -140,6 +140,8 @@ def create_with_profile(user, values, sponsor, vouch_fields, vouch_answers):
     )
     profile_table = connection.ops.quote_name(LearnerProfile._meta.db_table)
     application = Application(user_id=user.pk, sponsor=sponsor, **vouch_fields)
+    if sponsor is not None:
+        application.vouch_key = None
     app_sql, app_params = _insert_from(application, source="eligible")
     decision_sql, decision_params = _insert_from(
         Decision(actor=user, action="apply"), source="opened", references={"application_id": "id"}

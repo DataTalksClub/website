@@ -151,7 +151,7 @@ def awaiting(application: Application | None) -> bool:
     if application is None or application.sponsor_id is not None:
         return False
     if application.state == Application.State.PENDING:
-        return True
+        return application.joined_at is None
     return services.appealing(application)
 
 

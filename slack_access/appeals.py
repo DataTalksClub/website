@@ -19,6 +19,7 @@ confirmed reactivation. A decline is emailed at once.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import uuid4
 
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -115,6 +116,13 @@ def start(user):
     if appeal.application_id is None:
         appeal.application = application
         appeal.save(update_fields=["application"])
+    if (
+        application.vouch_key is None
+        and application.sponsor_id is None
+        and services.appealing(application)
+    ):
+        application.vouch_key = uuid4()
+        application.save(update_fields=["vouch_key"])
     return appeal
 
 
@@ -189,6 +197,8 @@ def decide(actor, appeal_id: int, *, approve: bool) -> JoinFlowAppeal:
         appeal.decided_at = now
         appeal.save(update_fields=["state", "decided_by", "decided_at"])
         if application is not None:
+            application.vouch_key = None
+            application.save(update_fields=["vouch_key"])
             Decision.objects.create(application=application, actor=who, action="appeal_decline")
         enforcement.notify_appeal_outcome(appeal, now)
         return appeal
@@ -209,6 +219,7 @@ def decide(actor, appeal_id: int, *, approve: bool) -> JoinFlowAppeal:
     application.approved_at = now
     application.joined_at = application.joined_at or join.event_time
     application.redirect_digest = ""
+    application.vouch_key = None
     application.save()
     Decision.objects.create(application=application, actor=who, action=f"appeal_approve_{route}")
     if route == "vouch":

@@ -444,7 +444,7 @@ def vouch(request, key):
         if form.is_valid():
             try:
                 current = services.vouch(request.user, key)
-            except Application.DoesNotExist:
+            except services.VouchUnavailable:
                 return _invalid_vouch_response(request)
             return _vouch_response(
                 request,
@@ -485,7 +485,10 @@ def _vouch_response(request, current, form, *, confirmed, is_appeal):
         waiting = (
             not confirmed
             and not current.sponsor_id
-            and (current.state == Application.State.PENDING or is_appeal)
+            and (
+                is_appeal
+                or (current.state == Application.State.PENDING and current.joined_at is None)
+            )
         )
         if not (waiting or confirmed):
             return _invalid_vouch_response(request)

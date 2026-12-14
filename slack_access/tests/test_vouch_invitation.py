@@ -30,12 +30,16 @@ class VouchInvitationTests(Base):
         application = self.apply(sponsor=False)
         url = reverse("slack-access:vouch", args=[application.vouch_key])
         self.client.force_login(self.sponsor_user)
-        for _ in range(2):
-            self.assertContains(
-                self.client.post(url, {"acknowledge": "on"}),
-                "The applicant's invitation was issued.",
-            )
+        self.assertContains(
+            self.client.post(url, {"acknowledge": "on"}),
+            "The applicant's invitation was issued.",
+        )
+        self.assertContains(
+            self.client.post(url, {"acknowledge": "on"}),
+            "This vouching link is no longer valid.",
+        )
         application.refresh_from_db()
+        self.assertIsNone(application.vouch_key)
         self.assertEqual(application.state, Application.State.APPROVED)
         self.assertEqual(application.approval_source, Application.VOUCH_APPROVAL)
         self.assertEqual(application.approved_by, self.sponsor_user)
@@ -65,7 +69,8 @@ class VouchInvitationTests(Base):
             services.review(self.staff, application.pk, approve=True)
         for _ in range(2):
             self.assertEqual(self.client.post(url, {"action": "manual_renewal"}).status_code, 302)
-        self.vouch(application)
+        with self.assertRaises(services.VouchUnavailable):
+            self.vouch(application)
         self.assertEqual(self.deliveries().count(), 1)
         self.assertEqual(Decision.objects.filter(action="request_vouch_renewal").count(), 1)
         self.assertContains(
@@ -99,7 +104,7 @@ class VouchInvitationTests(Base):
 
     def test_existing_sponsored_request_keeps_its_staff_review(self):
         application = self.apply()
-        self.vouch(application)
+        self.assertIsNone(application.vouch_key)
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.PENDING)
         self.assertEqual(self.deliveries().count(), 0)

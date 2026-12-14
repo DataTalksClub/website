@@ -73,6 +73,7 @@ def require_not_joined(application):
 
 def record_approval(application, actor, *, source):
     application.state = Application.State.APPROVED
+    application.vouch_key = None
     application.approval_source = source
     application.approved_by = actor
     application.approved_at = timezone.now()
@@ -82,9 +83,10 @@ def record_approval(application, actor, *, source):
 
 def _confirm_membership(application, actor):
     application.state = Application.State.JOINED
+    application.vouch_key = None
     application.joined_at = application.joined_at or timezone.now()
     application.redirect_digest = ""
-    application.save(update_fields=["state", "joined_at", "redirect_digest"])
+    application.save(update_fields=["state", "joined_at", "redirect_digest", "vouch_key"])
     decision = Decision.objects.create(
         application=application, actor=actor, action="confirm_joined"
     )
@@ -126,8 +128,9 @@ def decline(application, actor, *, reason):
     if not isinstance(reason, str) or len(reason) > MAX_DECLINE_REASON_LENGTH:
         raise ValueError(f"Use at most {MAX_DECLINE_REASON_LENGTH} characters for the reason.")
     application.state = Application.State.REJECTED
+    application.vouch_key = None
     application.redirect_digest = ""
-    application.save(update_fields=["state", "redirect_digest"])
+    application.save(update_fields=["state", "redirect_digest", "vouch_key"])
     decision = Decision.objects.create(application=application, actor=actor, action="reject")
     notify_applicant(
         decision,

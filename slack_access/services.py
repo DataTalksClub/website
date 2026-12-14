@@ -4,6 +4,7 @@ import re
 import secrets
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from community_base.config.crypto import decrypt, encrypt
@@ -658,6 +659,7 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None, new_o
         application = Application.objects.create(
             user=user,
             sponsor=sponsor,
+            vouch_key=uuid4() if sponsor is None else None,
             **(vouch_profile_fields or {}),
         )
         Decision.objects.create(application=application, actor=user, action="apply")
@@ -711,29 +713,42 @@ def _sponsor_or_refuse(sponsor, user, *, locked):
     return sponsor
 
 
-@transaction.atomic
+class VouchUnavailable(PermissionDenied):
+    """The supplied link no longer accepts a vouch."""
+
+
 def vouch(user, key):
+    application = _record_vouch(user, key)
+    if application is None:
+        raise VouchUnavailable
+    return application
+
+
+@transaction.atomic
+def _record_vouch(user, key):
     _lock()
     member = active_member(user)
-    application = Application.objects.select_for_update().select_related("user").get(vouch_key=key)
+    if key is None:
+        return None
+    try:
+        application = (
+            Application.objects.select_for_update().select_related("user").get(vouch_key=key)
+        )
+    except Application.DoesNotExist:
+        return None
     if application.user_id == user.pk:
         raise PermissionDenied("This request cannot be vouched for.")
-    if application.state == Application.State.APPROVED and (
-        application.approval_source == Application.VOUCH_APPROVAL
-        and application.sponsor_id == member.pk
-    ):
-        return application
     is_appeal = appealing(application)
-    if application.state != Application.State.PENDING and not is_appeal:
-        raise PermissionDenied("This request cannot be vouched for.")
-    if application.sponsor_id and application.sponsor_id != member.pk:
-        raise PermissionDenied("An accountable sponsor is already recorded.")
-    if application.sponsor_id == member.pk:
-        return application
+    if application.sponsor_id is not None or (
+        not is_appeal
+        and (application.state != Application.State.PENDING or application.joined_at is not None)
+    ):
+        return None
     application.sponsor = member
     Decision.objects.create(application=application, actor=user, action="vouch")
     if is_appeal:
-        application.save(update_fields=["sponsor"])
+        application.vouch_key = None
+        application.save(update_fields=["sponsor", "vouch_key"])
         return application
     applicant_standing = _verified_unbanned(application.user)
     if application.joined_at or applicant_standing["present_member"]:
@@ -1259,7 +1274,8 @@ def ban(user, member_id):
         application.state = Application.State.BANNED
         application.suspension = Suspension.ABUSE
         application.redirect_digest = ""
-        application.save(update_fields=["state", "suspension", "redirect_digest"])
+        application.vouch_key = None
+        application.save(update_fields=["state", "suspension", "redirect_digest", "vouch_key"])
         Decision.objects.create(
             application=application, actor=_actor_user(user), action="ban_cascade"
         )
@@ -1318,9 +1334,11 @@ def observe_join(slack_user_id, email="", inviter_slack_id="", joined_at=None, h
     if application:
         application.joined_at = application.joined_at or joined_at or timezone.now()
         application.redirect_digest = ""
+        if application.vouch_key is not None and not appealing(application):
+            application.vouch_key = None
         if application.state == Application.State.APPROVED:
             application.state = Application.State.JOINED
-        application.save(update_fields=["joined_at", "redirect_digest", "state"])
+        application.save(update_fields=["joined_at", "redirect_digest", "state", "vouch_key"])
     if existing:
         if application and existing.application_id is None:
             existing.application = application

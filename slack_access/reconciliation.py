@@ -294,7 +294,8 @@ def apply(payload, *, context: ServiceContext):
             # Slack join when one exists, never invented; approval fields are untouched.
             application.state = Application.State.JOINED
             application.redirect_digest = ""
-            fields = ["state", "redirect_digest"]
+            application.vouch_key = None
+            fields = ["state", "redirect_digest", "vouch_key"]
             if application.joined_at is None and item.joined_observed_at is not None:
                 application.joined_at = item.joined_observed_at
                 fields.append("joined_at")

@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from community_base.jobs import dispatch_after_commit, schedule
@@ -296,10 +297,23 @@ def _suspend(join: MemberJoinEvent, now) -> None:
         application.state = Application.State.BANNED
         application.suspension = Suspension.JOIN_FLOW
         application.redirect_digest = ""
-        application.save(update_fields=["state", "suspension", "redirect_digest"])
+        if member.suspension != Suspension.JOIN_FLOW or application.sponsor_id is not None:
+            application.vouch_key = None
+        application.save(update_fields=["state", "suspension", "redirect_digest", "vouch_key"])
         Decision.objects.create(application=application, actor=None, action="join_flow_suspend")
     if user is not None and member.suspension == Suspension.JOIN_FLOW:
-        JoinFlowAppeal.objects.get_or_create(join=join, defaults={"application": application})
+        _, opened = JoinFlowAppeal.objects.get_or_create(
+            join=join, defaults={"application": application}
+        )
+        if (
+            opened
+            and application is not None
+            and application.suspension == Suspension.JOIN_FLOW
+            and application.sponsor_id is None
+            and application.vouch_key is None
+        ):
+            application.vouch_key = uuid4()
+            application.save(update_fields=["vouch_key"])
     join.save(update_fields=["suspension", "deactivation_confirmed_at"])
     # Only now, after the recorded result: the single suspension email.
     _suspension_notice(join, now)
