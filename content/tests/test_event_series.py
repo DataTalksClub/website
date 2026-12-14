@@ -322,6 +322,45 @@ class EventSeriesPublicAndAdminTests(TestCase):
         self.assertEqual(payload2["attached_count"], 6)
         self.assertFalse(payload2["created"])
 
+    def test_series_detail_scoped_to_its_series_without_full_catalogue(self) -> None:
+        """Cold series detail never scans the whole published catalogue.
+
+        Prod 14 Dec 2026: ``GET /events/series/<slug>`` p95 2.4 s on misses
+        because ``event_series_public_detail`` rebuilt every published event
+        to keep a few. The detail reads only its series' rows now.
+        """
+
+        from unittest import mock
+
+        from events import queries as event_queries
+
+        for idx in range(30):
+            _create_event(
+                public_id=9200 + idx,
+                slug=f"unrelated-{idx}",
+                title=f"Unrelated {idx}",
+                delta_days=20 + idx,
+            )
+        _cached_published_records.cache_clear()
+
+        with mock.patch.object(
+            event_queries,
+            "published_event_records",
+            side_effect=AssertionError("series detail must not scan the full catalogue"),
+        ):
+            resolved = event_queries.event_series_public_detail("modern-data-engineering")
+            self.assertIsNotNone(resolved)
+            assert resolved is not None
+            series, records = resolved
+            self.assertEqual(series.slug, "modern-data-engineering")
+            self.assertEqual({record["public_id"] for record in records}, {9101, 9102})
+            response = self.client.get("/events/series/modern-data-engineering")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertIn("Forward Deployed Engineering in Data", html)
+        self.assertIn("What Does a Data Engineer Do?", html)
+        self.assertNotIn("Unrelated 0", html)
+
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_series_page_anonymous_page_cache_miss_then_hit_and_invalidation(self) -> None:
         reset_page_cache_state()

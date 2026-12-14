@@ -1046,16 +1046,17 @@ def event_series_public_detail(
     session is published. An inactive or empty hidden series returns ``None``.
     A hidden series with published events still works by direct link and the
     page is marked ``noindex``.
+
+    Reads only this series' rows in the shared record shape (never the whole
+    published catalogue): a cold ``GET /events/series/<slug>`` used to rebuild
+    every published event to keep a few (prod 14 Dec 2026: p95 2.4 s, 12
+    statements, 0.4-2 s of CPU on shared-cache misses).
     """
 
     series = EventSeries.objects.filter(slug=slug, is_active=True).first()
     if series is None:
         return None
-    records = tuple(
-        record
-        for record in published_event_records()
-        if record.get("series") is not None and record["series"]["id"] == series.pk
-    )
+    records = _records_for_events(_published().filter(event_series=series))
     if not records and series.is_hidden:
         return None
     # Sort chronologically (oldest first) for the series schedule, breaking ties
