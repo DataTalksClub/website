@@ -29,24 +29,6 @@
   <meta name="twitter:site" content="@DataTalksClub">
 {% endblock %}
 
-{% block page_styles %}
-  {{ block.super }}
-  /* The rules chapter's guideline links: one row that wraps to the page's
-     rhythm on narrow screens (the same flex-wrap row /slack uses). */
-  .welcome-rules-links {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-5);
-    margin-top: var(--space-5);
-  }
-  .welcome-rules-links .band-link {
-    align-items: center;
-    display: inline-flex;
-    min-height: 2.75rem;
-  }
-{% endblock %}
-
 {% block page_header %}
   <h1>Welcome to DataTalks.Club</h1>
   <p class="landing-lede">{{ seo_description }}</p>
@@ -64,7 +46,7 @@
       </div>
     </div>
     {% include "review/_community_rules.html" %}
-    <div class="welcome-rules-links">
+    <div class="band-more">
       <a class="band-link" href="{% url 'docs-page' 'general/guidelines/' %}">Read the full community guidelines →</a>
       <a class="band-link" href="{% url 'docs-page' 'general/guidelines/code-of-conduct/' %}">Code of conduct →</a>
       <a class="band-link" href="{% url 'docs-page' 'general/guidelines/discussions/' %}">Discussions →</a>
