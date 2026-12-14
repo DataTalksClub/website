@@ -1584,7 +1584,7 @@ class HomepageDesignReviewTests(TestCase):
         self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))
         self.assertIn("grid-row: 4;", self.rule(self.home, ".course-link"))
         self.assertIn(
-            'content: " · " / "";',
+            'content: " ·" / "";',
             self.rule(self.home, ".course-facts span:not(:last-child)::after"),
         )
         self.assertNotIn("span + span::before", self.home)
