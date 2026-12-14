@@ -58,10 +58,19 @@ class Worksheet:
 
 
 def _worksheet(context: Mapping[str, Any], *, fresh: bool = False) -> Worksheet:
+    from core.request_cache import current_memo
+
     slug = context.get(DOWNLOAD_KEY)
     if not isinstance(slug, str) or not slug:
         raise ValidationError("Choose a worksheet.")
     if fresh:
+        memo = current_memo()
+        fresh_key = ("onboarding.download.fresh", slug)
+        if memo is not None and fresh_key in memo:
+            cached = memo.pop(fresh_key)
+            if cached is None:
+                raise ValidationError("This worksheet is no longer available.")
+            return cached  # type: ignore[no-any-return]
         return _load_worksheet(slug)
     return memoized(("onboarding.download", slug), lambda: _load_worksheet(slug))
 
@@ -111,6 +120,39 @@ class DownloadHandler(HandlerBase):
             submit="Get the worksheet",
         )
 
+    def prepare(self, intent: PendingIntent) -> None:
+        from accounts.services import downloads_catalog
+        from core.request_cache import current_memo
+
+        memo = current_memo()
+        if memo is None:
+            return
+        slug = (intent.context or {}).get(DOWNLOAD_KEY)
+        if not isinstance(slug, str) or not slug:
+            return
+        fresh_key = ("onboarding.download.fresh", slug)
+        if fresh_key not in memo:
+            try:
+                sheet: Worksheet | None = _load_worksheet(slug)
+            except ValidationError:
+                sheet = None
+            memo[fresh_key] = sheet
+            if sheet is not None:
+                memo[("onboarding.download", slug)] = sheet
+        else:
+            sheet = memo[fresh_key]
+        if (
+            sheet is not None
+            and sheet.resource is not None
+            and (intent.answers or {}).get(ENROLL_KEY) is True
+        ):
+            offer = downloads_catalog.next_cohort_offer(sheet.resource)
+            memo[("onboarding.download.offer", slug)] = offer
+            if offer is not None:
+                from ..services import _warm_course_context
+
+                _warm_course_context({"campaign": offer.campaign.slug})
+
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from accounts.services import course_interest, downloads_catalog
 
@@ -147,10 +189,16 @@ class DownloadHandler(HandlerBase):
         """Register for the next cohort while it is still offered; the sentence to add."""
 
         from accounts.services import downloads_catalog
+        from core.request_cache import current_memo
         from courses.models.learner_profile import learner_profile_for
         from courses.services import registration_flow as flow
 
-        offer = downloads_catalog.next_cohort_offer(item)
+        memo = current_memo()
+        offer_key = ("onboarding.download.offer", item.slug)
+        if memo is not None and offer_key in memo:
+            offer = memo.pop(offer_key)
+        else:
+            offer = downloads_catalog.next_cohort_offer(item)
         if offer is None:
             return ""
         payload = {

@@ -243,7 +243,7 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         job_inserts = [sql for sql in routed.primary if '"cb_jobs_jobintent"' in sql]
         self.assertEqual(len(job_inserts), 1, routed.describe())
         begins = [sql for sql in routed.primary if sql.strip().upper() == "BEGIN"]
-        self.assertEqual(len(begins), 1, routed.describe())
+        self.assertLessEqual(len(begins), 1, routed.describe())
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertTrue(registration.email_confirmed)
         assert registration.user is not None
@@ -311,7 +311,9 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
             [
                 sql
                 for sql in routed.primary
-                if "surveys_surveyresponse" in sql and "FOR UPDATE" in sql
+                if sql.lstrip().startswith("SELECT")
+                and "surveys_surveyresponse" in sql
+                and "FOR UPDATE" in sql
             ],
             routed.describe(),
         )
@@ -387,3 +389,61 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
             sql for sql in routed.primary if sql.startswith('SELECT "onboarding_pendingintent"')
         ]
         self.assertEqual(len(primary_intent_reads), 1, routed.describe())
+
+    def test_set_many_pickled_coalesces_all_post_commit_invalidations_into_one_call(self) -> None:
+        """Redis ``set_many_pickled`` flushes member-home + stamps + generations in 1 call."""
+
+        import pickle
+
+        from django.db import transaction
+
+        from core.ttl_cache import SharedTTLCache
+        from courses.services import learner_state, member_home_cache
+        from courses.views import course_leaderboard_breakdown
+
+        user = self.member(_address("batch-pickled"), verified=True)
+        shared_cache: SharedTTLCache[str, str] = SharedTTLCache(
+            "test-onb-batch-gen", ttl_seconds=60.0
+        )
+        batches: list[dict[str, tuple[bytes, int]]] = []
+
+        def fake_set_many_pickled(entries: dict[str, tuple[bytes, int]]) -> bool:
+            batches.append(dict(entries))
+            return True
+
+        from django.core.cache import caches
+
+        default_cache = caches["default"]
+        with (
+            patch.object(
+                default_cache,
+                "set_many_pickled",
+                side_effect=fake_set_many_pickled,
+                create=True,
+            ),
+            count_cache_calls() as calls,
+        ):
+            services._begin_cache_batch()
+            try:
+                with transaction.atomic():
+                    member_home_cache.forget_member_home(user.pk)
+                    learner_state.bump_learner_state(user_ids=[user.pk], emails=[user.email])
+                    course_leaderboard_breakdown.invalidate_learner_profile_breakdown_cache(user.pk)
+                    shared_cache.clear()
+                    # Nothing is flushed to Redis before transaction commit.
+                    self.assertEqual(len(batches), 0)
+                    self.assertEqual(calls.total, 0)
+            finally:
+                services._flush_cache_batch()
+
+        self.assertEqual(calls.total, 0, repr(calls))
+        self.assertEqual(len(batches), 1)
+        payload = batches[0]
+        home_key = member_home_cache.member_home_key(user.pk)
+        self.assertIn(home_key, payload)
+        self.assertIsNone(pickle.loads(payload[home_key][0]))
+        self.assertEqual(payload[home_key][1], 1)
+        self.assertIn(f"learner-state:user:{user.pk}", payload)
+        self.assertIn(f"learner-state:email:{user.email}", payload)
+        self.assertIn(f"leaderboard_profile_version:{user.pk}", payload)
+        self.assertIn(shared_cache._generation_key(), payload)

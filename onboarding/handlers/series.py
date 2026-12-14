@@ -22,15 +22,39 @@ def _active_series(context: Mapping[str, Any], *, fresh: bool = False) -> EventS
     raw = context.get(SERIES_KEY)
     if not isinstance(raw, str) or not raw.isdigit():
         return None
-    from events.series_registration import series_signup_available
+    from core.request_cache import current_memo
+    from events.lifecycle import PUBLISHED_STATUSES
 
     series_id = int(raw)
 
     def load() -> EventSeries | None:
-        series = EventSeries.objects.filter(pk=series_id, is_active=True).first()
-        return series if series is not None and series_signup_available(series) else None
+        from community_base.events.models import Event
+        from django.db.models import Exists, OuterRef
 
-    return load() if fresh else memoized(("onboarding.series", series_id), load)
+        series: Any = (
+            EventSeries.objects.filter(pk=series_id, is_active=True)
+            .annotate(
+                _ob_has_published=Exists(
+                    Event.objects.filter(
+                        event_series_id=OuterRef("pk"),
+                        status__in=PUBLISHED_STATUSES,
+                    )
+                )
+            )
+            .first()
+        )
+        if series is None:
+            return None
+        available = not series.is_hidden or bool(series._ob_has_published)
+        return series if available else None
+
+    if fresh:
+        memo = current_memo()
+        fresh_key = ("onboarding.series.fresh", series_id)
+        if memo is not None and fresh_key in memo:
+            return memo.pop(fresh_key)  # type: ignore[no-any-return]
+        return load()
+    return memoized(("onboarding.series", series_id), load)
 
 
 class SeriesHandler(HandlerBase):
@@ -61,6 +85,60 @@ class SeriesHandler(HandlerBase):
             ),
             submit="Register for all sessions",
         )
+
+    def prepare(self, intent: PendingIntent) -> None:
+        from community_base.events.models import Event
+        from django.utils import timezone
+
+        from core.request_cache import current_memo
+        from events.lifecycle import is_published
+
+        memo = current_memo()
+        if memo is None:
+            return
+        raw = (intent.context or {}).get(SERIES_KEY)
+        if not isinstance(raw, str) or not raw.isdigit():
+            return
+        series_id = int(raw)
+        fresh_key = ("onboarding.series.fresh", series_id)
+        if fresh_key not in memo:
+            series = _active_series(intent.context or {}, fresh=False)
+            memo[fresh_key] = series
+        else:
+            series = memo[fresh_key]
+        if series is None:
+            return
+        occ_key = ("onboarding.series.occurrences", series_id)
+        if occ_key not in memo:
+            now = timezone.now()
+            occurrences = [
+                event
+                for event in Event.objects.filter(event_series_id=series_id)
+                .select_related("operator_config")
+                .exclude(status__in=("draft", "cancelled", "archived"))
+                .order_by("start_datetime", "pk")
+                if is_published(event) and event.start_datetime > now
+            ]
+            for event in occurrences:
+                event.event_series = series
+            memo[occ_key] = occurrences
+        policy_key = ("onboarding.series.mail_policy", intent.email_normalized)
+        if policy_key not in memo:
+            from events.series_mail import SERIES_REGISTERED
+
+            from ..jobs import mail_policy
+
+            cached_user = (
+                intent.user
+                if intent.user_id and PendingIntent.user.field.is_cached(intent)
+                else None
+            )
+            memo[policy_key] = mail_policy(
+                SERIES_REGISTERED,
+                category="events",
+                to=intent.email_normalized,
+                user=cached_user,
+            )
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from events.registration import register_for_event_series

@@ -72,16 +72,19 @@ SLACK_PROFILE = {"about_me": "Synthetic data", "public_profile_consent": "on"}
 SLACK_JOIN = "/slack?join=1"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
-#: Confirming course & Slack-member requests at most 5 primary statements on PostgreSQL
-#: (Phase 1 lock+confirm+account CTE, Phase 2 write+intent+jobs CTE, session, WAL LSN).
-CONFIRM_COURSE_BUDGET = 5
-CONFIRM_SLACK_MEMBER_BUDGET = 5
-CONFIRM_SLACK_BUDGET = 20
-#: Submit that mails the link: locked lookup, single intent+delivery+job CTE,
-#: session, WAL LSN (+ 2 cold operational-setting reads from override_settings).
-SUBMIT_MAILS_LINK_BUDGET = 6
+#: Confirming course & Slack-member requests at most 4 primary statements on PostgreSQL
+#: (new visitor course confirm is 3: single confirm+register CTE, login session CTE, WAL LSN;
+#: member / existing-account confirm is 4: Phase 1 CTE, Phase 2 CTE, session/WAL LSN).
+CONFIRM_COURSE_BUDGET = 4
+CONFIRM_COURSE_VISITOR_BUDGET = 3
+CONFIRM_SLACK_MEMBER_BUDGET = 4
+CONFIRM_SLACK_BUDGET = 5
+#: Submit that mails the link: single locked-lookup+intent+delivery+job+session CTE + WAL LSN
+#: (2 primary warm; + 2 cold operational-setting reads when override_settings runs inside routed()).
+SUBMIT_MAILS_LINK_BUDGET = 4
+SUBMIT_MAILS_LINK_WARM_BUDGET = 2
 #: Verified+confirmed course member completing at once: single CTE + session + WAL LSN.
-SUBMIT_COURSE_AT_ONCE_BUDGET = 4
+SUBMIT_COURSE_AT_ONCE_BUDGET = 3
 #: Wave 21+: graph lock, Slack writes, intent+follow-up CTE, and WAL position.
 SUBMIT_SLACK_AT_ONCE_BUDGET = 4
 SUBMIT_SLACK_TOTAL_BUDGET = 8
@@ -91,6 +94,18 @@ FOLLOWUP_HANDLER = jobs.FOLLOWUP_HANDLER
 def _real(statements: list[str]) -> list[str]:
     # SQLite shows the transaction's BEGIN; PostgreSQL's driver opens it implicitly.
     return [sql for sql in statements if sql.strip().upper() != "BEGIN"]
+
+
+def _steady(statements: list[str]) -> list[str]:
+    """Exclude single-DB ``routed_statements()`` cold ``runtime_config`` / template reloads."""
+
+    return [
+        sql
+        for sql in _real(statements)
+        if '"cb_config_setting"' not in sql
+        and '"core_operationalsetting"' not in sql
+        and '"core_mailtemplatepublication"' not in sql
+    ]
 
 
 def _relay_settings() -> dict[str, Any]:
@@ -576,22 +591,51 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         CohortSignupEvents.objects.create(cohort=self.cohort)
         email = _address("visitor-confirm")
         self.course_submit(Client(), email, member=False)
-        # A link opened from the mail app can have a fresh browser session.
-        response, routed = self.click(Client(), email)
+        # Warm runtime_config outside override_settings to measure steady-state prod dbp.
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
+        ):
+            warm_email = _address("visitor-confirm-warm-seed")
+            warm_client = Client()
+            warm_client.post(self.action, self.course_form(warm_email))
+            warm_client.post("/onboarding/course/", {"email": warm_email, **ANSWERS})
+            warm_client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            warm_client.post(_confirm_path(warm_email), {})
+            confirm_url = _confirm_path(email)
+            # A link opened from the mail app can have a fresh browser session.
+            with routed_statements() as routed, count_cache_calls() as calls:
+                response = Client().post(confirm_url, {})
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), CONFIRM_COURSE_VISITOR_BUDGET, routed.describe())
+        self.assertEqual(calls.total, 0, repr(calls))
         self.assert_course_confirmed(email)
 
     def test_course_visitor_confirm_in_the_submitting_browser(self) -> None:
         CohortSignupEvents.objects.create(cohort=self.cohort)
         email = _address("visitor-same-browser")
         client = Client()
-        self.course_submit(client, email, member=False)
-        response, routed = self.click(client, email)
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
+        ):
+            client.post(self.action, self.course_form(email))
+            client.post("/onboarding/course/", {"email": email, **ANSWERS})
+            client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            # Warm runtime_config stamp once within override_settings.
+            from course_management.observability.events import event_schema_version
+
+            event_schema_version()
+            confirm_url = _confirm_path(email)
+            with routed_statements() as routed, count_cache_calls() as calls:
+                response = client.post(confirm_url, {})
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), CONFIRM_COURSE_VISITOR_BUDGET, routed.describe())
+        self.assertEqual(calls.total, 0, repr(calls))
         self.assert_course_confirmed(email)
 
     def test_confirm_clicked_twice_makes_one_registration_and_one_mail(self) -> None:
@@ -709,6 +753,379 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertTrue(PendingIntent.objects.filter(pk=old_intent.pk, completed_at=None).exists())
         response, _ = self.click(client, email)
         self.assertEqual(response.status_code, 302)
+
+    def test_null_cohort_next_edition_campaign_start_and_confirm_budgets(self) -> None:
+        """Campaigns with ``current_course=None`` resolve ``hosting_family`` in 1 SQL, 0 cache."""
+
+        from core.ttl_cache import clear_all_ttl_caches
+
+        next_family = Course.objects.create(slug="llm-next-ed", title="LLM Next Edition")
+        Cohort.objects.create(
+            course=next_family,
+            slug="llm-next-ed-2026",
+            title="LLM Next Edition 2026",
+            description="past cohort",
+            year=2026,
+            visible=True,
+            registration_url="https://datatalks.club/register/llm-next-ed/",
+        )
+        next_campaign = RegistrationCampaign.objects.create(
+            slug="llm-next-ed",
+            title="LLM Next Edition",
+            current_course=None,
+            is_active=True,
+        )
+        next_page = reverse("course_family", args=[next_family.slug])
+        next_action = reverse("registration_campaign", args=[next_campaign.slug])
+
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
+        ):
+            # Prime runtime_config stamp once under steady-state settings.
+            from course_management.mail_preferences import get_bool_setting
+            from course_management.observability.events import event_schema_version
+
+            event_schema_version()
+            get_bool_setting("relay.transactional_dry_run")
+            email = _address("null-cohort-visitor")
+            client = Client()
+            client.post(
+                next_action,
+                {
+                    "page": next_page,
+                    "email": email,
+                    "name": "Next Learner",
+                    "country": "Germany",
+                    "role": CourseRegistration.Role.DATA_ENGINEER,
+                    "accepted_newsletter": "on",
+                },
+            )
+            client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            clear_all_ttl_caches()
+            with routed_statements() as start_routed, count_cache_calls() as start_calls:
+                start_resp = client.post("/onboarding/course/", {"email": email, **ANSWERS})
+            self.assertEqual(start_resp.status_code, 302)
+            self.assertLessEqual(
+                len(_real(start_routed.primary)),
+                SUBMIT_MAILS_LINK_BUDGET,
+                start_routed.describe(),
+            )
+            self.assertLessEqual(
+                len(_steady(start_routed.primary)),
+                SUBMIT_MAILS_LINK_WARM_BUDGET,
+                start_routed.describe(),
+            )
+            self.assertLessEqual(
+                len(_steady([sql for _, sql in start_routed.statements])),
+                4,
+                start_routed.describe(),
+            )
+            self.assertEqual(start_calls.total, 0, repr(start_calls))
+
+            confirm_url = _confirm_path(email)
+            clear_all_ttl_caches()
+            event_schema_version()
+            fresh_browser = Client()
+            with routed_statements() as conf_routed, count_cache_calls() as conf_calls:
+                conf_resp = fresh_browser.post(confirm_url, {})
+            self.assertEqual(conf_resp.status_code, 302)
+            self.assertEqual(conf_resp["Location"], f"{next_page}#register")
+            self.assertLessEqual(
+                len(_real(conf_routed.primary)),
+                CONFIRM_COURSE_VISITOR_BUDGET,
+                conf_routed.describe(),
+            )
+            self.assertLessEqual(
+                len(_real([sql for _, sql in conf_routed.statements])),
+                4,
+                conf_routed.describe(),
+            )
+            self.assertEqual(conf_calls.total, 0, repr(conf_calls))
+
+    def test_enrolled_member_confirm_batches_cache_and_skips_enrollment_rescan(self) -> None:
+        """Enrolled member updating bio skips ``display_public_profile`` scan and batches cache."""
+
+        import pickle
+
+        from courses.models import Enrollment
+
+        email = _address("enrolled-member-confirm")
+        user = self.member(email, verified=False)
+        Enrollment.objects.create(student=user, course=self.cohort, display_public_profile=True)
+        LearnerProfile.objects.create(
+            user=user, about_me="Initial bio", certificate_name="New Person"
+        )
+        client = Client()
+        client.force_login(user)
+
+        recorded_pickled: list[dict[str, tuple[bytes, int]]] = []
+
+        def fake_set_many_pickled(entries: dict[str, tuple[bytes, int]]) -> bool:
+            recorded_pickled.append(dict(entries))
+            return True
+
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
+        ):
+            from course_management.mail_preferences import get_bool_setting
+            from course_management.observability.events import event_schema_version
+
+            event_schema_version()
+            get_bool_setting("relay.transactional_dry_run")
+            client.post(self.action, self.course_form(email))
+            client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            with routed_statements() as start_routed, count_cache_calls() as start_calls:
+                start_resp = client.post("/onboarding/course/", dict(ANSWERS))
+            self.assertEqual(start_resp.status_code, 302)
+            self.assertLessEqual(
+                len(_real(start_routed.primary)),
+                SUBMIT_MAILS_LINK_BUDGET,
+                start_routed.describe(),
+            )
+            self.assertLessEqual(
+                len(_steady(start_routed.primary)),
+                SUBMIT_MAILS_LINK_WARM_BUDGET,
+                start_routed.describe(),
+            )
+            self.assertLessEqual(
+                len(_steady([sql for _, sql in start_routed.statements])),
+                5,
+                start_routed.describe(),
+            )
+            self.assertEqual(start_calls.total, 0, repr(start_calls))
+
+            client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            from django.core.cache import caches
+
+            default_cache = caches["default"]
+            confirm_url = _confirm_path(email)
+            with (
+                patch.object(
+                    default_cache,
+                    "set_many_pickled",
+                    side_effect=fake_set_many_pickled,
+                    create=True,
+                ),
+                routed_statements() as conf_routed,
+                count_cache_calls() as conf_calls,
+            ):
+                conf_resp = client.post(confirm_url, {})
+            self.assertEqual(conf_resp.status_code, 302)
+            self.assertLessEqual(
+                len(_real(conf_routed.primary)),
+                CONFIRM_COURSE_BUDGET,
+                conf_routed.describe(),
+            )
+            self.assertFalse(
+                [sql for sql in conf_routed.primary if "display_public_profile" in sql],
+                conf_routed.describe(),
+            )
+            # Zero regular cache calls when FailOpenRedisCache.set_many_pickled handles the batch!
+            self.assertEqual(conf_calls.total, 0, repr(conf_calls))
+            self.assertEqual(len(recorded_pickled), 1)
+            batch_map = recorded_pickled[0]
+            home_key = f"member-home:v1:{user.pk}"
+            self.assertIn(home_key, batch_map)
+            self.assertIsNone(pickle.loads(batch_map[home_key][0]))
+            self.assertEqual(batch_map[home_key][1], 1)
+            self.assertIn(f"learner-state:user:{user.pk}", batch_map)
+            self.assertIn(f"leaderboard_profile_version:{user.pk}", batch_map)
+
+    def test_event_series_and_newsletter_start_and_confirm_budgets(self) -> None:
+        """``event``, multi-session ``series``, and ``newsletter`` meet PG16 SQL/cache budgets."""
+
+        from community_base.events.models import (
+            Event,
+            EventRegistration,
+            EventSeries,
+            SeriesRegistration,
+        )
+
+        from core.models import PendingNewsletterSignup
+        from events.identity import create_event_identity
+        from events.registration import attach_series_session
+        from onboarding import entry
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        def seed_carry(client: Client, action: str, ctx: dict[str, str], email: str = "") -> None:
+            session = client.session
+            carry = dict(session.get(entry.SESSION_CARRY) or {})
+            carry[action] = {
+                "context": dict(ctx),
+                "answers": {},
+                "email": email,
+                "newsletter": True,
+            }
+            session[entry.SESSION_CARRY] = carry
+            session.save()
+
+        series = EventSeries.objects.create(
+            name="Speed Weekly Talks",
+            slug="speed-weekly-talks",
+            is_active=True,
+            visibility="public",
+        )
+        solo_event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="Solo Speed Event",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="Detailed description for solo speed talk.",
+            starts_at=(timezone.now() + timedelta(days=7)).replace(microsecond=0),
+        )
+        events_created: list[Event] = []
+        for idx in range(1, 4):
+            occ = create_event_identity(
+                picture=TEST_EVENT_PICTURE,
+                title=f"Speed Talk {idx}",
+                event_type="webinar",
+                speakers=[("janedoe", "Jane Doe")],
+                description=f"Detailed description for speed talk {idx}.",
+                starts_at=(timezone.now() + timedelta(days=10 + idx)).replace(microsecond=0),
+            )
+            attach_series_session(occ, series, position=idx)
+            events_created.append(occ)
+
+        with (
+            override_settings(
+                COMMUNITY_BASE={**_relay_settings(), "RELAY_BASE_URL": "https://relay.invalid"}
+            ),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
+        ):
+            from course_management.mail_preferences import get_bool_setting
+            from course_management.observability.events import event_schema_version
+
+            event_schema_version()
+            get_bool_setting("relay.transactional_dry_run")
+
+            # 1. Event visitor start + confirm
+            c_ev = Client()
+            em_ev = _address("event-visitor")
+            seed_carry(c_ev, "event", {"event": str(solo_event.pk)}, em_ev)
+            c_ev.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            with routed_statements() as r_ev_s, count_cache_calls() as ca_ev_s:
+                resp_ev_s = c_ev.post(
+                    "/onboarding/event/",
+                    {"email": em_ev, "about_me": "Event bio", "newsletter": "on"},
+                )
+            self.assertEqual(resp_ev_s.status_code, 302)
+            self.assertLessEqual(len(_steady(r_ev_s.primary)), 2, r_ev_s.describe())
+            self.assertLessEqual(
+                len(_steady([s for _, s in r_ev_s.statements])), 4, r_ev_s.describe()
+            )
+            self.assertEqual(ca_ev_s.total, 0, repr(ca_ev_s))
+
+            ev_confirm_url = _confirm_path(em_ev)
+            with routed_statements() as r_ev_c, count_cache_calls() as ca_ev_c:
+                resp_ev_c = Client().post(ev_confirm_url, {})
+            self.assertEqual(resp_ev_c.status_code, 302)
+            self.assertLessEqual(len(_steady(r_ev_c.primary)), 4, r_ev_c.describe())
+            self.assertLessEqual(ca_ev_c.total, 1, repr(ca_ev_c))
+            from event_registrants.registrant_mail import CONFIRMED_HANDLER
+
+            seat = EventRegistration.objects.get(
+                event=solo_event,
+                normalized_email=em_ev,
+                status=EventRegistration.Status.CONFIRMED,
+            )
+            self.assertTrue(
+                JobIntent.objects.filter(
+                    handler=CONFIRMED_HANDLER,
+                    payload__registration_id=str(seat.pk),
+                ).exists()
+            )
+
+            # 2. Multi-session series visitor start + confirm + member confirm
+            c_ser = Client()
+            em_ser = _address("series-visitor")
+            seed_carry(c_ser, "series", {"series": str(series.pk)}, em_ser)
+            c_ser.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            with routed_statements() as r_ser_s, count_cache_calls() as ca_ser_s:
+                resp_ser_s = c_ser.post(
+                    "/onboarding/series/",
+                    {"email": em_ser, "about_me": "Series bio", "newsletter": "on"},
+                )
+            self.assertEqual(resp_ser_s.status_code, 302)
+            self.assertLessEqual(len(_steady(r_ser_s.primary)), 2, r_ser_s.describe())
+            self.assertLessEqual(
+                len(_steady([s for _, s in r_ser_s.statements])), 4, r_ser_s.describe()
+            )
+            self.assertEqual(ca_ser_s.total, 0, repr(ca_ser_s))
+
+            ser_confirm_url = _confirm_path(em_ser)
+            with routed_statements() as r_ser_c, count_cache_calls() as ca_ser_c:
+                resp_ser_c = Client().post(ser_confirm_url, {})
+            self.assertEqual(resp_ser_c.status_code, 302)
+            self.assertLessEqual(len(_steady(r_ser_c.primary)), 4, r_ser_c.describe())
+            self.assertLessEqual(ca_ser_c.total, 2, repr(ca_ser_c))
+            self.assertTrue(
+                SeriesRegistration.objects.filter(series=series, user__email=em_ser).exists()
+            )
+            self.assertEqual(
+                EventRegistration.objects.filter(
+                    event__in=events_created,
+                    normalized_email=em_ser,
+                    status=EventRegistration.Status.CONFIRMED,
+                ).count(),
+                3,
+            )
+            from events.series_mail import SERIES_REGISTERED
+
+            self.assertTrue(
+                EmailDelivery.objects.filter(
+                    purpose=SERIES_REGISTERED, recipient_email=em_ser
+                ).exists()
+            )
+
+            # Series member confirm (<= 3 primary statements!)
+            em_ser_m = _address("series-member")
+            u_ser_m = self.member(em_ser_m, verified=False)
+            c_ser_m = Client()
+            c_ser_m.force_login(u_ser_m)
+            seed_carry(c_ser_m, "series", {"series": str(series.pk)}, em_ser_m)
+            c_ser_m.post("/onboarding/series/", {"about_me": "Member series bio"})
+            c_ser_m.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            ser_m_confirm_url = _confirm_path(em_ser_m)
+            with routed_statements() as r_ser_mc, count_cache_calls() as ca_ser_mc:
+                resp_ser_mc = c_ser_m.post(ser_m_confirm_url, {})
+            self.assertEqual(resp_ser_mc.status_code, 302)
+            self.assertLessEqual(len(_steady(r_ser_mc.primary)), 3, r_ser_mc.describe())
+            self.assertLessEqual(ca_ser_mc.total, 2, repr(ca_ser_mc))
+
+            # 3. Newsletter visitor start + confirm
+            c_nl = Client()
+            em_nl = _address("newsletter-visitor")
+            seed_carry(c_nl, "newsletter", {}, em_nl)
+            c_nl.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+            with routed_statements() as r_nl_s, count_cache_calls() as ca_nl_s:
+                resp_nl_s = c_nl.post(
+                    "/onboarding/newsletter/",
+                    {"email": em_nl, "about_me": "Newsletter bio"},
+                )
+            self.assertEqual(resp_nl_s.status_code, 302)
+            self.assertLessEqual(len(_steady(r_nl_s.primary)), 2, r_nl_s.describe())
+            self.assertLessEqual(
+                len(_steady([s for _, s in r_nl_s.statements])), 4, r_nl_s.describe()
+            )
+            self.assertEqual(ca_nl_s.total, 0, repr(ca_nl_s))
+
+            nl_confirm_url = _confirm_path(em_nl)
+            with routed_statements() as r_nl_c, count_cache_calls() as ca_nl_c:
+                resp_nl_c = Client().post(nl_confirm_url, {})
+            self.assertEqual(resp_nl_c.status_code, 302)
+            self.assertLessEqual(len(_steady(r_nl_c.primary)), 4, r_nl_c.describe())
+            self.assertEqual(ca_nl_c.total, 0, repr(ca_nl_c))
+            self.assertTrue(
+                PendingNewsletterSignup.objects.filter(
+                    normalized_email=em_nl, queued_at__isnull=False
+                ).exists()
+            )
+            self.assertTrue(JobIntent.objects.filter(handler="core.newsletter.subscribe").exists())
 
 
 class ReplicaRouteNameTests(TestCase):

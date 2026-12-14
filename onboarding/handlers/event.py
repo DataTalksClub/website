@@ -33,6 +33,8 @@ CONFIRMED_QUERY = "confirmed=email"
 def _event(context: Mapping[str, Any], *, fresh: bool = False) -> Any:
     from community_base.events.models import Event
 
+    from core.request_cache import current_memo
+
     raw = context.get(EVENT_KEY)
     if not isinstance(raw, str) or not raw.isdigit():
         raise ValidationError("Choose an event to register for.")
@@ -41,7 +43,15 @@ def _event(context: Mapping[str, Any], *, fresh: bool = False) -> Any:
     def load() -> Event | None:
         return Event.objects.select_related("operator_config").filter(pk=event_id).first()
 
-    event = load() if fresh else memoized(("onboarding.event", event_id), load)
+    if fresh:
+        memo = current_memo()
+        fresh_key = ("onboarding.event.fresh", event_id)
+        if memo is not None and fresh_key in memo:
+            event = memo.pop(fresh_key)
+        else:
+            event = load()
+    else:
+        event = memoized(("onboarding.event", event_id), load)
     if event is None:
         raise ValidationError("This event is not available.")
     return event
@@ -75,6 +85,34 @@ class EventHandler(HandlerBase):
             ),
             submit="Register",
         )
+
+    def prepare(self, intent: PendingIntent) -> None:
+        from core.request_cache import current_memo
+        from events.registration_rules import referral_rule
+
+        memo = current_memo()
+        if memo is None:
+            return
+        raw = (intent.context or {}).get(EVENT_KEY)
+        if not isinstance(raw, str) or not raw.isdigit():
+            return
+        event_id = int(raw)
+        fresh_key = ("onboarding.event.fresh", event_id)
+        if fresh_key not in memo:
+            cached_key = ("onboarding.event", event_id)
+            if cached_key in memo:
+                event = memo[cached_key]
+            else:
+                from community_base.events.models import Event
+
+                event = Event.objects.select_related("operator_config").filter(pk=event_id).first()
+                if event is not None:
+                    memo[cached_key] = event
+            memo[fresh_key] = event
+        else:
+            event = memo[fresh_key]
+        if event is not None:
+            referral_rule(event)
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from events.identity import canonical_detail_path
@@ -111,6 +149,7 @@ class EventHandler(HandlerBase):
             sponsor_consent=sponsor if isinstance(sponsor, bool) else None,
             # The engine applied the account's newsletter consent already.
             member_newsletter_opt_in=False,
+            defer_confirmed_mail=True,
         )
         if seat.confirmed_now:
             # The event's own "you're registered" email is the one follow-up.

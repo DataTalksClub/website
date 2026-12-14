@@ -102,6 +102,7 @@ class Completion:
     user: Any
     created_account: bool
     already_done: bool
+    session_folded: bool = False
 
     @property
     def result(self) -> CompletionResult:
@@ -112,6 +113,7 @@ class Completion:
 class StartResult:
     intent: PendingIntent
     confirmation_queued: bool = False
+    session_folded: bool = False
 
 
 def normalized(email: str) -> str:
@@ -156,6 +158,7 @@ class MemberState:
     #: registration transaction.
     has_social: bool = False
     has_enrollments: bool = False
+    has_public_enrollments: bool = False
     has_user_registrations: bool = True
     has_email_registrations: bool = True
     has_slack_application: bool = False
@@ -331,6 +334,7 @@ def member_state(
         profile=profile,
         has_social=bool(getattr(row, "_ob_social", False)),
         has_enrollments=bool(getattr(row, "_ob_enrolled", True)),
+        has_public_enrollments=bool(getattr(row, "_ob_enrolled", True)),
         has_user_registrations=bool(getattr(row, "_ob_user_reg", True)),
         has_email_registrations=bool(getattr(row, "_ob_email_reg", True)),
         has_slack_application=(
@@ -361,6 +365,30 @@ def member_state(
 def forget_member_state(user: Any) -> None:
     if user is not None and hasattr(user, _MEMBER_STATE_ATTR):
         delattr(user, _MEMBER_STATE_ATTR)
+
+
+def _seed_new_user_member_state(user: Any, *, profile: Any = None) -> None:
+    """Seed ``MemberState`` on a newly created account so handlers skip extra reads."""
+
+    if user is None:
+        return
+    setattr(
+        user,
+        _MEMBER_STATE_ATTR,
+        MemberState(
+            email_verified=True,
+            address_confirmed=True,
+            profile=profile,
+            has_social=False,
+            has_enrollments=False,
+            has_public_enrollments=False,
+            has_user_registrations=False,
+            has_email_registrations=False,
+            has_slack_application=False,
+            has_completed_slack_intent=False,
+            has_campaign_registration=False,
+        ),
+    )
 
 
 #: Process-local cache for active course campaign preparation (the campaign,
@@ -424,6 +452,13 @@ def _load_course_context(slug: str) -> tuple[Any, Any, bool]:
     from courses.services.registration_campaigns import hosting_family
     from event_registrants.models import CohortSignupEvents
 
+    using = router.db_for_read(RegistrationCampaign)
+    if pg_writes.is_postgres(using):
+        pg_ctx = pg_writes.pg_load_course_context(slug, using=using)
+        if pg_ctx is None:
+            raise ValidationError("Registration for this course is closed.")
+        return pg_ctx
+
     # A family offers the campaign promoting its newest visible edition, with
     # campaign id breaking a tie on the same edition. Resolve that common case
     # with the campaign and signup-event flag in one read.
@@ -478,31 +513,52 @@ def _load_course_context(slug: str) -> tuple[Any, Any, bool]:
 _CACHE_BATCH_KEY = ("onboarding.cache_batch",)
 _CACHE_SKIP_KEY = ("onboarding.cache_skip_new_user",)
 _suppress_all_cache: ContextVar[bool] = ContextVar("onboarding.suppress_all_cache", default=False)
+_local_cache_batch: ContextVar[dict[str, Any] | None] = ContextVar(
+    "onboarding.local_cache_batch", default=None
+)
 _cache_wrappers_installed = False
 _orig_forget_member_home: Any = None
 _orig_bump_learner_state: Any = None
+_orig_bump_version: Any = None
+_orig_shared_ttl_clear: Any = None
+_orig_invalidate_event_records_on_commit: Any = None
+_orig_mark_public_counts_changed: Any = None
+_wrapped_mark_counts_fn: Any = None
 
 
 def _ensure_cache_wrappers() -> None:
-    """Patch the per-row invalidators to batch (or skip) within a completion."""
+    """Patch per-row and per-model invalidators to batch (or skip) within a completion."""
 
     global _cache_wrappers_installed, _orig_forget_member_home, _orig_bump_learner_state
+    global _orig_bump_version, _orig_shared_ttl_clear
+    global _orig_invalidate_event_records_on_commit, _orig_mark_public_counts_changed
+    global _wrapped_mark_counts_fn
     if _cache_wrappers_installed:
         return
+    from core import page_cache as _page_cache
+    from core.ttl_cache import SharedTTLCache
     from courses.services import learner_state as _learner_state
     from courses.services import member_home_cache as _member_home_cache
+    from courses.views import course_leaderboard_breakdown as _breakdown
+    from events import queries as _event_queries
 
     _orig_forget_member_home = _member_home_cache.forget_member_home
     _orig_bump_learner_state = _learner_state.bump_learner_state
+    _orig_bump_version = _breakdown._bump_version
+    _orig_shared_ttl_clear = SharedTTLCache.clear
+    _orig_invalidate_event_records_on_commit = (
+        _event_queries.invalidate_event_record_caches_on_commit
+    )
+    _orig_mark_public_counts_changed = _page_cache.mark_public_counts_changed
 
     def _batch_state() -> dict[str, Any] | None:
         try:
             from core.request_cache import current_memo
         except Exception:
-            return None
+            return _local_cache_batch.get()
         memo = current_memo()
         if memo is None:
-            return None
+            return _local_cache_batch.get()
         return memo.get(_CACHE_BATCH_KEY)  # type: ignore[no-any-return]
 
     def _skip_ids() -> frozenset[Any]:
@@ -523,7 +579,8 @@ def _ensure_cache_wrappers() -> None:
             return
         state = _batch_state()
         if state is None or not state.get("active"):
-            _orig_forget_member_home(user_id)
+            fn = _member_home_cache.forget_member_home
+            (_orig_forget_member_home if fn is _wrapped_forget else fn)(user_id)
             return
         state["member_ids"].add(user_id)
 
@@ -541,13 +598,79 @@ def _ensure_cache_wrappers() -> None:
                 return
         state = _batch_state()
         if state is None or not state.get("active"):
-            _orig_bump_learner_state(user_ids=list(ids), emails=list(mails))
+            fn = _learner_state.bump_learner_state
+            (_orig_bump_learner_state if fn is _wrapped_bump else fn)(
+                user_ids=list(ids), emails=list(mails)
+            )
             return
         state["learner_ids"].update(ids)
         state["learner_emails"].update(mails)
 
+    def _wrapped_bump_version(key: str) -> None:
+        if _suppress_all_cache.get() or not key:
+            return
+        if key.startswith("leaderboard_profile_version:"):
+            raw_uid = key.removeprefix("leaderboard_profile_version:")
+            if raw_uid.isdigit() and int(raw_uid) in _skip_ids():
+                return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            fn = _breakdown._bump_version
+            (_orig_bump_version if fn is _wrapped_bump_version else fn)(key)
+            return
+        state["version_keys"].add(key)
+
+    def _wrapped_shared_clear(self: Any) -> None:
+        if _suppress_all_cache.get():
+            return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            _orig_shared_ttl_clear(self)
+            return
+        state["shared_gen_keys"].add(self._generation_key())
+
+    def _wrapped_invalidate_event_records_on_commit() -> None:
+        if _suppress_all_cache.get():
+            return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            fn = _event_queries.invalidate_event_record_caches_on_commit
+            (
+                _orig_invalidate_event_records_on_commit
+                if fn is _wrapped_invalidate_event_records_on_commit
+                else fn
+            )()
+            return
+        with _event_queries._short_cache_lock:
+            _event_queries._by_path_cache.clear()
+        _event_queries._PUBLISHED_RECORDS_STAMP_CACHE.clear()
+        _event_queries._UPCOMING_RECORDS_CACHE.clear()
+        state["shared_gen_keys"].add(
+            _event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared._generation_key()
+        )
+        state["shared_gen_keys"].add(
+            _event_queries._UPCOMING_RECORDS_CACHE._shared._generation_key()
+        )
+
+    def _wrapped_mark_counts() -> None:
+        if _suppress_all_cache.get():
+            return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            fn = _page_cache.mark_public_counts_changed
+            (_orig_mark_public_counts_changed if fn is _wrapped_mark_counts else fn)()
+            return
+        state["mark_public_counts"] = True
+
+    _wrapped_mark_counts_fn = _wrapped_mark_counts
     _member_home_cache.forget_member_home = _wrapped_forget  # type: ignore[method-assign]
     _learner_state.bump_learner_state = _wrapped_bump  # type: ignore[method-assign]
+    _breakdown._bump_version = _wrapped_bump_version  # type: ignore[method-assign]
+    SharedTTLCache.clear = _wrapped_shared_clear  # type: ignore[method-assign]
+    _event_queries.invalidate_event_record_caches_on_commit = (  # type: ignore[method-assign]
+        _wrapped_invalidate_event_records_on_commit
+    )
+    _page_cache.mark_public_counts_changed = _wrapped_mark_counts  # type: ignore[method-assign]
     _cache_wrappers_installed = True
 
 
@@ -556,18 +679,32 @@ def _begin_cache_batch() -> dict[str, Any]:
 
     _ensure_cache_wrappers()
     memo = current_memo()
+    if memo is not None:
+        existing = memo.get(_CACHE_BATCH_KEY)
+        if isinstance(existing, dict) and existing.get("active"):
+            return existing
+    else:
+        local_existing = _local_cache_batch.get()
+        if isinstance(local_existing, dict) and local_existing.get("active"):
+            return local_existing
     state: dict[str, Any] = {
         "active": True,
         "member_ids": set(),
         "learner_ids": set(),
         "learner_emails": set(),
+        "version_keys": set(),
+        "shared_gen_keys": set(),
+        "mark_public_counts": False,
     }
     if memo is not None:
         memo[_CACHE_BATCH_KEY] = state
+    else:
+        _local_cache_batch.set(state)
     return state
 
 
 def _discard_cache_batch() -> None:
+    _local_cache_batch.set(None)
     try:
         from core.request_cache import current_memo
     except Exception:
@@ -588,14 +725,10 @@ def _mark_new_user_skip(user_id: Any) -> None:
 
 
 def _flush_cache_batch() -> None:
-    """Flush collected invalidations as at most one ``delete_many`` + one ``set_many``.
+    """Flush all collected invalidations in one post-commit Redis call (Lua EVAL on prod)."""
 
-    Called after ``complete_intent`` / ``start_intent`` commits: when no outer
-    transaction remains open, the single flush runs post-commit with no
-    pre-commit race window (2 Redis calls total instead of 10).  When called
-    inside an enclosing transaction (e.g. a ``TestCase``), it also registers
-    an ``on_commit`` repeat for that outer transaction.
-    """
+    import pickle
+    import uuid
 
     try:
         from core.request_cache import current_memo
@@ -603,66 +736,106 @@ def _flush_cache_batch() -> None:
         _discard_cache_batch()
         return
     memo = current_memo()
-    state = memo.get(_CACHE_BATCH_KEY) if memo is not None else None
+    state = memo.get(_CACHE_BATCH_KEY) if memo is not None else _local_cache_batch.get()
     _discard_cache_batch()
     if not state:
         return
+
     member_ids = sorted(state.get("member_ids") or ())
     learner_ids = sorted(state.get("learner_ids") or ())
     learner_emails = sorted(state.get("learner_emails") or ())
+    version_keys = sorted(state.get("version_keys") or ())
+    shared_gen_keys = sorted(state.get("shared_gen_keys") or ())
+    mark_counts = bool(state.get("mark_public_counts"))
+
     in_atomic = False
     try:
         in_atomic = transaction.get_connection().in_atomic_block
     except Exception:
         in_atomic = False
-    if member_ids:
-        from courses.services.member_home_cache import member_home_key
 
-        keys = [member_home_key(uid) for uid in member_ids]
-
-        def _drop() -> None:
-            try:
-                from django.core.cache import caches
-
-                caches["default"].delete_many(keys)
-            except Exception:
-                logger.warning("onboarding batched member-home drop failed", exc_info=True)
-
-        _drop()
-        if in_atomic:
-            try:
-                transaction.on_commit(_drop)
-            except Exception:
-                logger.warning("onboarding batched member-home on-commit failed", exc_info=True)
-    if learner_ids or learner_emails:
-        import uuid
-
+    if member_ids or learner_ids or learner_emails or version_keys or shared_gen_keys:
+        from core.ttl_cache import _SHARED_GENERATION_TIMEOUT
         from courses.services.learner_state import (
             _LEARNER_STAMP_TIMEOUT,
             _email_stamp_key,
             _user_stamp_key,
         )
+        from courses.services.member_home_cache import member_home_key
 
-        mapping = {
-            **{_user_stamp_key(uid): uuid.uuid4().hex for uid in learner_ids},
-            **{_email_stamp_key(mail): uuid.uuid4().hex for mail in learner_emails},
-        }
-        timeout = int(_LEARNER_STAMP_TIMEOUT)
+        member_keys = [member_home_key(uid) for uid in member_ids]
+        stamp_timeout = int(_LEARNER_STAMP_TIMEOUT)
+        gen_timeout = int(_SHARED_GENERATION_TIMEOUT)
 
-        def _bump() -> None:
+        def _flush_default() -> None:
             try:
                 from django.core.cache import caches
 
-                caches["default"].set_many(mapping, timeout)
-            except Exception:
-                logger.warning("onboarding batched learner-state bump failed", exc_info=True)
+                backend = caches["default"]
+                write_pickled = getattr(backend, "set_many_pickled", None)
+                if callable(write_pickled):
+                    none_blob = pickle.dumps(None, pickle.HIGHEST_PROTOCOL)
+                    items: dict[str, tuple[bytes, int]] = {
+                        key: (none_blob, 1) for key in member_keys
+                    }
+                    for uid in learner_ids:
+                        items[_user_stamp_key(uid)] = (
+                            pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL),
+                            stamp_timeout,
+                        )
+                    for mail in learner_emails:
+                        items[_email_stamp_key(mail)] = (
+                            pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL),
+                            stamp_timeout,
+                        )
+                    for vkey in version_keys:
+                        items[vkey] = (
+                            pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL),
+                            gen_timeout,
+                        )
+                    for gkey in shared_gen_keys:
+                        items[gkey] = (
+                            pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL),
+                            gen_timeout,
+                        )
+                    write_pickled(items)
+                    return
 
-        _bump()
+                if member_keys:
+                    backend.delete_many(member_keys)
+
+                mapping: dict[str, str] = {
+                    **{_user_stamp_key(uid): uuid.uuid4().hex for uid in learner_ids},
+                    **{_email_stamp_key(mail): uuid.uuid4().hex for mail in learner_emails},
+                    **{vkey: uuid.uuid4().hex for vkey in version_keys},
+                    **{gkey: uuid.uuid4().hex for gkey in shared_gen_keys},
+                }
+                if mapping:
+                    backend.set_many(mapping, stamp_timeout)
+            except Exception:
+                logger.warning("onboarding batched cache flush failed", exc_info=True)
+
+        _flush_default()
         if in_atomic:
             try:
-                transaction.on_commit(_bump)
+                transaction.on_commit(_flush_default)
             except Exception:
-                logger.warning("onboarding batched learner-state on-commit failed", exc_info=True)
+                logger.warning("onboarding batched cache on-commit failed", exc_info=True)
+
+    if mark_counts:
+        from core import page_cache as _page_cache
+
+        def _flush_counts() -> None:
+            fn = _page_cache.mark_public_counts_changed
+            (_orig_mark_public_counts_changed if fn is _wrapped_mark_counts_fn else fn)()
+
+        if in_atomic:
+            try:
+                transaction.on_commit(_flush_counts)
+            except Exception:
+                logger.warning("onboarding batched public-counts on-commit failed", exc_info=True)
+        else:
+            _flush_counts()
 
 
 def _warm_confirm_reads(intent: PendingIntent) -> None:
@@ -887,6 +1060,7 @@ def start_intent(
     context: dict[str, Any] | None = None,
     newsletter: bool = False,
     now: datetime | None = None,
+    session_fold: pg_writes.PgSessionFold | None = None,
 ) -> StartResult:
     """Store a requested action; complete it now or email the confirm link.
 
@@ -896,6 +1070,8 @@ def start_intent(
     action, address and context replaces the answers and sends a fresh link
     (the old one stops working), up to ``MAX_SENDS``.
     """
+
+    import uuid
 
     now = now or timezone.now()
     handler = _handler(action)
@@ -917,11 +1093,17 @@ def start_intent(
         "newsletter_consent": newsletter is True,
         "consented_at": now if newsletter is True else None,
     }
+    new_pub_id = (
+        session_fold.expected_public_id
+        if (session_fold is not None and session_fold.expected_public_id is not None)
+        else uuid.uuid4()
+    )
     # Read before the transaction (the standby until the first write): the
     # member state is one read, and expired intents are purged by the
     # worker's daily schedule, not here (intake 3ce11420).
     if at_once:
         intent = PendingIntent(
+            public_id=new_pub_id,
             action=action,
             context=cleaned_context,
             email=user.email,
@@ -933,16 +1115,56 @@ def start_intent(
         )
         _warm_confirm_reads(intent)
         handler.prepare(intent)
-        with transaction.atomic():
-            # Saved once as a completed row at the end of ``_complete``
-            # instead of an ``INSERT`` followed by an ``UPDATE``.
-            completion = _complete(intent, handler, proven=False, now=now)
+        at_once_fold = session_fold if action != "course" else None
+        _begin_cache_batch()
+        try:
+            with transaction.atomic():
+                # Saved once as a completed row at the end of ``_complete``
+                # instead of an ``INSERT`` followed by an ``UPDATE``.
+                completion = _complete(
+                    intent,
+                    handler,
+                    proven=False,
+                    now=now,
+                    session_fold=at_once_fold,
+                )
+        except Exception:
+            _discard_cache_batch()
+            raise
         _flush_cache_batch()
-        return StartResult(completion.intent)
+        return StartResult(completion.intent, session_folded=completion.session_folded)
     # Resolve once before the write transaction, while policy reads can use the standby.
     policy = mail_policy(VERIFY_PURPOSE, category="account", to=email_normalized, user=user)
     preview_intent = PendingIntent(action=action, context=cleaned_context)
     verify_title = action_title(preview_intent)
+    if pg_writes.is_postgres():
+        token = secrets.token_urlsafe(32)
+        token_hash = _token_hash(token)
+        with transaction.atomic():
+            pg_started = pg_writes.pg_start_intent_and_mail_cte(
+                action=action,
+                raw_email=email,
+                email_normalized=email_normalized,
+                user=user,
+                cleaned_context=cleaned_context,
+                fields=fields,
+                now=now,
+                new_public_id=new_pub_id,
+                token_hash=token_hash,
+                action_title=verify_title,
+                confirm_url=_confirm_url(token),
+                purpose=VERIFY_PURPOSE,
+                policy=policy,
+                max_sends=MAX_SENDS,
+                daily_limit=DAILY_ADDRESS_INTENTS,
+                intent_ttl=INTENT_TTL,
+                session_fold=session_fold,
+            )
+            if pg_started is not None:
+                started_intent, queued, folded = pg_started
+                return StartResult(
+                    started_intent, confirmation_queued=queued, session_folded=folded
+                )
     with transaction.atomic():
         existing, recent = _existing_and_recent(
             action, email_normalized, user, cleaned_context, now
@@ -1165,13 +1387,23 @@ def intent_for_token(token: str, *, prepare_course: bool = False) -> PendingInte
         if pg_writes.is_postgres(using):
             from core.request_cache import current_memo
 
-            intent, course = pg_writes.pg_token_lookup(token_hash, using=using)
-            if intent is None and _reads_standby():
-                intent, course = pg_writes.pg_token_lookup(token_hash, using=DEFAULT_DB_ALIAS)
+            lookup = pg_writes.pg_token_lookup(token_hash, using=using)
+            if lookup.intent is None and _reads_standby():
+                lookup = pg_writes.pg_token_lookup(token_hash, using=DEFAULT_DB_ALIAS)
             memo = current_memo()
-            if memo is not None and course is not None:
-                _seed_course_context(memo, *course)
-            return intent
+            if memo is not None and lookup.intent is not None:
+                if lookup.course is not None:
+                    _seed_course_context(memo, *lookup.course)
+                if lookup.event_loaded:
+                    ev_id = int((lookup.intent.context or {})["event"])
+                    memo[("onboarding.event.fresh", ev_id)] = lookup.event
+                    if lookup.event is not None:
+                        memo[("onboarding.event", ev_id)] = lookup.event
+                if lookup.series_loaded:
+                    s_id = int((lookup.intent.context or {})["series"])
+                    memo[("onboarding.series.fresh", s_id)] = lookup.series
+                    memo[("onboarding.series", s_id)] = lookup.series
+            return lookup.intent
     intent = PendingIntent.objects.filter(token_hash=token_hash).first()
     if intent is None and _reads_standby():
         intent = PendingIntent.objects.using(DEFAULT_DB_ALIAS).filter(token_hash=token_hash).first()
@@ -1620,40 +1852,97 @@ def complete_intent(
     # version and the relay dry-run flag.
     _warm_confirm_reads(intent)
     handler.prepare(intent)
-    with transaction.atomic():
-        if proven and pg_writes.is_postgres():
-            prep = pg_writes.pg_lock_and_prepare_confirm(
-                intent,
-                handler=handler,
-                now=now,
-                newsletter_source=NEWSLETTER_SOURCE,
-            )
-            assert prep is not None
-            if prep.already_done:
-                return Completion(prep.intent, prep.intent.user, False, True)
-            if prep.expired:
-                raise IntentError("expired")
-            if prep.changed:
-                raise IntentError("changed")
-            if prep.ambiguous:
-                raise IntentError("ambiguous")
-            completion = _complete(
-                prep.intent,
-                handler,
-                proven=proven,
-                now=now,
-                will_login=will_login,
-                pg_prep=prep,
-            )
-        else:
-            intent = _locked_link_intent(intent)
-            if intent.completed_at is not None:
-                return Completion(intent, intent.user, False, True)
-            if intent.expires_at <= now:
-                raise IntentError("expired")
-            completion = _complete(intent, handler, proven=proven, now=now, will_login=will_login)
+    _begin_cache_batch()
+    try:
+        with transaction.atomic():
+            if proven and pg_writes.is_postgres():
+                prep: pg_writes.PgConfirmPrep | None = None
+                if (
+                    handler.kind == "course"
+                    and intent.user_id is None
+                    and not clean_partner_code((intent.context or {}).get(PARTNER_CODE_KEY))
+                ):
+                    prep, fast_done = pg_writes.try_pg_confirm_course_single_cte(
+                        intent,
+                        handler=handler,
+                        now=now,
+                        will_login=will_login,
+                        newsletter_source=NEWSLETTER_SOURCE,
+                    )
+                    if fast_done is not None:
+                        done_intent, new_user, _result = fast_done
+                        transaction.on_commit(
+                            lambda: logger.info(
+                                "onboarding_intent_completed",
+                                extra={
+                                    "intent_id": done_intent.pk,
+                                    "action": done_intent.action,
+                                    "user_id": new_user.pk,
+                                },
+                            ),
+                            robust=True,
+                        )
+                        completion = Completion(done_intent, new_user, True, False)
+                        prep = None
+                    else:
+                        completion = None  # type: ignore[assignment]
+                else:
+                    completion = None  # type: ignore[assignment]
+                if completion is None:
+                    if prep is None:
+                        prep = pg_writes.pg_lock_and_prepare_confirm(
+                            intent,
+                            handler=handler,
+                            now=now,
+                            newsletter_source=NEWSLETTER_SOURCE,
+                        )
+                    assert prep is not None
+                    if prep.already_done:
+                        completion = Completion(prep.intent, prep.intent.user, False, True)
+                    elif prep.expired:
+                        raise IntentError("expired")
+                    elif prep.changed:
+                        raise IntentError("changed")
+                    elif prep.ambiguous:
+                        raise IntentError("ambiguous")
+                    else:
+                        completion = _complete(
+                            prep.intent,
+                            handler,
+                            proven=proven,
+                            now=now,
+                            will_login=will_login,
+                            pg_prep=prep,
+                        )
+            else:
+                intent = _locked_link_intent(intent)
+                if intent.completed_at is not None:
+                    completion = Completion(intent, intent.user, False, True)
+                elif intent.expires_at <= now:
+                    raise IntentError("expired")
+                else:
+                    completion = _complete(
+                        intent, handler, proven=proven, now=now, will_login=will_login
+                    )
+    except Exception:
+        _discard_cache_batch()
+        raise
     _flush_cache_batch()
     return completion
+
+
+def _log_completed_on_commit(intent: PendingIntent, user: Any) -> None:
+    transaction.on_commit(
+        lambda: logger.info(
+            "onboarding_intent_completed",
+            extra={
+                "intent_id": intent.pk,
+                "action": intent.action,
+                "user_id": user.pk,
+            },
+        ),
+        robust=True,
+    )
 
 
 def _complete(
@@ -1664,6 +1953,7 @@ def _complete(
     now: datetime,
     will_login: bool = False,
     pg_prep: pg_writes.PgConfirmPrep | None = None,
+    session_fold: pg_writes.PgSessionFold | None = None,
 ) -> Completion:
     """Complete an intent this transaction holds (locked, or created in it)."""
 
@@ -1671,6 +1961,7 @@ def _complete(
 
     from accounts.services.confirmed_accounts import unique_username
     from accounts.services.newsletter_relay import queue_account_consent_checked
+    from core.page_cache import count_mark_deferred
     from courses.services.registration_flow import batch_job_intents
 
     if intent.user_id is not None:
@@ -1679,6 +1970,9 @@ def _complete(
             raise IntentError("changed")
     _begin_cache_batch()
     cascaded_registrations = False
+    cascaded_seats = False
+    has_partner = bool(clean_partner_code((intent.context or {}).get(PARTNER_CODE_KEY)))
+    session_folded = False
     try:
         with batch_job_intents():
             if pg_prep is not None:
@@ -1690,6 +1984,7 @@ def _complete(
                     cascaded_registrations = bool(
                         cascaded.get("registrations") or cascaded.get("pendings")
                     )
+                    cascaded_seats = bool(cascaded.get("event_registrations"))
                 intent.verified_at = now
                 intent._ob_has_slack_app = pg_prep.has_slack_application  # type: ignore[attr-defined]
                 if pg_prep.user is not None:
@@ -1701,39 +1996,110 @@ def _complete(
                         transaction.on_commit(
                             partial(queue_pending_certificates, user.pk), robust=True
                         )
-                    if (
-                        handler.kind == "course"
-                        and not pg_prep.has_campaign_registration
-                        and not cascaded_registrations
-                    ):
-                        cte_done = pg_writes.try_pg_complete_course_cte(
-                            intent=intent,
-                            user=user,
-                            create_user=False,
-                            username="",
-                            proven=True,
-                            now=now,
-                            will_login=will_login,
-                            newsletter_source=NEWSLETTER_SOURCE,
-                            activate_newsletter_in_cte=False,
-                            queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
-                            lock_address_in_cte=False,
-                            has_enrollments=pg_prep.has_enrollments,
-                        )
-                        if cte_done is not None:
-                            user, _result = cte_done
-                            transaction.on_commit(
-                                lambda: logger.info(
-                                    "onboarding_intent_completed",
-                                    extra={
-                                        "intent_id": intent.pk,
-                                        "action": intent.action,
-                                        "user_id": user.pk,
-                                    },
-                                ),
-                                robust=True,
+                    if not has_partner:
+                        if (
+                            handler.kind == "course"
+                            and not pg_prep.has_campaign_registration
+                            and not cascaded_registrations
+                        ):
+                            cte_done = pg_writes.try_pg_complete_course_cte(
+                                intent=intent,
+                                user=user,
+                                create_user=False,
+                                username="",
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=False,
+                                queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
+                                lock_address_in_cte=False,
+                                has_enrollments=pg_prep.has_enrollments,
+                                has_public_enrollments=pg_prep.has_public_enrollments,
                             )
-                            return Completion(intent, user, False, False)
+                            if cte_done is not None:
+                                user, _result = cte_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
+                        elif (
+                            handler.kind == "event"
+                            and not pg_prep.has_event_registration
+                            and not cascaded_seats
+                        ):
+                            with count_mark_deferred():
+                                ev_done = pg_writes.try_pg_complete_event_cte(
+                                    intent=intent,
+                                    user=user,
+                                    create_user=False,
+                                    username="",
+                                    proven=True,
+                                    now=now,
+                                    will_login=will_login,
+                                    newsletter_source=NEWSLETTER_SOURCE,
+                                    activate_newsletter_in_cte=False,
+                                    queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
+                                    lock_address_in_cte=False,
+                                    has_enrollments=pg_prep.has_enrollments,
+                                    has_public_enrollments=pg_prep.has_public_enrollments,
+                                )
+                            if ev_done is not None:
+                                user, _result, _folded = ev_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
+                        elif handler.kind == "series" and not cascaded_seats:
+                            ser_done = pg_writes.try_pg_complete_series_cte(
+                                intent=intent,
+                                user=user,
+                                create_user=False,
+                                username="",
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=False,
+                                queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
+                                has_enrollments=pg_prep.has_enrollments,
+                                has_public_enrollments=pg_prep.has_public_enrollments,
+                            )
+                            if ser_done is not None:
+                                user, _result, _folded = ser_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
+                        elif handler.kind == "newsletter":
+                            nl_done = pg_writes.try_pg_complete_newsletter_cte(
+                                intent=intent,
+                                user=user,
+                                create_user=False,
+                                username="",
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                has_enrollments=pg_prep.has_enrollments,
+                                has_public_enrollments=pg_prep.has_public_enrollments,
+                            )
+                            if nl_done is not None:
+                                user, _result, _folded = nl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
+                        elif handler.kind == "slack" and not pg_prep.has_slack_application:
+                            sl_done = pg_writes.try_pg_complete_slack_cte(
+                                intent=intent,
+                                user=user,
+                                create_user=False,
+                                username="",
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=False,
+                                queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
+                                has_enrollments=pg_prep.has_enrollments,
+                                has_public_enrollments=pg_prep.has_public_enrollments,
+                            )
+                            if sl_done is not None:
+                                user, _result = sl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
                     if pg_prep.newsletter_activated_in_cte:
                         queue_account_consent_checked(user)
                     resolved = _ResolvedAccount(
@@ -1757,41 +2123,106 @@ def _complete(
                     fold_newsletter = bool(
                         intent.newsletter_consent and not handler.owns_newsletter_consent
                     )
-                    if (
-                        handler.kind == "course"
-                        and not pg_prep.has_campaign_registration
-                        and not cascaded_registrations
-                    ):
-                        cte_done = pg_writes.try_pg_complete_course_cte(
-                            intent=intent,
-                            user=None,
-                            create_user=True,
-                            username=username,
-                            proven=True,
-                            now=now,
-                            will_login=will_login,
-                            newsletter_source=NEWSLETTER_SOURCE,
-                            activate_newsletter_in_cte=fold_newsletter,
-                            queue_newsletter_job=fold_newsletter,
-                            lock_address_in_cte=False,
-                            has_enrollments=False,
-                        )
-                        if cte_done is not None:
-                            user, _result = cte_done
-                            transaction.on_commit(
-                                lambda: logger.info(
-                                    "onboarding_intent_completed",
-                                    extra={
-                                        "intent_id": intent.pk,
-                                        "action": intent.action,
-                                        "user_id": user.pk,
-                                    },
-                                ),
-                                robust=True,
+                    if not has_partner:
+                        if (
+                            handler.kind == "course"
+                            and not pg_prep.has_campaign_registration
+                            and not cascaded_registrations
+                        ):
+                            cte_done = pg_writes.try_pg_complete_course_cte(
+                                intent=intent,
+                                user=None,
+                                create_user=True,
+                                username=username,
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=fold_newsletter,
+                                queue_newsletter_job=fold_newsletter,
+                                lock_address_in_cte=False,
+                                has_enrollments=False,
                             )
-                            return Completion(intent, user, True, False)
-                    # Non-course handler or course fallback: create User +
-                    # IdentityState + EmailAddress in 1 PostgreSQL CTE.
+                            if cte_done is not None:
+                                user, _result = cte_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, True, False)
+                        elif (
+                            handler.kind == "event"
+                            and not pg_prep.has_event_registration
+                            and not cascaded_seats
+                        ):
+                            with count_mark_deferred():
+                                ev_done = pg_writes.try_pg_complete_event_cte(
+                                    intent=intent,
+                                    user=None,
+                                    create_user=True,
+                                    username=username,
+                                    proven=True,
+                                    now=now,
+                                    will_login=will_login,
+                                    newsletter_source=NEWSLETTER_SOURCE,
+                                    activate_newsletter_in_cte=fold_newsletter,
+                                    queue_newsletter_job=fold_newsletter,
+                                    lock_address_in_cte=False,
+                                    has_enrollments=False,
+                                )
+                            if ev_done is not None:
+                                user, _result, _folded = ev_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, True, False)
+                        elif handler.kind == "series" and not cascaded_seats:
+                            ser_done = pg_writes.try_pg_complete_series_cte(
+                                intent=intent,
+                                user=None,
+                                create_user=True,
+                                username=username,
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=fold_newsletter,
+                                queue_newsletter_job=fold_newsletter,
+                                has_enrollments=False,
+                            )
+                            if ser_done is not None:
+                                user, _result, _folded = ser_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, True, False)
+                        elif handler.kind == "newsletter":
+                            nl_done = pg_writes.try_pg_complete_newsletter_cte(
+                                intent=intent,
+                                user=None,
+                                create_user=True,
+                                username=username,
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                has_enrollments=False,
+                            )
+                            if nl_done is not None:
+                                user, _result, _folded = nl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, True, False)
+                        elif handler.kind == "slack":
+                            sl_done = pg_writes.try_pg_complete_slack_cte(
+                                intent=intent,
+                                user=None,
+                                create_user=True,
+                                username=username,
+                                proven=True,
+                                now=now,
+                                will_login=will_login,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=fold_newsletter,
+                                queue_newsletter_job=fold_newsletter,
+                                has_enrollments=False,
+                            )
+                            if sl_done is not None:
+                                user, _result = sl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, True, False)
+                    # Fallback: create User + IdentityState + EmailAddress in 1 PostgreSQL CTE.
                     suppress_token = _suppress_all_cache.set(True)
                     try:
                         new_user = pg_writes.pg_create_confirmed_account(
@@ -1815,6 +2246,7 @@ def _complete(
                     created = True
                     _mark_new_user_skip(user.pk)
                     _note_new_account(user)
+                    _seed_new_user_member_state(user)
                     _apply_newsletter(
                         user,
                         intent,
@@ -1826,17 +2258,14 @@ def _complete(
             else:
                 if (
                     not proven
-                    and handler.kind == "course"
+                    and not has_partner
                     and intent.user_id is not None
                     and pg_writes.is_postgres()
                 ):
                     at_once_user = intent.user
                     at_once_member = getattr(at_once_user, _MEMBER_STATE_ATTR, None)
-                    at_once_new_campaign = bool(
+                    email_matches_user = bool(
                         at_once_user is not None
-                        and isinstance(at_once_member, MemberState)
-                        and at_once_member.course_campaign == intent.context.get("campaign")
-                        and not at_once_member.has_campaign_registration
                         and normalized(getattr(at_once_user, "email", "") or "")
                         == intent.email_normalized
                     )
@@ -1850,38 +2279,120 @@ def _complete(
                         isinstance(at_once_member, MemberState)
                         and at_once_member.email_signup_confirmed(at_once_user)
                     )
-                    if at_once_new_campaign and can_fold_nl:
-                        cte_done = pg_writes.try_pg_complete_course_cte(
-                            intent=intent,
-                            user=at_once_user,
-                            create_user=False,
-                            username="",
-                            proven=False,
-                            now=now,
-                            will_login=False,
-                            newsletter_source=NEWSLETTER_SOURCE,
-                            activate_newsletter_in_cte=wants_nl,
-                            queue_newsletter_job=wants_nl,
-                            lock_address_in_cte=True,
-                            has_enrollments=bool(
-                                isinstance(at_once_member, MemberState)
-                                and at_once_member.has_enrollments
-                            ),
-                        )
-                        if cte_done is not None:
-                            user, _result = cte_done
-                            transaction.on_commit(
-                                lambda: logger.info(
-                                    "onboarding_intent_completed",
-                                    extra={
-                                        "intent_id": intent.pk,
-                                        "action": intent.action,
-                                        "user_id": user.pk,
-                                    },
-                                ),
-                                robust=True,
+                    has_enr = bool(
+                        isinstance(at_once_member, MemberState) and at_once_member.has_enrollments
+                    )
+                    has_pub_enr = bool(
+                        isinstance(at_once_member, MemberState)
+                        and at_once_member.has_public_enrollments
+                    )
+                    if email_matches_user and can_fold_nl:
+                        if (
+                            handler.kind == "course"
+                            and isinstance(at_once_member, MemberState)
+                            and at_once_member.course_campaign == intent.context.get("campaign")
+                            and not at_once_member.has_campaign_registration
+                        ):
+                            cte_done = pg_writes.try_pg_complete_course_cte(
+                                intent=intent,
+                                user=at_once_user,
+                                create_user=False,
+                                username="",
+                                proven=False,
+                                now=now,
+                                will_login=False,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=wants_nl,
+                                queue_newsletter_job=wants_nl,
+                                lock_address_in_cte=True,
+                                has_enrollments=has_enr,
+                                has_public_enrollments=has_pub_enr,
                             )
-                            return Completion(intent, user, False, False)
+                            if cte_done is not None:
+                                user, _result = cte_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
+                        elif handler.kind == "event":
+                            with count_mark_deferred():
+                                ev_done = pg_writes.try_pg_complete_event_cte(
+                                    intent=intent,
+                                    user=at_once_user,
+                                    create_user=False,
+                                    username="",
+                                    proven=False,
+                                    now=now,
+                                    will_login=False,
+                                    newsletter_source=NEWSLETTER_SOURCE,
+                                    activate_newsletter_in_cte=wants_nl,
+                                    queue_newsletter_job=wants_nl,
+                                    lock_address_in_cte=True,
+                                    has_enrollments=has_enr,
+                                    has_public_enrollments=has_pub_enr,
+                                    session_fold=session_fold,
+                                )
+                            if ev_done is not None:
+                                user, _result, folded = ev_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False, session_folded=folded)
+                        elif handler.kind == "series":
+                            ser_done = pg_writes.try_pg_complete_series_cte(
+                                intent=intent,
+                                user=at_once_user,
+                                create_user=False,
+                                username="",
+                                proven=False,
+                                now=now,
+                                will_login=False,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=wants_nl,
+                                queue_newsletter_job=wants_nl,
+                                has_enrollments=has_enr,
+                                has_public_enrollments=has_pub_enr,
+                                session_fold=session_fold,
+                            )
+                            if ser_done is not None:
+                                user, _result, folded = ser_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False, session_folded=folded)
+                        elif handler.kind == "newsletter":
+                            nl_done = pg_writes.try_pg_complete_newsletter_cte(
+                                intent=intent,
+                                user=at_once_user,
+                                create_user=False,
+                                username="",
+                                proven=False,
+                                now=now,
+                                will_login=False,
+                                has_enrollments=has_enr,
+                                has_public_enrollments=has_pub_enr,
+                                session_fold=session_fold,
+                            )
+                            if nl_done is not None:
+                                user, _result, folded = nl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False, session_folded=folded)
+                        elif handler.kind == "slack" and (
+                            not isinstance(at_once_member, MemberState)
+                            or not at_once_member.has_slack_application
+                        ):
+                            sl_done = pg_writes.try_pg_complete_slack_cte(
+                                intent=intent,
+                                user=at_once_user,
+                                create_user=False,
+                                username="",
+                                proven=False,
+                                now=now,
+                                will_login=False,
+                                newsletter_source=NEWSLETTER_SOURCE,
+                                activate_newsletter_in_cte=wants_nl,
+                                queue_newsletter_job=wants_nl,
+                                has_enrollments=has_enr,
+                                has_public_enrollments=has_pub_enr,
+                            )
+                            if sl_done is not None:
+                                user, _result = sl_done
+                                _log_completed_on_commit(intent, user)
+                                return Completion(intent, user, False, False)
                 if proven:
                     cascaded = _confirm_address(intent, now)
                     cascaded_registrations = bool(
@@ -1904,6 +2415,7 @@ def _complete(
                 if created:
                     _mark_new_user_skip(user.pk)
                     _note_new_account(user)
+                    _seed_new_user_member_state(user)
                 _apply_newsletter(
                     user,
                     intent,
@@ -1938,12 +2450,13 @@ def _complete(
             intent.result_message = result.message[:500]
             intent.entrance = {}
             intent.answers = {}
-            has_partner = bool(clean_partner_code((intent.context or {}).get(PARTNER_CODE_KEY)))
-            if not has_partner and pg_writes.pg_finish_intent_and_jobs(
-                intent, followup=result.followup
-            ):
-                pass
+            if not has_partner:
+                finished_pg, session_folded = pg_writes.pg_finish_intent_and_jobs(
+                    intent, followup=result.followup, session_fold=session_fold
+                )
             else:
+                finished_pg = False
+            if not finished_pg:
                 if intent.pk is None:
                     intent.save()
                 else:
@@ -1964,14 +2477,8 @@ def _complete(
     except Exception:
         _discard_cache_batch()
         raise
-    transaction.on_commit(
-        lambda: logger.info(
-            "onboarding_intent_completed",
-            extra={"intent_id": intent.pk, "action": intent.action, "user_id": user.pk},
-        ),
-        robust=True,
-    )
-    return Completion(intent, user, created, False)
+    _log_completed_on_commit(intent, user)
+    return Completion(intent, user, created, False, session_folded=session_folded)
 
 
 def _save_profile_step(user: Any, intent: PendingIntent) -> None:

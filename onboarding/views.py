@@ -8,22 +8,27 @@ so a mail scanner that follows the link confirms nobody.
 
 from __future__ import annotations
 
+import time
+import uuid
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.contrib.auth import login
 from django.core.exceptions import ValidationError
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.cache import patch_vary_headers
+from django.utils.http import http_date
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from accounts.services import newsletter_consent
 
-from . import entry, services
+from . import entry, pg_writes, services
 from .forms import EntranceForm
 from .models import PendingIntent
 from .partner_codes import remembered_code_value, usable_code
@@ -46,6 +51,67 @@ def private(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
         return response
 
     return wrapped
+
+
+def _prepare_start_session_fold(
+    request: HttpRequest, action_kind: str
+) -> pg_writes.PgSessionFold | None:
+    if (
+        not pg_writes.is_postgres()
+        or settings.SESSION_COOKIE_NAME not in request.COOKIES
+        or not request.session.session_key
+        or getattr(request.session, "_cycled", False)
+    ):
+        return None
+    create_instance = getattr(request.session, "create_model_instance", None)
+    if not callable(create_instance):
+        return None
+    expected_pub = uuid.uuid4()
+    cand = dict(request.session.items())
+    carry_map = dict(cand.get(entry.SESSION_CARRY) or {})
+    if carry_map.pop(action_kind, None) is not None:
+        cand[entry.SESSION_CARRY] = carry_map
+    existing = cand.get(SESSION_INTENTS)
+    known = [val for val in (existing or []) if isinstance(val, str)]
+    pub_str = str(expected_pub)
+    if pub_str in known:
+        known.remove(pub_str)
+    known.append(pub_str)
+    updated = known[-MAX_REMEMBERED:]
+    if existing != updated:
+        cand[SESSION_INTENTS] = updated
+    obj: Any = create_instance(cand)
+    return pg_writes.PgSessionFold(
+        session_key=str(request.session.session_key),
+        session_data=str(obj.session_data),
+        expire_date=obj.expire_date,
+        expected_public_id=expected_pub,
+    )
+
+
+def _apply_folded_session_cookie(request: HttpRequest, response: HttpResponse) -> None:
+    session_key = request.session.session_key
+    if request.session.is_empty() or not session_key:
+        return
+    if request.session.get_expire_at_browser_close():
+        max_age = None
+        expires = None
+    else:
+        max_age = request.session.get_expiry_age()
+        expires = http_date(time.time() + max_age)
+    samesite: Any = settings.SESSION_COOKIE_SAMESITE
+    response.set_cookie(
+        settings.SESSION_COOKIE_NAME,
+        session_key,
+        max_age=max_age,
+        expires=expires,
+        domain=settings.SESSION_COOKIE_DOMAIN,
+        path=settings.SESSION_COOKIE_PATH,
+        secure=bool(settings.SESSION_COOKIE_SECURE),
+        httponly=bool(settings.SESSION_COOKIE_HTTPONLY),
+        samesite=samesite,
+    )
+    patch_vary_headers(response, ("Cookie",))
 
 
 def _remember(request: HttpRequest, intent: PendingIntent) -> None:
@@ -198,6 +264,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             if carried_newsletter is not None
             else cleaned.get("newsletter") is True
         )
+        session_fold = _prepare_start_session_fold(request, handler.kind)
         try:
             entrance = services.profile_payload(cleaned)
             action_answers = dict((carry or {}).get("answers") or {})
@@ -209,6 +276,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
                 answers=action_answers,
                 context={**carried_context, **start_context},
                 newsletter=newsletter,
+                session_fold=session_fold,
             )
         except services.IntentError as error:
             form.add_error(None, _INTENT_ERRORS.get(error.code, _INTENT_ERRORS["ambiguous"]))
@@ -218,12 +286,26 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             intent = result.intent
             entry.forget(request, handler.kind)
             _remember(request, intent)
+            can_keep_folded = bool(
+                result.session_folded
+                and session_fold is not None
+                and intent.public_id == session_fold.expected_public_id
+                and not settings.SESSION_SAVE_EVERY_REQUEST
+            )
             if intent.completed_at is not None:
                 request.META[OUTCOME_ENVIRON_KEY] = "at_once"
-                return _finish(request, intent)
+                response = _finish(request, intent)
+                if can_keep_folded and handler.kind != "course":
+                    request.session.modified = False
+                    _apply_folded_session_cookie(request, response)
+                return response
             if result.confirmation_queued:
                 request.META[OUTCOME_ENVIRON_KEY] = "link_queued"
-            return redirect("onboarding:sent", public_id=intent.public_id)
+            response = redirect("onboarding:sent", public_id=intent.public_id)
+            if can_keep_folded:
+                request.session.modified = False
+                _apply_folded_session_cookie(request, response)
+            return response
     return render(
         request,
         "onboarding/start.html",
