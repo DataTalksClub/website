@@ -72,10 +72,75 @@ class _Recipient:
 
 
 def send_series_registration(sender, *, series, user, standing, **kwargs):
-    """The standing registration gets one confirmation, including on an explicit rejoin."""
+    """Queue the standing confirmation; the worker sends it (intake series-register-post-deep).
+
+    The member POST used to record the delivery and queue its send job here,
+    synchronously after commit (about six primary statements plus the
+    preference and template reads).  Now it writes one durable job intent in
+    its own transaction; ``series_confirmation_job`` sends the confirmation
+    asynchronously exactly once per standing.
+    """
+
+    from django.db import transaction
+
     del sender, kwargs
-    email = (user.email or "").strip().lower()
-    if email and user.is_active:
+    with transaction.atomic():
+        queue_series_confirmation(standing_id=standing.pk, series_id=series.pk, user_id=user.pk)
+
+
+SERIES_CONFIRMED_HANDLER = "events.series_registration_confirmed"
+
+
+def queue_series_confirmation(*, standing_id: int, series_id: int, user_id: int) -> bool:
+    """Durably queue one series confirmation mail in a single primary statement."""
+
+    from courses.services.registration_flow import insert_job_intent_once
+
+    return insert_job_intent_once(
+        SERIES_CONFIRMED_HANDLER,
+        f"{SERIES_REGISTERED}:{standing_id}",
+        {
+            "standing_id": standing_id,
+            "series_id": series_id,
+            "user_id": user_id,
+        },
+        max_attempts=5,
+    )
+
+
+def series_confirmation_job(context: JobContext, payload: JobPayload) -> str:
+    """Send the queued series registration confirmation when the standing holds."""
+
+    from community_base.events.models import EventRegistration, SeriesRegistration
+    from community_base.jobs.runner import PermanentJobError
+    from django.db import transaction
+
+    from core.page_cache import note_model_write
+
+    del context
+    standing_id = payload.get("standing_id")
+    if (
+        type(standing_id) is not int
+        or isinstance(standing_id, bool)
+        or type(payload.get("series_id")) is not int
+        or type(payload.get("user_id")) is not int
+    ):
+        raise PermanentJobError("invalid_series_confirmation_payload")
+    with transaction.atomic():
+        # The request deferred its count mark here (intake series-register-post-deep).
+        note_model_write(EventRegistration)
+        standing = (
+            SeriesRegistration.objects.select_related("series", "user")
+            .filter(pk=standing_id)
+            .first()
+        )
+        if standing is None:
+            return "standing_gone"
+        series = standing.series
+        user = standing.user
+        email = (user.email or "").strip().lower() if user is not None else ""
+        if not email or user is None or not user.is_active:
+            return "skipped"
         send_package_mail(
             purpose=SERIES_REGISTERED,
             to=email,
@@ -87,6 +152,7 @@ def send_series_registration(sender, *, series, user, standing, **kwargs):
             category="events",
             user=user,
         )
+    return "queued"
 
 
 def _cohort_registrations(cohort_id: int):

@@ -669,6 +669,662 @@ def register_for_event_series(series: EventSeries, user: Any) -> None:
             invalidate_event_record_caches()
 
 
+@dataclass(frozen=True)
+class SeriesBatchSeat:
+    """One site seat row the batch read saw for an event."""
+
+    event_id: int
+    id: Any
+    status: str
+    user_id: Any | None
+    version: int
+    acquisition_metadata: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class SeriesBatchEvent:
+    """One candidate session with its operator rule and the member's seats."""
+
+    id: int
+    status: str
+    start_datetime: Any
+    max_participants: int | None
+    required_level: int | None
+    registration_rule: str | None
+    referral_campaign_id: int | None
+    referral_cohort_id: int | None
+    referral_threshold: int
+    seats: tuple[SeriesBatchSeat, ...]
+
+
+@dataclass(frozen=True)
+class SeriesRegisterBatch:
+    """Everything POST /events/series/<slug>/register reads, in one statement.
+
+    The series row, its candidate sessions, their operator rules, the
+    member's seats on them, and the questionnaire inputs (verified address,
+    saved bio) come back in a single round trip, so the commit below only
+    writes.  A batch whose series is missing, inactive, or hidden with no
+    published session never reaches the view: the loader raises ``Http404``.
+    """
+
+    slug: str
+    series_id: int
+    series_name: str
+    series_required_level: int | None
+    series_is_hidden: bool
+    now: Any
+    email: str
+    display_name: str
+    email_verified: bool
+    needs_questionnaire: bool
+    events: tuple[SeriesBatchEvent, ...]
+
+
+def _coerce_batch_datetime(value: Any) -> Any | None:
+    """A raw batch timestamp as an aware datetime (raw cursors skip converters)."""
+
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            from datetime import UTC
+
+            return value.replace(tzinfo=UTC)
+        return value
+    from django.utils.dateparse import parse_datetime
+
+    parsed = parse_datetime(str(value))
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        from datetime import UTC
+
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def load_series_register_batch(slug: str, user: Any) -> SeriesRegisterBatch:
+    """Read the series, sessions, seats and member flags for the register POST.
+
+    One ``SELECT`` on the read router (the standby in production): the series
+    row, every non-retired session with its operator rule, the member's seats
+    on each session, and the two questionnaire inputs.  Raises ``Http404``
+    with the same meaning as the detail view's lookup (unknown slug,
+    inactive series, or a hidden series with no published session).
+    """
+
+    import json as _json
+
+    from community_base.events.models import VISIBILITY_HIDDEN, EventSeries
+    from django.db import connections, router
+    from django.http import Http404
+
+    now = timezone.now()
+    email = (user.email or "").strip().lower()
+    display_name = ((user.get_full_name() or "") or (user.username or ""))[:200]
+    sql = (
+        "SELECT s.id, s.slug, s.name, s.required_level, s.visibility, "
+        "e.id, e.status, e.start_datetime, e.max_participants, e.required_level, "
+        "oc.registration_rule, oc.referral_campaign_id, oc.referral_cohort_id, "
+        "oc.referral_threshold, r.id, r.status, r.user_id, r.version, "
+        "r.acquisition_metadata, "
+        "EXISTS(SELECT 1 FROM account_emailaddress a WHERE a.user_id = %s "
+        "AND a.verified AND UPPER(a.email) = UPPER(%s)), "
+        "EXISTS(SELECT 1 FROM courses_learnerprofile p WHERE p.user_id = %s "
+        "AND p.about_me IS NOT NULL AND TRIM(p.about_me) <> '') "
+        "FROM events_eventseries s "
+        "LEFT JOIN events_event e ON e.event_series_id = s.id "
+        "AND e.status NOT IN ('draft', 'cancelled', 'archived') "
+        "LEFT JOIN event_registrants_eventoperatorconfig oc ON oc.event_id = e.id "
+        "LEFT JOIN events_eventregistration r ON r.event_id = e.id "
+        "AND (r.user_id = %s OR r.normalized_email = %s) "
+        "WHERE s.slug = %s AND s.is_active "
+        "ORDER BY e.start_datetime ASC, e.id ASC, r.created_at DESC, r.id ASC"
+    )
+    params: list[Any] = [user.pk, user.email or "", user.pk, user.pk, email, slug]
+    using = router.db_for_read(EventSeries)
+    with connections[using].cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    if not rows:
+        raise Http404("Event series not found.")
+    first = rows[0]
+    series_id = int(first[0])
+    series_required_level = first[3]
+    series_is_hidden = str(first[4]) == VISIBILITY_HIDDEN
+    email_verified = bool(first[19])
+    has_bio = bool(first[20])
+    events: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        event_id = row[5]
+        if event_id is None:
+            continue
+        event_id = int(event_id)
+        entry = events.get(event_id)
+        if entry is None:
+            entry = {
+                "id": event_id,
+                "status": str(row[6]),
+                "start_datetime": row[7],
+                "max_participants": row[8],
+                "required_level": row[9],
+                "registration_rule": row[10],
+                "referral_campaign_id": row[11],
+                "referral_cohort_id": row[12],
+                "referral_threshold": int(row[13] or 0),
+                "seats": [],
+            }
+            events[event_id] = entry
+        if row[14] is not None:
+            metadata = row[18]
+            if isinstance(metadata, str):
+                try:
+                    metadata = _json.loads(metadata)
+                except ValueError:
+                    metadata = {}
+            entry["seats"].append(
+                SeriesBatchSeat(
+                    event_id=event_id,
+                    id=row[14],
+                    status=str(row[15]) if row[15] is not None else "",
+                    user_id=row[16],
+                    version=int(row[17] or 0),
+                    acquisition_metadata=dict(metadata or {}),
+                )
+            )
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    if series_is_hidden and not any(
+        str(row[6]) in PUBLISHED_STATUSES for row in rows if row[5] is not None
+    ):
+        raise Http404("Event series not found.")
+    ordered = tuple(
+        SeriesBatchEvent(
+            id=entry["id"],
+            status=entry["status"],
+            start_datetime=entry["start_datetime"],
+            max_participants=entry["max_participants"],
+            required_level=entry["required_level"],
+            registration_rule=entry["registration_rule"],
+            referral_campaign_id=entry["referral_campaign_id"],
+            referral_cohort_id=entry["referral_cohort_id"],
+            referral_threshold=entry["referral_threshold"],
+            seats=tuple(entry["seats"]),
+        )
+        for entry in events.values()
+    )
+    return SeriesRegisterBatch(
+        slug=str(first[1]),
+        series_id=series_id,
+        series_name=str(first[2]),
+        series_required_level=series_required_level,
+        series_is_hidden=series_is_hidden,
+        now=now,
+        email=email,
+        display_name=display_name,
+        email_verified=email_verified,
+        # Mirrors ``onboarding.services.member_can_reuse`` (a saved bio plus
+        # a verified address skips the questionnaire); pinned by the parity
+        # test in ``events.tests.test_series_register_post_budgets``.
+        needs_questionnaire=not (email_verified and has_bio),
+        events=ordered,
+    )
+
+
+def _insert_standing_once(series_id: int, user: Any, now: Any) -> tuple[Any | None, bool]:
+    """Insert the standing row without a savepoint; the PK when it won."""
+
+    from community_base.events.models import SeriesRegistration
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    standing = SeriesRegistration(series_id=series_id, user_id=user.pk, registered_at=now)
+    query = InsertQuery(
+        SeriesRegistration,
+        on_conflict=OnConflict.IGNORE,
+        unique_fields=[
+            SeriesRegistration._meta.get_field("series"),
+            SeriesRegistration._meta.get_field("user"),
+        ],
+    )
+    query.insert_values(SeriesRegistration._meta.concrete_fields, [standing])
+    connection = connections[DEFAULT_DB_ALIAS]
+    ((compiled_sql, params),) = query.get_compiler(using=DEFAULT_DB_ALIAS).as_sql()
+    compiled_sql = (
+        f"{compiled_sql} RETURNING {connection.ops.quote_name(SeriesRegistration._meta.pk.column)}"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(compiled_sql, params)
+        row = cursor.fetchone()
+    if row is None:
+        return None, False
+    return row[0], True
+
+
+def _upsert_series_seats(rows: list[Any]) -> dict[int, Any]:
+    """Insert the batch seats, skipping rows a concurrent seater won.
+
+    One multi-row ``INSERT ... ON CONFLICT DO NOTHING RETURNING``: no
+    savepoint, no pre-read, and the returned ``{event_id: seat pk}`` covers
+    exactly the seats this batch wrote (a concurrent single-session
+    registration that won one address row is that member's seat either way).
+    """
+
+    from community_base.events.models import EventRegistration
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    if not rows:
+        return {}
+    query = InsertQuery(
+        EventRegistration,
+        on_conflict=OnConflict.IGNORE,
+        unique_fields=[
+            EventRegistration._meta.get_field("event"),
+            EventRegistration._meta.get_field("normalized_email"),
+        ],
+    )
+    query.insert_values(EventRegistration._meta.concrete_fields, rows)
+    connection = connections[DEFAULT_DB_ALIAS]
+    ((compiled_sql, params),) = query.get_compiler(using=DEFAULT_DB_ALIAS).as_sql()
+    quote = connection.ops.quote_name
+    meta = EventRegistration._meta
+    compiled_sql = (
+        f"{compiled_sql} RETURNING {quote(meta.pk.column)}, {quote(meta.get_field('event').column)}"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(compiled_sql, params)
+        return {int(event_id): pk for pk, event_id in cursor.fetchall()}
+
+
+def invalidate_series_registration_caches_on_commit() -> None:
+    """Fresh event/series reads after a series registration, in one shared write.
+
+    ``invalidate_event_record_caches_on_commit`` already bumps the two event
+    record generations in a single ``set_many``; the process-local event and
+    person bundles are cleared at once (no Redis round trip).  Every other
+    registered cache that depends on one of the models a series registration
+    writes gets the same treatment: locals cleared now, shared generations
+    bumped once on commit.  The count mark is owned by the confirmation
+    worker (``events.series_mail.series_confirmation_job``), which notes the
+    registration write the way the single-event followups do.
+    """
+
+    import uuid as _uuid
+
+    from django.db import transaction
+
+    from core.ttl_cache import (
+        _SHARED_GENERATION_TIMEOUT,
+        SharedTTLCache,
+        TieredTTLCache,
+        _registered_caches,
+        _registry_lock,
+    )
+    from events.queries import (
+        _PUBLISHED_RECORDS_STAMP_CACHE,
+        _UPCOMING_RECORDS_CACHE,
+        invalidate_event_record_caches_on_commit,
+    )
+
+    invalidate_event_record_caches_on_commit()
+    try:
+        from content.person_content import clear_person_view_local
+        from content.public_views import clear_event_bundle_local
+
+        clear_event_bundle_local()
+        clear_person_view_local()
+    except Exception:
+        pass
+    known = {
+        _PUBLISHED_RECORDS_STAMP_CACHE._shared._generation_key(),
+        _UPCOMING_RECORDS_CACHE._shared._generation_key(),
+    }
+    from community_base.events.models import (
+        EventRegistration,
+        SeriesOccurrenceOptOut,
+        SeriesRegistration,
+    )
+
+    from event_registrants.models import EventRegistrationMeta
+
+    senders = (
+        EventRegistration,
+        SeriesRegistration,
+        SeriesOccurrenceOptOut,
+        EventRegistrationMeta,
+    )
+    with _registry_lock:
+        caches = tuple(_registered_caches)
+    pending: set[str] = set()
+    for cache in caches:
+        try:
+            matches = any(cache.matches_model(sender) for sender in senders)
+        except Exception:
+            continue
+        if not matches:
+            continue
+        try:
+            if isinstance(cache, TieredTTLCache):
+                cache.clear()
+                pending.add(cache._shared._generation_key())
+            elif isinstance(cache, SharedTTLCache):
+                pending.add(cache._generation_key())
+            else:
+                cache.clear()
+        except Exception:
+            continue
+    pending -= known
+    if not pending:
+        return
+
+    def _bump_rest() -> None:
+        backend = SharedTTLCache._backend()
+        keys = {key: _uuid.uuid4().hex for key in sorted(pending)}
+        write = getattr(backend, "set_many_pickled", None)
+        if callable(write):
+            import pickle as _pickle
+
+            write(
+                {
+                    key: (
+                        _pickle.dumps(value, _pickle.HIGHEST_PROTOCOL),
+                        _SHARED_GENERATION_TIMEOUT,
+                    )
+                    for key, value in keys.items()
+                }
+            )
+        else:
+            backend.set_many(keys, _SHARED_GENERATION_TIMEOUT)
+
+    transaction.on_commit(_bump_rest)
+
+
+@transaction.atomic
+def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
+    """Seat the batch's eligible sessions in O(1) primary statements.
+
+    The loader above already read everything on the standby, so this
+    transaction only writes: the standing row (one upsert without a
+    savepoint), the restored seats (only on a rejoin that cancelled its own
+    series seats), the new seats (one multi-row upsert), and their metadata
+    (one ``bulk_create``).  The confirmation mail is queued by the
+    ``series_registered`` receiver in its own transaction.  Capped sessions
+    recount under their row locks; every other gate rides the batch, which is
+    seconds old at most.
+    """
+
+    from community_base.events.models import (
+        Event,
+        EventRegistration,
+        SeriesOccurrenceOptOut,
+        SeriesRegistration,
+    )
+    from community_base.events.registration import (
+        SERIES_ENROLLMENT_REGISTRATION,
+        SERIES_SEAT_SOURCE,
+        SeriesEnrollmentSummary,
+    )
+    from community_base.events.signals import series_registered
+    from community_base.kernel.access import can_access
+    from django.db.models import Count
+
+    from event_registrants.models import EventRegistrationMeta
+    from event_registrants.signup_events import ACTIVE_SEAT_STATUSES
+    from events.lifecycle import PUBLISHED_STATUS, PUBLISHED_STATUSES
+
+    #: ``acquisition_metadata["cancelled_by_series"]``: the series whose
+    #: cancellation cancelled the seat.  Mirrors the string the package's
+    #: private ``_SERIES_CANCELLED`` writes; the standing skip/rejoin tests
+    #: pin the behavior.
+    CANCELLED_BY_SERIES = "cancelled_by_series"
+
+    now = batch.now
+    email = batch.email
+    normalized: set[int] = set()
+    legacy_ids = [
+        event.id
+        for event in batch.events
+        if event.status != PUBLISHED_STATUS
+        and event.status in PUBLISHED_STATUSES
+        and (_coerce_batch_datetime(event.start_datetime) or now) > now
+    ]
+    if legacy_ids:
+        # A legacy session that has not started yet registers as its
+        # published self, reusing the site's canonicalization (including its
+        # completeness guard) instead of duplicating it.
+        for legacy_event in (
+            Event.objects.select_related("event_series", "operator_config")
+            .prefetch_related("event_host_links")
+            .filter(pk__in=legacy_ids)
+        ):
+            normalize_future_published_event(legacy_event, now=now)
+            if legacy_event.status == PUBLISHED_STATUS:
+                normalized.add(legacy_event.pk)
+
+    standing_id, created = _insert_standing_once(batch.series_id, user, now)
+    if created:
+        # A standing is born with no opt-outs: they are only ever recorded
+        # while a standing exists (the skip and single-seat cancel paths
+        # both require one), and cancelling the standing deletes them with
+        # it.  No delete here.
+        opted_out: set[int] = set()
+    else:
+        opted_out = set(
+            SeriesOccurrenceOptOut.objects.filter(
+                series_id=batch.series_id,
+                user=user,
+                event_id__in=[event.id for event in batch.events],
+            ).values_list("event_id", flat=True)
+        )
+    capped = [event for event in batch.events if event.max_participants]
+    taken: dict[int, int] = {}
+    if capped:
+        # Only capped sessions need fresh counts, under their row locks so a
+        # concurrent single-session seater queues behind this batch instead
+        # of racing its inserts.
+        list(
+            Event.objects.select_for_update(of=("self",))
+            .filter(pk__in=[event.id for event in capped])
+            .order_by("pk")
+        )
+        for row in (
+            EventRegistration.objects.filter(
+                event_id__in=[event.id for event in capped],
+                status__in=ACTIVE_SEAT_STATUSES,
+            )
+            .values("event_id")
+            .annotate(total=Count("id"))
+        ):
+            taken[row["event_id"]] = row["total"]
+    series_ok = can_access(user, batch.series_required_level)
+
+    def _enrollable(event: SeriesBatchEvent) -> bool:
+        status = PUBLISHED_STATUS if event.id in normalized else event.status
+        if status not in PUBLISHED_STATUSES:
+            return False
+        start = _coerce_batch_datetime(event.start_datetime)
+        if start is None or not start > now:
+            return False
+        if not email or not user.is_active or not batch.email_verified:
+            return False
+        # A referral-gated child seats nobody from the series batch, the way
+        # the site gate requires (``may_enroll_series_member``): the rule only
+        # gates when its campaign, cohort and threshold are all set.
+        if (
+            event.registration_rule == "course_referrals"
+            and event.referral_campaign_id is not None
+            and event.referral_cohort_id is not None
+            and event.referral_threshold
+        ):
+            return False
+        if event.max_participants and taken.get(event.id, 0) >= event.max_participants:
+            return False
+        if not series_ok:
+            return False
+        return can_access(user, event.required_level or 0)
+
+    counts = {"registered": 0, "already_registered": 0, "no_access": 0, "opted_out": 0}
+    to_restore: list[SeriesBatchSeat] = []
+    to_create_events: list[SeriesBatchEvent] = []
+    for event in batch.events:
+        if event.id in opted_out:
+            counts["opted_out"] += 1
+            continue
+        restorable = next(
+            (
+                seat
+                for seat in event.seats
+                if seat.status == EventRegistration.Status.CANCELLED
+                and (seat.acquisition_metadata or {}).get("source") == SERIES_SEAT_SOURCE
+                and (seat.acquisition_metadata or {}).get("cancelled_by_series") == batch.series_id
+            ),
+            None,
+        )
+        if not _enrollable(event):
+            counts["no_access"] += 1
+        elif created and restorable is not None:
+            counts["registered"] += 1
+            to_restore.append(restorable)
+        elif event.seats:
+            counts["already_registered"] += 1
+        else:
+            counts["registered"] += 1
+            to_create_events.append(event)
+    if to_restore:
+        # One UPDATE for every restored seat: the version moves on and the
+        # standing's own cancellation marker is forgotten.
+        restore_rows = []
+        for seat in to_restore:
+            metadata = dict(seat.acquisition_metadata or {})
+            metadata.pop(CANCELLED_BY_SERIES, None)
+            restore_rows.append(
+                EventRegistration(
+                    id=seat.id,
+                    version=seat.version + 1,
+                    status=EventRegistration.Status.CONFIRMED,
+                    acquisition_metadata=metadata,
+                    cancelled_at=None,
+                    verified_at=now,
+                    verification_expires_at=None,
+                    updated_at=now,
+                )
+            )
+        EventRegistration.objects.bulk_update(
+            restore_rows,
+            [
+                "acquisition_metadata",
+                "status",
+                "version",
+                "cancelled_at",
+                "verified_at",
+                "verification_expires_at",
+                "updated_at",
+            ],
+        )
+    new_rows: list[Any] = []
+    for event in to_create_events:
+        new_rows.append(
+            EventRegistration(
+                event_id=event.id,
+                user_id=user.pk,
+                original_email=user.email,
+                normalized_email=email,
+                display_name=batch.display_name,
+                status=EventRegistration.Status.CONFIRMED,
+                verified_at=now,
+                verification_expires_at=None,
+                created_at=now,
+                updated_at=now,
+                acquisition_metadata={
+                    "source": SERIES_SEAT_SOURCE,
+                    "series_enrollment": SERIES_ENROLLMENT_REGISTRATION,
+                    "series_id": batch.series_id,
+                },
+            )
+        )
+    inserted = _upsert_series_seats(new_rows)
+    if inserted:
+        EventRegistrationMeta.objects.bulk_create(
+            [EventRegistrationMeta(registration_id=pk) for pk in inserted.values()]
+        )
+    summary = SeriesEnrollmentSummary(
+        registered=counts["registered"],
+        already_registered=counts["already_registered"],
+        no_access=counts["no_access"],
+        opted_out=counts["opted_out"],
+        total_occurrences=len(batch.events),
+    )
+    if created:
+        from community_base.events.models import EventSeries as _Series
+
+        standing = SeriesRegistration(
+            id=standing_id,
+            series_id=batch.series_id,
+            user_id=user.pk,
+            registered_at=now,
+        )
+        series = _Series(
+            id=batch.series_id,
+            slug=batch.slug,
+            name=batch.series_name,
+        )
+        registrations: list[Any] = []
+        for event in to_create_events:
+            if event.id in inserted:
+                registrations.append(
+                    EventRegistration(
+                        id=inserted[event.id],
+                        event_id=event.id,
+                        user_id=user.pk,
+                        original_email=user.email,
+                        normalized_email=email,
+                        display_name=batch.display_name,
+                        status=EventRegistration.Status.CONFIRMED,
+                        verified_at=now,
+                        created_at=now,
+                        updated_at=now,
+                        acquisition_metadata={
+                            "source": SERIES_SEAT_SOURCE,
+                            "series_enrollment": SERIES_ENROLLMENT_REGISTRATION,
+                            "series_id": batch.series_id,
+                        },
+                    )
+                )
+        for seat in to_restore:
+            metadata = dict(seat.acquisition_metadata or {})
+            metadata.pop(CANCELLED_BY_SERIES, None)
+            registrations.append(
+                EventRegistration(
+                    id=seat.id,
+                    event_id=seat.event_id,
+                    user_id=user.pk,
+                    original_email=user.email,
+                    normalized_email=email,
+                    display_name=batch.display_name,
+                    status=EventRegistration.Status.CONFIRMED,
+                    version=seat.version + 1,
+                    verified_at=now,
+                    updated_at=now,
+                    acquisition_metadata=metadata,
+                )
+            )
+        # The payload instances mirror the written rows for read-only
+        # receivers; the confirmation worker reloads its own rows.
+        transaction.on_commit(
+            lambda: series_registered.send(
+                sender=SeriesRegistration,
+                standing=standing,
+                series=series,
+                user=user,
+                summary=summary,
+                registrations=registrations,
+            )
+        )
+    invalidate_series_registration_caches_on_commit()
+
+
 @transaction.atomic
 def attach_series_session(event: Event, series: EventSeries, *, position: int | None) -> Event:
     """Attach through the package after canonicalizing a newly linked legacy session."""

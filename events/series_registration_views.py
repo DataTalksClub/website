@@ -21,7 +21,11 @@ from django.views.decorators.http import require_POST
 from accounts.navigation import login_url_for_path
 from onboarding import entry
 
-from .registration import register_for_event_series, skip_series_session
+from .registration import (
+    commit_series_register_batch,
+    load_series_register_batch,
+    skip_series_session,
+)
 from .series_registration import series_signup_available
 
 
@@ -40,9 +44,13 @@ def _series_path(slug: str) -> str:
 @never_cache
 @require_POST
 def register(request: HttpRequest, slug: str) -> HttpResponse:
-    series = _series(slug)
-    page = _series_path(series.slug)
+    # The authenticated one-click path reads its series, sessions, seats and
+    # questionnaire inputs in a single standby statement and only writes in
+    # the commit (intake series-register-post-deep); the signed-out branch
+    # below keeps the shared modal entrance.
     if request.user.is_authenticated:
+        batch = load_series_register_batch(slug, request.user)
+        page = reverse("event-series-detail", kwargs={"slug": batch.slug})
         # The one-click form in the registration modal carries the token
         # (signed-in pages are never shared); checked the way the single
         # event registration checks it.
@@ -53,13 +61,16 @@ def register(request: HttpRequest, slug: str) -> HttpResponse:
         )
         if csrf_failure is not None:
             return csrf_failure
-        if not can_access(request.user, series):
+        if not can_access(request.user, batch.series_required_level):
             raise PermissionDenied("This series requires additional access.")
-        if entry.needs_questionnaire(request.user):
+        if batch.needs_questionnaire:
             return entry.begin(
-                request, "series", context={"series": str(series.pk)}, email=request.user.email
+                request,
+                "series",
+                context={"series": str(batch.series_id)},
+                email=request.user.email,
             )
-        register_for_event_series(series, request.user)
+        commit_series_register_batch(batch, request.user)
         return redirect(page)
     # A signed-out visitor reaches this POST from the registration modal's
     # email form, which carries no token so the series page stays free of
@@ -67,6 +78,8 @@ def register(request: HttpRequest, slug: str) -> HttpResponse:
     # access keeps the sign-in-first flow, as does a post without an address
     # (never the modal's gated form); a typed address goes through the shared
     # onboarding entrance, like the single event page's email form.
+    series = _series(slug)
+    page = _series_path(series.slug)
     if not can_access(request.user, series):
         return redirect(login_url_for_path(page))
     email = str(request.POST.get("email") or "").strip()
