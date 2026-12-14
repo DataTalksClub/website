@@ -888,7 +888,10 @@ def _insert_standing_once(series_id: int, user: Any, now: Any) -> tuple[Any | No
             SeriesRegistration._meta.get_field("user"),
         ],
     )
-    query.insert_values(SeriesRegistration._meta.concrete_fields, [standing])
+    # The insert compiler uses the supplied fields verbatim. Omit the
+    # auto-generated primary key so PostgreSQL assigns it instead of NULL.
+    fields = [field for field in SeriesRegistration._meta.concrete_fields if not field.primary_key]
+    query.insert_values(fields, [standing])
     connection = connections[DEFAULT_DB_ALIAS]
     ((compiled_sql, params),) = query.get_compiler(using=DEFAULT_DB_ALIAS).as_sql()
     compiled_sql = (

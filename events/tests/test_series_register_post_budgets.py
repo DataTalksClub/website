@@ -192,6 +192,33 @@ class SeriesRegisterPostBudgetTests(TestCase):
                 self.assertEqual(batch.needs_questionnaire, not member_can_reuse(user))
                 self.assertEqual(batch.email_verified, member_email_verified(user))
 
+    def test_first_register_post_omits_auto_id_and_inserts_seats(self) -> None:
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.member)
+        csrf = client.get(self.page).cookies["csrftoken"].value
+
+        with CaptureQueriesContext(connection) as ctx:
+            response = client.post(self.url, {"csrfmiddlewaretoken": csrf})
+
+        self.assertRedirects(response, self.page, fetch_redirect_response=False)
+        self.assertTrue(
+            SeriesRegistration.objects.filter(series=self.series, user=self.member).exists()
+        )
+        seats = EventRegistration.objects.filter(user=self.member, event__event_series=self.series)
+        self.assertEqual(seats.filter(status=EventRegistration.Status.CONFIRMED).count(), 4)
+        self.assertEqual(seats.filter(meta__isnull=False).count(), 4)
+
+        # SQLite accepts an explicit NULL for an auto-increment primary key.
+        # PostgreSQL requires the column to be omitted or assigned DEFAULT.
+        quote = connection.ops.quote_name
+        meta = SeriesRegistration._meta
+        standing_insert = next(
+            sql
+            for sql in _data_statements(ctx)
+            if sql.startswith("INSERT ") and f"INTO {quote(meta.db_table)} (" in sql
+        )
+        self.assertNotIn(quote(meta.pk.column), standing_insert.split(" VALUES ", 1)[0])
+
     def test_second_post_is_idempotent(self) -> None:
         """Replaying the POST seats nothing twice and queues no second mail."""
 
@@ -274,6 +301,7 @@ class SeriesRegisterPostBudgetTests(TestCase):
             public_id=9110,
             required_level=LEVEL_BASIC,
         )
+        EventHost.objects.create(event=gated, host=self.speaker, role="speaker")
         full = Event.objects.create(
             title="Full session",
             slug="budget-full",
@@ -287,6 +315,7 @@ class SeriesRegisterPostBudgetTests(TestCase):
             public_id=9111,
             max_participants=1,
         )
+        EventHost.objects.create(event=full, host=self.speaker, role="speaker")
         EventRegistration.objects.create(
             event=full,
             normalized_email="other@example.test",
