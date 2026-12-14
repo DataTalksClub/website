@@ -433,8 +433,16 @@ class SignUpTests(_SignInCase):
                 "old-921b@example.invalid": (False, False),
             },
         )
-        inserts = [sql for sql in _primary(routed) if sql.startswith('INSERT INTO "account_')]
-        self.assertEqual(len(inserts), 1, routed.describe())
+        # PostgreSQL: user, identity, social account and every address are one
+        # data-modifying CTE; elsewhere the addresses are one multi-row INSERT.
+        primary = _primary(routed)
+        signup = [sql for sql in primary if sql.startswith("WITH u_row AS")]
+        if signup:
+            self.assertEqual(len(signup), 1, routed.describe())
+            self.assertEqual(signup[0].count('INSERT INTO "account_emailaddress"'), 4)
+        else:
+            inserts = [sql for sql in primary if sql.startswith('INSERT INTO "account_')]
+            self.assertEqual(len(inserts), 1, routed.describe())
         self.assertLessEqual(len(_primary(routed)), _budget(SIGNUP_PRIMARY), routed.describe())
 
     def test_user_created_receivers_still_run(self) -> None:

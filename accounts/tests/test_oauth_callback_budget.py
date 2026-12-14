@@ -20,9 +20,11 @@ server-side budget.
 from __future__ import annotations
 
 import json
+from typing import cast
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from django.contrib.sessions.models import Session
@@ -521,6 +523,188 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
         self.assertEqual(audit.outcome, "succeeded")
         rendered_audit = json.dumps(audit.metadata, sort_keys=True)
         self.assertNotIn("slow.branch@example.invalid", rendered_audit)
+
+
+class NewUserSignupBudgetTests(ImportedAccountSignInTestCase):
+    """Brand-new provider sign-up (``auth.user_created``): the ~75% callback.
+
+    On PostgreSQL the whole callback is five statements: the session read and
+    the social-account miss and the candidate/claim lookup on the standby,
+    then one signup CTE (user, identity row, social account, addresses) and
+    one session-cycle CTE on the primary -- no username probe, no separate
+    claimed-address probe, and no cache traffic (no ``post_save`` fan-out for
+    an account that cannot have cached state).
+    """
+
+    PG_TOTAL = 5
+    PG_PRIMARY_WRITES = 2
+    SQLITE_TOTAL = 16
+
+    def _callback_with_capture(self, *, provider: str, routes: dict[str, object]):
+        return OAuthCallbackBudgetTests._callback_with_capture(
+            cast(OAuthCallbackBudgetTests, self), provider=provider, routes=routes
+        )
+
+    def _statements(self, captured) -> list[str]:
+        return [
+            q["sql"]
+            for q in captured
+            if not q["sql"].lstrip().upper().startswith(("SAVEPOINT", "RELEASE"))
+        ]
+
+    def _signup(self, provider: str, routes: dict[str, object]):
+        # Warm the per-process caches the way an earlier request would.
+        self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(uid="newuser-warm", email="newuser.warm@example.invalid"),
+        )
+        with count_cache_calls() as cache_calls:
+            client, response, captured = self._callback_with_capture(
+                provider=provider, routes=routes
+            )
+        return client, response, captured, cache_calls
+
+    def _assert_budget(self, captured, cache_calls) -> None:
+        statements = self._statements(captured)
+        if combined_cycle_write("default"):
+            self.assertLessEqual(cache_calls.total, 1, repr(cache_calls))
+            self.assertLessEqual(len(statements), self.PG_TOTAL, statements)
+            writes = [
+                sql
+                for sql in statements
+                if not sql.lstrip("( ").upper().startswith(("SELECT", "BEGIN", "COMMIT"))
+            ]
+            self.assertEqual(len(writes), self.PG_PRIMARY_WRITES, writes)
+            self.assertTrue(writes[0].lstrip().upper().startswith("WITH U_ROW"), writes[0])
+            # Neither the username probe nor the standalone claim probe runs.
+            self.assertEqual(
+                [
+                    s
+                    for s in statements
+                    if 'FROM "accounts_user" WHERE "accounts_user"."username"' in s
+                ],
+                [],
+            )
+            self.assertEqual(
+                [
+                    s
+                    for s in statements
+                    if s.lstrip().upper().startswith("SELECT 1 AS")
+                    and "UPPER(U0" in s
+                    and "LIMIT 1) OR EXISTS" in s
+                ],
+                [],
+            )
+        else:
+            # The stock ORM path keeps its ``post_save`` cache traffic.
+            self.assertLessEqual(cache_calls.total, 2, repr(cache_calls))
+            self.assertLessEqual(len(statements), self.SQLITE_TOTAL, statements)
+
+    def test_google_new_user_signup_stays_within_budget(self) -> None:
+        client, response, captured, cache_calls = self._signup(
+            "google",
+            self.google_routes(uid="newuser-google", email="new.google@example.invalid"),
+        )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="new.google@example.invalid")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self._assert_budget(captured, cache_calls)
+
+    def test_github_new_user_signup_stays_within_budget(self) -> None:
+        client, response, captured, cache_calls = self._signup(
+            "github",
+            self.github_routes(
+                uid="newuser-github",
+                profile_email="new.github@example.invalid",
+                emails=(
+                    ("new.github@example.invalid", True, True),
+                    ("new.github.second@example.invalid", True, False),
+                ),
+            ),
+        )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="new.github@example.invalid")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self._assert_budget(captured, cache_calls)
+        addresses = {
+            a.email: (a.verified, a.primary) for a in EmailAddress.objects.filter(user=user)
+        }
+        self.assertEqual(addresses["new.github@example.invalid"], (True, True))
+        self.assertEqual(sum(1 for _v, primary in addresses.values() if primary), 1)
+
+    def test_new_user_rows_and_event_are_complete(self) -> None:
+        with patch("accounts.signals.record_event") as record:
+            client, response, _captured, _cache = self._signup(
+                "google",
+                self.google_routes(uid="newuser-rows", email="new.rows@example.invalid"),
+            )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="new.rows@example.invalid")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self.assertFalse(user.has_usable_password())
+        self.assertRegex(user.username, r"^[a-z0-9]{8}$")
+        self.assertIsNotNone(user.last_login)
+        self.assertEqual(user.identity.normalized_email, "new.rows@example.invalid")
+        account = SocialAccount.objects.get(provider="google", uid="newuser-rows")
+        self.assertEqual(account.user_id, user.pk)
+        address = EmailAddress.objects.get(user=user)
+        self.assertEqual(
+            (address.email, address.verified, address.primary),
+            ("new.rows@example.invalid", True, True),
+        )
+        self.assertTrue(UserSession.objects.filter(user=user).exists())
+        created = [
+            c
+            for c in record.call_args_list
+            if c.args[:1] == ("auth.user_created",) and c.kwargs["user"].pk == user.pk
+        ]
+        self.assertEqual(len(created), 1, record.call_args_list)
+
+    def test_unverified_address_of_another_account_still_denies_signup(self) -> None:
+        other = User.objects.create_user(
+            username="claims-unverified",
+            email="elsewhere.claims@example.invalid",
+            password="synthetic-password",
+        )
+        EmailAddress.objects.create(
+            user=other, email="new.claimed@example.invalid", verified=False, primary=False
+        )
+        before = User.objects.count()
+        client, response, _captured = self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(uid="newuser-claimed", email="new.claimed@example.invalid"),
+        )
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertEqual(User.objects.count(), before)
+        self.assertFalse(SocialAccount.objects.filter(uid="newuser-claimed").exists())
+        del response
+
+    def test_username_collision_is_retried_once(self) -> None:
+        from django.utils import crypto
+
+        real = crypto.get_random_string
+        User.objects.create_user(
+            username="aaaaaaaa", email="taken.name@example.invalid", password="synthetic-password"
+        )
+        names = iter(["aaaaaaaa", "bbbbbbbb"])
+
+        def fake(length, allowed_chars=None):
+            if length == 8:
+                return next(names, real(length, allowed_chars))
+            return real(length, allowed_chars)
+
+        with patch.object(crypto, "get_random_string", fake):
+            client, response, _captured = self._callback_with_capture(
+                provider="google",
+                routes=self.google_routes(
+                    uid="newuser-collide", email="new.collide@example.invalid"
+                ),
+            )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="new.collide@example.invalid")
+        if combined_cycle_write("default"):
+            self.assertEqual(user.username, "bbbbbbbb")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
 
 
 class UserSessionTrackingTests(TestCase):

@@ -25,6 +25,7 @@ from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.functions import Upper
+from django.db.models.signals import post_save
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -439,6 +440,18 @@ def _candidate_users_for_verified_emails(
     provider: str = "",
     uid: str = "",
 ) -> tuple[dict[int, Any], dict[int, str]]:
+    candidates_by_id, matched_email_by_id, _claimed = _candidate_users_and_claim(
+        emails, provider=provider, uid=uid
+    )
+    return candidates_by_id, matched_email_by_id
+
+
+def _candidate_users_and_claim(
+    emails: tuple[str, ...],
+    *,
+    provider: str = "",
+    uid: str = "",
+) -> tuple[dict[int, Any], dict[int, str], bool]:
     """Accounts that claim any address in ``emails``, however this site came to hold them.
 
     Two kinds of evidence count, and they are both *claims*, never
@@ -466,10 +479,19 @@ def _candidate_users_for_verified_emails(
     fetch annotated.  The old two-query shape (UNION to get pks, then fetch)
     cost an extra standby round trip on every first link; the combined query
     keeps the same rows, same order (pk), same conflict flag.
+
+    The third value answers "does *any* account claim any of these addresses,
+    verified or not" in that same statement (what
+    ``_any_address_claimed_by_any_account`` asked in a second round trip on
+    every brand-new sign-up): the pk subquery also carries every account
+    holding an address row of any kind or the address in its column.  Such
+    rows are only ever fetched; whether they are *candidates* is still
+    decided below from the verified flags and the usable-password rule, so
+    the candidate set is what it was.
     """
 
     if not emails:
-        return {}, {}
+        return {}, {}, False
 
     email_set = set(emails)
     upper_emails = [email.upper() for email in emails]
@@ -496,10 +518,23 @@ def _candidate_users_for_verified_emails(
         .values_list("pk", flat=True)
     )
 
+    claim_address_pks = (
+        EmailAddress.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=upper_emails)
+        .values_list("user_id", flat=True)
+    )
+    claim_column_pks = (
+        User.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=upper_emails)
+        .values_list("pk", flat=True)
+    )
+
     from core.db_router import replica_reads
 
     with replica_reads():
-        pk_union = verified_pks.union(identity_pks, account_pks, all=True)
+        pk_union = verified_pks.union(
+            identity_pks, account_pks, claim_address_pks, claim_column_pks, all=True
+        )
         user_qs = User.objects.select_related("identity").filter(pk__in=pk_union).order_by("pk")
         # Verified mapping without a second round trip: one indexed EXISTS
         # probe per provider address in the same statement (one address on
@@ -527,6 +562,7 @@ def _candidate_users_for_verified_emails(
         users = list(user_qs)
     candidates_by_id: dict[int, Any] = {}
     matched_email_by_id: dict[int, str] = {}
+    absorbed = IdentityState.States.ABSORBED
     for user in users:
         if provider and uid:
             user._dtc_conflict_provider = provider  # type: ignore[attr-defined]
@@ -537,9 +573,12 @@ def _candidate_users_for_verified_emails(
             if getattr(user, f"_dtc_verified_{index}", False)
         }
         account_email = _account_email(user)
+        # An absorbed account matches only through its verified address, as
+        # before (the claim branches above can now fetch it by column).
         account_match = (
             account_email
             if account_email in email_set
+            and identity_state_of(user) != absorbed
             and (not user.has_usable_password() or _is_unclaimed_password_signup(user))
             else None
         )
@@ -549,7 +588,7 @@ def _candidate_users_for_verified_emails(
         if matched_for_user:
             candidates_by_id[user.pk] = user
             matched_email_by_id[user.pk] = matched_for_user[0]
-    return candidates_by_id, matched_email_by_id
+    return candidates_by_id, matched_email_by_id, bool(users)
 
 
 def _candidate_users_for_verified_email(email: str) -> tuple[Any, ...]:
@@ -1377,6 +1416,122 @@ def _send_account_package_mail(
         else:
             _best_effort_submit(job_id)
     return delivery_id
+
+
+def _create_signup_in_one_statement(
+    request: Any, sociallogin: Any, user: Any, addresses: list[Any]
+) -> bool:
+    """Brand-new provider sign-up: user, identity, social account, addresses in one CTE.
+
+    The stock path costs a username probe plus four autocommitted ``INSERT``
+    round trips on the primary (``User``, its ``post_save`` ``IdentityState``
+    row, ``SocialAccount``, the address rows) and the ``post_save`` receivers'
+    cache traffic for an account that cannot have any cached state yet.  On
+    PostgreSQL this is one data-modifying ``WITH`` (the rows are compiled by
+    the ORM, so defaults and adapters are unchanged) followed by the one
+    signal that carries meaning for a new account, ``auth.user_created``.
+
+    The username is the opaque random one ``populate_username`` would pick,
+    without the existence probe: a collision (36**8 apart) surfaces as the
+    unique violation and is retried once with a fresh name.  Returns ``False``
+    -- nothing written -- where the statement is unavailable (SQLite), so the
+    caller keeps the ORM path.
+    """
+
+    from django.db import connections, router
+    from django.utils.crypto import get_random_string
+
+    from accounts.session_store import combined_cycle_write
+    from accounts_ext.models import IdentityState
+    from courses.services.member_home_cache import note_user_created_in_request
+    from onboarding.pg_writes import _compile_insert
+
+    using = router.db_for_write(user.__class__)
+    if not combined_cycle_write(using):
+        return False
+    account = sociallogin.account
+    if not getattr(account, "provider", "") or not getattr(account, "uid", ""):
+        return False
+
+    generated_username = not user.username
+    for attempt in (0, 1):
+        if generated_username:
+            user.username = get_random_string(8, "abcdefghijklmnopqrstuvwxyz0123456789")
+        user.pk = None
+        user_sql, user_params = _compile_insert(user, using=using, returning="id")
+        ident_sql, ident_params = _compile_insert(
+            IdentityState(normalized_email=normalize_account_email(user.email)),
+            using=using,
+            references={"user_id": "id"},
+            source="u_row",
+        )
+        account.pk = None
+        account.user_id = None
+        social_sql, social_params = _compile_insert(
+            account, using=using, references={"user_id": "id"}, source="u_row", returning="id"
+        )
+        ctes = [f"u_row AS ({user_sql})", f"new_ident AS ({ident_sql})", f"s_row AS ({social_sql})"]
+        params = [*user_params, *ident_params, *social_params]
+        for index, address in enumerate(addresses):
+            address.pk = None
+            address_sql, address_params = _compile_insert(
+                address,
+                using=using,
+                references={"user_id": "id"},
+                source="u_row",
+                returning="id",
+            )
+            ctes.append(f"e{index} AS ({address_sql})")
+            params.extend(address_params)
+        address_ids = " UNION ALL ".join(f"SELECT id FROM e{i}" for i in range(len(addresses)))
+        sql = f"WITH {', '.join(ctes)} SELECT (SELECT id FROM u_row), (SELECT id FROM s_row), " + (
+            f"ARRAY({address_ids})" if addresses else "ARRAY[]::bigint[]"
+        )
+        connection = connections[using]
+        try:
+            # A failed statement poisons an enclosing transaction (tests); in
+            # autocommit it is simply refused, with no extra round trips.
+            if connection.in_atomic_block:
+                with transaction.atomic(using=using), connection.cursor() as cursor:
+                    cursor.execute(sql, params)
+                    row = cursor.fetchone()
+            else:
+                with connection.cursor() as cursor:
+                    cursor.execute(sql, params)
+                    row = cursor.fetchone()
+        except IntegrityError as exc:
+            if attempt == 0 and generated_username and "username" in str(exc):
+                continue
+            raise
+        break
+    user_id, account_id, address_pks = row
+    user.pk = user_id
+    user._state.adding = False
+    user._state.db = using
+    account.user = user
+    account.pk = account.id = account_id
+    account._state.adding = False
+    account._state.db = using
+    for address, address_pk in zip(addresses, address_pks, strict=True):
+        address.pk = address_pk
+        address.user = user
+        address._state.adding = False
+        address._state.db = using
+    note_user_created_in_request(user.pk)
+    # The ``post_save`` receivers still run (``auth.user_created``, the
+    # learner-state stamp, anything a deployment connects), flagged ``raw``
+    # because the rows they would otherwise insert -- the identity state --
+    # are already in the statement above.  The member-home drop is skipped
+    # for an account created in this request.
+    post_save.send(
+        sender=type(user),
+        instance=user,
+        created=True,
+        raw=True,
+        using=using,
+        update_fields=None,
+    )
+    return True
 
 
 class FastEmailVerificationStage(_AllauthEmailVerificationStage):
@@ -2266,7 +2421,6 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         user = sociallogin.user
         user.set_unusable_password()
         account_adapter = get_account_adapter()
-        account_adapter.populate_username(request, user)
         addresses, primary = _signup_email_addresses(
             request,
             user,
@@ -2280,16 +2434,26 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
             # provider button (``timezone_preference.js``): stored here, the
             # first page after sign-up has no timezone to POST.
             user.preferred_timezone = browser_timezone_name(request) if request else ""
-        user.save()
-        sociallogin.account.user = user
-        sociallogin.account.save()
-        if socialaccount_app_settings.STORE_TOKENS and sociallogin.token:
-            sociallogin.token.account = sociallogin.account
-            sociallogin.token.save()
-        for address in addresses:
-            address.user = user
-        if addresses:
-            EmailAddress.objects.bulk_create(addresses)
+        phone_pending = bool(sociallogin.phone and account_adapter._has_phone_impl)
+        stores_token = bool(socialaccount_app_settings.STORE_TOKENS and sociallogin.token)
+        if (
+            not stores_token
+            and not phone_pending
+            and _create_signup_in_one_statement(request, sociallogin, user, addresses)
+        ):
+            pass
+        else:
+            account_adapter.populate_username(request, user)
+            user.save()
+            sociallogin.account.user = user
+            sociallogin.account.save()
+            if stores_token:
+                sociallogin.token.account = sociallogin.account
+                sociallogin.token.save()
+            for address in addresses:
+                address.user = user
+            if addresses:
+                EmailAddress.objects.bulk_create(addresses)
         EmailAddress.objects.fill_cache_for_user(user, addresses)
         if primary and (user_email(user) or "").lower() != primary.email.lower():
             # As ``setup_user_email``: the account email follows the primary
@@ -2340,7 +2504,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
             )
 
         account = getattr(sociallogin, "account", None)
-        candidates_by_id, matched_email_by_id = _candidate_users_for_verified_emails(
+        candidates_by_id, matched_email_by_id, any_claim = _candidate_users_and_claim(
             emails,
             provider=getattr(account, "provider", "") or "",
             uid=getattr(account, "uid", "") or "",
@@ -2349,7 +2513,8 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         if not candidate_ids:
             # An address some account claims without proof (an unverified
             # password account) must not be taken over or duplicated.
-            if _any_address_claimed_by_any_account(emails):
+            # (Answered by the candidate statement itself: no second read.)
+            if any_claim:
                 _deny_link(
                     request=request,
                     sociallogin=sociallogin,
