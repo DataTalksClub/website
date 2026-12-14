@@ -447,8 +447,11 @@ def attach_guest_response(response_id, user, certificate: bool) -> bool:
 
 def after_submit(response: SurveyResponse, user) -> bool:
     """Link and queue mail. Return whether the mail asks for newsletter confirmation."""
-    response.user = user
-    response.save(update_fields=["user"])
+    # take() stores the owner in the response INSERT itself; only link here when
+    # the row does not carry this account yet (guest continuation, confirmation).
+    if response.user_id != (user.pk if user is not None else None):
+        response.user = user
+        response.save(update_fields=["user"])
     apply_profile_answers(user, response.version.definition, response.answers, only_blank=True)
     if _uses_submit_first(response):
         if response.certificate_requested:

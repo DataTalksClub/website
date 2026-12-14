@@ -4,7 +4,8 @@ import hashlib
 import secrets
 import uuid
 
-from django.db import transaction
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Max
 from django.utils import timezone
 
@@ -16,6 +17,69 @@ validate = validate_definition
 
 class SurveyError(ValueError):
     pass
+
+
+#: Seconds the public take page's survey payload stays cached.  Versions are
+#: append-only and every status change goes through publish()/close()/reopen()
+#: below (each invalidates), so the TTL only bounds direct writers that bypass
+#: this module (one-off historic imports), which converge shortly after.
+TAKE_CACHE_TIMEOUT = 300
+_TAKE_CACHE_KEY_PREFIX = "surveys:take-live:v1:"
+
+#: The signed-out fresh-form view-model is keyed by the immutable version id,
+#: so it needs no invalidation: a published version's definition never changes.
+TAKE_QUESTIONS_CACHE_TIMEOUT = 3600
+_TAKE_QUESTIONS_KEY_PREFIX = "surveys:take-questions:v1:"
+
+
+def _take_cache_key(slug: str) -> str:
+    return f"{_TAKE_CACHE_KEY_PREFIX}{slug}"
+
+
+def take_questions_cache_key(version_id) -> str:
+    """Cache key for the signed-out fresh-form view-model of one frozen version."""
+    return f"{_TAKE_QUESTIONS_KEY_PREFIX}{version_id}"
+
+
+def invalidate_take_cache(slug: str) -> None:
+    """Drop the cached take payload for ``slug`` now and after commit.
+
+    The immediate delete keeps same-process readers (and tests, which never
+    commit) correct; the ``on_commit`` one closes the race where a concurrent
+    request repopulates the key from still-uncommitted rows while publish()
+    runs inside a larger transaction (e.g. patch_survey_definition).
+    """
+    key = _take_cache_key(slug)
+    cache.delete(key)
+    transaction.on_commit(lambda: cache.delete(key))
+
+
+def get_cached_live_take(slug: str) -> tuple[Survey, SurveyVersion] | None:
+    """The survey and its live version for the public take page, cached.
+
+    One ``SurveyVersion ... JOIN survey`` query on a miss, zero on a hit:
+    the payload (survey fields, frozen definition) is immutable while cached,
+    because publish()/close()/reopen() invalidate this key.  Unknown slugs,
+    drafts and surveys without a version return ``None`` and are never cached.
+    """
+    key = _take_cache_key(slug)
+    cached = cache.get(key)
+    if cached is not None:
+        survey, version = cached
+        if survey.status == Survey.Status.DRAFT or version is None:
+            return None
+        return survey, version
+    version = (
+        SurveyVersion.objects.select_related("survey")
+        .filter(survey__slug=slug)
+        .order_by("-number")
+        .first()
+    )
+    if version is None or version.survey.status == Survey.Status.DRAFT:
+        return None
+    survey = version.survey
+    cache.set(key, (survey, version), TAKE_CACHE_TIMEOUT)
+    return survey, version
 
 
 def public_editions():
@@ -56,12 +120,14 @@ def publish(survey: Survey) -> SurveyVersion:
     )
     survey.status = Survey.Status.OPEN
     survey.save(update_fields=["status", "updated_at"])
+    invalidate_take_cache(survey.slug)
     return version
 
 
 def close(survey: Survey) -> None:
     survey.status = Survey.Status.CLOSED
     survey.save(update_fields=["status", "updated_at"])
+    invalidate_take_cache(survey.slug)
 
 
 def reopen(survey: Survey) -> None:
@@ -69,6 +135,7 @@ def reopen(survey: Survey) -> None:
         raise SurveyError("Publish a version before opening the survey.")
     survey.status = Survey.Status.OPEN
     survey.save(update_fields=["status", "updated_at"])
+    invalidate_take_cache(survey.slug)
 
 
 def token_digest(token: str) -> str:
@@ -95,40 +162,71 @@ def submit_response(
     newsletter_requested: bool = False,
     certificate_requested: bool = False,
     certificate_name: str = "",
+    user=None,
 ) -> tuple[SurveyResponse, str | None]:
-    """``submit`` that also returns the response; every new response gets a tree share id."""
+    """``submit`` that also returns the response; every new response gets a tree share id.
+
+    The insert is optimistic: one statement in the common case (the savepoint is
+    the PostgreSQL-safe guard for the rare repeated-token race, where the unique
+    ``(version, submission_token)`` constraint fires and the first row is read
+    back).  The owner travels in the same INSERT, so linking needs no UPDATE.
+    """
     edit_token = secrets.token_urlsafe(32)
-    response, created = SurveyResponse.objects.get_or_create(
-        version=version,
-        submission_token=token,
-        defaults={
-            "answers": answers,
-            "edit_token_digest": token_digest(edit_token),
-            "contact_email": contact_email,
-            "contact_purpose": (version.definition.get("contact") or {}).get("purpose", "")
-            if contact_email
-            else "",
-            "share_id": uuid.uuid4(),
-            "respondent_name": respondent_name,
-            "newsletter_requested": newsletter_requested,
-            "certificate_requested": certificate_requested,
-            "certificate_name": certificate_name if certificate_requested else "",
-        },
-    )
-    return response, (edit_token if created else None)
+    try:
+        with transaction.atomic():
+            response = SurveyResponse.objects.create(
+                version=version,
+                submission_token=token,
+                answers=answers,
+                edit_token_digest=token_digest(edit_token),
+                contact_email=contact_email,
+                contact_purpose=(version.definition.get("contact") or {}).get("purpose", "")
+                if contact_email
+                else "",
+                share_id=uuid.uuid4(),
+                respondent_name=respondent_name,
+                newsletter_requested=newsletter_requested,
+                certificate_requested=certificate_requested,
+                certificate_name=certificate_name if certificate_requested else "",
+                user=user,
+            )
+    except IntegrityError:
+        existing = (
+            SurveyResponse.objects.select_related("version__survey")
+            .filter(version=version, submission_token=token)
+            .first()
+        )
+        if existing is None:
+            raise
+        return existing, None
+    return response, edit_token
 
 
 def submit_without_edit_link(version, token, answers, *, newsletter_requested=False):
-    """Record the response before account entry, without giving it a bearer edit token."""
-    return SurveyResponse.objects.get_or_create(
-        version=version,
-        submission_token=token,
-        defaults={
-            "answers": answers,
-            "share_id": uuid.uuid4(),
-            "newsletter_requested": newsletter_requested,
-        },
-    )
+    """Record the response before account entry, without a bearer edit token.
+
+    Optimistic like :func:`submit_response`: one INSERT in the common case, the
+    first row read back on a repeated submission token.
+    """
+    try:
+        with transaction.atomic():
+            response = SurveyResponse.objects.create(
+                version=version,
+                submission_token=token,
+                answers=answers,
+                share_id=uuid.uuid4(),
+                newsletter_requested=newsletter_requested,
+            )
+    except IntegrityError:
+        existing = (
+            SurveyResponse.objects.select_related("version__survey")
+            .filter(version=version, submission_token=token)
+            .first()
+        )
+        if existing is None:
+            raise
+        return existing, False
+    return response, True
 
 
 def find_editable(slug: str, token: str) -> SurveyResponse | None:

@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib.auth import login
 from django.core import signing
+from django.core.cache import cache
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponsePermanentRedirect
 from django.http.request import QueryDict
@@ -42,7 +43,7 @@ from .definition import (
     option_info_path,
     tally,
 )
-from .models import COMMUNITY_SERIES, Survey, SurveyResponse
+from .models import COMMUNITY_SERIES, Survey, SurveyResponse, SurveyVersion
 
 PUBLIC_MIN_COUNT = 5
 VERSION_MARKER_SALT = "surveys.take-version"
@@ -195,7 +196,9 @@ def _prefill(definition, response) -> QueryDict:
 
 def render_form(request, survey, definition, *, posted, errors, known=None, **extra):
     """The take template, for a respondent (take, edit) or for staff (preview)."""
-    questions = _form_questions(definition, posted, errors, known)
+    questions = extra.pop("prebuilt_questions", None)
+    if questions is None:
+        questions = _form_questions(definition, posted, errors, known)
     context = {
         "survey": survey,
         "definition": definition,
@@ -227,12 +230,12 @@ def _submitted_version(survey, live_version, posted):
     if marker is None:
         # The 2026–2027 survey was already open before version markers existed.
         # Let any form opened before the v8 publication finish against v7.
-        if (
-            survey.slug == "community-survey-2026"
-            and live_version.number == 8
-            and timezone.now() - live_version.published_at < timedelta(days=1)
-        ):
-            return survey.versions.filter(number=7).first() or live_version
+        if survey.slug == "community-survey-2026" and live_version.number == 8:
+            # The cutover compares the wall clock against the frozen row, so
+            # re-read it: the take payload may be served from the cache.
+            live_version = SurveyVersion.objects.filter(pk=live_version.pk).first() or live_version
+            if timezone.now() - live_version.published_at < timedelta(days=1):
+                return survey.versions.filter(number=7).first() or live_version
         return live_version
 
     try:
@@ -246,13 +249,31 @@ def _submitted_version(survey, live_version, posted):
     return survey.versions.filter(number=number).first()
 
 
+def _anon_form_questions(definition, version_id):
+    """The fresh-form view-model for signed-out visitors, cached by frozen version.
+
+    With no posted answers, no errors and no known profile answers the rows are
+    identical for every anonymous visitor (the per-request CSRF token, the
+    submission token and the version marker render outside these rows), so the
+    built list is shared.  A published version's definition never changes, and
+    the key carries the version id, so no invalidation is needed.
+    """
+    key = services.take_questions_cache_key(version_id)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    questions = _form_questions(definition, None, {}, {})
+    cache.set(key, questions, services.TAKE_QUESTIONS_CACHE_TIMEOUT)
+    return questions
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def take(request, slug):
-    survey = get_object_or_404(Survey, slug=slug)
-    version = survey.live_version
-    if survey.status == Survey.Status.DRAFT or version is None:
+    cached = services.get_cached_live_take(slug)
+    if cached is None:
         raise Http404
+    survey, version = cached
     if survey.status == Survey.Status.CLOSED:
         return render(request, "surveys/closed.html", {"survey": survey})
     user = request.user if request.user.is_authenticated else None
@@ -289,6 +310,9 @@ def take(request, slug):
             known=known,
             token=token,
             version_marker=_version_marker(version, token),
+            prebuilt_questions=(
+                _anon_form_questions(definition, version.pk) if user is None else None
+            ),
             **_respondent_context(request, user, offer_account=not survey.account_after_submit),
         )
     posted = request.POST.copy()
@@ -340,6 +364,7 @@ def take(request, slug):
             newsletter_requested=newsletter,
             certificate_requested=certificate,
             certificate_name=respondents.profile_full_name(user) if certificate else "",
+            user=user,
         )
         newsletter_confirmation_sent = bool(
             edit_token and user and respondents.after_submit(response, user)

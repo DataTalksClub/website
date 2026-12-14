@@ -85,6 +85,9 @@ class Command(BaseCommand):
                 published = services.publish(survey)
                 # publish() opens the survey on its own row; put the status back.
                 Survey.objects.filter(pk=survey.pk).update(status=status)
+                # The queryset update bypasses save() signals; retire the take
+                # payload publish() cached under the open status explicitly.
+                services.invalidate_take_cache(survey.slug)
                 self._verify(survey, before, published)
         self.stdout.write(
             json.dumps(

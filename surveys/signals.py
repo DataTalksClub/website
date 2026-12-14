@@ -4,11 +4,13 @@ from functools import partial
 
 from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
+from django.core.cache import cache
 from django.db import transaction
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from . import respondents
+from . import respondents, services
+from .models import Survey, SurveyVersion
 
 
 @receiver(user_signed_up)
@@ -37,3 +39,32 @@ def issue_survey_certificate_for_verified_address(
         using=using,
         robust=True,
     )
+
+
+@receiver(post_save, sender=Survey)
+def drop_take_cache_for_survey(sender, instance, **kwargs):
+    """Any survey write retires the cached take payload for its slug.
+
+    The service layer already invalidates on publish()/close()/reopen(); the
+    signal also covers direct writers (one-off historic imports, the test
+    suite's rolled-back rows) so a take never serves a payload the database
+    no longer holds.
+    """
+    services.invalidate_take_cache(instance.slug)
+
+
+@receiver(post_delete, sender=Survey)
+def drop_take_cache_for_deleted_survey(sender, instance, **kwargs):
+    services.invalidate_take_cache(instance.slug)
+
+
+@receiver(post_save, sender=SurveyVersion)
+def drop_caches_for_version(sender, instance, **kwargs):
+    """A version write retires its questions fragment and the survey payload.
+
+    Versions are append-only, so in production this fires only for a brand-new
+    version (whose keys are not cached yet); in the test suite it clears the
+    keys a rolled-back row with a reused id left behind.
+    """
+    cache.delete(services.take_questions_cache_key(instance.pk))
+    services.invalidate_take_cache(instance.survey.slug)
