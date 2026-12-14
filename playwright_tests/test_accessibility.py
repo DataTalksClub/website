@@ -1254,7 +1254,7 @@ def _learner_scenario(recorder: ScenarioRecorder) -> set[str]:
     recorder.scan(
         "learner.certificate-graduation",
         "enrollment",
-        text="Download",
+        text="View and share",
     )
 
     campaign = recorder.environment.objects["campaign"]
