@@ -10,19 +10,30 @@ reached by its own path, never by a query, the session or a switch.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from django.db import connection
+from django.db.models import Count, Q
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
-from courses.course_state import cohort_runs_today, homework_is_live
+from core.ttl_cache import SharedTTLCache
+from courses.course_state import (
+    cohort_last_deadlines,
+    cohort_runs_today,
+    homework_is_live,
+    live_cohort_is_running,
+)
 from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
     DeliveryMode,
+    Project,
+    ProjectState,
     Question,
     SharedLesson,
     SharedModule,
@@ -186,16 +197,261 @@ def _homework_questions(homework) -> list[Question]:
     )
 
 
-def _apply_context(request: HttpRequest, course: Course):
+@dataclass(frozen=True, slots=True)
+class _LessonPublicBundle:
+    """All viewer-independent data for one shared lesson GET in a single cache entry."""
+
+    lesson: SharedLesson
+    siblings: list[SharedLesson]
+    body_html: str
+    description: str
+    document_title: str
+    video_embed_url: str
+    video_watch_url: str
+    curriculum_modules: list[SharedModule]
+    course_cohorts_by_id: dict[int, Cohort]
+    shared_placements_by_cohort: dict[int, list[CohortSharedModule]]
+    default_rail_placement: CohortSharedModule | None
+    last_deadlines: dict[int, object]
+    homework_questions_by_hw_id: dict[int, list[Question]] = field(default_factory=dict)
+    cohort_projects_by_cohort_id: dict[int, list[Project]] = field(default_factory=dict)
+
+
+_SHARED_LESSON_PUBLIC_CACHE: SharedTTLCache[
+    tuple[str, str, str, str, tuple[str, ...]], _LessonPublicBundle | None
+] = SharedTTLCache(
+    "courses.shared_lesson_public",
+    ttl_seconds=3600.0,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.course",
+            "courses.cohort",
+            "courses.homework",
+            "courses.question",
+            "courses.project",
+            "courses.cohortsharedmodule",
+            "courses.sharedmodule",
+            "courses.sharedcurriculum",
+            "courses.sharedlesson",
+            "cb_coursework.reviewcriteriaset",
+        }
+    ),
+)
+
+
+def _lesson_savepoint_scope() -> tuple[str, ...]:
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def _lesson_public_cache_entry(
+    course_slug: str, module_slug: str, lesson_slug: str
+) -> tuple[
+    SharedTTLCache[tuple[str, str, str, str, tuple[str, ...]], _LessonPublicBundle | None],
+    tuple[str, str, str, str, tuple[str, ...]],
+]:
+    today = timezone.localdate(timezone.now()).isoformat()
+    return (
+        _SHARED_LESSON_PUBLIC_CACHE,
+        (course_slug, module_slug, lesson_slug, today, _lesson_savepoint_scope()),
+    )
+
+
+def _lesson_public_bundle(
+    course_slug: str, module_slug: str, lesson_slug: str
+) -> _LessonPublicBundle | None:
+    """Load the lesson's complete viewer-independent bundle from ``SharedTTLCache``.
+
+    Batched with ``LearnerState`` and lapsed chrome in one ``default.get_many``
+    at the top of ``shared_lesson_view`` so signed-in lesson GETs make zero
+    ``anonymous_pages`` round trips and zero duplicate question/placement reads.
+    """
+
+    cache_obj, cache_key = _lesson_public_cache_entry(course_slug, module_slug, lesson_slug)
+
+    def build() -> _LessonPublicBundle | None:
+        from courses.registration import youtube_embed_url
+
+        lesson = (
+            SharedLesson.objects.filter(
+                module__curriculum__course__slug=course_slug,
+                module__curriculum__course__visible=True,
+                module__slug=module_slug,
+                published=True,
+                slug=lesson_slug,
+            )
+            .select_related("module", "module__curriculum", "module__curriculum__course")
+            .defer(*(f"module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS))
+            .first()
+        )
+        if lesson is None:
+            return None
+        siblings = list(
+            SharedLesson.objects.filter(module_id=lesson.module_id, published=True)
+            .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+            .order_by("position", "id")
+        )
+        module = lesson.module
+        course = module.curriculum.course
+        body_html = lesson_body_html(lesson.rendered_html, lesson.title)
+        description = lesson_description(
+            lesson.rendered_html,
+            fallback=lesson.summary
+            or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
+        )
+        document_title = lesson_document_title(lesson, module, course)
+        raw_embed_url = youtube_embed_url(lesson.video_url)
+        video_embed_url = (
+            raw_embed_url if raw_embed_url.startswith("https://www.youtube.com/embed/") else ""
+        )
+        video_watch_url = video_embed_url.replace(
+            "https://www.youtube.com/embed/", "https://www.youtube.com/watch?v=", 1
+        )
+        published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
+        curriculum_modules = list(
+            SharedModule.objects.filter(
+                curriculum_id=module.curriculum_id,
+                published=True,
+                retired_at__isnull=True,
+            )
+            .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+            .annotate(lesson_count=Count("lessons", filter=published_lessons))
+            .order_by("position", "id")
+        )
+        course_cohorts = list(Cohort.objects.filter(course_id=course.pk))
+        course_cohorts_by_id = {c.pk: c for c in course_cohorts}
+        shared_cohort_ids = [
+            c.pk
+            for c in course_cohorts
+            if c.curriculum_format == "shared" and c.curriculum_source != "github_archive"
+        ]
+        shared_placements_by_cohort: dict[int, list[CohortSharedModule]] = {
+            cid: [] for cid in shared_cohort_ids
+        }
+        if shared_cohort_ids:
+            for placement in (
+                CohortSharedModule.objects.filter(cohort_id__in=shared_cohort_ids)
+                .select_related("shared_module", "terminal_homework")
+                .defer(*(f"shared_module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS))
+                .order_by("position", "id")
+            ):
+                shared_placements_by_cohort[placement.cohort_id].append(placement)
+
+        # Default rail placement: newest visible cohort setting terminal homework for this module.
+        default_rail_placement: CohortSharedModule | None = None
+        visible_candidates: list[tuple[tuple, CohortSharedModule]] = []
+        for cid, placements in shared_placements_by_cohort.items():
+            cohort = course_cohorts_by_id.get(cid)
+            if cohort is None or not cohort.visible:
+                continue
+            for placement in placements:
+                if (
+                    placement.shared_module_id == module.pk
+                    and placement.terminal_homework_id is not None
+                ):
+                    placement.cohort = cohort
+                    visible_candidates.append(((cohort.year, cohort.identifier), placement))
+        if visible_candidates:
+            visible_candidates.sort(key=lambda item: item[0], reverse=True)
+            default_rail_placement = visible_candidates[0][1]
+        else:
+            default_rail_placement = (
+                CohortSharedModule.objects.filter(
+                    shared_module_id=module.pk,
+                    cohort__visible=True,
+                    terminal_homework__isnull=False,
+                )
+                .select_related("cohort", "terminal_homework")
+                .order_by("-cohort__year", "-cohort__identifier")
+                .first()
+            )
+
+        visible_cohort_ids = [c.pk for c in course_cohorts if c.visible]
+        if (
+            default_rail_placement is not None
+            and default_rail_placement.cohort_id not in visible_cohort_ids
+        ):
+            visible_cohort_ids.append(default_rail_placement.cohort_id)
+        last_deadlines: dict[int, object] = (
+            dict(cohort_last_deadlines(visible_cohort_ids)) if visible_cohort_ids else {}
+        )
+
+        hw_ids: set[int] = set()
+        for placements in shared_placements_by_cohort.values():
+            for placement in placements:
+                if (
+                    placement.shared_module_id == module.pk
+                    and placement.terminal_homework_id is not None
+                ):
+                    hw_ids.add(placement.terminal_homework_id)
+        if (
+            default_rail_placement is not None
+            and default_rail_placement.terminal_homework_id is not None
+        ):
+            hw_ids.add(default_rail_placement.terminal_homework_id)
+        homework_questions_by_hw_id: dict[int, list[Question]] = {hw_id: [] for hw_id in hw_ids}
+        if hw_ids:
+            for q in Question.objects.filter(homework_id__in=hw_ids).order_by("id"):
+                homework_questions_by_hw_id[q.homework_id].append(q)
+
+        project_cohort_ids = list(
+            {
+                *(c.pk for c in course_cohorts if c.visible and c.curriculum_format == "shared"),
+                *([default_rail_placement.cohort_id] if default_rail_placement is not None else []),
+            }
+        )
+        cohort_projects_by_cohort_id: dict[int, list[Project]] = {
+            cid: [] for cid in project_cohort_ids
+        }
+        if project_cohort_ids:
+            for proj in (
+                Project.objects.filter(course_id__in=project_cohort_ids)
+                .exclude(state=ProjectState.CLOSED.value)
+                .select_related("course__course", "criteria_set")
+                .order_by("submission_due_date", "pk")
+            ):
+                cohort_projects_by_cohort_id[proj.course_id].append(proj)
+
+        return _LessonPublicBundle(
+            lesson=lesson,
+            siblings=siblings,
+            body_html=body_html,
+            description=description,
+            document_title=document_title,
+            video_embed_url=video_embed_url,
+            video_watch_url=video_watch_url,
+            curriculum_modules=curriculum_modules,
+            course_cohorts_by_id=course_cohorts_by_id,
+            shared_placements_by_cohort=shared_placements_by_cohort,
+            default_rail_placement=default_rail_placement,
+            last_deadlines=last_deadlines,
+            homework_questions_by_hw_id=homework_questions_by_hw_id,
+            cohort_projects_by_cohort_id=cohort_projects_by_cohort_id,
+        )
+
+    return cache_obj.get_or_compute(cache_key, build)
+
+
+def _apply_context(
+    request: HttpRequest,
+    course: Course,
+    *,
+    cohorts_by_id: dict[int, Cohort] | None = None,
+):
     """Resolve the delivery context and mark privacy when it varies."""
 
-    context = resolve_delivery_context(request, course)
+    context = resolve_delivery_context(request, course, cohorts_by_id=cohorts_by_id)
     if context.varies_response:
         request.private_response_required = True
     return context
 
 
-def _delivery_panel(course: Course, context) -> dict[str, object]:
+def _delivery_panel(
+    course: Course,
+    context,
+    *,
+    placements_by_cohort: dict[int, list[CohortSharedModule]] | None = None,
+) -> dict[str, object]:
     placements: list[CohortSharedModule] = []
     archive_cohort = None
     cohort = context.cohort
@@ -203,7 +459,10 @@ def _delivery_panel(course: Course, context) -> dict[str, object]:
         if cohort.curriculum_source == "github_archive":
             archive_cohort = cohort
         elif cohort.curriculum_format == "shared":
-            placements = _cohort_placements(cohort.pk)
+            if placements_by_cohort is not None and cohort.pk in placements_by_cohort:
+                placements = placements_by_cohort[cohort.pk]
+            else:
+                placements = _cohort_placements(cohort.pk)
     return {
         "delivery_cohort": cohort,
         "delivery_source": context.source,
@@ -312,7 +571,16 @@ class RailDelivery:
         return self.placement.terminal_homework if self.placement is not None else None
 
 
-def _rail_delivery(course: Course, module: SharedModule, panel: dict[str, object]) -> RailDelivery:
+_UNSET = object()
+
+
+def _rail_delivery(
+    course: Course,
+    module: SharedModule,
+    panel: dict[str, object],
+    *,
+    default_placement: object = _UNSET,
+) -> RailDelivery:
     """Resolve the module's homework placement for a cohort-free page.
 
     The reader's own cohort decides while it is running (even when it sets no
@@ -332,7 +600,9 @@ def _rail_delivery(course: Course, module: SharedModule, panel: dict[str, object
             return RailDelivery(own_placement, self_paced=False)
         if own_placement is None and cohort_runs_today(own):
             return RailDelivery(None, self_paced=False)
-    placement = rail_placement(course, module, None)
+    placement = (
+        rail_placement(course, module, None) if default_placement is _UNSET else default_placement
+    )
     live = placement is not None and homework_is_live(placement.cohort, placement.terminal_homework)
     return RailDelivery(placement, self_paced=not live)
 
@@ -351,7 +621,14 @@ def _homework_url(course: Course, module: SharedModule, delivery: RailDelivery) 
     return f"/courses/{course.slug}/{cohort.identifier}/homework/{homework.slug}"
 
 
-def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery, reuse=None):
+def _rail_homework_state(
+    request: HttpRequest,
+    context,
+    delivery: RailDelivery,
+    reuse=None,
+    *,
+    questions: list[Question] | None = None,
+):
     """The signed-in learner's status on a running cohort's homework, else ``None``."""
 
     homework = delivery.homework
@@ -375,7 +652,7 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery, 
             questions=(
                 reuse.full_questions
                 if reuse.full_questions is not None
-                else _homework_questions(homework)
+                else (questions if questions is not None else _homework_questions(homework))
             ),
             submission=reuse.submission,
             submission_loaded=True,
@@ -411,7 +688,7 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery, 
         course=cohort,
         enrollment=context.enrollments.get(cohort.pk) if loaded else None,
         enrollment_loaded=loaded,
-        questions=_homework_questions(homework),
+        questions=questions if questions is not None else _homework_questions(homework),
         submission=submission,
         submission_loaded=submission_loaded,
         answers=answers,
@@ -526,14 +803,47 @@ def shared_lesson_view(
     module_slug: str,
     lesson_slug: str,
 ) -> HttpResponse:
-    batch_homework_default_reads((), user=request.user)
-    bundle = _lesson_bundle(course_slug, module_slug, lesson_slug)
+    batch_homework_default_reads(
+        [_lesson_public_cache_entry(course_slug, module_slug, lesson_slug)],
+        user=request.user,
+    )
+    bundle = _lesson_public_bundle(course_slug, module_slug, lesson_slug)
     if bundle is None:
         raise Http404("No published lesson matches the given path.")
-    lesson, siblings, lesson_html, lesson_description_text, lesson_title = bundle
+    lesson = bundle.lesson
+    siblings = bundle.siblings
+    lesson_html = bundle.body_html
+    lesson_description_text = bundle.description
+    lesson_title = bundle.document_title
     module = lesson.module
     course = module.curriculum.course
-    context = _apply_context(request, course)
+
+    # Seed the per-request ``cohort_runs_today`` memo from the bundle's daily
+    # deadlines so ``homework_is_live`` / ``cohort_runs_today`` never trigger
+    # separate ``anonymous_pages`` round trips.
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None and bundle.last_deadlines is not None:
+        today = timezone.localdate()
+        for cid, cohort in bundle.course_cohorts_by_id.items():
+            if cohort.visible:
+                memo[("courses.cohort_runs_today", cid, today)] = live_cohort_is_running(
+                    cohort, today, bundle.last_deadlines.get(cid)
+                )
+        if (
+            bundle.default_rail_placement is not None
+            and bundle.default_rail_placement.cohort_id not in bundle.course_cohorts_by_id
+        ):
+            def_cohort = bundle.default_rail_placement.cohort
+            memo[("courses.cohort_runs_today", def_cohort.pk, today)] = live_cohort_is_running(
+                def_cohort, today, bundle.last_deadlines.get(def_cohort.pk)
+            )
+
+    if bundle.cohort_projects_by_cohort_id:
+        request._rail_cohort_projects = dict(bundle.cohort_projects_by_cohort_id)  # type: ignore[attr-defined]
+
+    context = _apply_context(request, course, cohorts_by_id=bundle.course_cohorts_by_id)
     index = next((i for i, item in enumerate(siblings) if item.pk == lesson.pk), 0)
     previous_lesson = siblings[index - 1] if index > 0 else None
     next_lesson = siblings[index + 1] if index + 1 < len(siblings) else None
@@ -541,34 +851,40 @@ def shared_lesson_view(
     def lesson_path(target: SharedLesson) -> str:
         return f"/courses/{course.slug}/{module.slug}/{target.slug}"
 
-    panel = _delivery_panel(course, context)
+    panel = _delivery_panel(
+        course, context, placements_by_cohort=bundle.shared_placements_by_cohort
+    )
     # The rail shows the same homework row as the module page does.
-    delivery = _rail_delivery(course, module, panel)
+    delivery = _rail_delivery(
+        course, module, panel, default_placement=bundle.default_rail_placement
+    )
     rail_homework = delivery.homework
+    preloaded_questions = (
+        bundle.homework_questions_by_hw_id.get(rail_homework.pk)
+        if rail_homework is not None
+        else None
+    )
     # Build the rail in the view (as the module page does) so the template's
     # ``course_rail_outline`` tag reuses it instead of rebuilding the rail --
     # its read-marks query and shared-curriculum lookup -- inside the
     # outermost template render.
-    rail = course_rail(request.user, module)
+    rail = course_rail(request.user, module, modules=bundle.curriculum_modules)
     # The anchored-question block loads the reader's submission and draft for
     # this homework; the rail's homework state below reuses those rows instead
     # of reading them a second time.
     embedded_context, embedded_found = _lesson_homework_context(
-        request, course, module, lesson, rail_homework, context
+        request,
+        course,
+        module,
+        lesson,
+        rail_homework,
+        context,
+        questions=preloaded_questions,
     )
     module_path = f"/courses/{course.slug}/{module.slug}"
     canonical_path = f"/courses/{course.slug}/{module.slug}/{lesson.slug}"
     canonical_url = f"https://datatalks.club{canonical_path}"
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
-    from courses.registration import youtube_embed_url
-
-    raw_embed_url = youtube_embed_url(lesson.video_url)
-    video_embed_url = (
-        raw_embed_url if raw_embed_url.startswith("https://www.youtube.com/embed/") else ""
-    )
-    video_watch_url = video_embed_url.replace(
-        "https://www.youtube.com/embed/", "https://www.youtube.com/watch?v=", 1
-    )
     return render(
         request,
         "courses/shared_lesson.html",
@@ -580,8 +896,8 @@ def shared_lesson_view(
             "lesson_document_title": lesson_title,
             "lesson_description": lesson_description_text,
             "lesson_html": lesson_html,
-            "video_embed_url": video_embed_url,
-            "video_watch_url": video_watch_url,
+            "video_embed_url": bundle.video_embed_url,
+            "video_watch_url": bundle.video_watch_url,
             "lesson_edit_url": shared_lesson_edit_url(
                 course, module, lesson, cohort=panel["delivery_cohort"]
             ),
@@ -603,7 +919,11 @@ def shared_lesson_view(
             "rail_cohort": delivery.cohort,
             "rail_homework": rail_homework,
             "rail_homework_state": _rail_homework_state(
-                request, context, delivery, reuse=embedded_found
+                request,
+                context,
+                delivery,
+                reuse=embedded_found,
+                questions=preloaded_questions,
             ),
             "rail_self_paced": delivery.self_paced,
             "canonical_url": canonical_url,
@@ -613,7 +933,9 @@ def shared_lesson_view(
     )
 
 
-def _lesson_homework_context(request, course, module, lesson, rail_homework, context=None):
+def _lesson_homework_context(
+    request, course, module, lesson, rail_homework, context=None, *, questions=None
+):
     """The questions of the module's homework that are anchored to this lesson.
 
     Returns ``(context, found)``: the template context of the anchored block
@@ -632,7 +954,15 @@ def _lesson_homework_context(request, course, module, lesson, rail_homework, con
         # this course: hand them to the embedded-homework lookup instead of
         # reading the same rows a second time via viewer_enrollments.
         enrollments = ReaderEnrollments(by_cohort=dict(context.enrollments))
-    found = lesson_embedded(request, course, module, lesson, rail_homework, enrollments=enrollments)
+    found = lesson_embedded(
+        request,
+        course,
+        module,
+        lesson,
+        rail_homework,
+        enrollments=enrollments,
+        questions=questions,
+    )
     if found is None:
         return {}, None
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]

@@ -12,6 +12,7 @@ from courses.services.invite_links import (
     remember_invite_visit,
 )
 from courses.views.course_page_context import (
+    cohort_public_cache_entry,
     cohort_public_or_none,
     cohort_series_path,
     course_family_page_context,
@@ -19,6 +20,7 @@ from courses.views.course_page_context import (
     course_page_context,
     course_page_data,
 )
+from courses.views.homework_context import batch_homework_default_reads
 
 
 def course_view(
@@ -38,6 +40,10 @@ def course_view(
     cohort page.
     """
 
+    batch_homework_default_reads(
+        [cohort_public_cache_entry(course_slug, cohort_identifier)],
+        user=request.user,
+    )
     public = None
     if cohort_identifier is not None:
         from .shared_course import dispatch_two_segment_path

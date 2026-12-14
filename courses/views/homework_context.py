@@ -477,16 +477,18 @@ def batch_homework_default_reads(
                 and isinstance(raw_learner.get("state"), ls.LearnerState)
             ):
                 memo[ls._MEMO_KEY] = raw_learner["state"]
-            elif cohort_viewer_key:
-                raw_viewer = found.get(cohort_viewer_key)
-                if (
-                    isinstance(raw_viewer, dict)
-                    and raw_viewer.get("user_id") == user.pk
-                    and raw_viewer.get("user_stamp") == u_stamp
-                    and raw_viewer.get("email_stamp") == e_stamp
-                    and isinstance(raw_viewer.get("state"), CohortHomeworkViewerState)
-                ):
-                    memo[_COHORT_VIEWER_MEMO_KEY] = (user.pk, raw_viewer["state"])
+            else:
+                memo[ls._PREFETCH_MISS_MEMO_KEY] = (user.pk, u_stamp, e_stamp)
+                if cohort_viewer_key:
+                    raw_viewer = found.get(cohort_viewer_key)
+                    if (
+                        isinstance(raw_viewer, dict)
+                        and raw_viewer.get("user_id") == user.pk
+                        and raw_viewer.get("user_stamp") == u_stamp
+                        and raw_viewer.get("email_stamp") == e_stamp
+                        and isinstance(raw_viewer.get("state"), CohortHomeworkViewerState)
+                    ):
+                        memo[_COHORT_VIEWER_MEMO_KEY] = (user.pk, raw_viewer["state"])
         except Exception:
             pass
 

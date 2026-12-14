@@ -41,7 +41,10 @@ class SharedLessonQueryShapeTests(SharedWorldTestCase):
         )
 
     def test_lesson_page_skips_sibling_bodies_and_module_overviews(self) -> None:
+        from courses.views.shared_course import _SHARED_LESSON_PUBLIC_CACHE
+
         self.client.get(self.lesson_url())  # warm per-process caches
+        _SHARED_LESSON_PUBLIC_CACHE.clear()  # force cold lesson bundle build to inspect SQL shape
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(self.lesson_url())
 
@@ -60,7 +63,12 @@ class SharedLessonQueryShapeTests(SharedWorldTestCase):
         self.assertEqual(sum('"rendered_html"' in statement for statement in sql), 1, sql)
         self.assertFalse([s for s in sql if "overview_rendered_html" in s], sql)
         self.assertFalse([s for s in sql if "overview_parts" in s], sql)
-        self.assertLessEqual(len(captured), 6, sql)
+        self.assertLessEqual(len(captured), 9, sql)
+        # Warm render serves from the shared lesson bundle with zero SQL.
+        with CaptureQueriesContext(connection) as warm:
+            warm_response = self.client.get(self.lesson_url())
+        self.assertEqual(warm_response.status_code, 200)
+        self.assertEqual(len(warm), 0, [q["sql"] for q in warm])
 
     def test_module_page_still_reads_its_own_overview(self) -> None:
         response = self.client.get(self.module_url())

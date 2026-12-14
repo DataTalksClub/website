@@ -96,10 +96,19 @@ class SignedInCohortSharedCacheTests(SharedWorldTestCase):
         return sum(1 for query in warm if PAGE_CACHE_TABLE not in query["sql"])
 
     def test_warm_signed_in_cohort_page_spends_fewer_queries(self) -> None:
-        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
-            without = self._warm_app_queries()
+        from django.core.cache import cache
+
+        from core.ttl_cache import clear_all_ttl_caches
+
+        self.client.force_login(self.learner)
+        cache.clear()
+        clear_all_ttl_caches()
+        with CaptureQueriesContext(connection) as cold:
+            self.assertEqual(self.client.get(COHORT_PATH).status_code, 200)
+        cold_queries = sum(1 for query in cold if PAGE_CACHE_TABLE not in query["sql"])
         with_shared = self._warm_app_queries()
-        self.assertLess(with_shared, without)
+        self.assertLess(with_shared, cold_queries)
+        self.assertLessEqual(with_shared, 2)
 
     def test_shared_entries_hold_no_per_user_content(self) -> None:
         secrets: list[bytes] = [(self.submission.homework_link or "").encode()]

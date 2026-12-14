@@ -31,7 +31,7 @@ from django.db.models import Q
 logger = logging.getLogger(__name__)
 
 #: Bump when the shape of the value changes.
-LEARNER_STATE_VERSION = 1
+LEARNER_STATE_VERSION = 2
 #: Seconds a built value is served; the backstop for writes that send no
 #: signal and get no explicit bump.  Every covered write bumps the reader's
 #: stamps at once (and again on commit), so the TTL is only a safety net --
@@ -248,6 +248,8 @@ class LearnerState:
     read_units: tuple[int, ...] = ()
     #: The learner's read shared lessons as ``{lesson id: module id}``.
     read_lessons: dict[int, int] = field(default_factory=dict)
+    #: Confirmed invitee counts per inviter registration id (current campaign cohort).
+    invite_counts: dict[int, int] = field(default_factory=dict)
 
 
 # -- keys ----------------------------------------------------------------------
@@ -378,8 +380,371 @@ def bump_learner_for_user(user: Any) -> None:
 # -- build ----------------------------------------------------------------------
 
 
+def _confirmed_invite_count_subquery() -> Any:
+    """Confirmed invitee count for one inviter registration (matches ``invite_links``)."""
+
+    from django.db.models import Count, F, OuterRef, Subquery
+
+    from courses.models.cohort import CourseRegistration
+
+    return Subquery(
+        CourseRegistration.objects.filter(
+            referred_by_id=OuterRef("pk"),
+            campaign_id=F("referred_by__campaign_id"),
+            course_id=F("campaign__current_course_id"),
+            email_confirmed=True,
+        )
+        .exclude(status=CourseRegistration.Status.REJECTED)
+        .exclude(source__startswith="xsell")
+        .exclude(email_normalized=F("referred_by__email_normalized"))
+        .exclude(user__isnull=False, user=F("referred_by__user"))
+        .values("referred_by_id")
+        .annotate(_c=Count("email_normalized", distinct=True))
+        .values("_c")[:1]
+    )
+
+
+def _parse_pg_date(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    from django.utils.dateparse import parse_date
+
+    return parse_date(value)
+
+
+def _parse_pg_datetime(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    from django.utils.dateparse import parse_datetime
+
+    return parse_datetime(value)
+
+
+def _parse_pg_uuid(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    return uuid.UUID(value)
+
+
+def _build_state_postgresql(user: Any, email: str) -> LearnerState:
+    """Read every row ``LearnerState`` holds in one PostgreSQL query."""
+
+    from community_base.homework_steps.models import HomeworkDraft
+    from django.contrib.auth import get_user_model
+    from django.db.models import Exists, OuterRef, Subquery
+    from django.db.models.functions import JSONObject
+
+    from courses.models.cohort import CourseRegistration, Enrollment
+    from courses.models.curriculum import UnitReadState
+    from courses.models.homework import Answer, Submission
+    from courses.models.invite import InviteCode
+    from courses.models.project import ProjectSubmission
+    from courses.models.shared_curriculum import SharedLessonReadState
+    from courses.services.module_homework import _PgJsonArraySubquery
+
+    user_model = get_user_model()
+    reg_filter = Q(user_id=user.pk) | Q(email_normalized=email) if email else Q(user_id=user.pk)
+    row = (
+        user_model._default_manager.filter(pk=user.pk)
+        .annotate(
+            _invite_code=Subquery(
+                InviteCode.objects.filter(user_id=OuterRef("pk")).order_by("id").values("code")[:1]
+            ),
+            _slack_joined=Exists(
+                user_model._default_manager.filter(pk=OuterRef("pk")).filter(
+                    Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+                    | Q(application__state__in=("pending", "approved", "joined"))
+                )
+            ),
+            _enrollments=_PgJsonArraySubquery(
+                Enrollment.objects.filter(student_id=user.pk)
+                .order_by("-course__year", "-course_id")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        course_id="course_id",
+                        family_id="course__course_id",
+                        delivery_mode="course__delivery_mode",
+                        visible="course__visible",
+                        year="course__year",
+                        identifier="course__identifier",
+                        start_date="course__start_date",
+                        end_date="course__end_date",
+                        finished="course__finished",
+                        total_score="total_score",
+                        certificate_url="certificate_url",
+                        disable_learning_in_public="disable_learning_in_public",
+                        course_slug="course__slug",
+                        family_slug="course__course__slug",
+                    )
+                )
+                .values("payload")
+            ),
+            _registrations=_PgJsonArraySubquery(
+                CourseRegistration.objects.filter(reg_filter)
+                .annotate(_invite_count=_confirmed_invite_count_subquery())
+                .order_by("-updated_at", "-pk")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        user_id="user_id",
+                        campaign_id="campaign_id",
+                        course_id="course_id",
+                        course_slug="course__slug",
+                        course_title="course__title",
+                        course_identifier="course__identifier",
+                        course_requires_approval="course__requires_registration_approval",
+                        family_slug="course__course__slug",
+                        campaign_slug="campaign__slug",
+                        campaign_title="campaign__title",
+                        campaign_current_course_id="campaign__current_course_id",
+                        campaign_requires_approval="campaign__requires_approval",
+                        status="status",
+                        email_confirmed="email_confirmed",
+                        email="email",
+                        email_normalized="email_normalized",
+                        accepted_newsletter="accepted_newsletter",
+                        referred_by_id="referred_by_id",
+                        created_at="created_at",
+                        rollover="rollover",
+                        invite_count="_invite_count",
+                    )
+                )
+                .values("payload")
+            ),
+            _submissions=_PgJsonArraySubquery(
+                Submission.objects.filter(student_id=user.pk)
+                .order_by("id")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        homework_id="homework_id",
+                        student_id="student_id",
+                        submitted_at="submitted_at",
+                        total_score="total_score",
+                        questions_score="questions_score",
+                        faq_score="faq_score",
+                        learning_in_public_score="learning_in_public_score",
+                        homework_link="homework_link",
+                        time_spent_lectures="time_spent_lectures",
+                        time_spent_homework="time_spent_homework",
+                        problems_comments="problems_comments",
+                        faq_contribution_url="faq_contribution_url",
+                        learning_in_public_links="learning_in_public_links",
+                    )
+                )
+                .values("payload")
+            ),
+            _answers=_PgJsonArraySubquery(
+                Answer.objects.filter(submission__student_id=user.pk)
+                .order_by("submission_id", "id")
+                .annotate(
+                    payload=JSONObject(
+                        submission_id="submission_id",
+                        question_id="question_id",
+                        answer_text="answer_text",
+                        is_correct="is_correct",
+                    )
+                )
+                .values("payload")
+            ),
+            _project_submissions=_PgJsonArraySubquery(
+                ProjectSubmission.objects.filter(student_id=user.pk)
+                .order_by("id")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        project_id="project_id",
+                        submitted_at="submitted_at",
+                        total_score="total_score",
+                        passed="passed",
+                        volunteer_review_only="volunteer_review_only",
+                    )
+                )
+                .values("payload")
+            ),
+            _drafts=_PgJsonArraySubquery(
+                HomeworkDraft.objects.filter(user_id=user.pk)
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        assignment_key="assignment_key",
+                        answers="answers",
+                        final_fields="final_fields",
+                        revision="revision",
+                        token="token",
+                    )
+                )
+                .values("payload")
+            ),
+            _read_units=_PgJsonArraySubquery(
+                UnitReadState.objects.filter(user_id=user.pk).values("unit_id")
+            ),
+            _read_lessons=_PgJsonArraySubquery(
+                SharedLessonReadState.objects.filter(
+                    user_id=user.pk,
+                    shared_lesson__published=True,
+                    shared_lesson__retired_at__isnull=True,
+                )
+                .annotate(
+                    payload=JSONObject(
+                        lesson_id="shared_lesson_id",
+                        module_id="shared_lesson__module_id",
+                    )
+                )
+                .values("payload")
+            ),
+        )
+        .values(
+            "_invite_code",
+            "_slack_joined",
+            "_enrollments",
+            "_registrations",
+            "_submissions",
+            "_answers",
+            "_project_submissions",
+            "_drafts",
+            "_read_units",
+            "_read_lessons",
+        )
+        .first()
+    )
+    if row is None:
+        return LearnerState(user_id=user.pk, email=email)
+
+    enrollments = tuple(
+        EnrollmentSnapshot(
+            id=int(item["id"]),
+            course_id=int(item["course_id"]),
+            family_id=_parse_pg_uuid(item["family_id"]),
+            delivery_mode=item["delivery_mode"],
+            visible=bool(item["visible"]),
+            year=item["year"],
+            identifier=item["identifier"],
+            start_date=_parse_pg_date(item["start_date"]),
+            end_date=_parse_pg_date(item["end_date"]),
+            finished=bool(item["finished"]),
+            total_score=item["total_score"],
+            certificate_url=item["certificate_url"],
+            disable_learning_in_public=bool(item["disable_learning_in_public"]),
+            course_slug=item["course_slug"] or "",
+            family_slug=item["family_slug"] or "",
+        )
+        for item in (row["_enrollments"] or ())
+    )
+    registrations_list: list[RegistrationSnapshot] = []
+    invite_counts: dict[int, int] = {}
+    for item in row["_registrations"] or ():
+        reg_id = int(item["id"])
+        registrations_list.append(
+            RegistrationSnapshot(
+                id=reg_id,
+                user_id=item["user_id"],
+                campaign_id=int(item["campaign_id"]),
+                course_id=item["course_id"],
+                course_slug=item["course_slug"] or "",
+                course_title=item["course_title"] or "",
+                course_identifier=item["course_identifier"] or "",
+                course_requires_approval=bool(item["course_requires_approval"]),
+                family_slug=item["family_slug"] or "",
+                campaign_slug=item["campaign_slug"] or "",
+                campaign_title=item["campaign_title"] or "",
+                campaign_current_course_id=item["campaign_current_course_id"],
+                campaign_requires_approval=bool(item["campaign_requires_approval"]),
+                status=item["status"],
+                email_confirmed=bool(item["email_confirmed"]),
+                email=item["email"] or "",
+                email_normalized=item["email_normalized"] or "",
+                accepted_newsletter=bool(item["accepted_newsletter"]),
+                referred_by_id=item["referred_by_id"],
+                created_at=_parse_pg_datetime(item["created_at"]),
+                rollover=bool(item["rollover"]),
+            )
+        )
+        count = item.get("invite_count")
+        if count:
+            invite_counts[reg_id] = int(count)
+    submissions: dict[int, SubmissionSnapshot] = {}
+    for item in row["_submissions"] or ():
+        submissions.setdefault(
+            int(item["homework_id"]),
+            SubmissionSnapshot(
+                id=int(item["id"]),
+                homework_id=int(item["homework_id"]),
+                student_id=item["student_id"],
+                submitted_at=_parse_pg_datetime(item["submitted_at"]),
+                total_score=item["total_score"],
+                questions_score=item["questions_score"],
+                faq_score=item["faq_score"],
+                learning_in_public_score=item["learning_in_public_score"],
+                homework_link=item["homework_link"],
+                time_spent_lectures=item["time_spent_lectures"],
+                time_spent_homework=item["time_spent_homework"],
+                problems_comments=item["problems_comments"] or "",
+                faq_contribution_url=item["faq_contribution_url"],
+                learning_in_public_links=item["learning_in_public_links"],
+            ),
+        )
+    by_submission: dict[int, list[AnswerSnapshot]] = {}
+    for item in row["_answers"] or ():
+        by_submission.setdefault(int(item["submission_id"]), []).append(
+            AnswerSnapshot(
+                question_id=int(item["question_id"]),
+                answer_text=item["answer_text"],
+                is_correct=bool(item["is_correct"]),
+            )
+        )
+    answers: dict[int, tuple[AnswerSnapshot, ...]] = {
+        sid: tuple(rows) for sid, rows in by_submission.items()
+    }
+    project_submissions = {
+        int(item["project_id"]): ProjectSubmissionSnapshot(
+            id=int(item["id"]),
+            project_id=int(item["project_id"]),
+            submitted_at=_parse_pg_datetime(item["submitted_at"]),
+            total_score=item["total_score"],
+            passed=bool(item["passed"]),
+            volunteer_review_only=bool(item["volunteer_review_only"]),
+        )
+        for item in (row["_project_submissions"] or ())
+    }
+    drafts = {
+        item["assignment_key"]: DraftSnapshot(
+            id=item["id"],
+            assignment_key=item["assignment_key"],
+            answers=item["answers"],
+            final_fields=item["final_fields"],
+            revision=item["revision"],
+            token=_parse_pg_uuid(item["token"]),
+        )
+        for item in (row["_drafts"] or ())
+    }
+    read_units = tuple(int(uid) for uid in (row["_read_units"] or ()) if uid is not None)
+    read_lessons = {
+        int(item["lesson_id"]): int(item["module_id"]) for item in (row["_read_lessons"] or ())
+    }
+    return LearnerState(
+        user_id=user.pk,
+        email=email,
+        enrollments=enrollments,
+        registrations=tuple(registrations_list),
+        invite_code=row["_invite_code"],
+        slack_joined=bool(row["_slack_joined"]),
+        submissions=submissions,
+        project_submissions=project_submissions,
+        answers=answers,
+        drafts=drafts,
+        read_units=read_units,
+        read_lessons=read_lessons,
+        invite_counts=invite_counts,
+    )
+
+
 def _build_state(user: Any, email: str) -> LearnerState:
-    """Read every row the value holds for ``user`` (a cold miss costs ~10 statements)."""
+    """Read every row the value holds for ``user`` (1 PG query, 8 on SQLite)."""
+
+    if transaction.get_connection().vendor == "postgresql":
+        return _build_state_postgresql(user, email)
 
     from courses.models.cohort import CourseRegistration, Enrollment
     from courses.models.homework import Submission
@@ -426,37 +791,11 @@ def _build_state(user: Any, email: str) -> LearnerState:
         )
         .order_by("-course__year", "-course_id")
     )
-    registrations = tuple(
-        RegistrationSnapshot(
-            id=row.pk,
-            user_id=row.user_id,
-            campaign_id=row.campaign_id,
-            course_id=row.course_id,
-            course_slug=row.course.slug if row.course is not None else "",
-            course_title=row.course.title if row.course is not None else "",
-            course_identifier=row.course.identifier if row.course is not None else "",
-            course_requires_approval=bool(
-                row.course is not None and row.course.requires_registration_approval
-            ),
-            family_slug=(
-                row.course.course.slug if row.course is not None and row.course.course_id else ""
-            ),
-            campaign_slug=row.campaign.slug,
-            campaign_title=row.campaign.title,
-            campaign_current_course_id=row.campaign.current_course_id,
-            campaign_requires_approval=row.campaign.requires_approval,
-            status=row.status,
-            email_confirmed=row.email_confirmed,
-            email=row.email,
-            email_normalized=row.email_normalized,
-            accepted_newsletter=row.accepted_newsletter,
-            referred_by_id=row.referred_by_id,
-            created_at=row.created_at,
-            rollover=row.rollover,
-        )
-        for row in CourseRegistration.objects.filter(
+    registration_rows = list(
+        CourseRegistration.objects.filter(
             Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
         )
+        .annotate(_invite_count=_confirmed_invite_count_subquery())
         .select_related("campaign", "course", "course__course")
         .only(
             "id",
@@ -487,6 +826,39 @@ def _build_state(user: Any, email: str) -> LearnerState:
             "campaign__requires_approval",
         )
         .order_by("-updated_at", "-pk")
+    )
+    invite_counts = {
+        row.pk: int(row._invite_count) for row in registration_rows if row._invite_count
+    }
+    registrations = tuple(
+        RegistrationSnapshot(
+            id=row.pk,
+            user_id=row.user_id,
+            campaign_id=row.campaign_id,
+            course_id=row.course_id,
+            course_slug=row.course.slug if row.course is not None else "",
+            course_title=row.course.title if row.course is not None else "",
+            course_identifier=row.course.identifier if row.course is not None else "",
+            course_requires_approval=bool(
+                row.course is not None and row.course.requires_registration_approval
+            ),
+            family_slug=(
+                row.course.course.slug if row.course is not None and row.course.course_id else ""
+            ),
+            campaign_slug=row.campaign.slug,
+            campaign_title=row.campaign.title,
+            campaign_current_course_id=row.campaign.current_course_id,
+            campaign_requires_approval=row.campaign.requires_approval,
+            status=row.status,
+            email_confirmed=row.email_confirmed,
+            email=row.email,
+            email_normalized=row.email_normalized,
+            accepted_newsletter=row.accepted_newsletter,
+            referred_by_id=row.referred_by_id,
+            created_at=row.created_at,
+            rollover=row.rollover,
+        )
+        for row in registration_rows
     )
     invite_code, slack_joined = _read_invite_and_slack(user)
     submissions: dict[int, SubmissionSnapshot] = {}
@@ -598,6 +970,7 @@ def _build_state(user: Any, email: str) -> LearnerState:
         drafts=drafts,
         read_units=read_units,
         read_lessons=read_lessons,
+        invite_counts=invite_counts,
     )
 
 
@@ -659,6 +1032,7 @@ def _lesson_read_ids(user: Any) -> dict[int, int]:
 
 
 _MEMO_KEY = ("courses.learner_state", "state")
+_PREFETCH_MISS_MEMO_KEY = ("courses.learner_state", "prefetch-miss")
 
 
 def learner_value_active() -> bool:
@@ -732,25 +1106,36 @@ def get_learner_state(user: Any) -> LearnerState | None:
 
 
 def _read_or_build(user: Any) -> LearnerState:
+    from core.request_cache import current_memo
+
     email = _normalized_email(user)
     user_key = _user_stamp_key(user.pk)
     email_key = _email_stamp_key(email)
     backend = _backend()
-    try:
-        found = backend.get_many([user_key, email_key, _entry_key(user.pk)])
-    except Exception:
-        logger.warning("learner state read failed", exc_info=True)
-        found = {}
-    user_stamp, email_stamp = found.get(user_key), found.get(email_key)
-    entry = found.get(_entry_key(user.pk))
+    memo = current_memo()
+    prefetched_miss = memo.pop(_PREFETCH_MISS_MEMO_KEY, None) if memo is not None else None
     if (
-        isinstance(entry, dict)
-        and entry.get("user_id") == user.pk
-        and entry.get("user_stamp") == user_stamp
-        and entry.get("email_stamp") == email_stamp
-        and isinstance(entry.get("state"), LearnerState)
+        isinstance(prefetched_miss, tuple)
+        and len(prefetched_miss) == 3
+        and prefetched_miss[0] == user.pk
     ):
-        return entry["state"]
+        user_stamp, email_stamp = prefetched_miss[1], prefetched_miss[2]
+    else:
+        try:
+            found = backend.get_many([user_key, email_key, _entry_key(user.pk)])
+        except Exception:
+            logger.warning("learner state read failed", exc_info=True)
+            found = {}
+        user_stamp, email_stamp = found.get(user_key), found.get(email_key)
+        entry = found.get(_entry_key(user.pk))
+        if (
+            isinstance(entry, dict)
+            and entry.get("user_id") == user.pk
+            and entry.get("user_stamp") == user_stamp
+            and entry.get("email_stamp") == email_stamp
+            and isinstance(entry.get("state"), LearnerState)
+        ):
+            return entry["state"]
     state = _build_state(user, email)
     from core.db_router import request_has_written
 
@@ -837,6 +1222,13 @@ def learner_read_lessons(user: Any) -> dict[int, int]:
 
     state = get_learner_state(user)
     return dict(state.read_lessons) if state is not None else {}
+
+
+def learner_invite_counts(user: Any) -> dict[int, int]:
+    """Confirmed invitee counts per inviter registration id."""
+
+    state = get_learner_state(user)
+    return dict(state.invite_counts) if state is not None else {}
 
 
 # -- write receivers ---------------------------------------------------------------

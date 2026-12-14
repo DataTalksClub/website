@@ -263,6 +263,7 @@ def invite_link_for_family(
     family: Course,
     *,
     cohorts: list[Cohort] | None = None,
+    campaigns: list[RegistrationCampaign] | None = None,
     create_code: bool = False,
 ) -> InviteLink | None:
     """The member's personal invite link for ``family``, or ``None``.
@@ -275,7 +276,11 @@ def invite_link_for_family(
 
     cohorts_by_family = {family.pk: cohorts} if cohorts is not None else None
     return invite_links_for_families(
-        user, [family], cohorts_by_family=cohorts_by_family, create_code=create_code
+        user,
+        [family],
+        cohorts_by_family=cohorts_by_family,
+        campaigns=campaigns,
+        create_code=create_code,
     ).get(family.pk)
 
 
@@ -296,6 +301,7 @@ def invite_links_for_families(
     families: Iterable[Course],
     *,
     cohorts_by_family: dict[UUID, list[Cohort]] | None = None,
+    campaigns: list[RegistrationCampaign] | None = None,
     create_code: bool = False,
 ) -> dict[UUID, InviteLink]:
     """:func:`invite_link_for_family` for many families in a fixed number of queries.
@@ -316,7 +322,8 @@ def invite_links_for_families(
         for cohort in Cohort.objects.filter(course__in=families, visible=True):
             editions_by_family[cohort.course_id].append(cohort)
     all_editions = [cohort for editions in editions_by_family.values() for cohort in editions]
-    campaigns = active_campaigns_for_cohorts(all_editions)
+    if campaigns is None:
+        campaigns = active_campaigns_for_cohorts(all_editions)
     campaign_by_family = {}
     for family in families:
         campaign = family_registration(
@@ -359,7 +366,12 @@ def invite_links_for_families(
     code = invite_code_for(user) if create_code else stored_invite_code(user)
     if not code:
         return {}
-    joined = confirmed_invite_counts(inviter_by_campaign.values())
+    if learner_value_active():
+        from courses.services.learner_state import learner_invite_counts
+
+        joined = learner_invite_counts(user)
+    else:
+        joined = confirmed_invite_counts(inviter_by_campaign.values())
     query = urlencode({INVITE_QUERY_PARAM: code})
     links: dict[UUID, InviteLink] = {}
     for family in families:

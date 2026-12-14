@@ -15,7 +15,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from typing import Any
 
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
@@ -1341,34 +1340,15 @@ def _cohort_project_row(
     viewer: Any,
     now: datetime,
 ) -> ProgramScheduleRow:
+    base_project_path = f"/courses/{course.course.slug}/{course.identifier}/project/{project.slug}"
     if project.state == "CS":
-        url = reverse(
-            "cohort_project",
-            kwargs={
-                "course_slug": course.course.slug,
-                "cohort_identifier": course.identifier,
-                "project_slug": project.slug,
-            },
-        )
+        url = base_project_path
     elif project.state == "PR":
-        url = reverse(
-            "cohort_projects_eval",
-            args=[course.course.slug, course.identifier, project.slug],
-        )
+        url = f"{base_project_path}/eval"
     elif project.state == "CO":
-        url = reverse(
-            "cohort_project_results",
-            args=[course.course.slug, course.identifier, project.slug],
-        )
+        url = f"{base_project_path}/results"
     elif getattr(project, "description", ""):
-        url = reverse(
-            "cohort_project",
-            kwargs={
-                "course_slug": course.course.slug,
-                "cohort_identifier": course.identifier,
-                "project_slug": project.slug,
-            },
-        )
+        url = base_project_path
     else:
         url = ""
 
@@ -1435,9 +1415,8 @@ def cohort_module_schedule_rows(
             if hw is not None:
                 secondary_title = hw.title
                 if hw.state != "CL":
-                    secondary_url = reverse(
-                        "cohort_homework",
-                        args=[course.course.slug, course.identifier, hw.slug],
+                    secondary_url = (
+                        f"/courses/{course.course.slug}/{course.identifier}/homework/{hw.slug}"
                     )
                 submitted = bool(getattr(hw, "submitted", False))
                 scored = hw.is_scored() if callable(hw.is_scored) else bool(hw.is_scored)
@@ -1529,10 +1508,7 @@ def cohort_homework_schedule_rows(
         url = (
             ""
             if hw.state == "CL"
-            else reverse(
-                "cohort_homework",
-                args=[course.course.slug, course.identifier, hw.slug],
-            )
+            else f"/courses/{course.course.slug}/{course.identifier}/homework/{hw.slug}"
         )
         scored = hw.is_scored() if callable(hw.is_scored) else bool(hw.is_scored)
         note = "Already scored" if scored and is_authenticated else ""

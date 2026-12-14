@@ -133,14 +133,15 @@ def curriculum_modules(curriculum_id: int) -> list:
     )
 
 
-def course_rail(user, module: SharedModule) -> CourseRail:
+def course_rail(user, module: SharedModule, *, modules: list | None = None) -> CourseRail:
     """Every published module of ``module``'s curriculum, with the reader's progress."""
 
     if module is None:
         return CourseRail()
     course_slug = module.curriculum.course.slug
     signed_in = bool(getattr(user, "is_authenticated", False))
-    modules = curriculum_modules(module.curriculum_id)
+    if modules is None:
+        modules = curriculum_modules(module.curriculum_id)
     read_ids: frozenset[int] = frozenset()
     read_by_module: dict[int, int] = {}
     if signed_in:

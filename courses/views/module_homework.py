@@ -2691,6 +2691,7 @@ def lesson_embedded(
     homework: Homework | None = None,
     *,
     enrollments: ReaderEnrollments | None = None,
+    questions: list[Question] | None = None,
 ) -> EmbeddedHomework | None:
     """The anchored-question homework of one lesson page, or ``None``."""
 
@@ -2701,7 +2702,8 @@ def lesson_embedded(
         homework = placement.terminal_homework if placement is not None else None
     if homework is None:
         return None
-    if not any(question.lesson_id == lesson.pk for question in public_questions(homework)):
+    hw_questions = questions if questions is not None else public_questions(homework)
+    if not any(question.lesson_id == lesson.pk for question in hw_questions):
         return None
     found = embedded_homework(request, course, module, enrollments=enrollments)
     if found is None or _answered_on_cohort_page(course, found):

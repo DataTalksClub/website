@@ -310,10 +310,7 @@ def current_homework_url(course, homeworks) -> str:
 
     for homework in homeworks:
         if homework.state == HomeworkState.OPEN.value and not getattr(homework, "submitted", False):
-            return reverse(
-                "cohort_homework",
-                args=[course.course.slug, course.identifier, homework.slug],
-            )
+            return f"/courses/{course.course.slug}/{course.identifier}/homework/{homework.slug}"
     return ""
 
 
@@ -593,11 +590,7 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
     context["cohort_referrals_url"] = f"/courses/{family_slug}/{cohort_identifier}/invite"
     context["cohort_dashboard_url"] = f"/courses/{family_slug}/{cohort_identifier}/dashboard"
     context["cohort_enrollment_url"] = f"/courses/{family_slug}/{cohort_identifier}/enrollment"
-    # The feed route carries its ``.ics`` suffix (``cohort_calendar``), so it
-    # is reversed once here rather than rebuilt by hand.
-    context["cohort_calendar_url"] = reverse(
-        "cohort_calendar", args=[family_slug, cohort_identifier]
-    )
+    context["cohort_calendar_url"] = f"/courses/{family_slug}/{cohort_identifier}/calendar.ics"
     context["project_submissions_url"] = (
         f"/courses/projects?course={family_slug}&cohort={cohort_identifier}"
     )
@@ -629,6 +622,7 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
             data.user,
             data.course.course,
             cohorts=course_editions,
+            campaigns=public.get("editions_campaigns"),
         )
         if invite_link is not None:
             _point_share_step_at_invite(data, setup_context, invite_link)
@@ -696,13 +690,17 @@ def course_page_data(
         user,
     ).get(course.pk, [])
     add_course_homepage_info(course, now, homeworks=homeworks, projects=projects)
-    registration_campaign = active_registration_campaign_for_course(course)
-    # Only a closed edition offers the next one, so this is never a second Register
-    # button beside the first: the template reaches it only when no campaign promotes
-    # this edition.
-    next_edition_campaign = (
-        None if registration_campaign is not None else next_edition_campaign_for_cohort(course)
-    )
+    if "registration_campaign" in public:
+        registration_campaign = public["registration_campaign"]
+        next_edition_campaign = public.get("next_edition_campaign")
+    else:
+        registration_campaign = active_registration_campaign_for_course(course)
+        # Only a closed edition offers the next one, so this is never a second Register
+        # button beside the first: the template reaches it only when no campaign promotes
+        # this edition.
+        next_edition_campaign = (
+            None if registration_campaign is not None else next_edition_campaign_for_cohort(course)
+        )
     return CoursePageData(
         course=course,
         user=user,
@@ -724,9 +722,17 @@ def _state_cohorts(cohort: Cohort, editions) -> list[Cohort]:
 def _cohort_public_values(cohort: Cohort) -> dict:
     """Everything public on a cohort page besides the row itself (no reader, no cache)."""
 
+    from courses.services.registration_campaigns import active_campaigns_for_cohorts
+
     editions = visible_course_editions(cohort)
     homeworks = homework_rows_for_cohort(cohort)
     projects = project_rows_for_cohorts([cohort.pk])
+    state_cohorts = _state_cohorts(cohort, editions)
+    editions_campaigns = active_campaigns_for_cohorts(state_cohorts)
+    registration_campaign = active_registration_campaign_for_course(cohort)
+    next_edition_campaign = (
+        None if registration_campaign is not None else next_edition_campaign_for_cohort(cohort)
+    )
     return {
         "cohort": cohort,
         "homework_rows": homeworks,
@@ -738,9 +744,10 @@ def _cohort_public_values(cohort: Cohort) -> dict:
         "curriculum_flow": build_curriculum_flow(cohort, homeworks, projects),
         "materials": cohort_materials_link(cohort),
         "editions": editions,
-        "last_deadlines": cohort_last_deadlines(
-            [edition.pk for edition in _state_cohorts(cohort, editions)]
-        ),
+        "editions_campaigns": editions_campaigns,
+        "registration_campaign": registration_campaign,
+        "next_edition_campaign": next_edition_campaign,
+        "last_deadlines": cohort_last_deadlines([edition.pk for edition in state_cohorts]),
         "self_paced_flow": (
             _shared_modules_flow(cohort.course)
             if cohort.delivery_mode == DeliveryMode.SELF_PACED.value
@@ -790,19 +797,65 @@ def _cohort_public(course_slug: str, cohort_identifier: str | int | None) -> dic
     return public
 
 
-def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None) -> dict | None:
-    """The routed cohort's public values as one shared value (intake 2a615bbd).
+_COHORT_PUBLIC_CACHE: SharedTTLCache[tuple[str, str, str, tuple[str, ...]], dict | None] = (
+    SharedTTLCache(
+        "courses.cohort_public",
+        ttl_seconds=float(COUNT_FRESHNESS_SECONDS),
+        invalidated_by_labels=frozenset(
+            {
+                "courses.course",
+                "courses.cohort",
+                "courses.homework",
+                "courses.project",
+                "courses.cohortsharedmodule",
+                "courses.sharedmodule",
+                "courses.sharedcurriculum",
+                "courses.module",
+                "courses.unit",
+                "courses.curriculumflowitem",
+                "courses.registrationcampaign",
+                "event_registrants.cohortsignupevents",
+                "events.event",
+                "events.eventseries",
+            }
+        ),
+    )
+)
 
-    The row, its homework and project rows, the materials link, the visible
-    editions, their last deadlines and a self-paced edition's module list used
-    to be seven shared values: a cold anonymous page spent a read, a write and
-    a manifest write on each (17-26 cache calls).  As one value it is one read
-    and one write, as ``_family_public_entry`` does for the family landing.
-    Bucketed by day because the last deadlines are read against today.  An
-    unknown cohort is kept as ``None`` and still answers 404.
+
+def _cohort_public_savepoint_scope() -> tuple[str, ...]:
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def cohort_public_cache_entry(
+    course_slug: str, cohort_identifier: str | int | None
+) -> tuple[
+    SharedTTLCache[tuple[str, str, str, tuple[str, ...]], dict | None],
+    tuple[str, str, str, tuple[str, ...]],
+]:
+    """The ``(cache, key)`` pair for batching ``cohort_public_or_none`` with ``LearnerState``."""
+
+    identifier = "" if cohort_identifier is None else str(cohort_identifier)
+    today = timezone.localdate(timezone.now()).isoformat()
+    return (
+        _COHORT_PUBLIC_CACHE,
+        (course_slug, identifier, today, _cohort_public_savepoint_scope()),
+    )
+
+
+def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None) -> dict | None:
+    """The routed cohort's public values as one ``SharedTTLCache`` entry.
+
+    Stored in ``CACHES["default"]`` so signed-in cohort GETs batch it with
+    ``LearnerState`` and lapsed chrome in one ``default.get_many`` (no
+    ``anonymous_pages`` generation/manifest round trips).  Bucketed by day
+    because the last deadlines are read against today.  An unknown cohort is
+    kept as ``None`` and still answers 404.
     """
 
     identifier = "" if cohort_identifier is None else str(cohort_identifier)
+    cache_obj, cache_key = cohort_public_cache_entry(course_slug, cohort_identifier)
 
     def build() -> dict | None:
         rows = Cohort.objects.select_related("course").annotate(
@@ -815,12 +868,7 @@ def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None)
         )
         return None if cohort is None else _cohort_public_values(cohort)
 
-    return shared_public_value(
-        "cohort-public",
-        build,
-        parts=(course_slug, identifier),
-        bucket=timezone.localdate(timezone.now()).isoformat(),
-    )
+    return cache_obj.get_or_compute(cache_key, build)
 
 
 _FAMILY_LEARNER_STATE_VERSION = 1

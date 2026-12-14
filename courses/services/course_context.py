@@ -61,7 +61,12 @@ class DeliveryContext:
         return self.source != "none" or self.authenticated
 
 
-def resolve_delivery_context(request: HttpRequest, course: Course) -> DeliveryContext:
+def resolve_delivery_context(
+    request: HttpRequest,
+    course: Course,
+    *,
+    cohorts_by_id: Mapping[int, Cohort] | None = None,
+) -> DeliveryContext:
     """Resolve the delivery context for a shared course page request."""
 
     authenticated = bool(getattr(request.user, "is_authenticated", False))
@@ -78,22 +83,26 @@ def resolve_delivery_context(request: HttpRequest, course: Course) -> DeliveryCo
                 row for row in learner_enrollments(request.user) if row.family_id == course.pk
             ]
             if snapshots:
-                from core.shared_public_cache import (
-                    CONTENT_VALUE_TTL_SECONDS,
-                    COURSE_FAMILIES,
-                    shared_public_value,
-                )
+                if cohorts_by_id is not None:
+                    by_id = cohorts_by_id
+                else:
+                    from core.shared_public_cache import (
+                        CONTENT_VALUE_TTL_SECONDS,
+                        COURSE_FAMILIES,
+                        shared_public_value,
+                    )
 
-                by_id = shared_public_value(
-                    "course-delivery-cohorts",
-                    lambda: {
-                        cohort.pk: cohort for cohort in Cohort.objects.filter(course_id=course.pk)
-                    },
-                    parts=(course.pk,),
-                    ttl=CONTENT_VALUE_TTL_SECONDS,
-                    families=COURSE_FAMILIES,
-                    own_generation=COURSE_FAMILIES,
-                )
+                    by_id = shared_public_value(
+                        "course-delivery-cohorts",
+                        lambda: {
+                            cohort.pk: cohort
+                            for cohort in Cohort.objects.filter(course_id=course.pk)
+                        },
+                        parts=(course.pk,),
+                        ttl=CONTENT_VALUE_TTL_SECONDS,
+                        families=COURSE_FAMILIES,
+                        own_generation=COURSE_FAMILIES,
+                    )
                 for row in snapshots:
                     cohort = by_id.get(row.course_id)
                     if cohort is None:

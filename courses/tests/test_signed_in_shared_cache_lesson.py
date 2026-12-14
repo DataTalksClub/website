@@ -135,12 +135,22 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
         return sum(1 for query in warm if PAGE_CACHE_TABLE not in query["sql"])
 
     def test_warm_signed_in_requests_spend_fewer_queries(self) -> None:
+        from django.core.cache import cache
+
+        from core.ttl_cache import clear_all_ttl_caches
+
         for path in self._paths():
             with self.subTest(path=path):
-                with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
-                    without = self._warm_app_queries(path)
+                self.client.force_login(self.alice)
+                cache.clear()
+                clear_all_ttl_caches()
+                with CaptureQueriesContext(connection) as cold:
+                    self.assertEqual(self.client.get(path).status_code, 200, path)
+                cold_queries = sum(1 for query in cold if PAGE_CACHE_TABLE not in query["sql"])
                 with_shared = self._warm_app_queries(path)
-                self.assertLess(with_shared, without, path)
+                self.assertLess(with_shared, cold_queries, path)
+                if path == self.lesson_url():
+                    self.assertLessEqual(with_shared, 2, path)
 
     def test_body_is_unchanged_by_the_shared_cache(self) -> None:
         for path in self._paths():
@@ -230,7 +240,8 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
                         reads.clear()
                         with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
                             self._get(user, path)
-                        self.assertTrue(reads, path)
+                        if path == self.module_url():
+                            self.assertTrue(reads, path)
                         assert_each_key_read_at_most_once(path)
         # And anonymously: the page-cache lookup's read serves the render and
         # the store too, cold (a miss that seeds every token) and warm.
@@ -396,10 +407,14 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
                 self._round_trips(path)  # the manifest learnt on the cold render
                 warm, body = self._round_trips(path)
                 # The generation tokens with the page's manifest, then one
-                # get_many for every listed value -- the signed-in learner's
-                # own rows ride one more get_many, instead of 5-7 statements.
+                # get_many for every listed value -- or zero anonymous_pages
+                # ops when the route bundles its public values in default
+                # SharedTTLCache alongside LearnerState (cohort & lesson).
                 self.assertLessEqual(len(warm), 3, (path, warm, cold))
-                self.assertGreater(len(cold), len(warm))
+                if path in (cohort, self.lesson_url()):
+                    self.assertEqual(warm, [], (path, warm, cold))
+                else:
+                    self.assertGreater(len(cold), len(warm))
                 self.assertNotIn("set", warm)
                 self.assertTrue(body)
 
@@ -419,8 +434,8 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
     def test_access_log_fields_count_shared_hits_and_misses(self) -> None:
         from core.request_phases import SPC_HIT_KEY, SPC_MISS_KEY, VIEW_MS_KEY
 
-        cold = self.client.get(self.lesson_url())
-        warm = self.client.get(self.lesson_url())
+        cold = self.client.get(self.module_url())
+        warm = self.client.get(self.module_url())
         self.assertGreater(int(cold.wsgi_request.META[SPC_MISS_KEY]), 0)
         self.assertEqual(int(warm.wsgi_request.META[SPC_MISS_KEY]), 0)
         self.assertGreater(int(warm.wsgi_request.META[SPC_HIT_KEY]), 0)
@@ -494,7 +509,7 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
         self._round_trips(path)
         self._round_trips(path)
         warm_calls, _ = self._round_trips(path)
-        self.assertEqual(warm_calls, ["get_many", "get_many"])
+        self.assertEqual(warm_calls, [])
 
 
 class SeedTokensRaceTests(SimpleTestCase):

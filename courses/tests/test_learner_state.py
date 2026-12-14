@@ -176,15 +176,14 @@ class LearnerStateBudgetTests(TestCase):
 
     def test_cohort_page_runs_at_most_five_statements(self) -> None:
         content, queries = self._measured_get(self.cohort_url())
-        # The learner's own rows come from the shared value; the two live
-        # aggregates (confirmed-invitee and peer-review counts) run only when
-        # this cohort needs them.  (No project is peer-reviewing here, so the
-        # review join is skipped entirely.)
+        # All learner rows (including confirmed invitee counts) come from the
+        # shared LearnerState value; no project is peer-reviewing here, so warm
+        # signed-in cohort GETs execute zero app SQL beyond session + user.
         self.assertEqual(
             sorted(t for t in _learner_reads(queries) if "session" not in t),
-            ["accounts_user", "courses_courseregistration"],
+            ["accounts_user"],
         )
-        self.assertLessEqual(len(queries), 5, queries)
+        self.assertLessEqual(len(queries), 2, queries)
         self.assertIn(b"Homework 1", content)
 
     def test_warm_renders_match_an_uncached_render(self) -> None:
@@ -230,13 +229,192 @@ class LearnerStateBudgetTests(TestCase):
             "courses_sharedlessonreadstate",
         ):
             with self.subTest(table=table):
-                self.assertEqual(_reads_of(queries, table), 1, queries)
-        # Submissions share a statement with answers, and invite codes share one with Slack flags.
+                # Each learner table is touched in a single statement (the
+                # registration query also annotates confirmed invitee counts via
+                # a correlated subquery on courses_courseregistration).
+                statements_reading_table = sum(1 for sql in queries if f'"{table}"' in sql)
+                self.assertEqual(statements_reading_table, 1, queries)
+        # Submissions share a statement with answers, invite codes share one with
+        # Slack flags, and registrations annotate confirmed invitee counts.
         self.assertEqual(len(queries), 8, queries)
         (answer,) = state.answers[self.submission.pk]
         self.assertEqual(
             (answer.question_id, answer.answer_text, answer.is_correct), (question.pk, "2", True)
         )
+
+    def test_cohort_and_lesson_warm_gets_batch_to_one_cache_op_and_zero_app_sql(self) -> None:
+        """Warm cohort and lesson GETs use 1 default.get_many, 0 anon-page ops, 0 app SQL."""
+
+        from unittest.mock import patch
+
+        from django.core.cache import caches
+
+        from courses.models.shared_curriculum import (
+            CohortSharedModule,
+            SharedCurriculum,
+            SharedLesson,
+            SharedModule,
+        )
+
+        curriculum = SharedCurriculum.objects.create(course=self.family)
+        module = SharedModule.objects.create(
+            curriculum=curriculum,
+            slug="01-intro",
+            title="Module 1: Intro",
+            position=1,
+            published=True,
+        )
+        lesson = SharedLesson.objects.create(
+            module=module,
+            slug="01-welcome",
+            title="Welcome",
+            position=1,
+            published=True,
+            rendered_html="<p>Welcome to the course.</p>",
+        )
+        CohortSharedModule.objects.create(
+            cohort=self.cohort,
+            shared_module=module,
+            position=1,
+            terminal_homework=self.homework,
+        )
+        self.cohort.curriculum_format = "shared"
+        self.cohort.save(update_fields=["curriculum_format"])
+
+        cohort_url = self.cohort_url()
+        lesson_url = reverse(
+            "shared_lesson",
+            kwargs={
+                "course_slug": self.family.slug,
+                "module_slug": module.slug,
+                "lesson_slug": lesson.slug,
+            },
+        )
+
+        # Warm both routes with an anonymous GET first, then a signed-in GET,
+        # ensuring anon-first warmup never leaves extra cache ops for signed-in GETs.
+        anon = self.client_class()
+        self.assertEqual(anon.get(cohort_url).status_code, 200)
+        self.assertEqual(anon.get(lesson_url).status_code, 200)
+        self.assertEqual(self.client.get(cohort_url).status_code, 200)
+        self.assertEqual(self.client.get(lesson_url).status_code, 200)
+
+        default_cache = caches["default"]
+        anon_cache = caches["anonymous_pages"]
+
+        for label, url in (("cohort", cohort_url), ("lesson", lesson_url)):
+            with self.subTest(route=label):
+                def_ops: list[str] = []
+                pub_ops: list[str] = []
+                orig_def_get = default_cache.get
+                orig_def_get_many = default_cache.get_many
+                orig_def_set = default_cache.set
+                orig_pub_get = anon_cache.get
+                orig_pub_get_many = anon_cache.get_many
+
+                def _track_def_get(*a, _orig=orig_def_get, _ops=def_ops, **kw):
+                    _ops.append("get")
+                    return _orig(*a, **kw)
+
+                def _track_def_get_many(*a, _orig=orig_def_get_many, _ops=def_ops, **kw):
+                    _ops.append("get_many")
+                    return _orig(*a, **kw)
+
+                def _track_def_set(*a, _orig=orig_def_set, _ops=def_ops, **kw):
+                    _ops.append("set")
+                    return _orig(*a, **kw)
+
+                def _track_pub_get(*a, _orig=orig_pub_get, _ops=pub_ops, **kw):
+                    _ops.append("get")
+                    return _orig(*a, **kw)
+
+                def _track_pub_get_many(*a, _orig=orig_pub_get_many, _ops=pub_ops, **kw):
+                    _ops.append("get_many")
+                    return _orig(*a, **kw)
+
+                with (
+                    patch.object(default_cache, "get", side_effect=_track_def_get),
+                    patch.object(default_cache, "get_many", side_effect=_track_def_get_many),
+                    patch.object(default_cache, "set", side_effect=_track_def_set),
+                    patch.object(anon_cache, "get", side_effect=_track_pub_get),
+                    patch.object(anon_cache, "get_many", side_effect=_track_pub_get_many),
+                    CaptureQueriesContext(connection) as captured,
+                ):
+                    response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                queries = _app_queries(captured)
+                # 0 app SQL (only session + accounts_user).
+                self.assertLessEqual(len(queries), 2, queries)
+                self.assertEqual(
+                    sorted(t for t in _learner_reads(queries) if "session" not in t),
+                    ["accounts_user"],
+                )
+                # 1 batched default.get_many, 0 anonymous_pages ops.
+                self.assertEqual(
+                    pub_ops, [], f"unexpected anonymous_pages ops on {label}: {pub_ops}"
+                )
+                self.assertLessEqual(
+                    def_ops.count("get_many"),
+                    1,
+                    f"expected <=1 default.get_many on {label}, got {def_ops}",
+                )
+                self.assertNotIn("set", def_ops)
+
+    def test_cohort_invite_count_updates_when_referred_registration_confirms(self) -> None:
+        """Confirmed invitee counts on LearnerState stay fresh after a referred signup confirms."""
+
+        from courses.services.invite_links import invite_link_for_family
+
+        # Warm the cohort page so LearnerState is cached with 0 confirmed invites.
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        initial_link = invite_link_for_family(self.learner, self.family)
+        assert initial_link is not None
+        self.assertEqual(initial_link.joined_count, 0)
+
+        # Confirm a referred registration; LearnerState invalidation bumps the inviter.
+        inviter_reg = CourseRegistration.objects.get(user=self.learner, campaign=self.campaign)
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email="friend@example.invalid",
+            email_normalized="friend@example.invalid",
+            email_confirmed=True,
+            referred_by=inviter_reg,
+        )
+        response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context["invite_link"])
+        self.assertEqual(response.context["invite_link"].joined_count, 1)
+
+    def test_cold_learner_miss_does_not_repeat_learner_state_get_many(self) -> None:
+        """A LearnerState miss in batch_homework_default_reads is not re-fetched."""
+
+        from unittest.mock import patch
+
+        from django.core.cache import caches
+
+        from courses.services.learner_state import bump_learner_state
+
+        # Warm the cohort public cache first.
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        bump_learner_state(user_ids=[self.learner.pk])
+
+        default_cache = caches["default"]
+        get_many_calls: list[list[str]] = []
+        orig_get_many = default_cache.get_many
+
+        def _spy_get_many(keys, *a, **kw):
+            get_many_calls.append(list(keys))
+            return orig_get_many(keys, *a, **kw)
+
+        with patch.object(default_cache, "get_many", side_effect=_spy_get_many):
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        # 1st get_many: batched cohort_public + learner_state (miss);
+        # 2nd get_many: stamp re-check before storing rebuilt LearnerState.
+        # Never a duplicate 3-key learner-state read in between.
+        entry_reads = [keys for keys in get_many_calls if any("learner-state:v" in k for k in keys)]
+        self.assertEqual(len(entry_reads), 1, get_many_calls)
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
