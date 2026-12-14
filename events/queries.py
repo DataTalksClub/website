@@ -1085,3 +1085,570 @@ def public_event_series_for_sitemap() -> tuple[tuple[str, str], ...]:
         if day > prev:
             latest_by_series[path] = day
     return tuple(sorted(latest_by_series.items()))
+
+
+def _coerce_datetime(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            from datetime import UTC
+
+            return value.replace(tzinfo=UTC)
+        return value
+    from datetime import UTC
+
+    from django.utils.dateparse import parse_datetime
+
+    parsed = parse_datetime(str(value))
+    if parsed is None:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _coerce_json(value: Any, default: Any) -> Any:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        import json
+
+        return json.loads(value)
+    return value
+
+
+def _coerce_uuid_str(value: Any) -> str:
+    if not value:
+        return ""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    return str(uuid.UUID(str(value)))
+
+
+def _qna_room_linkable(state: str | None, q_total: int | None) -> bool:
+    return state == "open" or (state == "closed" and int(q_total or 0) > 0)
+
+
+def _resolve_admin_list_qna(
+    *,
+    public_id: int | None,
+    slug: str,
+    status: str,
+    required_level: Any,
+    start_dt: datetime | None,
+    end_dt: datetime | None,
+    series_id: int | None,
+    series_required_level: Any,
+    own_qna_id: int | None,
+    own_qna_state: str | None,
+    own_qna_q_total: int | None,
+    own_qna_override: bool,
+    series_qna_id: int | None,
+    series_qna_state: str | None,
+    series_qna_q_total: int | None,
+    curated_series_hosts: list[dict[str, Any]],
+    curated_cohort_hosts: list[dict[str, Any]],
+    origin_base: str,
+    now: datetime,
+) -> tuple[str, bool]:
+    from community_base.kernel.access import can_access
+
+    from .lifecycle import has_ended
+
+    if (
+        public_id is None
+        or status not in PUBLISHED_STATUSES
+        or not can_access(None, required_level)
+        or (series_id is not None and not can_access(None, series_required_level))
+    ):
+        return "", False
+
+    room_state: str | None = None
+    room_q_total: int = 0
+    shared = False
+    path = ""
+
+    if own_qna_id is not None and own_qna_override:
+        room_state = own_qna_state
+        room_q_total = int(own_qna_q_total or 0)
+        shared = False
+        path = f"/events/{public_id}/{slug}/qna/"
+    elif series_id is not None:
+        chosen_host: dict[str, Any] | None = None
+        for host in curated_series_hosts:
+            h_pub = host.get("public_id")
+            h_status = host.get("status")
+            h_level = host.get("required_level")
+            if (
+                h_pub is not None
+                and h_status in PUBLISHED_STATUSES
+                and (can_access(None, h_level) or h_level == series_required_level)
+            ):
+                chosen_host = host
+                break
+        if chosen_host is not None:
+            room_state = chosen_host.get("state")
+            room_q_total = int(chosen_host.get("q_total") or 0)
+            shared = True
+            path = f"/events/{chosen_host['public_id']}/{chosen_host['slug']}/qna/"
+        elif series_qna_id is not None:
+            room_state = series_qna_state
+            room_q_total = int(series_qna_q_total or 0)
+            shared = True
+            path = f"/events/series/qna/{series_qna_id}/"
+    else:
+        chosen_host = None
+        for host in curated_cohort_hosts:
+            h_pub = host.get("public_id")
+            h_status = host.get("status")
+            h_level = host.get("required_level")
+            h_series_id = host.get("event_series_id")
+            h_series_level = host.get("series_required_level")
+            if (
+                h_pub is not None
+                and h_status in PUBLISHED_STATUSES
+                and can_access(None, h_level)
+                and (h_series_id is None or can_access(None, h_series_level))
+                and _qna_room_linkable(host.get("state"), host.get("q_total"))
+            ):
+                chosen_host = host
+                break
+        if chosen_host is not None:
+            room_state = chosen_host.get("state")
+            room_q_total = int(chosen_host.get("q_total") or 0)
+            shared = True
+            path = f"/events/{chosen_host['public_id']}/{chosen_host['slug']}/qna/"
+        elif own_qna_id is not None:
+            room_state = own_qna_state
+            room_q_total = int(own_qna_q_total or 0)
+            shared = False
+            path = f"/events/{public_id}/{slug}/qna/"
+
+    if not path or not _qna_room_linkable(room_state, room_q_total):
+        return "", False
+    if (
+        not room_q_total
+        and not shared
+        and start_dt is not None
+        and has_ended(start_dt, end_dt, now)
+    ):
+        return "", False
+    return f"{origin_base}{path}", shared
+
+
+def admin_event_list(payload: Any = None) -> dict[str, Any]:
+    """Operator event list in one read-router SQL statement with direct dict serialization.
+
+    Replaces the multi-statement ORM list (events + EventHost prefetch +
+    EventSponsor query + EventQnaSession query + ~180 model hydrations per
+    20-row page) with one CTE-scoped read that fetches speakers, sponsors, and
+    Q&A candidates as JSON arrays on both PostgreSQL and SQLite.
+    """
+
+    from django.db import connections, router
+    from django.utils import timezone
+    from django.utils.text import slugify
+
+    from core.models import Sponsor
+    from core.runtime_config import get_str_setting
+    from core.sponsors import SPONSOR_PLACEMENT_PUBLIC_DIRECTORY
+    from event_registrants.models import RegistrationRule
+    from events import admin_services
+
+    from .lifecycle import PAST, UPCOMING, status_q, time_status
+
+    params = dict(payload or {})
+    limit = admin_services._list_limit(params.get("limit"))
+    now = timezone.now()
+
+    alias = router.db_for_read(Event)
+    qs = Event.objects.using(alias).order_by("-start_datetime", "pk")
+    status = str(params.get("status") or "").strip()
+    if status:
+        try:
+            qs = qs.filter(status_q(status, now))
+        except ValueError as exc:
+            raise admin_services.EventAdminError(f"Unknown event status '{status}'.") from exc
+    upcoming = str(params.get("upcoming") or "").lower() in {"1", "true", "yes"}
+    if upcoming:
+        qs = qs.filter(status_q(UPCOMING, now)).order_by("start_datetime", "pk")
+    if str(params.get("past") or "").lower() in {"1", "true", "yes"}:
+        qs = qs.filter(status_q(PAST, now))
+    public_id_param = params.get("public_id")
+    if public_id_param is not None and str(public_id_param).strip():
+        qs = qs.filter(public_id=int(public_id_param))
+    slug_param = str(params.get("slug") or "").strip()
+    if slug_param:
+        qs = qs.filter(slug=slug_param)
+
+    id_sql, id_params = qs.values("id")[: limit + 1].query.get_compiler(using=alias).as_sql()
+    conn = connections[alias]
+    is_pg = conn.vendor == "postgresql"
+    order_clause = (
+        "e.start_datetime ASC, e.id ASC" if upcoming else "e.start_datetime DESC, e.id ASC"
+    )
+
+    if is_pg:
+        speakers_expr = (
+            "COALESCE((SELECT json_agg(json_build_object("
+            "'id', h.id, 'external_ref', h.external_ref, 'slug', h.slug, "
+            "'name', h.name, 'kind', h.kind"
+            ") ORDER BY eh.position, eh.id) "
+            "FROM events_eventhost eh "
+            "INNER JOIN events_host h ON h.id = eh.host_id "
+            "WHERE eh.event_id = e.id AND eh.role <> 'host'), '[]'::json)"
+        )
+        sponsors_expr = (
+            "COALESCE((SELECT json_agg(json_build_object("
+            "'key', sp.key, 'name', sp.name, 'url', sp.url, "
+            "'logo_asset_key', sp.logo_asset_key, 'lifecycle', sp.lifecycle, "
+            "'listed', EXISTS(SELECT 1 FROM core_sponsorplacementassignment spa "
+            "WHERE spa.sponsor_id = sp.id AND spa.placement_key = %s AND spa.enabled = TRUE)"
+            ") ORDER BY es.position, es.id) "
+            "FROM event_registrants_eventsponsor es "
+            "INNER JOIN core_sponsor sp ON sp.id = es.sponsor_id "
+            "WHERE es.event_id = e.id), '[]'::json)"
+        )
+        curated_series_expr = (
+            "CASE WHEN e.event_series_id IS NULL THEN '[]'::json ELSE "
+            "COALESCE((SELECT json_agg(json_build_object("
+            "'public_id', he.public_id, 'slug', he.slug, 'status', he.status, "
+            "'required_level', he.required_level, 'state', hs.state, 'q_total', hs.q_total"
+            ") ORDER BY hec.id) "
+            "FROM event_registrants_eventcohort hec "
+            "INNER JOIN events_event he ON he.id = hec.event_id "
+            "INNER JOIN event_qna_eventqnasession hs ON hs.event_id = he.id "
+            "WHERE hec.hosts_cohort_qna = TRUE "
+            "AND he.event_series_id = e.event_series_id "
+            "AND hs.is_event_override = FALSE), '[]'::json) END"
+        )
+        curated_cohort_expr = (
+            "CASE WHEN e.event_series_id IS NOT NULL OR ec.cohort_id IS NULL "
+            "THEN '[]'::json ELSE "
+            "COALESCE((SELECT json_agg(json_build_object("
+            "'public_id', he.public_id, 'slug', he.slug, 'status', he.status, "
+            "'required_level', he.required_level, 'event_series_id', he.event_series_id, "
+            "'series_required_level', hes.required_level, 'state', hs.state, 'q_total', hs.q_total"
+            ") ORDER BY hec.id) "
+            "FROM event_registrants_eventcohort hec "
+            "INNER JOIN events_event he ON he.id = hec.event_id "
+            "LEFT JOIN events_eventseries hes ON hes.id = he.event_series_id "
+            "INNER JOIN event_qna_eventqnasession hs ON hs.event_id = he.id "
+            "WHERE hec.hosts_cohort_qna = TRUE "
+            "AND hec.cohort_id = ec.cohort_id), '[]'::json) END"
+        )
+    else:
+        speakers_expr = (
+            "COALESCE((SELECT json_group_array(json_object("
+            "'pos', eh.position, 'link_id', eh.id, "
+            "'id', h.id, 'external_ref', h.external_ref, 'slug', h.slug, "
+            "'name', h.name, 'kind', h.kind)) "
+            "FROM events_eventhost eh "
+            "INNER JOIN events_host h ON h.id = eh.host_id "
+            "WHERE eh.event_id = e.id AND eh.role <> 'host'), '[]')"
+        )
+        sponsors_expr = (
+            "COALESCE((SELECT json_group_array(json_object("
+            "'pos', es.position, 'link_id', es.id, "
+            "'key', sp.key, 'name', sp.name, 'url', sp.url, "
+            "'logo_asset_key', sp.logo_asset_key, 'lifecycle', sp.lifecycle, "
+            "'listed', EXISTS(SELECT 1 FROM core_sponsorplacementassignment spa "
+            "WHERE spa.sponsor_id = sp.id AND spa.placement_key = %s AND spa.enabled = 1))) "
+            "FROM event_registrants_eventsponsor es "
+            "INNER JOIN core_sponsor sp ON sp.id = es.sponsor_id "
+            "WHERE es.event_id = e.id), '[]')"
+        )
+        curated_series_expr = (
+            "CASE WHEN e.event_series_id IS NULL THEN '[]' ELSE "
+            "COALESCE((SELECT json_group_array(json_object("
+            "'link_id', hec.id, "
+            "'public_id', he.public_id, 'slug', he.slug, 'status', he.status, "
+            "'required_level', he.required_level, 'state', hs.state, 'q_total', hs.q_total)) "
+            "FROM event_registrants_eventcohort hec "
+            "INNER JOIN events_event he ON he.id = hec.event_id "
+            "INNER JOIN event_qna_eventqnasession hs ON hs.event_id = he.id "
+            "WHERE hec.hosts_cohort_qna = 1 "
+            "AND he.event_series_id = e.event_series_id "
+            "AND hs.is_event_override = 0), '[]') END"
+        )
+        curated_cohort_expr = (
+            "CASE WHEN e.event_series_id IS NOT NULL OR ec.cohort_id IS NULL "
+            "THEN '[]' ELSE "
+            "COALESCE((SELECT json_group_array(json_object("
+            "'link_id', hec.id, "
+            "'public_id', he.public_id, 'slug', he.slug, 'status', he.status, "
+            "'required_level', he.required_level, 'event_series_id', he.event_series_id, "
+            "'series_required_level', hes.required_level, "
+            "'state', hs.state, 'q_total', hs.q_total)) "
+            "FROM event_registrants_eventcohort hec "
+            "INNER JOIN events_event he ON he.id = hec.event_id "
+            "LEFT JOIN events_eventseries hes ON hes.id = he.event_series_id "
+            "INNER JOIN event_qna_eventqnasession hs ON hs.event_id = he.id "
+            "WHERE hec.hosts_cohort_qna = 1 "
+            "AND hec.cohort_id = ec.cohort_id), '[]') END"
+        )
+
+    sql = (
+        f"WITH page AS ({id_sql}) "
+        "SELECT "
+        "e.id, e.content_id, e.public_id, e.slug, e.title, e.description, "
+        "e.kind, e.platform, e.status, e.start_datetime, e.end_datetime, "
+        "e.timezone, e.location, e.zoom_join_url, e.recording_url, "
+        "e.tags, e.materials, e.published_at, e.updated_at, "
+        "e.required_level, e.event_series_id, esr.required_level, "
+        "oc.id, oc.banner_object_key, oc.reminders_enabled, oc.reminder_intervals, "
+        "oc.sponsor_sharing_enabled, oc.collect_company, oc.sponsor_name, "
+        "oc.registration_rule, oc.referral_threshold, rc.slug, rcoh.slug, "
+        "ec.cohort_id, ec.hosts_cohort_qna, coh.identifier, coh.title, cf.slug, "
+        "oq.id, oq.state, oq.q_total, oq.is_event_override, "
+        "sq.id, sq.state, sq.q_total, "
+        f"{speakers_expr}, "
+        f"{sponsors_expr}, "
+        f"{curated_series_expr}, "
+        f"{curated_cohort_expr} "
+        "FROM page "
+        "INNER JOIN events_event e ON e.id = page.id "
+        "LEFT JOIN events_eventseries esr ON esr.id = e.event_series_id "
+        "LEFT JOIN event_registrants_eventoperatorconfig oc ON oc.event_id = e.id "
+        "LEFT JOIN courses_registrationcampaign rc ON rc.id = oc.referral_campaign_id "
+        "LEFT JOIN courses_course rcoh ON rcoh.id = oc.referral_cohort_id "
+        "LEFT JOIN event_registrants_eventcohort ec ON ec.event_id = e.id "
+        "LEFT JOIN courses_course coh ON coh.id = ec.cohort_id "
+        "LEFT JOIN courses_course_family cf ON cf.id = coh.course_id "
+        "LEFT JOIN event_qna_eventqnasession oq ON oq.event_id = e.id "
+        "LEFT JOIN event_qna_eventqnasession sq ON sq.series_id = e.event_series_id "
+        f"ORDER BY {order_clause}"
+    )
+
+    with conn.cursor() as cursor:
+        cursor.execute(sql, [*id_params, SPONSOR_PLACEMENT_PUBLIC_DIRECTORY])
+        rows = cursor.fetchall()
+
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+
+    parsed_speakers: list[list[dict[str, Any]]] = []
+    needs_person_paths = False
+    for row in rows:
+        sp_list = _coerce_json(row[45], [])
+        if not is_pg and len(sp_list) > 1:
+            sp_list.sort(key=lambda item: (item["pos"], item["link_id"]))
+        parsed_speakers.append(sp_list)
+        if not needs_person_paths and any(sp.get("external_ref") for sp in sp_list):
+            needs_person_paths = True
+
+    origin = get_str_setting("site.origin.canonical")
+    origin_base = origin.rstrip("/")
+    person_paths = admin_services.person_paths_by_slug() if needs_person_paths else {}
+    default_reminders = list(admin_services.DEFAULT_REMINDER_INTERVALS)
+    open_rule = RegistrationRule.OPEN.value
+    active_lifecycle = Sponsor.Lifecycle.ACTIVE
+
+    items: list[dict[str, Any]] = []
+    for row, sp_list in zip(rows, parsed_speakers, strict=True):
+        (
+            pk,
+            content_id,
+            public_id,
+            slug,
+            title,
+            description,
+            kind,
+            platform,
+            ev_status,
+            raw_start,
+            raw_end,
+            ev_timezone,
+            location,
+            zoom_join_url,
+            recording_url,
+            raw_tags,
+            raw_materials,
+            raw_published_at,
+            raw_updated_at,
+            required_level,
+            series_id,
+            series_required_level,
+            oc_id,
+            banner_object_key,
+            oc_reminders_enabled,
+            oc_reminder_intervals,
+            oc_sponsor_sharing_enabled,
+            oc_collect_company,
+            oc_sponsor_name,
+            oc_registration_rule,
+            oc_referral_threshold,
+            rc_slug,
+            rcoh_slug,
+            ec_cohort_id,
+            ec_hosts_qna,
+            coh_identifier,
+            coh_title,
+            cf_slug,
+            oq_id,
+            oq_state,
+            oq_q_total,
+            oq_override,
+            sq_id,
+            sq_state,
+            sq_q_total,
+            _raw_speakers,
+            raw_sponsors,
+            raw_curated_series,
+            raw_curated_cohort,
+        ) = row
+
+        start_dt = _coerce_datetime(raw_start)
+        end_dt = _coerce_datetime(raw_end)
+        published_dt = _coerce_datetime(raw_published_at)
+        updated_dt = _coerce_datetime(raw_updated_at)
+
+        tags = _coerce_json(raw_tags, []) or []
+        materials = _coerce_json(raw_materials, []) or []
+        event_type, season, episode = decode_event_tags(tags)
+        display_tags = [
+            tag
+            for tag in tags
+            if isinstance(tag, str)
+            and not tag.startswith(("dtc-type:", "dtc-season:", "dtc-episode:"))
+        ]
+
+        speakers = [
+            {
+                "id": sp["id"],
+                "short": sp["external_ref"] or sp["slug"],
+                "name": sp["name"],
+                "role": sp["kind"],
+                "public_path": person_paths.get(sp["external_ref"], "")
+                if sp.get("external_ref")
+                else "",
+            }
+            for sp in sp_list
+        ]
+
+        has_config = oc_id is not None
+        reminders_enabled = bool(oc_reminders_enabled) if has_config else True
+        parsed_intervals = _coerce_json(oc_reminder_intervals, None) if has_config else None
+        reminder_intervals = (
+            list(parsed_intervals)
+            if parsed_intervals
+            else (list(default_reminders) if reminders_enabled else [])
+        )
+
+        raw_sponsor_list = _coerce_json(raw_sponsors, [])
+        if not is_pg and len(raw_sponsor_list) > 1:
+            raw_sponsor_list.sort(key=lambda item: (item["pos"], item["link_id"]))
+        sponsors: list[dict[str, Any]] = []
+        for sp_row in raw_sponsor_list:
+            listed = sp_row["lifecycle"] == active_lifecycle and bool(sp_row["listed"])
+            page_url = f"/sponsors#{slugify(sp_row['name'])}" if listed else (sp_row["url"] or "")
+            logo_key = sp_row.get("logo_asset_key") or ""
+            logo_url = Sponsor(logo_asset_key=logo_key).logo_url if logo_key else ""
+            sponsors.append(
+                {
+                    "key": sp_row["key"],
+                    "name": sp_row["name"],
+                    "logo_url": logo_url,
+                    "url": page_url,
+                    "external": bool(page_url) and not page_url.startswith("/"),
+                }
+            )
+
+        cohort = (
+            {
+                "ref": f"{cf_slug}/{coh_identifier}",
+                "course_slug": cf_slug,
+                "identifier": coh_identifier,
+                "title": coh_title,
+                "path": f"/courses/{cf_slug}/{coh_identifier}",
+                "hosts_qna": bool(ec_hosts_qna),
+            }
+            if ec_cohort_id is not None
+            else None
+        )
+
+        curated_series = _coerce_json(raw_curated_series, [])
+        if not is_pg and len(curated_series) > 1:
+            curated_series.sort(key=lambda item: item["link_id"])
+        curated_cohort = _coerce_json(raw_curated_cohort, [])
+        if not is_pg and len(curated_cohort) > 1:
+            curated_cohort.sort(key=lambda item: item["link_id"])
+
+        qna_url, qna_shared = _resolve_admin_list_qna(
+            public_id=public_id,
+            slug=slug,
+            status=ev_status,
+            required_level=required_level,
+            start_dt=start_dt,
+            end_dt=end_dt,
+            series_id=series_id,
+            series_required_level=series_required_level,
+            own_qna_id=oq_id,
+            own_qna_state=oq_state,
+            own_qna_q_total=oq_q_total,
+            own_qna_override=bool(oq_override),
+            series_qna_id=sq_id,
+            series_qna_state=sq_state,
+            series_qna_q_total=sq_q_total,
+            curated_series_hosts=curated_series,
+            curated_cohort_hosts=curated_cohort,
+            origin_base=origin_base,
+            now=now,
+        )
+
+        is_pub = ev_status in PUBLISHED_STATUSES
+        derived = (
+            time_status(start_dt, end_dt, now)
+            if (is_pub and start_dt is not None)
+            else str(ev_status)
+        )
+        public_path = f"/events/{public_id}/{slug}" if public_id is not None else ""
+        public_url = f"{origin}{public_path}" if (public_id is not None and is_pub) else ""
+        banner_url = f"/{banner_object_key.lstrip('/')}" if banner_object_key else ""
+
+        item: dict[str, Any] = {
+            "id": _coerce_uuid_str(content_id),
+            "pk": pk,
+            "public_id": public_id,
+            "slug": slug,
+            "title": title,
+            "description": description,
+            "type": event_type or "",
+            "kind": kind,
+            "platform": platform,
+            "status": derived,
+            "start_datetime": start_dt.isoformat() if start_dt is not None else None,
+            "end_datetime": end_dt.isoformat() if end_dt is not None else None,
+            "timezone": ev_timezone,
+            "location": location,
+            "zoom_join_url": zoom_join_url,
+            "recording_url": recording_url,
+            "season": season,
+            "episode": episode,
+            "tags": display_tags,
+            "materials": list(materials),
+            "speakers": speakers,
+            "public_path": public_path,
+            "public_url": public_url,
+            "banner_url": banner_url,
+            "reminders_enabled": reminders_enabled,
+            "reminder_intervals": reminder_intervals,
+            "sponsor_sharing_enabled": bool(oc_sponsor_sharing_enabled) if has_config else False,
+            "collect_company": bool(oc_collect_company) if has_config else False,
+            "sponsor_name": oc_sponsor_name if (has_config and oc_sponsor_name) else "",
+        }
+        if not has_config or oc_registration_rule == open_rule:
+            item["registration_rule"] = open_rule
+        else:
+            item["registration_rule"] = oc_registration_rule
+            item["referral_campaign"] = rc_slug or ""
+            item["referral_cohort"] = rcoh_slug or ""
+            item["referral_threshold"] = oc_referral_threshold
+        item["sponsors"] = sponsors
+        item["cohort"] = cohort
+        item["qna_url"] = qna_url
+        item["qna_shared"] = qna_shared
+        item["published_at"] = published_dt.isoformat() if published_dt is not None else None
+        item["updated_at"] = updated_dt.isoformat() if updated_dt is not None else None
+        items.append(item)
+
+    return {"items": items, "total_count": len(items), "limit": limit, "has_more": has_more}

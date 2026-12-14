@@ -13,6 +13,7 @@ from django.views.decorators.csrf import csrf_exempt
 from events.admin_services import DataOpsCardKey, EventAdminError
 from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
+from events.queries import admin_event_list
 from events.registration_totals_admin import EventRegistrationTotalsError
 from management_api.authentication import (
     authenticate_for_capability,
@@ -67,7 +68,11 @@ def _invoke(
 
 @admin_capability("events.manage.list")
 def event_list(request: Any) -> JsonResponse:
-    return _invoke(request, "events.manage.list", request.GET.dict())
+    try:
+        result = admin_event_list(request.GET.dict())
+    except EventAdminError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    return JsonResponse(result, status=200)
 
 
 @admin_capability("events.registrations.totals")

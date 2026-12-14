@@ -814,3 +814,36 @@ class ManagementAuthSpeedBudgetTests(TestCase):
             response = self.get()
 
         self.assertEqual(response.status_code, 401)
+
+    def test_management_rate_redis_pool_disables_health_check_and_client_setinfo(self) -> None:
+        """Plain management_rate RedisCache drops idle PING and CLIENT SETINFO round trips."""
+        from django.core.cache import caches
+
+        redis_cache = RedisCache(
+            "redis://127.0.0.1:6379/0",
+            {
+                "KEY_PREFIX": "dtc:test:management_rate_lean",
+                "OPTIONS": {
+                    "socket_connect_timeout": 0.5,
+                    "socket_timeout": 0.5,
+                    "retry_on_timeout": False,
+                    "health_check_interval": 30,
+                },
+            },
+        )
+        # Pre-create a pool to verify existing pools are updated too.
+        pool = cast(Any, redis_cache)._cache._get_connection_pool(True)
+        self.assertEqual(pool.connection_kwargs.get("health_check_interval"), 30)
+
+        authentication._LEAN_RATE_CLIENTS.discard(id(cast(Any, redis_cache)._cache))
+        with mock.patch.object(type(caches), "__getitem__", return_value=redis_cache):
+            authentication._ensure_lean_management_rate_pool()
+
+        pool_opts = cast(Any, redis_cache)._cache._pool_options
+        self.assertEqual(pool_opts["health_check_interval"], 0)
+        self.assertIsNone(pool_opts["lib_name"])
+        self.assertIsNone(pool_opts["lib_version"])
+        self.assertIn("retry", pool_opts)
+        self.assertEqual(pool.connection_kwargs["health_check_interval"], 0)
+        self.assertIsNone(pool.connection_kwargs["lib_name"])
+        self.assertIsNone(pool.connection_kwargs["lib_version"])

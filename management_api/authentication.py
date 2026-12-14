@@ -34,6 +34,82 @@ from .errors import APIError, authentication_required, permission_denied
 
 _TOKEN_INPUT_KEYS = frozenset({"access_token", "authorization", "bearer", "token"})
 _INLINE_SAFE_POLICIES = frozenset({staff_or_active_principal, _management_function_policy})
+_LEAN_RATE_CLIENTS: set[int] = set()
+
+
+def _ensure_lean_management_rate_pool() -> None:
+    """Disable per-request Redis PING and CLIENT SETINFO on ``management_rate``.
+
+    ``core.cache_backends`` sets ``health_check_interval=0`` and omits
+    ``CLIENT SETINFO`` on ``FailOpenRedisCache`` (``default`` /
+    ``anonymous_pages``) because production's 2x4x2 worker threads idle >30s
+    between management polls, causing a PING before almost every ``EVAL``
+    (``c=2.9`` on ``/api/v1/admin/events`` and ``/livestream``).  The plain
+    ``RedisCache`` used for ``management_rate`` kept the 30s health check and
+    default lib metadata; tuning its pool options here (with a 1-attempt
+    reconnect retry on dropped connections) keeps fail-closed outage detection
+    while cutting warm management API Redis round trips to 1 ``EVAL``.
+    """
+
+    try:
+        from django.core.cache import caches
+
+        from core.cache_backends import MANAGEMENT_RATE_CACHE_ALIAS
+
+        backend = caches[MANAGEMENT_RATE_CACHE_ALIAS]
+    except Exception:
+        return
+    cache_client = getattr(backend, "_cache", None)
+    if cache_client is None:
+        return
+    client_id = id(cache_client)
+    if client_id in _LEAN_RATE_CLIENTS:
+        return
+    pool_options = getattr(cache_client, "_pool_options", None)
+    if not isinstance(pool_options, dict):
+        return
+    try:
+        from redis.backoff import NoBackoff
+        from redis.exceptions import ConnectionError as RedisConnectionError
+        from redis.retry import Retry
+    except Exception:
+        return
+
+    lean_updates: dict[str, object] = {
+        "health_check_interval": 0,
+        "lib_name": None,
+        "lib_version": None,
+    }
+    if "retry" not in pool_options:
+        lean_updates["retry"] = Retry(NoBackoff(), 1, supported_errors=(RedisConnectionError,))
+    if "retry_on_error" not in pool_options:
+        lean_updates["retry_on_error"] = [RedisConnectionError]
+    pool_options.update(lean_updates)
+
+    pools = getattr(cache_client, "_pools", None)
+    if isinstance(pools, dict):
+        for pool in pools.values():
+            conn_kwargs = getattr(pool, "connection_kwargs", None)
+            if isinstance(conn_kwargs, dict):
+                conn_kwargs["health_check_interval"] = 0
+                conn_kwargs["lib_name"] = None
+                conn_kwargs["lib_version"] = None
+                conn_kwargs.setdefault(
+                    "retry", lean_updates.get("retry", pool_options.get("retry"))
+                )
+                conn_kwargs.setdefault(
+                    "retry_on_error",
+                    lean_updates.get("retry_on_error", pool_options.get("retry_on_error")),
+                )
+            for bucket_attr in ("_available_connections", "_in_use_connections"):
+                conns = getattr(pool, bucket_attr, None)
+                if conns:
+                    for conn in list(conns):
+                        if hasattr(conn, "health_check_interval"):
+                            conn.health_check_interval = 0
+                        if hasattr(conn, "next_health_check"):
+                            conn.next_health_check = 0
+    _LEAN_RATE_CLIENTS.add(client_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +307,7 @@ def _authenticate_core(
         using="default",
         required_permission=required_permission,
     )
+    _ensure_lean_management_rate_pool()
     if credential is None:
         try:
             _, allowed = rate_counters.reserve(

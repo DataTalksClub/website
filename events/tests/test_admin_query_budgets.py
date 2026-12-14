@@ -118,11 +118,48 @@ class AdminEventListBudgetTests(TestCase):
         statements, body = self.measured_list(limit=200)
 
         self.assertEqual(len(body["items"]), 3)
-        # Four auth reads plus four service reads (events with qna_session and
-        # _has_sponsors, speaker links, sponsor links with EXISTS directory
-        # check, Q&A shared rooms); no sponsor-assignment query and no
-        # per-event growth.
-        self.assertLessEqual(statements, 8)
+        # 1 primary auth SELECT + 1 single-query standby CTE/JSON list read
+        # (speakers, sponsors + directory EXISTS, and Q&A candidates folded in).
+        self.assertLessEqual(statements, 2)
+
+    def test_rich_list_matches_admin_service_and_uses_one_redis_eval(self) -> None:
+        from management_api.tests.test_auth_speed_budgets import stub_management_redis
+
+        self.rich(3)
+        expected = admin_services.list_events({"limit": "200"})
+        with stub_management_redis() as redis_client:
+            self.assertEqual(
+                self.client.get(
+                    "/api/v1/admin/events", {"limit": 200}, headers=self.auth
+                ).status_code,
+                200,
+            )
+            redis_client.reset_commands()
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(
+                    "/api/v1/admin/events", {"limit": 200}, headers=self.auth
+                )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), expected)
+        self.assertLessEqual(len(queries), 2, [q["sql"] for q in queries])
+        self.assertEqual(redis_client.commands, ["EVAL"])
+
+    def test_livestream_read_stays_two_statements_and_one_redis_eval(self) -> None:
+        from management_api.tests.test_auth_speed_budgets import stub_management_redis
+
+        event = make_event("Livestream Combined Budget Event", days=4)
+        url = f"/api/v1/admin/events/{event.content_id}/livestream"
+        auth = _operator_headers("livestream-combined-op", ["events.livestream.read"])
+        with stub_management_redis() as redis_client:
+            self.assertEqual(self.client.get(url, headers=auth).status_code, 200)
+            redis_client.reset_commands()
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(url, headers=auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["livestream"]["event_id"], str(event.content_id))
+        # 1 primary auth SELECT + 1 standby LEFT OUTER JOIN read.
+        self.assertLessEqual(len(queries), 2, [q["sql"] for q in queries])
+        self.assertEqual(redis_client.commands, ["EVAL"])
 
     def test_standalone_unsponsored_list_stays_six_statements(self) -> None:
         for index in range(3):
