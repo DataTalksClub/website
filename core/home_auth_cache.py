@@ -60,6 +60,7 @@ from django.dispatch import receiver
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from django.utils.functional import LazyObject
 
 from core.db_router import (
     READ_YOUR_OWN_WRITES_COOKIE,
@@ -789,7 +790,6 @@ class HomeAuthLifecycleMiddleware:
         if (
             getattr(settings, "ENVIRONMENT", "") == "production"
             and response.status_code in {301, 302, 303}
-            and resolved_uid is not None
             and _is_home_redirect_location(response.headers.get("Location", ""))
         ):
             session_data: dict[str, Any] | None = None
@@ -803,6 +803,26 @@ class HomeAuthLifecycleMiddleware:
                 except Exception:
                     session_data = None
                     expire_ts = None
+            # Django login installs its principal on request.user while
+            # _cached_user may still hold the viewer from before sign-in.
+            # Use the saved session to confirm this eager principal without
+            # resolving lazy authentication. Warm member data only: delayed
+            # work must never repopulate a new login's revoked auth snapshot.
+            principal = getattr(request, "user", None)
+            if (
+                resolved_uid is None
+                and session_data is not None
+                and not issubclass(type(principal), LazyObject)
+                and isinstance(principal, get_user_model())
+                and principal.pk is not None
+                and str(session_data.get(SESSION_KEY, "")) == str(principal.pk)
+            ):
+                resolved_uid = int(principal.pk)
+                outgoing_key = None
+                session_data = None
+                expire_ts = None
+            if resolved_uid is None:
+                return response
             rw_morsel = response.cookies.get(READ_YOUR_OWN_WRITES_COOKIE)
             rw_val = rw_morsel.value if rw_morsel is not None else ""
             _submit_production_prewarm(

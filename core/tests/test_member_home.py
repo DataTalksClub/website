@@ -1672,6 +1672,54 @@ class HomeSessionAuthCacheTests(TestCase):
             self.assertEqual(third.status_code, 200)
             self.assertEqual(hinted_cc.calls, ["default.get_many"], hinted_cc)
 
+    def test_password_login_redirect_prewarms_member_context_without_session_data(self):
+        from collections.abc import Callable
+        from typing import cast
+        from unittest.mock import patch
+
+        from django.contrib.auth import login, logout
+        from django.contrib.auth.middleware import AuthenticationMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
+        from django.core.cache import caches
+        from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+        from django.test import RequestFactory
+
+        from core.home_auth_cache import (
+            HomeAuthLifecycleMiddleware,
+            _session_cache_key,
+            prewarm_home_for_redirect,
+        )
+
+        def finish_login(request):
+            self.assertFalse(request.user.is_authenticated)
+            login(request, self.member, backend="accounts.backends.DurableAccountBackend")
+            return HttpResponseRedirect("/")
+
+        authenticated = cast(
+            Callable[[HttpRequest], HttpResponse], AuthenticationMiddleware(finish_login)
+        )
+        with_session = cast(Callable[[HttpRequest], HttpResponse], SessionMiddleware(authenticated))
+        middleware = HomeAuthLifecycleMiddleware(with_session)
+        with (
+            self._cache_settings("fresh-login-redirect"),
+            override_settings(ENVIRONMENT="production"),
+            patch("core.home_auth_cache._submit_production_prewarm") as prewarm,
+        ):
+            request = RequestFactory().post("/accounts/login/")
+            response = middleware(request)
+            self.assertEqual(response.status_code, 302)
+            prewarm.assert_called_once()
+            warmed = prewarm.call_args.kwargs
+            self.assertEqual(warmed["user_id"], self.member.pk)
+            self.assertIsNone(warmed["session_key"])
+            self.assertIsNone(warmed["session_data"])
+            self.assertIsNone(warmed["expire_ts"])
+
+            old_key = response.cookies["sessionid"].value
+            logout(request)
+            self.assertTrue(prewarm_home_for_redirect(**warmed))
+            self.assertIsNone(caches["default"].get(_session_cache_key(old_key)))
+
     def test_staff_warm_home_reuses_studio_flags_with_zero_sql_and_invalidates_on_role_change(self):
         from accounts.studio_roles import set_single_studio_role
 
