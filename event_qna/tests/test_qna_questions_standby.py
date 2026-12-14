@@ -197,7 +197,7 @@ class QnaQuestionsStandbyTests(TestCase):
         self.assertEqual(not_modified.status_code, 304)
         self.assertEqual(not_modified.content, b"")
         self.assertEqual(_app_sql(primary_304), [])
-        # Revision-keyed ETag cache: event+session join only, no question
+        # Revision-only ETag: event+session join only, no question
         # query on a matching If-None-Match (<=1-2 SQL, 0 dbp).
         self.assertEqual(len(_app_sql(replica_304)), 1)
 
@@ -415,4 +415,8 @@ class QnaQuestionsStandbyTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_app_sql(primary_raw), [])
-        self.assertEqual(len(_app_sql(replica_raw)), 3)
+        # Own-override room resolves in memory (no room-join repeat read):
+        # event+session join + single batched question query = 2 standby
+        # reads. The occurrence keeps its own room here because its session
+        # carries is_event_override, which the full join prefers too.
+        self.assertEqual(len(_app_sql(replica_raw)), 2)

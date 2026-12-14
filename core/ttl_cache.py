@@ -205,6 +205,34 @@ class SharedTTLCache[K: Hashable, V]:
         generation_key = self._generation_key()
         entry_keys = {key: self._entry_key(key) for key in mapping}
         try:
+            prefetched_out: dict[K, V] = {}
+            prefetched_gen = ""
+            first_prefetched = True
+            for key in mapping:
+                item = _take_prefetched(generation_key, entry_keys[key])
+                if not isinstance(item, dict):
+                    raise KeyError(key)
+                gen = item.get(generation_key) or ""
+                if first_prefetched:
+                    prefetched_gen = gen
+                    first_prefetched = False
+                elif gen != prefetched_gen:
+                    raise KeyError(key)
+                entry = item.get(entry_keys[key])
+                if not (
+                    isinstance(entry, tuple)
+                    and len(entry) == 3
+                    and entry[0] == prefetched_gen
+                    and entry[1] == repr(key)
+                ):
+                    raise KeyError(key)
+                prefetched_out[key] = entry[2]
+        except KeyError:
+            pass
+        else:
+            if len(prefetched_out) == len(mapping):
+                return prefetched_out
+        try:
             found = backend.get_many([generation_key, *entry_keys.values()])
         except Exception:
             return {key: compute() for key, compute in mapping.items()}

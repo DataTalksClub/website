@@ -1689,13 +1689,21 @@ def _build_wiki_detail_fragments(
     )
 
 
-def _prefetch_wiki_miss_dependencies(stamps: tuple[Any, ...]) -> None:
-    """Batch shared-cache reads needed only when building a cold wiki page."""
+def _prefetch_wiki_miss_dependencies(stamps: tuple[Any, ...], slug: str | None = None) -> None:
+    """Batch shared-cache reads needed only when building a cold wiki page.
+
+    Runs inside the detail-cache compute callback (shared miss only), so a
+    shared hit pays nothing extra. The person-links pair rides in the same
+    ``get_many`` as the episode-graph, person-paths and registration-count
+    entries; ``SharedTTLCache.get_many_or_compute`` consumes the prefetched
+    pair with no second round trip. Keys only; values and invalidation are
+    unchanged.
+    """
 
     from core.ttl_cache import prefetch_shared_entries
     from events import queries as event_queries
 
-    _, wiki_singleton_stamp, editorial_stamp, people_stamp, _ = stamps
+    _, wiki_singleton_stamp, editorial_stamp, people_stamp, wiki_event_stamp_val = stamps
     entries: list[tuple[Any, Any]] = []
     if wiki_singleton_stamp[0] and editorial_stamp[0]:
         entries.append(
@@ -1710,11 +1718,21 @@ def _prefetch_wiki_miss_dependencies(stamps: tuple[Any, ...]) -> None:
         pub_stamp = event_queries._published_records_stamp()
     except Exception:
         pub_stamp = ()
-    if pub_stamp:
+        event_queries = None  # type: ignore[assignment]
+    if pub_stamp and event_queries is not None:
         pos = event_queries._REGISTRATION_STAMP_POSITIONS
         base_stamp = tuple(p for i, p in enumerate(pub_stamp) if i not in pos)
         reg_stamp = tuple(pub_stamp[i] for i in pos)
         entries.append((event_queries._REGISTRATION_COUNTS_SHARED, (base_stamp, reg_stamp)))
+    try:
+        from .wiki_person_links import _WIKI_PEOPLE_CACHE
+
+        credited_stamps = (editorial_stamp, people_stamp, wiki_event_stamp_val)
+        if slug:
+            entries.append((_WIKI_PEOPLE_CACHE, ("structured", slug, credited_stamps)))
+        entries.append((_WIKI_PEOPLE_CACHE, ("credited", credited_stamps)))
+    except Exception:
+        pass
     if entries:
         prefetch_shared_entries(entries)
 
@@ -1735,7 +1753,7 @@ def wiki_detail_fragments(
         stamps = _wiki_detail_stamps()
 
         def compute() -> WikiDetailFragments:
-            _prefetch_wiki_miss_dependencies(stamps)
+            _prefetch_wiki_miss_dependencies(stamps, slug)
             return _build_wiki_detail_fragments(
                 page, topic_chips=topic_chips, episodes_fold=episodes_fold
             )
@@ -1780,7 +1798,7 @@ def wiki_detail_fragments_by_slug(
             page = wiki_reader.wiki_page(slug)
             if page is None:
                 raise _WikiPageNotFound
-            _prefetch_wiki_miss_dependencies(stamps)
+            _prefetch_wiki_miss_dependencies(stamps, slug)
             return _build_wiki_detail_fragments(
                 page, topic_chips=topic_chips, episodes_fold=episodes_fold
             )

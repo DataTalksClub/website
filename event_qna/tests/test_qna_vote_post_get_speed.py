@@ -13,8 +13,8 @@ These tests pin the fix:
   data-modifying CTE on PostgreSQL (no savepoint/refresh/exists);
 * submit_question reuses the session and collapses to one CTE;
 * admit_rate is one UPSERT statement;
-* GET with a matching If-None-Match answers 304 from the revision-keyed
-  ETag cache with no question query (<=1-2 SQL, 0 primary).
+* GET with a matching If-None-Match answers 304 from the revision-only
+  ETag with no question query (<=1-2 SQL, 0 primary).
 """
 
 from __future__ import annotations
@@ -188,3 +188,61 @@ class QnaVotePostGetSpeedTests(TestCase):
         ]
         self.assertEqual(question_sql, [])
         self.assertLessEqual(len(_app_sql(ctx.captured_queries)), 1)
+
+    def test_etag_isolated_by_participant(self) -> None:
+        services.vote_question(
+            self.event.content_id,
+            self.question.question_id,
+            participant=self.voter,
+            add=True,
+            expected_session=str(self._session().pk),
+            session=self._session(),
+        )
+        items, _, etag_voter, _ = services.list_questions(
+            self.event.content_id,
+            participant=self.voter,
+            session=self._session(),
+        )
+        by_id = {item["question_id"]: item for item in items}
+        self.assertTrue(by_id[self.question.question_id]["voted"])
+        # Same participant, same validator -> 304 with no question read.
+        with CaptureQueriesContext(connection) as ctx_same:
+            items_same, _, etag_same, _ = services.list_questions(
+                self.event.content_id,
+                participant=self.voter,
+                session=self._session(),
+                if_none_match=etag_voter,
+            )
+        self.assertEqual(items_same, [])
+        self.assertEqual(etag_same, etag_voter)
+        self.assertEqual(
+            [
+                sql
+                for sql in _app_sql(ctx_same.captured_queries)
+                if "event_qna_eventqnaquestion" in sql
+            ],
+            [],
+        )
+        # A different participant reusing that validator must get a 200 with
+        # its own vote flags, never a 304 for someone else's view.
+        other, _ = security.new_participant()
+        items_other, _, etag_other, _ = services.list_questions(
+            self.event.content_id,
+            participant=other,
+            session=self._session(),
+            if_none_match=etag_voter,
+        )
+        self.assertNotEqual(etag_other, etag_voter)
+        self.assertTrue(items_other)
+        other_by_id = {item["question_id"]: item for item in items_other}
+        self.assertFalse(other_by_id[self.question.question_id]["voted"])
+        self.assertFalse(other_by_id[self.question.question_id]["own"])
+        # The new validator is then stable for that participant.
+        items_other2, _, etag_other2, _ = services.list_questions(
+            self.event.content_id,
+            participant=other,
+            session=self._session(),
+            if_none_match=etag_other,
+        )
+        self.assertEqual(items_other2, [])
+        self.assertEqual(etag_other2, etag_other)

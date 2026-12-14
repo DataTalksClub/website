@@ -38,9 +38,45 @@ def _course_return_path(request: HttpRequest) -> str:
 
 
 def _persist_home_dismissal(user: User, existing: dict[str, object], key: str) -> None:
-    """Persist ``key: True`` in ``user.home_dismissals`` with a single-statement UPDATE."""
+    """Persist ``key: True`` with an atomic JSON merge in one primary statement.
 
-    dismissals = {**existing, key: True}
+    The merge (``COALESCE(home_dismissals, '{}') || '{"key": true}'``) runs
+    entirely on the primary: a stale standby snapshot in ``existing`` can
+    never drop a concurrently dismissed key, and setting an already-true key
+    is a no-op.  On the deployed engine the ``RETURNING`` folds the
+    read-your-writes pin LSN into the same round trip
+    (``accounts.session_store`` pattern), so the middleware skips its
+    separate ``SELECT pg_current_wal_lsn()``.  Off that engine the same
+    single-statement ORM UPDATE runs without the fold.
+    """
+
+    import json
+
+    from django.db import connections, router
+
+    from accounts.session_store import _note_primary_autocommit_lsn, combined_cycle_write
+
+    using = router.db_for_write(User)
+    if combined_cycle_write(using):
+        connection = connections[using]
+        table = connection.ops.quote_name(User._meta.db_table)
+        column = connection.ops.quote_name("home_dismissals")
+        pk_column = connection.ops.quote_name("id")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"UPDATE {table} SET {column} = "
+                "COALESCE(" + column + ", '{}'::jsonb) || %s::jsonb "
+                f"WHERE {pk_column} = %s "
+                "RETURNING pg_current_wal_insert_lsn()::text",
+                [json.dumps({key: True}, separators=(",", ":")), user.pk],
+            )
+            row = cursor.fetchone()
+        if row is not None and row[0]:
+            _note_primary_autocommit_lsn(connection, row[0])
+        user.home_dismissals = {**(existing or {}), key: True}
+        return
+
+    dismissals = {**(existing or {}), key: True}
     User.objects.filter(pk=user.pk).update(home_dismissals=dismissals)
     user.home_dismissals = dismissals
 

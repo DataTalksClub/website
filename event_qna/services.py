@@ -19,7 +19,6 @@ from community_base.events.models import Event
 from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from django.conf import settings
-from django.core.cache import cache
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
@@ -684,13 +683,6 @@ def _validate_name(value: object, session: EventQnaSession) -> str:
     return name
 
 
-def _question_digest(question: EventQnaQuestion) -> str:
-    return (
-        f"{question.question_id}:{question.text}:{question.status}:{question.score}:"
-        f"{int(question.pinned)}:{question.answered_at or ''}"
-    )
-
-
 def _can_author_edit_digest(
     question: EventQnaQuestion,
     participant_hash: str | None,
@@ -1341,29 +1333,34 @@ def list_questions(
     effective_sort = sort or session.default_sort
     if effective_sort not in {choice.value for choice in EventQnaSession.DefaultSort}:
         raise QnaError(400, "invalid_sort", "sort must be popular or recent.")
-    # Revision/ETag fast-path: the ETag is a pure function of
-    # (state, revision, placement, sort, question digests), and the revision
-    # bumps on every mutation that can change it. When the client already
-    # holds the ETag for the current revision, answer 304 from the cache
-    # with no question query (GET poll 3 SQL -> 1 SQL, 0 dbp).
-    statuses_key = ",".join(sorted(selected_statuses))
-    etag_cache_key = (
-        f"qna:questions:etag:{session.pk}:{session.revision}:"
-        f"{effective_sort}:{statuses_key}:{int(bool(moderator))}"
-    )
-    if if_none_match is not None:
-        try:
-            cached = cache.get(etag_cache_key)
-        except Exception:
-            cached = None
-        if (
-            isinstance(cached, dict)
-            and cached.get("etag") == if_none_match
-            and isinstance(cached.get("counts"), dict)
-        ):
-            return [], dict(cached["counts"]), str(cached["etag"]), session
+    # Revision-only ETag fast-path: the revision bumps on every mutation
+    # that can change the list (submit, vote, update, pin, lifecycle,
+    # expiry), so the ETag is a pure function of
+    # (room, state, revision, placement, sort, statuses, moderator,
+    # participant) and needs no question rows to compute. The room (session
+    # pk) rides along so an admin room switch (separate/combine, which flips
+    # is_event_override without bumping any revision) still invalidates
+    # validators. The participant discriminator is the HMAC digest, never
+    # the raw token: per-participant voted/own flags ride the same validator,
+    # so a validator reused across a cookie-identity change must not match.
+    # When the client already holds the ETag for the current revision,
+    # answer 304 with no question query and no cache round trips
+    # (GET poll 3 SQL -> 1 SQL, 0 dbp; 4 cache ops -> 2).
     read_db = session._state.db or using
     digest = participant_digest(participant) if participant else None
+    statuses_key = ",".join(sorted(selected_statuses))
+    etag_base = (
+        f"{session.pk}:{session.state}:{session.revision}:"
+        f"{session.answered_placement}:{effective_sort}:{statuses_key}:"
+        f"{int(bool(moderator))}:{digest or ''}"
+    )
+    etag = f'W/"{hashlib.sha256(etag_base.encode()).hexdigest()[:20]}"'
+    if if_none_match is not None and if_none_match == etag:
+        fast_counts = {
+            "visible": max(0, int(session.q_total or 0) - int(session.q_answered or 0)),
+            "answered": int(session.q_answered or 0),
+        }
+        return [], fast_counts, etag, session
     questions_qs = EventQnaQuestion.objects.using(read_db).filter(
         session_id=session.pk,
         status__in=selected_statuses,
@@ -1394,20 +1391,6 @@ def list_questions(
     # open; placement and the effective sort decide the ordering the ETag
     # vouches for, which matters because one client reuses its validator
     # across sort selections.
-    digest_builder = hashlib.sha256()
-    digest_builder.update(
-        f"{session.state}:{session.revision}:{session.answered_placement}:"
-        f"{effective_sort}:".encode()
-    )
-    for question in ordered:
-        digest_builder.update(_question_digest(question).encode("utf-8"))
-    etag = f'W/"{digest_builder.hexdigest()[:20]}"'
-    try:
-        cache.set(etag_cache_key, {"etag": etag, "counts": dict(counts)}, timeout=300)
-    except Exception:
-        pass
-    if if_none_match is not None and if_none_match == etag:
-        return [], counts, etag, session
     now = timezone.now()
     items = [
         serialize_question(

@@ -65,6 +65,71 @@ class SharedTTLCacheTests(TestCase):
         self.assertEqual(self.calls, 2)
 
 
+class PrefetchedGetManyTests(TestCase):
+    """``get_many_or_compute`` serves one prefetched batch with no extra round trip."""
+
+    def setUp(self) -> None:
+        caches["default"].clear()
+        self.cache: SharedTTLCache[str, list[str]] = SharedTTLCache(
+            "tests.shared_get_many_prefetch",
+            ttl_seconds=60.0,
+        )
+        self.calls = 0
+
+    def _compute(self, tag: str) -> list[str]:
+        self.calls += 1
+        return ["value", tag, str(self.calls)]
+
+    def test_prefetched_batch_costs_zero_extra_get_many(self) -> None:
+        from unittest import mock
+
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from core.ttl_cache import prefetch_shared_entries
+
+        token = bind_request_memo()
+        try:
+            seeded = self.cache.get_many_or_compute(
+                {"a": lambda: self._compute("a"), "b": lambda: self._compute("b")}
+            )
+            self.assertEqual(self.calls, 2)
+            prefetch_shared_entries([(self.cache, "a"), (self.cache, "b")])
+            backend = self.cache._backend()
+            with mock.patch.object(backend, "get_many", wraps=backend.get_many) as spy:
+                served = self.cache.get_many_or_compute(
+                    {
+                        "a": lambda: self.fail("prefetched 'a' must not recompute"),
+                        "b": lambda: self.fail("prefetched 'b' must not recompute"),
+                    }
+                )
+            self.assertEqual(served, seeded)
+            self.assertEqual(spy.call_count, 0)
+            self.assertEqual(self.calls, 2)
+        finally:
+            reset_request_memo(token)
+
+    def test_mixed_generation_prefetch_falls_back_without_stale(self) -> None:
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from core.ttl_cache import prefetch_shared_entries
+
+        token = bind_request_memo()
+        try:
+            seeded = self.cache.get_many_or_compute(
+                {"a": lambda: self._compute("a"), "b": lambda: self._compute("b")}
+            )
+            prefetch_shared_entries([(self.cache, "a")])
+            self.cache.clear()  # rotate the generation; prefetched 'a' is now stale
+            reseeded_b = self.cache.get_many_or_compute({"b": lambda: self._compute("b")})
+            prefetch_shared_entries([(self.cache, "b")])
+            served = self.cache.get_many_or_compute(
+                {"a": lambda: self._compute("a"), "b": lambda: self._compute("b")}
+            )
+            self.assertEqual(self.calls, 4)
+            self.assertNotEqual(served["a"], seeded["a"])
+            self.assertEqual(served["b"], reseeded_b["b"])
+        finally:
+            reset_request_memo(token)
+
+
 class TieredTTLCacheTests(TestCase):
     """``TieredTTLCache``: one computation per TTL for every worker (intake 81894e85)."""
 

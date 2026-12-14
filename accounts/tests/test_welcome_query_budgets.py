@@ -558,3 +558,74 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
         self.assertFalse(
             _touches(pinned_primary, 'UPDATE "accounts_user"'), pinned_repeat_routed.describe()
         )
+
+    def test_home_dismiss_postgres_merge_is_atomic_and_folds_lsn(self) -> None:
+        from accounts.views.home_dismissals import _persist_home_dismissal
+
+        user = User.objects.create_user(
+            username="dismiss-atomic@example.invalid",
+            email="dismiss-atomic@example.invalid",
+            password="pw-123456789",
+            home_dismissals={"getting_started_skip_course": True},
+        )
+        stale_snapshot: dict[str, object] = {}
+        executed: list[tuple[str, list[object]]] = []
+
+        class _FakeCursor:
+            def __enter__(self) -> _FakeCursor:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def execute(self, sql: str, params: list[object]) -> None:
+                executed.append((sql, list(params)))
+
+            def fetchone(self) -> tuple[str]:
+                return ("0/2A",)
+
+        class _FakeConnection:
+            ops = connection.ops
+
+            def cursor(self) -> _FakeCursor:
+                return _FakeCursor()
+
+        fake_connection = _FakeConnection()
+        with (
+            mock.patch("accounts.session_store.combined_cycle_write", return_value=True),
+            mock.patch("django.db.connections") as mock_connections,
+            mock.patch("accounts.session_store._note_primary_autocommit_lsn") as noted,
+        ):
+            mock_connections.__getitem__.return_value = fake_connection
+            _persist_home_dismissal(user, stale_snapshot, "getting_started_skip_profile")
+
+        self.assertEqual(len(executed), 1, executed)
+        sql, params = executed[0]
+        # Atomic key merge: the stale snapshot is never embedded, so a
+        # concurrent key already on the primary survives this UPDATE.
+        self.assertIn("||", sql)
+        self.assertIn("COALESCE", sql)
+        self.assertIn("pg_current_wal_insert_lsn", sql)
+        self.assertEqual(params[0], '{"getting_started_skip_profile":true}')
+        self.assertNotIn("getting_started_skip_course", str(params[0]))
+        self.assertEqual(params[1], user.pk)
+        noted.assert_called_once()
+        # In-memory copy still reflects the request's own dismissal.
+        self.assertEqual(user.home_dismissals, {"getting_started_skip_profile": True})
+
+    def test_home_dismiss_fallback_keeps_single_statement_update(self) -> None:
+        from accounts.views.home_dismissals import _persist_home_dismissal
+
+        user = User.objects.create_user(
+            username="dismiss-fallback@example.invalid",
+            email="dismiss-fallback@example.invalid",
+            password="pw-123456789",
+            home_dismissals={},
+        )
+        with CaptureQueriesContext(connection) as captured:
+            _persist_home_dismissal(user, {}, "getting_started_skip_profile")
+
+        updates = [sql for sql in _tables(captured) if sql.startswith('UPDATE "accounts_user"')]
+        self.assertEqual(len(updates), 1, _tables(captured))
+        user.refresh_from_db()
+        self.assertEqual(user.home_dismissals, {"getting_started_skip_profile": True})
