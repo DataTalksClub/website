@@ -1186,6 +1186,43 @@ def course_family_page_data(course_slug: str) -> Course:
     return family
 
 
+def _warm_family_templates() -> None:
+    """Compile the course shell and registration branches during worker warmup."""
+
+    from django.template import TemplateDoesNotExist, TemplateSyntaxError
+    from django.template.base import Node
+    from django.template.library import InclusionNode
+    from django.template.loader import get_template
+    from django.template.loader_tags import ExtendsNode, IncludeNode
+
+    # The hero's action is supplied through a template variable. Its other
+    # dependencies and the registration branches are literal template names.
+    pending = ["courses/course_family.html", "courses/_family_primary_action.html"]
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            template = get_template(name).template
+        except (TemplateDoesNotExist, TemplateSyntaxError):
+            continue
+        partials = (template.extra_data or {}).get("partials", {})
+        for nodes in (template.nodelist, *(partial.nodelist for partial in partials.values())):
+            for node in nodes.get_nodes_by_type(Node):
+                if isinstance(node, ExtendsNode):
+                    target = node.parent_name.var
+                elif isinstance(node, IncludeNode):
+                    target = node.template.var
+                elif isinstance(node, InclusionNode):
+                    target = node.filename
+                else:
+                    continue
+                if isinstance(target, str):
+                    pending.append(target)
+
+
 def warm_course_family_pages() -> int:
     """Build every visible family's anonymous page context once, at worker boot.
 
@@ -1203,6 +1240,7 @@ def warm_course_family_pages() -> int:
 
     from core.request_cache import bind_request_memo, reset_request_memo
 
+    _warm_family_templates()
     warmed = 0
     slugs = list(
         Course.objects.filter(visible=True).order_by("slug").values_list("slug", flat=True)

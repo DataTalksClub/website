@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+from django.template import loader
 from django.test import TestCase
 
 from courses.models import Course
@@ -27,6 +28,21 @@ class CourseFamilyWarmupTests(TestCase):
         family, user = build.call_args.args
         self.assertEqual(family.slug, "warm-course")
         self.assertFalse(user.is_authenticated)
+
+    def test_compiles_nested_course_and_registration_templates_at_boot(self):
+        with patch.object(loader, "get_template", wraps=loader.get_template) as load:
+            self.assertEqual(warm_course_family_pages(), 1)
+
+        compiled = {call.args[0] for call in load.call_args_list}
+        self.assertTrue(
+            {
+                "core/content_page.html",
+                "courses/_family_primary_action.html",
+                "courses/_registration_panel.html",
+                "forms/_signup_form.html",
+            }.issubset(compiled),
+            compiled,
+        )
 
     def test_a_failing_family_is_skipped_without_raising(self):
         Course.objects.create(slug="another-course", title="Another")
