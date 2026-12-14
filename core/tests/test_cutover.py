@@ -232,7 +232,7 @@ class ApexCutoverTests(TestCase):
 
     def test_course_family_and_cohort_opt_into_shared_cache_while_logged_in_stays_private(self):
         request = RequestFactory().get(
-            "/courses/data-engineering-zoomcamp", HTTP_HOST="datatalks.club", secure=True
+            "/courses/de-zoomcamp", HTTP_HOST="datatalks.club", secure=True
         )
         self.assertEqual(resolve(request.path_info).url_name, "course_family")
         response = ApexCutoverMiddleware(Mock(return_value=HttpResponse("")))(request)

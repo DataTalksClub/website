@@ -241,7 +241,11 @@
             in production, MLOps and AI engineering, hosted by Alexey Grigorev. Guests are
             practitioners who built real systems: data platforms, LLM applications, agents and
             the infrastructure behind them. New episodes come out in seasons on Spotify, Apple
-            Podcasts and YouTube{% if episode_total and season_links %}, {{ episode_total }} episodes in {{ season_links|length }} seasons so far{% endif %}.
+            {% if episode_total and season_links %}
+              Podcasts and YouTube, {{ episode_total }} episodes in {{ season_links|length }} seasons so far.
+            {% else %}
+              Podcasts and YouTube.
+            {% endif %}
           </p>
           <p class="podcast-lede">
             We invite people working in data and AI to talk about their projects, share their

@@ -257,7 +257,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # no dependency change). The seal also covers what reached main after
 # 02b7e517f without one: the zerosearch runtime dependency and the strict-mypy
 # opt-ins of 5c1e97768, 0a0691e51, 50a39843a and 0f4c56d7c.
-STUDIO_COURSES_PYPROJECT_SHA256 = "9dbee1835e84aded55bc44e07109945d3caaa346ca5c29d6cfed7303f76ffced"
+STUDIO_COURSES_PYPROJECT_SHA256 = "7b17cd52e7a1d358f3c64b1704d9a17ece75c4b12469b18e9c2bd8dff017bfcd"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -298,7 +298,7 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "9dbee1835e84aded55bc44e07109945d3caaa346ca5c2
 # in it moves. It reached main without a seal and is sealed with intake
 # 5e31c40e's pyproject opt-in.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "27d6da00f4ad16fc097e8b1ca0c3a25669a394d2e970c5da04cf1d194cae22ef"
+    "1ba5bd0cb8bc58ff40b03d5460d1d9df83a7293a1cf053ba0590fb088731cfbd"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"
