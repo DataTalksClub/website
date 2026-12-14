@@ -35,7 +35,10 @@ from accounts.services.newsletter_consent import (
     newsletter_state,
     record_signup_email_choice,
 )
-from accounts.views.verification_sent import remember_verification_sent
+from accounts.views.verification_sent import (
+    VERIFICATION_SENT_SESSION_KEY,
+    remember_verification_sent,
+)
 from courses.models.learner_profile import (
     YEARS_EXPERIENCE_CHOICES,
     LearnerProfile,
@@ -108,6 +111,7 @@ def welcome(request):
             )
             _save_welcome_form(form, request.user)
             if ask_newsletter:
+                previous_send = request.user.newsletter_confirmation_sent_at
                 state = record_signup_email_choice(
                     request.user,
                     subscribe=form.cleaned_data["newsletter"],
@@ -115,16 +119,7 @@ def welcome(request):
                     defer_confirmation_mail=True,
                 )
                 if state == STATE_PENDING:
-                    remember_verification_sent(
-                        request,
-                        email=request.user.email or "",
-                        kind="newsletter",
-                        next_url=next_url,
-                    )
-                    confirm_url = reverse("account_email_verification_sent")
-                    if next_url:
-                        confirm_url = f"{confirm_url}?{urlencode({'next': next_url})}"
-                    return redirect(confirm_url)
+                    return _pending_verification_redirect(request, next_url, previous_send)
             return redirect(next_url or "home")
     else:
         profile = _unbound_or_existing_profile(request.user)
@@ -142,6 +137,28 @@ def welcome(request):
         "profile_complete": not missing_required_fields(profile),
     }
     return render(request, "account/welcome.html", context)
+
+
+def _pending_verification_redirect(request, next_url, previous_send):
+    email = (request.user.email or "").strip()
+    session_state = request.session.get(VERIFICATION_SENT_SESSION_KEY)
+    sent_at = session_state.get("sent_at") if isinstance(session_state, dict) else None
+    # A repeat submission that queued no mail keeps the original resend timer.
+    if not (
+        previous_send is not None
+        and previous_send == request.user.newsletter_confirmation_sent_at
+        and isinstance(session_state, dict)
+        and session_state.get("kind") == "newsletter"
+        and session_state.get("email") == email
+        and session_state.get("next_url") == next_url
+        and isinstance(sent_at, int)
+        and sent_at >= int(previous_send.timestamp())
+    ):
+        remember_verification_sent(request, email=email, kind="newsletter", next_url=next_url)
+    confirm_url = reverse("account_email_verification_sent")
+    if next_url:
+        confirm_url = f"{confirm_url}?{urlencode({'next': next_url})}"
+    return redirect(confirm_url)
 
 
 def _profile_review_rows(profile) -> list[tuple[str, str]]:

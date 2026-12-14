@@ -321,6 +321,7 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
 
         from accounts.services.newsletter_consent import CONFIRM_MAIL_HANDLER
         from accounts.tests.test_signin_phases import routed_statements
+        from accounts.views.verification_sent import VERIFICATION_SENT_SESSION_KEY
 
         user = User.objects.create_user(
             username="deferred-mail@example.invalid",
@@ -358,6 +359,8 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
                 recipient_email=user.email, template_key="newsletter-confirm"
             ).exists()
         )
+        original_session_state = self.client.session[VERIFICATION_SENT_SESSION_KEY]
+        LearnerProfile.objects.filter(user=user).update(company_name="Previous company")
 
         # Repeat submit while already pending skips the user UPDATE and second job.
         with (
@@ -378,6 +381,37 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
             _touches(repeat_primary, 'UPDATE "accounts_user"', "cb_jobs_jobintent"),
             repeat_routed.describe(),
         )
+        self.assertFalse(
+            _touches(repeat_primary, 'UPDATE "django_session"'), repeat_routed.describe()
+        )
+        self.assertEqual(self.client.session[VERIFICATION_SENT_SESSION_KEY], original_session_state)
+        profile = LearnerProfile.objects.get(user=user)
+        self.assertEqual(profile.company_name, PROFILE["company_name"])
+        self.assertIsNotNone(profile.profile_confirmed_at)
+
+        # A newer confirmation sent from another browser invalidates this timer.
+        session = self.client.session
+        session[VERIFICATION_SENT_SESSION_KEY] = {**original_session_state, "sent_at": 1}
+        session.save()
+        with mock.patch("community_base.jobs.dispatch._best_effort_submit"):
+            stale_timer = self.client.post(
+                reverse("account_welcome"),
+                {"onboarding": "1", "newsletter": "on", **PROFILE},
+            )
+        self.assertEqual(stale_timer.status_code, 302)
+        self.assertGreater(self.client.session[VERIFICATION_SENT_SESSION_KEY]["sent_at"], 1)
+
+        # A different return destination is a session change and must persist.
+        with mock.patch("community_base.jobs.dispatch._best_effort_submit"):
+            changed_next = self.client.post(
+                reverse("account_welcome"),
+                {"onboarding": "1", "newsletter": "on", "next": "/courses/", **PROFILE},
+            )
+        self.assertEqual(changed_next.status_code, 302)
+        self.assertEqual(
+            self.client.session[VERIFICATION_SENT_SESSION_KEY]["next_url"], "/courses/"
+        )
+        self.assertEqual(JobIntent.objects.filter(handler=CONFIRM_MAIL_HANDLER).count(), 1)
 
     def test_newsletter_confirm_reads_registrations_on_standby_before_writing(self) -> None:
         from django.test import override_settings
