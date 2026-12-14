@@ -448,7 +448,7 @@ BODY_LAYOUTS = frozenset({"legal", "article"})
 
 #: A program's own file (SYLLABUS_FILE).  ``syllabus`` holds the taught phases
 #: and ``capstone`` the final project's weeks, each module in both languages;
-#: ``overview`` is the public short overview PDF's text, with WEEKS_SLOT where
+#: ``overview`` is the public program PDF's opening text, with WEEKS_SLOT where
 #: the week count goes; ``de`` is the German of the page's own sections for
 #: the syllabus PDF.
 SYLLABUS_FILE_SCHEMA = {

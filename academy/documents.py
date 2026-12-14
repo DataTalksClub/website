@@ -1,11 +1,13 @@
-"""The two Academy PDFs: the public short overview and the full syllabus sent by email.
+"""The two Academy PDFs: the public program PDF and the full syllabus sent by email.
 
 Both are drawn from the rows the program page itself reads, so neither can
-drift from the page.  The overview is the program's own overview text
-(``academy/<slug>-syllabus.yaml``), word for word, as a public document.  The
-syllabus is the weeks, the outcomes, the final project, the prerequisites and
-the teacher, in either language, from the program's data file and the shared
-lines of ``academy/shared.yaml``.
+drift from the page.  The public program (``overview.pdf`` and
+``overview-de.pdf`` beside each program page) opens with the program's own
+overview text (``academy/<slug>-syllabus.yaml``), word for word, then carries
+the facts, the outcomes, the weeks, the final project, the prerequisites and
+the teacher -- the schedule, curriculum and instructor -- in either language,
+from the program's data file and the shared lines of ``academy/shared.yaml``.
+The emailed syllabus is the same facts without the overview opening.
 
 Nothing here stores or serves either file.  The overview view
 (``academy.views.overview_pdf``) and the build script
@@ -78,7 +80,7 @@ def _file(record: Record) -> Record:
     return record["data"]["syllabus_file"]
 
 
-# --- the public overview -----------------------------------------------------
+# --- the public program PDF --------------------------------------------------
 
 
 def overview_text(record: Record, lang: str) -> str:
@@ -111,12 +113,28 @@ def overview_blocks(record: Record, lang: str) -> list[Flowable]:
     return held
 
 
+def program_blocks(record: Record, shared: Record, lang: str) -> list[Flowable]:
+    """The public program PDF as the document's blocks, in one language.
+
+    The program's own overview text word for word first (with its standing
+    date as the meta line), then the facts, the outcomes, every week, the
+    final project, the prerequisites and the teacher -- the schedule,
+    curriculum and instructor -- exactly as the emailed syllabus carries them,
+    so the public document and the mailed one can never disagree.
+    """
+
+    return [
+        *overview_blocks(record, lang),
+        *syllabus_blocks(record, shared, lang, cover=False),
+    ]
+
+
 def overview(record: Record, shared: Record, lang: str) -> bytes:
-    """The short public overview, one to two pages, with no table of weeks."""
+    """The public program PDF: facts, schedule, curriculum and instructor."""
 
     data = record["data"]
     return pdf.render(
-        overview_blocks(record, lang),
+        program_blocks(record, shared, lang),
         title=data["program"]["name"],
         folio=pdf.Folio(
             brand=shared["brand"],
@@ -154,12 +172,16 @@ def _week_table(phases: Sequence[Mapping[str, Any]], headings: Sequence[str]) ->
     return held
 
 
-def syllabus_blocks(record: Record, shared: Record, lang: str) -> list[Flowable]:
+def syllabus_blocks(
+    record: Record, shared: Record, lang: str, *, cover: bool = True
+) -> list[Flowable]:
     """The full syllabus as the document's blocks, in one language.
 
     English reads the page's own sections; German reads the translations in the
     program's data file (``de``).  Both list every week, the final project
-    included, exactly as the page lays them out.
+    included, exactly as the page lays them out.  Without the cover (the
+    mailed file's own eyebrow, title, subtitle and gap), the blocks are the
+    public program PDF's facts onward, after its overview text.
     """
 
     data = record["data"]
@@ -209,11 +231,15 @@ def syllabus_blocks(record: Record, shared: Record, lang: str) -> list[Flowable]
     headings = [
         shared["syllabus_pdf"]["table"][column][lang] for column in ("week", "topic", "result")
     ]
-    blocks: list[Flowable] = [
-        pdf.eyebrow(_line(shared, "cover", lang)),
-        pdf.title(title),
-        pdf.subtitle(intro),
-        pdf.gap(2),
+    blocks: list[Flowable] = []
+    if cover:
+        blocks += [
+            pdf.eyebrow(_line(shared, "cover", lang)),
+            pdf.title(title),
+            pdf.subtitle(intro),
+            pdf.gap(2),
+        ]
+    blocks += [
         pdf.para(_line(shared, "facts", lang), "meta"),
         pdf.para(_line(shared, "hours", lang), "meta"),
         pdf.gap(2),

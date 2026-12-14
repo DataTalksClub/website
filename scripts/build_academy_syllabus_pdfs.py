@@ -1,8 +1,10 @@
 """Build the full-syllabus PDFs of the Academy, which go out by email only.
 
-The public short overview of each program is drawn by the site on request
-(``academy.views.overview_pdf``).  The week-by-week syllabus has no public
-address: this script reads a checkout of ``DataTalksClub/content`` with the
+The public program PDF of each program is drawn by the site on request
+(``academy.views.overview_pdf``): the overview text plus the same facts,
+weeks, project, prerequisites and teacher this script's files carry.  The
+week-by-week syllabus has no public address of its own: this script reads a
+checkout of ``DataTalksClub/content`` with the
 same parser the content sync uses, draws each program's syllabus in English
 and in German from the same rows the program page reads, and writes four files
 to a directory outside this repository, never under ``static/`` or any path the

@@ -46,7 +46,7 @@ HOME_ARTICLES = 3
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 #: The layouts that draw the waitlist card (``#signup-hero``) themselves.
 WAITLIST_LAYOUTS = frozenset({"home", "program"})
-#: The public short overview of a program: one file per language, beside the
+#: The public program PDF of a program: one file per language, beside the
 #: program page.  The syllabus by email has no file here, or anywhere public.
 OVERVIEW_FILES = {"en": "overview.pdf", "de": "overview-de.pdf"}
 #: The language of each overview file, read back from a request.
@@ -145,7 +145,7 @@ def weeks_in(record: Record) -> int:
 
 
 def overview_links(record: Record, shared: Record, lang: str) -> list[dict[str, str]]:
-    """A program's overview PDFs, both languages, as the links to them.
+    """A program's program PDFs, both languages, as the links to them.
 
     The label is the page's own (``downloads.overview.label``); the language
     tells the two files apart on a program page, and is left out where the
@@ -167,7 +167,7 @@ def overview_links(record: Record, shared: Record, lang: str) -> list[dict[str, 
 
 
 def overview_pdf_urls(pages: Sequence[Record]) -> list[str]:
-    """The public overview PDFs of every program, both languages, as absolute URLs."""
+    """The public program PDFs of every program, both languages, as absolute URLs."""
 
     return [
         f"{absolute(record['public_path'])}{name}"
@@ -656,7 +656,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "other_program": next(
                     (item for item in all_programs if item["slug"] != program["slug"]), None
                 ),
-                # The public short overview (both languages) and the form that
+                # The public program PDF (both languages) and the form that
                 # sends the full syllabus by email, beside the weeks.
                 "overview_links": overview_links(page, shared, page["lang"]),
                 "syllabus_form": shared["downloads"]["syllabus_form"].get(page["lang"]),
@@ -699,7 +699,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                         "instructor": {"@id": ALEXEY_ID},
                     }
                 ],
-                # The public short overview only; the syllabus by email is
+                # The public program PDF only; the syllabus by email is
                 # never named here.
                 "associatedMedia": [
                     {

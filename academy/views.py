@@ -5,9 +5,10 @@ database without them -- an empty one, or a content repository that has no
 ``academy/`` -- answers 404 everywhere: there is no file, build or upstream to
 fall back to.
 
-The public short overview of each program (``overview.pdf`` and
+The public program PDF of each program (``overview.pdf`` and
 ``overview-de.pdf`` beside its page) is drawn here from the program's synced
-overview text; the full syllabus is sent by email only and is no route.
+overview text plus its facts, outcomes, weeks, project, prerequisites and
+teacher; the full syllabus is sent by email only and is no route.
 
 The pages render through the site's own shell (``core/content_page.html``)
 under the site's own content security policy: their forms post to this site's
@@ -176,7 +177,8 @@ def _etag(body: bytes) -> str:
 
 @require_safe
 def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse:
-    """The public short overview of a program, drawn from its synced overview text.
+    """The public program PDF of a program: facts, schedule, curriculum and
+    instructor, drawn from the program's synced overview text and data.
 
     ``/academy/<program>/overview.pdf`` is the English file and
     ``overview-de.pdf`` the German one.  Any other file under a program is no
@@ -262,7 +264,7 @@ def _sitemap_xml(stamp: tuple[int, str]) -> str | None:
         return None
     pages.sort(key=lambda record: (record["sitemap"], record["public_path"]))
     locations = [presentation.absolute(record["public_path"]) for record in pages]
-    # The public overview PDFs are indexed with their programs; the syllabus by
+    # The public program PDFs are indexed with their programs; the syllabus by
     # email is not listed, because it has no address.
     locations += presentation.overview_pdf_urls(pages)
     lastmods = _page_lastmods()

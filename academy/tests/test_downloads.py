@@ -1,7 +1,8 @@
-"""The Academy downloads: the public overview PDFs and the syllabus by email.
+"""The Academy downloads: the public program PDFs and the syllabus by email.
 
-The overview is a public document drawn from the program's own overview text
-at request time.  The full syllabus is drawn by the same code but has no
+The program PDF is a public document drawn from the program's own overview
+text plus its facts, outcomes, weeks, project, prerequisites and teacher, at
+request time.  The full syllabus is drawn by the same code but has no
 address: the program page offers a form instead, and a build script writes the
 files for the signup backend to mail after a double opt-in.
 """
@@ -154,13 +155,57 @@ class OverviewDocumentTests(SimpleTestCase):
                 drawn = words(documents.overview_blocks(self.record, lang))
                 for sentence in source_sentences(text):
                     self.assertIn(sentence, drawn)
-                # No week-by-week table in the short overview.
+                # The overview opening carries no table itself; the public
+                # program PDF that follows it lists every week in one.
                 self.assertFalse(
                     any(
                         isinstance(block, Table)
                         for block in documents.overview_blocks(self.record, lang)
                     )
                 )
+                self.assertTrue(
+                    any(
+                        isinstance(block, Table)
+                        for block in documents.program_blocks(self.record, self.shared, lang)
+                    )
+                )
+
+    def test_the_program_pdf_carries_facts_schedule_curriculum_and_instructor(self) -> None:
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                blocks = documents.program_blocks(self.record, self.shared, lang)
+                opening = words(blocks[: len(documents.overview_blocks(self.record, lang))])
+                self.assertIn("AI Engineering", opening)
+                drawn = words(blocks)
+                for text in (
+                    self.shared["syllabus_pdf"]["facts"][lang],
+                    self.shared["syllabus_pdf"]["hours"][lang],
+                    self.shared["syllabus_pdf"]["funding"][lang],
+                    self.shared["syllabus_pdf"]["weeks_heading"][lang],
+                    self.shared["syllabus_pdf"]["teacher"][lang],
+                    "https://datatalks.club/academy/ai-engineering/",
+                ):
+                    self.assertIn(text, drawn)
+                tables = [block for block in blocks if isinstance(block, Table)]
+                weeks = [row[0] for table in tables for row in table._cellvalues[1:]]  # noqa: SLF001 - the test reads the drawn cells
+                drawn_weeks = [unescape(strip_tags(cell.text)) for cell in weeks]
+                self.assertEqual(drawn_weeks, ["1", "2", "2", "3"])
+
+    def test_the_mailed_syllabus_keeps_its_cover(self) -> None:
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                mailed = words(documents.syllabus_blocks(self.record, self.shared, lang))
+                program = words(documents.program_blocks(self.record, self.shared, lang))
+                # The mailed file keeps its own cover; the public program PDF
+                # opens with the overview text instead and never repeats it.
+                self.assertIn(self.shared["syllabus_pdf"]["cover"][lang], mailed)
+                self.assertNotIn(self.shared["syllabus_pdf"]["cover"][lang], program)
+                for text in (
+                    self.shared["syllabus_pdf"]["facts"][lang],
+                    self.shared["syllabus_pdf"]["funding"][lang],
+                ):
+                    self.assertIn(text, mailed)
+                    self.assertIn(text, program)
 
     def test_the_standing_date_opens_the_document(self) -> None:
         paragraphs = [

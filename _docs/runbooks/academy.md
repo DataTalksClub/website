@@ -200,10 +200,13 @@ Each program has two PDFs in English and German, drawn by `academy/documents.py`
 (reportlab, the site's fonts under `academy/fonts/`) from the same synced rows
 the program page reads.
 
-- **The short overview is public.** `/academy/<program>/overview.pdf` and
-  `overview-de.pdf` are drawn at request time from the program's overview text,
-  word for word (`academy.views.overview_pdf`), listed in the Academy sitemap and
-  named as `associatedMedia` on the Course. To change one, edit `overview` in the
+- **The program PDF is public.** `/academy/<program>/overview.pdf` and
+  `overview-de.pdf` are drawn at request time (`academy.views.overview_pdf`):
+  the program's overview text word for word first, then the facts, outcomes,
+  weeks, final project, prerequisites and teacher -- schedule, curriculum and
+  instructor -- exactly as the emailed syllabus carries them, so the two can
+  never disagree. Listed in the Academy sitemap and named as `associatedMedia`
+  on the Course. To change one, edit `overview` or the syllabus sections in the
   program's data file; the next content sync publishes it.
 - **The full syllabus is by email only.** It has no public address: `syllabus.pdf`
   under a program is a 404, no page, sitemap or structured data names it, and

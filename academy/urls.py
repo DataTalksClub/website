@@ -32,7 +32,7 @@ urlpatterns = [
         views.session_slides_redirect,
         name="session_slides_redirect",
     ),
-    # The public short overview; any other file under a program is no route.
+    # The public program PDF; any other file under a program is no route.
     re_path(
         r"^(?P<name>[a-z0-9][a-z0-9-]*)/(?P<filename>overview(?:-de)?\.pdf)$",
         views.overview_pdf,
