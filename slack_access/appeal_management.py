@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 
-from . import appeals, services
+from . import appeals, request_details, services
 from .management_services import (
     SlackManagementError,
     _actor,
@@ -22,6 +25,45 @@ from .management_services import (
 from .models import JoinFlowAppeal
 
 STATES = tuple(JoinFlowAppeal.State.values)
+_appeals_preloaded: ContextVar[dict[str, Any] | None] = ContextVar(
+    "slack_appeals_preloaded", default=None
+)
+
+
+@contextmanager
+def capture_appeals_preloaded() -> Iterator[dict[str, Any]]:
+    """Capture per-user profile summaries loaded by ``list_appeals``."""
+
+    sink: dict[str, Any] = {"profiles": {}}
+    token = _appeals_preloaded.set(sink)
+    try:
+        yield sink
+    finally:
+        _appeals_preloaded.reset(token)
+
+
+def _appeal_profiles(rows: list[JoinFlowAppeal]) -> dict[int, dict[str, Any]]:
+    profiles: dict[int, dict[str, Any]] = {}
+    for appeal in rows:
+        user = getattr(appeal.join, "matched_user", None)
+        user_id = appeal.join.matched_user_id
+        if user_id is None or user_id in profiles:
+            continue
+        profile = getattr(user, "learner_profile", None) if user is not None else None
+        full_name = ""
+        if user is not None and hasattr(user, "get_full_name"):
+            full_name = (user.get_full_name() or "").strip()
+        bio = str(getattr(profile, "about_me", "") or "").strip()
+        company = str(getattr(profile, "company_name", "") or "").strip()
+        links = [
+            (label, url)
+            for name, label in request_details.LINK_LABELS
+            if (url := str(getattr(profile, name, "") or "").strip()).startswith(
+                ("http://", "https://")
+            )
+        ]
+        profiles[user_id] = {"bio": bio, "name": full_name, "company": company, "links": links}
+    return profiles
 
 
 def _iso(value):
@@ -70,24 +112,26 @@ def list_appeals(payload, *, context: ServiceContext):
         raise SlackManagementError(400, "invalid_state", "Choose open, approved or declined.")
     rows = list(
         JoinFlowAppeal.objects.filter(pk__gt=after, state=state)
-        .select_related("join", "application__sponsor", "application__linkedin_evidence")
+        .select_related(
+            "join__matched_user__learner_profile",
+            "application__sponsor__roster_account",
+            "application__linkedin_evidence",
+        )
         .order_by("pk")[: limit + 1]
     )
-    _audit("slack.appeals.list", context, actor, metadata={"row_count": min(len(rows), limit)})
-    appeals = [_row(row) for row in rows[:limit]]
-    # Staff review reads the bio from the profile, never the removed columns.
-    from .request_details import review_profiles
-
-    profiles = review_profiles(
-        join.matched_user_id
-        for join in (row.join for row in rows[:limit])
-        if join.matched_user_id is not None
-    )
-    for row in appeals:
+    page_rows = rows[:limit]
+    # Staff review reads the bio, name, company and links from the joined profile.
+    profiles = _appeal_profiles(page_rows)
+    sink = _appeals_preloaded.get()
+    if sink is not None:
+        sink["profiles"] = profiles
+    appeal_rows = [_row(row) for row in page_rows]
+    for row in appeal_rows:
         if row["application"] is not None:
             row["application"]["bio"] = profiles.get(row["user_id"], {}).get("bio", "")
+    _audit("slack.appeals.list", context, actor, metadata={"row_count": len(page_rows)})
     return {
-        "appeals": appeals,
+        "appeals": appeal_rows,
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 

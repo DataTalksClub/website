@@ -12,7 +12,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Subquery
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.idempotency import execute_idempotent, hash_idempotency_key
@@ -25,6 +25,25 @@ from .models import Application, JoinObservation, LinkedInEvidence, MonitorState
 _review_queue_preloaded: ContextVar[dict[str, Any] | None] = ContextVar(
     "slack_review_queue_preloaded", default=None
 )
+_studio_principal: ContextVar[Any | None] = ContextVar("slack_studio_principal", default=None)
+
+
+@contextmanager
+def use_studio_principal(principal: Any) -> Iterator[None]:
+    """Reuse the freshly authorized ``StudioPrincipal`` from ``@capability_required``.
+
+    ``authorize_studio_request`` has just reloaded the user row, verified
+    ``is_active``, ``is_staff``, ``identity_state_eligible``, and checked the
+    capability's ``django_permission`` on this request. Carrying that principal
+    into the shared service avoids repeating the four-way ``_actor`` lookup
+    while preserving full DB verification for direct and API callers.
+    """
+
+    token = _studio_principal.set(principal)
+    try:
+        yield
+    finally:
+        _studio_principal.reset(token)
 
 
 @contextmanager
@@ -62,6 +81,21 @@ def _actor(context: ServiceContext, *, ban=False, permission=None):
         "slack_access.ban_members" if ban else "slack_access.review_applications"
     )
     actor: Any
+    principal = _studio_principal.get()
+    if (
+        kind == "user"
+        and principal is not None
+        and getattr(getattr(principal, "user", None), "pk", None) is not None
+        and str(principal.user.pk) == identifier
+        and getattr(getattr(principal, "capability", None), "django_permission", None)
+        == effective_permission
+    ):
+        actor = principal.user
+        actor._explicit_perm_checked = effective_permission
+        actor._has_explicit_perm = True
+        actor._identity_eligible_checked = True
+        services.reviewer(actor, ban=ban, permission=permission)
+        return actor
     try:
         if kind == "user":
             app_label, codename = effective_permission.split(".", 1)
@@ -393,35 +427,68 @@ def join_report(payload, *, context: ServiceContext):
                 400, "invalid_classification", "Choose a join classification."
             )
         query = query.filter(classification=classification)
-    rows = list(query.select_related("application__sponsor").order_by("pk")[: limit + 1])
-    monitor = MonitorState.objects.filter(key="slack-joins").first()
-    _audit("slack.joins.report", context, actor, metadata={"row_count": min(len(rows), limit)})
+    monitor_qs = MonitorState.objects.filter(key="slack-joins")
+    rows = list(
+        query.annotate(
+            _monitor_baseline=Subquery(monitor_qs.values("baseline_at")[:1]),
+            _monitor_last_success=Subquery(monitor_qs.values("last_success_at")[:1]),
+        )
+        .order_by("pk")
+        .values_list(
+            "pk",
+            "slack_user_id",
+            "inviter_slack_id",
+            "classification",
+            "application__public_id",
+            "application__sponsor__public_id",
+            "observed_at",
+            "joined_at",
+            "_monitor_baseline",
+            "_monitor_last_success",
+        )[: limit + 1]
+    )
+    if rows:
+        baseline_at, last_success_at = rows[0][8], rows[0][9]
+    else:
+        monitor_row = monitor_qs.values_list("baseline_at", "last_success_at").first()
+        baseline_at, last_success_at = monitor_row if monitor_row is not None else (None, None)
+    page_rows = rows[:limit]
+    _audit("slack.joins.report", context, actor, metadata={"row_count": len(page_rows)})
     return {
         "joins": [
             {
-                "id": row.pk,
-                "slack_user_id": row.slack_user_id,
-                "inviter_slack_id": row.inviter_slack_id,
-                "classification": row.classification,
-                "application_id": str(row.application.public_id) if row.application else None,
+                "id": pk,
+                "slack_user_id": slack_user_id,
+                "inviter_slack_id": inviter_slack_id,
+                "classification": row_classification,
+                "application_id": str(application_public_id)
+                if application_public_id is not None
+                else None,
                 "sponsor_id": (
-                    str(row.application.sponsor.public_id)
-                    if row.application and row.application.sponsor is not None
+                    str(sponsor_public_id)
+                    if application_public_id is not None and sponsor_public_id is not None
                     else None
                 ),
-                "observed_at": row.observed_at.isoformat(),
-                "joined_at": row.joined_at.isoformat() if row.joined_at else None,
+                "observed_at": observed_at.isoformat(),
+                "joined_at": joined_at.isoformat() if joined_at else None,
             }
-            for row in rows[:limit]
+            for (
+                pk,
+                slack_user_id,
+                inviter_slack_id,
+                row_classification,
+                application_public_id,
+                sponsor_public_id,
+                observed_at,
+                joined_at,
+                _baseline,
+                _last_success,
+            ) in page_rows
         ],
-        "next_after": rows[limit - 1].pk if len(rows) > limit else None,
+        "next_after": rows[limit - 1][0] if len(rows) > limit else None,
         "monitor": {
-            "baseline_at": monitor.baseline_at.isoformat()
-            if monitor and monitor.baseline_at
-            else None,
-            "last_success_at": (
-                monitor.last_success_at.isoformat() if monitor and monitor.last_success_at else None
-            ),
+            "baseline_at": baseline_at.isoformat() if baseline_at else None,
+            "last_success_at": last_success_at.isoformat() if last_success_at else None,
         },
     }
 

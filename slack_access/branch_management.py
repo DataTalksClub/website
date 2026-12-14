@@ -91,9 +91,10 @@ def _memberships(slack_ids):
     }
 
 
-def _decorate(relations):
+def _decorate(relations, *, rows=None):
     """Add current account facts to stored relationship rows."""
-    rows = _memberships([relation["slack_user_id"] for relation in relations])
+    if rows is None:
+        rows = _memberships([relation["slack_user_id"] for relation in relations])
     return [
         {
             **relation,
@@ -158,14 +159,18 @@ def _branch(incident):
     token = hashlib.sha256(
         json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    return {
-        "workspace_id": _workspace(),
-        "incident_slack_user_id": incident.slack_user_id,
-        "root_slack_user_id": rows[branch.root_id].slack_user_id,
-        "root_relation": branch.root_relation,
-        "affected_count": len(relations),
-        "scope_token": token,
-    }, relations
+    return (
+        {
+            "workspace_id": _workspace(),
+            "incident_slack_user_id": incident.slack_user_id,
+            "root_slack_user_id": rows[branch.root_id].slack_user_id,
+            "root_relation": branch.root_relation,
+            "affected_count": len(relations),
+            "scope_token": token,
+        },
+        relations,
+        by_slack_id,
+    )
 
 
 #: Edge sources that record a real direct invitation (never inferred for baseline members).
@@ -255,7 +260,7 @@ def branch_preview(payload, *, context: ServiceContext):
     slack_user_id = _slack_id(payload.get("slack_user_id"))
     services._lock()
     incident = _incident(slack_user_id)
-    summary, relations = _branch(incident)
+    summary, relations, by_slack_id = _branch(incident)
     lineage = _lineage(incident)
     _audit(
         "slack.branches.preview",
@@ -266,7 +271,7 @@ def branch_preview(payload, *, context: ServiceContext):
             "affected_count": summary["affected_count"],
         },
     )
-    return {**summary, "members": _decorate(relations), "lineage": lineage}
+    return {**summary, "members": _decorate(relations, rows=by_slack_id), "lineage": lineage}
 
 
 def branch_suspend(payload, *, context: ServiceContext):
@@ -292,7 +297,7 @@ def branch_suspend(payload, *, context: ServiceContext):
     def effect():
         services._lock()
         incident = _incident(slack_user_id)
-        summary, relations = _branch(incident)
+        summary, relations, _by_slack_id = _branch(incident)
         if summary["affected_count"] != expected or not secrets.compare_digest(
             summary["scope_token"], scope_token
         ):

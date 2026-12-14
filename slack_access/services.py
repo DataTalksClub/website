@@ -408,7 +408,12 @@ def reviewer(user, *, ban=False, permission=None):
         if getattr(user, "_explicit_perm_checked", None) == permission
         else has_explicit_permission(user, permission)
     )
-    if not user.is_active or not user.is_staff or not identity_state_eligible(user) or not has_perm:
+    identity_ok = (
+        True
+        if getattr(user, "_identity_eligible_checked", False)
+        else identity_state_eligible(user)
+    )
+    if not user.is_active or not user.is_staff or not identity_ok or not has_perm:
         raise PermissionDenied("Slack review permission is required.")
 
 

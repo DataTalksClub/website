@@ -63,26 +63,7 @@ def _row(join: MemberJoinEvent) -> dict[str, Any]:
     }
 
 
-def _counts(field: str, choices) -> dict[str, int]:
-    found = dict(MemberJoinEvent.objects.values_list(field).annotate(total=Count("pk")).order_by())
-    return {value: found.get(value, 0) for value in choices}
-
-
-def agreement() -> dict[str, int]:
-    """Compare intended actions with recorded outcomes.
-
-    An intended moderator ban agrees with a confirmed bypass; no intended action
-    agrees with a confirmed legitimate join. Review items and ``unknown``
-    outcomes are counted separately and never as agreement.
-    """
-
-    rows = (
-        MemberJoinEvent.objects.exclude(outcome="")
-        .values_list("intended_action", "outcome")
-        .annotate(total=Count("pk"))
-        .order_by()
-    )
-    tally = {(action, outcome): total for action, outcome, total in rows}
+def _agreement_from_tally(tally: dict[tuple[str, str], int], *, unrecorded: int) -> dict[str, int]:
     ban = MemberJoinEvent.IntendedAction.MODERATOR_BAN
     none = MemberJoinEvent.IntendedAction.NONE
     review = MemberJoinEvent.IntendedAction.REVIEW
@@ -101,8 +82,51 @@ def agreement() -> dict[str, int]:
             for (_action, outcome), total in tally.items()
             if outcome == MemberJoinEvent.Outcome.UNKNOWN
         ),
-        "unrecorded": MemberJoinEvent.objects.filter(outcome="").count(),
+        "unrecorded": unrecorded,
     }
+
+
+def _summary_counts() -> tuple[dict[str, dict[str, int]], dict[str, int]]:
+    """Coalesce classification, intended_action, outcome and agreement counts into one query."""
+
+    buckets = list(
+        MemberJoinEvent.objects.values_list("classification", "intended_action", "outcome")
+        .annotate(total=Count("pk"))
+        .order_by()
+    )
+    by_classification = {value: 0 for value in MemberJoinEvent.Classification.values}
+    by_action = {value: 0 for value in MemberJoinEvent.IntendedAction.values}
+    by_outcome = {value: 0 for value in MemberJoinEvent.Outcome.values}
+    tally: dict[tuple[str, str], int] = {}
+    unrecorded = 0
+    for classification, action, outcome, total in buckets:
+        if classification in by_classification:
+            by_classification[classification] += total
+        if action in by_action:
+            by_action[action] += total
+        if outcome in by_outcome:
+            by_outcome[outcome] += total
+        if outcome == "":
+            unrecorded += total
+        else:
+            tally[(action, outcome)] = tally.get((action, outcome), 0) + total
+    counts = {
+        "classification": by_classification,
+        "intended_action": by_action,
+        "outcome": {"unrecorded" if key == "" else key: value for key, value in by_outcome.items()},
+    }
+    return counts, _agreement_from_tally(tally, unrecorded=unrecorded)
+
+
+def agreement() -> dict[str, int]:
+    """Compare intended actions with recorded outcomes.
+
+    An intended moderator ban agrees with a confirmed bypass; no intended action
+    agrees with a confirmed legitimate join. Review items and ``unknown``
+    outcomes are counted separately and never as agreement.
+    """
+
+    return _summary_counts()[1]
 
 
 def _since(value):
@@ -143,20 +167,14 @@ def member_join_report(payload, *, context: ServiceContext):
     if after:
         query = query.filter(pk__lt=after)
     rows = list(query.select_related("application").order_by("-pk")[: limit + 1])
+    counts, agreement_summary = _summary_counts()
     _audit(
         "slack.member_joins.report", context, actor, metadata={"row_count": min(len(rows), limit)}
     )
     return {
         "status": {"moderator_configured": enforcement.connected()},
-        "counts": {
-            "classification": _counts("classification", MemberJoinEvent.Classification.values),
-            "intended_action": _counts("intended_action", MemberJoinEvent.IntendedAction.values),
-            "outcome": {
-                "unrecorded" if key == "" else key: value
-                for key, value in _counts("outcome", MemberJoinEvent.Outcome.values).items()
-            },
-        },
-        "agreement": agreement(),
+        "counts": counts,
+        "agreement": agreement_summary,
         "joins": [_row(row) for row in rows[:limit]],
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }

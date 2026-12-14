@@ -69,8 +69,9 @@ class SlackSpeedReviewTests(TestCase):
             Application.objects.create(user=_person(f"listed{index}"))
         self._review_queries()  # Warms per-process caches, like production workers.
         client = authenticated_studio_client(self.reviewer)
-        # 772b8f24 coalesced staff nav permission checks into 1 query (14 -> 11).
-        with self.assertNumQueries(11):
+        # 772b8f24 coalesced staff nav permission checks into 1 query (14 -> 11);
+        # use_studio_principal avoids re-querying _actor after @capability_required (11 -> 10).
+        with self.assertNumQueries(10):
             response = client.get(reverse("studio:slack-review"))
         self.assertEqual(response.status_code, 200)
 
@@ -233,3 +234,327 @@ class SlackJoinRouteTests(TestCase):
             response = client.get("/slack?join=1")
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(len(ctx), 13, f"{len(ctx)} queries")
+
+
+def _studio_staff(name="studio-staff"):
+    from django.contrib.auth.models import Permission as Perm
+
+    user = _person(name, staff=True)
+    perms = Perm.objects.filter(
+        content_type__app_label="slack_access",
+        codename__in=["review_applications", "ban_members", "manage_invite_destination"],
+    )
+    user.user_permissions.add(*perms)
+    return user
+
+
+def _after_studio_auth(routed):
+    """Statements inside the Studio view and render, after @capability_required."""
+
+    seen_session_touch = False
+    tail: list[tuple[str, str]] = []
+    for alias, sql in routed.statements:
+        upper = sql.strip().upper()
+        if upper in {"BEGIN", "COMMIT"} or upper.startswith(("SAVEPOINT", "RELEASE")):
+            continue
+        if not seen_session_touch:
+            if upper.startswith('UPDATE "CORE_STAFFSESSION"'):
+                seen_session_touch = True
+            continue
+        if any(table in sql for table in ('"cb_config_setting"', '"core_operationalsetting"')):
+            continue
+        tail.append((alias, sql))
+    return tail
+
+
+def _routed_orm_statements(routed):
+    return [
+        (alias, sql)
+        for alias, sql in routed.statements
+        if sql.strip().upper() not in {"BEGIN", "COMMIT"}
+        and not sql.strip().upper().startswith(("SAVEPOINT", "RELEASE"))
+        and not any(table in sql for table in ('"cb_config_setting"', '"core_operationalsetting"'))
+    ]
+
+
+@override_settings(SLACK_WORKSPACE_ID="TSPEEDTEST1")
+class SlackStudioGetSpeedTests(TransactionTestCase):
+    """Query budgets and standby routing for Studio Slack GET views (intake 8c24298d)."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        reset_runtime_settings_cache()
+        runtime_setting_snapshot()
+        MonitorState.objects.get_or_create(key="graph")
+        self.staff = _studio_staff()
+
+    def _get(self, url, *, params=None):
+        from accounts.tests.test_signin_phases import routed_statements
+
+        client = authenticated_studio_client(self.staff)
+        client.get(url, data=params or {})  # Warm process caches like production workers.
+        client.cookies.pop("_dtc_rw", None)
+        with (
+            patch("core.db_router.primary_wal_lsn", return_value="16/B374D848"),
+            patch("core.db_router.replica_has_replayed", return_value=True),
+            routed_statements() as routed,
+        ):
+            response = client.get(url, data=params or {})
+        return response, routed
+
+    def test_joins_report_get_rides_standby_within_query_and_dbp_budget(self):
+        from django.utils import timezone
+
+        from slack_access.models import JoinObservation
+
+        now = timezone.now()
+        MonitorState.objects.update_or_create(
+            key="slack-joins",
+            defaults={"baseline_at": now, "last_success_at": now},
+        )
+        sponsor = Membership.objects.create(user=_person("j-sponsor"), slack_user_id="UJS0001")
+        JoinObservation.objects.create(slack_user_id="UJHIST01", classification="historical")
+        first_app = Application.objects.create(user=_person("j-app0"), sponsor=sponsor)
+        JoinObservation.objects.create(
+            slack_user_id="UJOBS000",
+            inviter_slack_id="UJINV000",
+            classification="website_approved",
+            application=first_app,
+            joined_at=now,
+        )
+
+        url = reverse("studio:slack-report")
+        first_response, first_routed = self._get(url)
+        self.assertEqual(first_response.status_code, 200)
+
+        for idx in range(1, 5):
+            app = Application.objects.create(user=_person(f"j-app{idx}"), sponsor=sponsor)
+            JoinObservation.objects.create(
+                slack_user_id=f"UJOBS{idx:03d}",
+                inviter_slack_id=f"UJINV{idx:03d}",
+                classification="outside_flow" if idx % 2 else "unknown",
+                application=app if idx % 2 else None,
+                joined_at=now,
+            )
+
+        response, routed = self._get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "UJOBS000")
+        self.assertContains(response, "UJINV000")
+        self.assertContains(response, str(sponsor.public_id))
+        self.assertContains(response, "Last successful poll:")
+        self.assertNotContains(response, "UJHIST01")
+
+        all_statements = _routed_orm_statements(routed)
+        post_auth = _after_studio_auth(routed)
+        primary = [sql for alias, sql in all_statements if alias == "primary"]
+        primary_reads = [sql for sql in primary if sql.lstrip().upper().startswith("SELECT")]
+
+        # Flat in observation count: 1 standby report+monitor read, 1 audit, 1 standby nav read.
+        self.assertEqual(len(all_statements), len(_routed_orm_statements(first_routed)))
+        self.assertLessEqual(len(post_auth), 3, routed.describe())
+        self.assertLessEqual(len(all_statements), 10, routed.describe())
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertEqual(primary_reads, [], routed.describe())
+
+    def test_joins_report_empty_observations_reads_monitor_on_standby(self):
+        from django.utils import timezone
+
+        from slack_access.models import JoinObservation
+
+        now = timezone.now()
+        MonitorState.objects.update_or_create(
+            key="slack-joins",
+            defaults={"baseline_at": now, "last_success_at": now},
+        )
+        JoinObservation.objects.create(slack_user_id="UJHIST99", classification="historical")
+
+        response, routed = self._get(reverse("studio:slack-report"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Last successful poll:")
+        self.assertContains(response, "No joins after the baseline have been recorded.")
+
+        all_statements = _routed_orm_statements(routed)
+        post_auth = _after_studio_auth(routed)
+        primary = [sql for alias, sql in all_statements if alias == "primary"]
+        self.assertLessEqual(len(post_auth), 4, routed.describe())
+        self.assertLessEqual(len(primary), 2, routed.describe())
+
+    def test_member_joins_callback_report_coalesces_counts_and_rides_standby(self):
+        from django.utils import timezone
+
+        from slack_access.models import MemberJoinEvent
+
+        now = timezone.now()
+        outcomes = [
+            "",
+            MemberJoinEvent.Outcome.LEGITIMATE,
+            MemberJoinEvent.Outcome.BYPASS,
+            MemberJoinEvent.Outcome.UNKNOWN,
+        ]
+        for idx, outcome in enumerate(outcomes):
+            MemberJoinEvent.objects.create(
+                workspace_id="TSPEEDTEST1",
+                slack_user_id=f"UMJE{idx:04d}",
+                event_id=f"EvSpeed{idx:04d}",
+                event_time=now,
+                classification=(
+                    MemberJoinEvent.Classification.OUTSIDE_FLOW
+                    if idx % 2
+                    else MemberJoinEvent.Classification.WEBSITE_APPROVED
+                ),
+                reason="unapproved_join" if idx % 2 else "approved_application",
+                intended_action=(
+                    MemberJoinEvent.IntendedAction.MODERATOR_BAN
+                    if idx % 2
+                    else MemberJoinEvent.IntendedAction.NONE
+                ),
+                outcome=outcome,
+            )
+
+        response, routed = self._get(reverse("studio:slack-member-joins"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "UMJE0000")
+
+        all_statements = _routed_orm_statements(routed)
+        post_auth = _after_studio_auth(routed)
+        primary = [sql for alias, sql in all_statements if alias == "primary"]
+        primary_reads = [sql for sql in primary if sql.lstrip().upper().startswith("SELECT")]
+
+        # 1 rows read + 1 coalesced GROUP BY summary + 1 audit write + 1 standby nav read = 4.
+        self.assertLessEqual(len(post_auth), 4, routed.describe())
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertEqual(primary_reads, [], routed.describe())
+
+    def test_destination_and_moderation_gets_ride_standby(self):
+        from django.utils import timezone
+
+        from slack_access import services
+        from slack_access.models import InvitationEdge
+
+        services.rotate_destination(
+            self.staff, "https://join.slack.com/t/synthetic/shared_invite/zt-speed"
+        )
+        dest_response, dest_routed = self._get(reverse("studio:slack-destination"))
+        self.assertEqual(dest_response.status_code, 200)
+        self.assertContains(dest_response, "Configured in Studio")
+        dest_all = _routed_orm_statements(dest_routed)
+        dest_primary = [sql for alias, sql in dest_all if alias == "primary"]
+        self.assertLessEqual(len(_after_studio_auth(dest_routed)), 3, dest_routed.describe())
+        self.assertLessEqual(len(dest_primary), 2, dest_routed.describe())
+        self.assertEqual(
+            [sql for sql in dest_primary if sql.lstrip().upper().startswith("SELECT")],
+            [],
+            dest_routed.describe(),
+        )
+
+        # Empty moderation form: 0 service queries, render rides standby (1 staffsession touch).
+        mod_response, mod_routed = self._get(reverse("studio:slack-moderation"))
+        self.assertEqual(mod_response.status_code, 200)
+        mod_all = _routed_orm_statements(mod_routed)
+        mod_primary = [sql for alias, sql in mod_all if alias == "primary"]
+        self.assertLessEqual(len(mod_primary), 1, mod_routed.describe())
+
+        # Branch preview with slack_user_id: render after atomic preview rides standby,
+        # and branch member rows are fetched once (not re-queried by _decorate).
+        root_member = Membership.objects.create(user=_person("m-root"), slack_user_id="UMROOT01")
+        child_member = Membership.objects.create(user=_person("m-child"), slack_user_id="UMCHLD01")
+        for member in (root_member, child_member):
+            RosterMember.objects.create(
+                workspace_id="TSPEEDTEST1",
+                slack_user_id=member.slack_user_id,
+                membership=member,
+                slack_state=RosterMember.SlackState.ACTIVE,
+                baseline_validated=True,
+                state_source="roster",
+                state_recorded_at=timezone.now(),
+            )
+        InvitationEdge.objects.create(
+            voucher=root_member,
+            invitee=child_member,
+            source="vouch",
+        )
+        prev_response, prev_routed = self._get(
+            reverse("studio:slack-moderation"), params={"slack_user_id": "UMCHLD01"}
+        )
+        self.assertEqual(prev_response.status_code, 200)
+        self.assertContains(prev_response, "UMROOT01")
+        prev_standby = [sql for alias, sql in _after_studio_auth(prev_routed) if alias == "standby"]
+        self.assertTrue(
+            any('"auth_permission"' in sql for sql in prev_standby),
+            prev_routed.describe(),
+        )
+
+    def test_appeals_and_reconciliation_gets_avoid_n_plus_one_and_ride_standby(self):
+        from django.utils import timezone
+
+        from courses.models.learner_profile import LearnerProfile
+        from slack_access import request_details
+        from slack_access.models import JoinFlowAppeal, MemberJoinEvent, Suspension
+
+        now = timezone.now()
+        for idx in range(3):
+            user = _person(f"ap-user{idx}")
+            LearnerProfile.objects.create(
+                user=user,
+                about_me=f"Appeal bio {idx}",
+                company_name=f"Company {idx}",
+            )
+            app = Application.objects.create(
+                user=user,
+                state=Application.State.BANNED,
+                suspension=Suspension.JOIN_FLOW,
+            )
+            join = MemberJoinEvent.objects.create(
+                workspace_id="TSPEEDTEST1",
+                slack_user_id=f"UAPP{idx:04d}",
+                event_id=f"EvAppeal{idx:04d}",
+                event_time=now,
+                classification=MemberJoinEvent.Classification.OUTSIDE_FLOW,
+                reason="unapproved_join",
+                intended_action=MemberJoinEvent.IntendedAction.MODERATOR_BAN,
+                matched_user=user,
+                application=app,
+            )
+            JoinFlowAppeal.objects.create(join=join, application=app)
+
+        with patch.object(
+            request_details, "review_profiles", wraps=request_details.review_profiles
+        ) as profiles_spy:
+            ap_response, ap_routed = self._get(reverse("studio:slack-appeals"))
+        self.assertEqual(ap_response.status_code, 200)
+        self.assertEqual(profiles_spy.call_count, 0)
+        self.assertContains(ap_response, "Appeal bio 0")
+        ap_all = _routed_orm_statements(ap_routed)
+        ap_primary = [sql for alias, sql in ap_all if alias == "primary"]
+        self.assertLessEqual(len(_after_studio_auth(ap_routed)), 3, ap_routed.describe())
+        self.assertLessEqual(len(ap_primary), 2, ap_routed.describe())
+
+        # Reconciliation preview: flat in eligible candidates (no N+1 _verified per row).
+        for idx in range(4):
+            cand = _person(f"rec-user{idx}")
+            Application.objects.create(user=cand, state=Application.State.PENDING)
+            mem = Membership.objects.create(user=cand, slack_user_id=f"UREC{idx:04d}", present=True)
+            RosterMember.objects.create(
+                workspace_id="TSPEEDTEST1",
+                slack_user_id=mem.slack_user_id,
+                membership=mem,
+                slack_state=RosterMember.SlackState.ACTIVE,
+                baseline_validated=True,
+                state_source="roster",
+                state_recorded_at=now,
+            )
+        rec_response, rec_routed = self._get(reverse("studio:slack-reconciliation"))
+        self.assertEqual(rec_response.status_code, 200)
+        self.assertContains(rec_response, "UREC0000")
+        rec_all = _routed_orm_statements(rec_routed)
+        rec_primary = [sql for alias, sql in rec_all if alias == "primary"]
+        self.assertLessEqual(len(_after_studio_auth(rec_routed)), 7, rec_routed.describe())
+        self.assertLessEqual(len(rec_primary), 2, rec_routed.describe())
+        self.assertEqual(
+            [sql for sql in rec_primary if sql.lstrip().upper().startswith("SELECT")],
+            [],
+            rec_routed.describe(),
+        )

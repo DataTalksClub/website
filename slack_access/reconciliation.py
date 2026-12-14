@@ -24,10 +24,14 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from allauth.account.models import EmailAddress
 from community_base.kernel.services import ServiceContext
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Q
+
+from accounts.identity_resolution import identity_state_eligible
+from accounts.identity_values import normalize_account_email
 
 from . import services
 from .management_services import (
@@ -77,8 +81,8 @@ def _workspace():
     return getattr(settings, "SLACK_WORKSPACE_ID", "")
 
 
-def _exclusion(application, membership, roster, ambiguous):
-    """The first rule a pending request fails, or ``None`` when it is eligible."""
+def _pre_identity_exclusion(application, membership, roster, ambiguous):
+    """The first membership/roster rule a pending request fails, before identity verification."""
 
     if membership is None:
         # A joined timestamp without an exactly linked membership proves nothing.
@@ -102,17 +106,44 @@ def _exclusion(application, membership, roster, ambiguous):
         return "workspace_mismatch"
     if ambiguous:
         return "identity_ambiguous"
-    try:
-        services._verified(application.user)
-    except PermissionDenied:
-        return "identity_ineligible"
     return None
+
+
+def _verified_user_ids(applications: list[Application]) -> set[int]:
+    """Batch-verify active, identity-eligible accounts with a verified primary/matching email."""
+
+    pending_emails: dict[int, str] = {}
+    for application in applications:
+        user = application.user
+        email = normalize_account_email(getattr(user, "email", None))
+        if (
+            user is not None
+            and user.is_active
+            and email is not None
+            and identity_state_eligible(user)
+        ):
+            pending_emails[application.user_id] = email
+    if not pending_emails:
+        return set()
+    verified_by_user: dict[int, set[str]] = {}
+    for user_id, address in EmailAddress.objects.filter(
+        user_id__in=list(pending_emails), verified=True
+    ).values_list("user_id", "email"):
+        if isinstance(address, str):
+            verified_by_user.setdefault(user_id, set()).add(address.casefold())
+    return {
+        user_id
+        for user_id, email in pending_emails.items()
+        if email in verified_by_user.get(user_id, ())
+    }
 
 
 def _evaluate(applications: Iterable[Application]):
     """Classify the given pending requests: ``(eligible candidates, exclusion counts)``."""
 
     rows = list(applications)
+    if not rows:
+        return [], Counter()
     user_ids = [row.user_id for row in rows]
     memberships = {
         member.user_id: member
@@ -121,36 +152,47 @@ def _evaluate(applications: Iterable[Application]):
         )
     }
     slack_ids = [member.slack_user_id for member in memberships.values()]
-    # One reported join that names another account, or flagged ambiguous, blocks the link.
-    ambiguous = {
-        (event.slack_user_id, event.workspace_id): event
-        for event in MemberJoinEvent.objects.filter(slack_user_id__in=slack_ids)
-        if event.identity_ambiguous
-    }
-    conflicting = {
-        (event.slack_user_id, event.workspace_id): event.matched_user_id
-        for event in MemberJoinEvent.objects.filter(
-            slack_user_id__in=slack_ids, matched_user_id__isnull=False
+    ambiguous: set[tuple[str, str]] = set()
+    conflicting: dict[tuple[str, str], int] = {}
+    observed: dict[str, object] = {}
+    if slack_ids:
+        # One reported join that names another account, or flagged ambiguous, blocks the link.
+        for slack_uid, ws_id, is_ambiguous_flag, matched_uid in (
+            MemberJoinEvent.objects.filter(slack_user_id__in=slack_ids)
+            .filter(Q(identity_ambiguous=True) | Q(matched_user_id__isnull=False))
+            .values_list("slack_user_id", "workspace_id", "identity_ambiguous", "matched_user_id")
+        ):
+            if is_ambiguous_flag:
+                ambiguous.add((slack_uid, ws_id))
+            if matched_uid is not None:
+                conflicting[(slack_uid, ws_id)] = matched_uid
+        observed = dict(
+            JoinObservation.objects.filter(slack_user_id__in=slack_ids).values_list(
+                "slack_user_id", "joined_at"
+            )
         )
-    }
-    observed = {
-        row.slack_user_id: row.joined_at
-        for row in JoinObservation.objects.filter(slack_user_id__in=slack_ids)
-    }
-    eligible: list[Candidate] = []
     excluded: Counter = Counter()
+    survivors: list[tuple[Application, Membership, RosterMember]] = []
+    workspace = _workspace()
     for application in rows:
         membership = memberships.get(application.user_id)
         roster = getattr(membership, "roster_account", None) if membership else None
-        key = (membership.slack_user_id, _workspace()) if membership else None
+        key = (membership.slack_user_id, workspace) if membership else None
         is_ambiguous = key is not None and (
             key in ambiguous or conflicting.get(key, application.user_id) != application.user_id
         )
-        reason = _exclusion(application, membership, roster, is_ambiguous)
+        reason = _pre_identity_exclusion(application, membership, roster, is_ambiguous)
         if reason is not None:
             excluded[reason] += 1
             continue
         assert membership is not None and roster is not None
+        survivors.append((application, membership, roster))
+    verified_ids = _verified_user_ids([application for application, _m, _r in survivors])
+    eligible: list[Candidate] = []
+    for application, membership, roster in survivors:
+        if application.user_id not in verified_ids:
+            excluded["identity_ineligible"] += 1
+            continue
         eligible.append(
             Candidate(application, membership, roster, observed.get(membership.slack_user_id))
         )
@@ -159,7 +201,7 @@ def _evaluate(applications: Iterable[Application]):
 
 def _scope():
     queryset = Application.objects.filter(state=Application.State.PENDING).select_related(
-        "user", "sponsor"
+        "user__identity", "sponsor"
     )
     eligible, excluded = _evaluate(queryset.order_by("pk"))
     fingerprint = [

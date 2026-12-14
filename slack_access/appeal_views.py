@@ -7,9 +7,11 @@ from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
+from core.db_router import caught_up_replica_reads
 from studio.auth import capability_required
 
 from . import joins
+from .appeal_management import capture_appeals_preloaded
 from .join_studio_views import _ERRORS, _invoke
 from .management_services import SlackManagementError
 from .models import JoinFlowAppeal, MemberJoinEvent
@@ -41,16 +43,13 @@ def appeals(request):
     query = {key: value for key, value in request.GET.dict().items() if key != "saved"}
     state = query.get("state", JoinFlowAppeal.State.OPEN)
     try:
-        result = _invoke(request, "slack.appeals.list", query)
+        with capture_appeals_preloaded() as preloaded, caught_up_replica_reads():
+            result = _invoke(request, "slack.appeals.list", query)
     except SlackManagementError as error:
         return _error(error, request)
-    from .request_details import review_profiles
 
     suspension = dict(MemberJoinEvent.Suspension.choices)
-    with_applications = [row for row in result["appeals"] if row["application"]]
-    # One batched read: the name, company and links share one per-user info,
-    # so the page costs two statements whatever its size.
-    infos = review_profiles(row["user_id"] for row in with_applications)
+    infos = preloaded["profiles"]
     links = {user_id: info.get("links", []) for user_id, info in infos.items()}
     rows = [
         {
@@ -69,18 +68,19 @@ def appeals(request):
         }
         for row in result["appeals"]
     ]
-    return render(
-        request,
-        "slack_access/appeals.html",
-        {
-            "appeals": rows,
-            "state": state,
-            "states": JoinFlowAppeal.State.choices,
-            "next_after": result["next_after"],
-            "saved": request.GET.get("saved", ""),
-            "idempotency_key": uuid.uuid4(),
-        },
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/appeals.html",
+            {
+                "appeals": rows,
+                "state": state,
+                "states": JoinFlowAppeal.State.choices,
+                "next_after": result["next_after"],
+                "saved": request.GET.get("saved", ""),
+                "idempotency_key": uuid.uuid4(),
+            },
+        )
 
 
 @private

@@ -7,11 +7,12 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
+from core.db_router import caught_up_replica_reads
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required
 
-from .management_services import SlackManagementError
+from .management_services import SlackManagementError, use_studio_principal
 from .rate_limits import business_rate
 from .studio_views import _error, _integer
 from .views import private
@@ -42,7 +43,8 @@ def _invoke(request, key, payload):
         actor_ref=f"user:{request.user.pk}",
         idempotency_key=request.POST.get("idempotency_key") if request.method == "POST" else None,
     )
-    return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
+    with use_studio_principal(getattr(request, "studio_principal", None)):
+        return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
 
 
 @private
@@ -50,14 +52,16 @@ def _invoke(request, key, payload):
 @require_http_methods(["GET", "HEAD"])
 def review(request):
     try:
-        preview = _invoke(request, "slack.reconciliation.preview", request.GET.dict())
+        with caught_up_replica_reads():
+            preview = _invoke(request, "slack.reconciliation.preview", request.GET.dict())
     except _ERRORS as error:
         return _error(error, request)
-    return render(
-        request,
-        "slack_access/reconciliation.html",
-        {"preview": preview, "idempotency_key": uuid.uuid4()},
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/reconciliation.html",
+            {"preview": preview, "idempotency_key": uuid.uuid4()},
+        )
 
 
 @private

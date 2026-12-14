@@ -9,12 +9,13 @@ from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
+from core.db_router import caught_up_replica_reads
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required
 
 from .joins import reason_label
-from .management_services import SlackManagementError
+from .management_services import SlackManagementError, use_studio_principal
 from .models import MemberJoinEvent
 from .rate_limits import business_rate
 from .studio_views import _error
@@ -45,7 +46,8 @@ def _invoke(request, key, payload):
         actor_ref=f"user:{request.user.pk}",
         idempotency_key=request.POST.get("idempotency_key") if request.method == "POST" else None,
     )
-    return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
+    with use_studio_principal(getattr(request, "studio_principal", None)):
+        return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
 
 
 def _dates(row, *fields):
@@ -61,7 +63,8 @@ def _dates(row, *fields):
 def report(request):
     query = {key: value for key, value in request.GET.dict().items() if key != "saved"}
     try:
-        result = _invoke(request, "slack.member_joins.report", query)
+        with caught_up_replica_reads():
+            result = _invoke(request, "slack.member_joins.report", query)
     except SlackManagementError as error:
         return _error(error, request)
     labels = {
@@ -88,32 +91,33 @@ def report(request):
         for row in result["joins"]
     ]
     counts = result["counts"]
-    return render(
-        request,
-        "slack_access/member_joins.html",
-        {
-            "moderator_configured": result["status"]["moderator_configured"],
-            "classification_counts": [
-                (labels["classification"][key], value)
-                for key, value in counts["classification"].items()
-            ],
-            "action_counts": [
-                (labels["intended_action"][key], value)
-                for key, value in counts["intended_action"].items()
-            ],
-            "agreement": result["agreement"],
-            "joins": joins,
-            # Short labels keep the select readable in a table cell.
-            "outcomes": [
-                (MemberJoinEvent.Outcome.LEGITIMATE, "Legitimate"),
-                (MemberJoinEvent.Outcome.BYPASS, "Bypass"),
-                (MemberJoinEvent.Outcome.UNKNOWN, "Unknown"),
-            ],
-            "next_after": result["next_after"],
-            "saved": request.GET.get("saved", ""),
-            "idempotency_key": uuid.uuid4(),
-        },
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/member_joins.html",
+            {
+                "moderator_configured": result["status"]["moderator_configured"],
+                "classification_counts": [
+                    (labels["classification"][key], value)
+                    for key, value in counts["classification"].items()
+                ],
+                "action_counts": [
+                    (labels["intended_action"][key], value)
+                    for key, value in counts["intended_action"].items()
+                ],
+                "agreement": result["agreement"],
+                "joins": joins,
+                # Short labels keep the select readable in a table cell.
+                "outcomes": [
+                    (MemberJoinEvent.Outcome.LEGITIMATE, "Legitimate"),
+                    (MemberJoinEvent.Outcome.BYPASS, "Bypass"),
+                    (MemberJoinEvent.Outcome.UNKNOWN, "Unknown"),
+                ],
+                "next_after": result["next_after"],
+                "saved": request.GET.get("saved", ""),
+                "idempotency_key": uuid.uuid4(),
+            },
+        )
 
 
 @private

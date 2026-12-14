@@ -15,7 +15,11 @@ from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial, capability_required
 
-from .management_services import SlackManagementError, capture_review_queue_preloaded
+from .management_services import (
+    SlackManagementError,
+    capture_review_queue_preloaded,
+    use_studio_principal,
+)
 from .models import Application, Suspension
 from .moderator_decisions import review_queue_context
 from .rate_limits import business_rate
@@ -51,7 +55,8 @@ def _invoke(request, key, payload):
         actor_ref=f"user:{request.user.pk}",
         idempotency_key=request.POST.get("idempotency_key") if request.method == "POST" else None,
     )
-    return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
+    with use_studio_principal(getattr(request, "studio_principal", None)):
+        return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
 
 
 def _error(error, request):
@@ -194,17 +199,18 @@ def moderation(request):
             )
         except SlackManagementError as error:
             return _error(error, request)
-    return render(
-        request,
-        "slack_access/moderation.html",
-        {
-            "preview": preview,
-            # The Slack-outcome form follows the website suspension, never precedes it.
-            "preview_suspended": preview is not None
-            and all(member["website_banned"] for member in preview["members"]),
-            "idempotency_key": uuid.uuid4(),
-        },
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/moderation.html",
+            {
+                "preview": preview,
+                # The Slack-outcome form follows the website suspension, never precedes it.
+                "preview_suspended": preview is not None
+                and all(member["website_banned"] for member in preview["members"]),
+                "idempotency_key": uuid.uuid4(),
+            },
+        )
 
 
 @private
@@ -258,37 +264,46 @@ def member_status(request):
 @require_http_methods(["GET", "HEAD"])
 def report(request):
     try:
-        result = _invoke(request, "slack.joins.report", request.GET.dict())
+        with caught_up_replica_reads():
+            result = _invoke(request, "slack.joins.report", request.GET.dict())
     except SlackManagementError as error:
         return _error(error, request)
-    return render(
-        request,
-        "slack_access/report.html",
-        {
-            "observations": result["joins"],
-            "monitor": result["monitor"],
-            "next_after": result["next_after"],
-        },
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/report.html",
+            {
+                "observations": result["joins"],
+                "monitor": result["monitor"],
+                "next_after": result["next_after"],
+            },
+        )
 
 
 def _render_destination(request, *, error="", saved=False, status=200):
     # A read after a POST must not reuse the command's form fields or key.
     context = ServiceContext.from_current(actor_ref=f"user:{request.user.pk}")
-    result = CAPABILITY_REGISTRY.require("slack.destination.status").service({}, context=context)
+    with (
+        use_studio_principal(getattr(request, "studio_principal", None)),
+        caught_up_replica_reads(),
+    ):
+        result = CAPABILITY_REGISTRY.require("slack.destination.status").service(
+            {}, context=context
+        )
     if result["rotated_at"]:
         result = {**result, "rotated_at": parse_datetime(result["rotated_at"])}
-    return render(
-        request,
-        "slack_access/destination.html",
-        {
-            "destination": result,
-            "error": error,
-            "saved": saved,
-            "idempotency_key": uuid.uuid4(),
-        },
-        status=status,
-    )
+    with caught_up_replica_reads():
+        return render(
+            request,
+            "slack_access/destination.html",
+            {
+                "destination": result,
+                "error": error,
+                "saved": saved,
+                "idempotency_key": uuid.uuid4(),
+            },
+            status=status,
+        )
 
 
 @private

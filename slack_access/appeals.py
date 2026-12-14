@@ -32,6 +32,7 @@ from .models import (
     LinkedInEvidence,
     MemberJoinEvent,
     Membership,
+    RosterMember,
     Suspension,
 )
 
@@ -117,6 +118,22 @@ def start(user):
     return appeal
 
 
+def _sponsor_suspended_in_slack(sponsor: Membership) -> bool:
+    if "roster_account" in sponsor._state.fields_cache:
+        roster = sponsor._state.fields_cache["roster_account"]
+        return roster is not None and roster.slack_state == RosterMember.SlackState.DEACTIVATED
+    return services._suspended_in_slack(sponsor.pk)
+
+
+def _has_verified_linkedin(application: Application) -> bool:
+    if "linkedin_evidence" in application._state.fields_cache:
+        evidence = application._state.fields_cache["linkedin_evidence"]
+        return evidence is not None and evidence.status == LinkedInEvidence.Status.VERIFIED
+    return LinkedInEvidence.objects.filter(
+        application=application, status=LinkedInEvidence.Status.VERIFIED
+    ).exists()
+
+
 def _route(application: Application | None) -> str:
     """``vouch`` or ``linkedin`` when the evidence supports approval, else ``""``."""
 
@@ -127,12 +144,10 @@ def _route(application: Application | None) -> str:
         sponsor is not None
         and sponsor.banned_at is None
         and sponsor.present
-        and not services._suspended_in_slack(sponsor.pk)
+        and not _sponsor_suspended_in_slack(sponsor)
     ):
         return "vouch"
-    if LinkedInEvidence.objects.filter(
-        application=application, status=LinkedInEvidence.Status.VERIFIED
-    ).exists():
+    if _has_verified_linkedin(application):
         return "linkedin"
     return ""
 
