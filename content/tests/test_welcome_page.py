@@ -48,9 +48,19 @@ class WelcomePageTests(TestCase):
         for text in RULES:
             with self.subTest(text=text):
                 self.assertIn(text, self.body)
-        # Cited, not restated: the full guidelines and the Slack page's rules.
-        guidelines = reverse("docs-page", args=["general/guidelines/"])
-        self.assertIn(f'href="{guidelines}"', self.body)
+        # Cited, not restated: the full guidelines, every guideline page, and
+        # the Slack page's rules.
+        for doc_path in (
+            "general/guidelines/",
+            "general/guidelines/code-of-conduct/",
+            "general/guidelines/discussions/",
+            "general/guidelines/asking-for-help/",
+            "general/guidelines/promotion/",
+            "general/guidelines/ai-usage/",
+        ):
+            with self.subTest(doc_path=doc_path):
+                guidelines = reverse("docs-page", args=[doc_path])
+                self.assertIn(f'href="{guidelines}"', self.body)
         self.assertIn(f'href="{reverse("slack")}#slack-rules-heading"', self.body)
         # Written once: neither page template spells a rule itself.
         for template in ("templates/review/welcome.html", "templates/review/slack.html"):
