@@ -128,6 +128,23 @@ class LivestreamStallTests(TestCase):
         _succeeded_reconcile(now - timedelta(minutes=1))
         self.assertEqual(stall_problems(now), {})
 
+    def test_quiet_after_success_supersedes_a_historical_failure(self) -> None:
+        now, _event = self._window()
+        failed_at = now - timedelta(hours=2)
+        failed = JobIntent.objects.create(
+            handler=RECONCILE_HANDLER,
+            key_hash=f"stall-failed-{uuid.uuid4().hex}",
+            payload={},
+            payload_hash="h",
+            status=JobIntent.Status.FAILED,
+            available_at=failed_at,
+        )
+        JobIntent.objects.filter(pk=failed.pk).update(created_at=failed_at, updated_at=failed_at)
+        _succeeded_reconcile(now - timedelta(minutes=1))
+        with patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert:
+            self.assertEqual(check_and_alert(now), {})
+            alert.assert_not_called()
+
     def test_alerts_when_ticks_stalled_with_due_rows(self) -> None:
         now, _event = self._window()
         _succeeded_reconcile(now - timedelta(minutes=10))

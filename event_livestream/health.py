@@ -55,12 +55,14 @@ def _latest_reconcile_success_at(now: datetime) -> datetime | None:
 
 
 def _stuck_reconcile_jobs(now: datetime) -> int:
-    """Reconcile jobs neither succeeding nor dying for longer than the stall window."""
+    """Reconcile jobs stuck in the dispatch or execution path."""
 
     from community_base.jobs.models import JobIntent
 
     from event_livestream.jobs import RECONCILE_HANDLER
 
+    # A newer tick covers the same due rows as a failed older tick. The last
+    # successful completion detects failed attempts that have not recovered.
     cutoff = now - STALL_AFTER
     return (
         JobIntent.objects.filter(handler=RECONCILE_HANDLER, created_at__lt=cutoff)
@@ -69,7 +71,6 @@ def _stuck_reconcile_jobs(now: datetime) -> int:
                 JobIntent.Status.PENDING,
                 JobIntent.Status.SUBMITTED,
                 JobIntent.Status.RUNNING,
-                JobIntent.Status.FAILED,
             ]
         )
         .count()
