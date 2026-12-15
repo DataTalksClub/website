@@ -68,6 +68,61 @@ class QnaPollCacheTests(TestCase):
         self.assertEqual(_app_sql(primary_raw), [])
         self.assertEqual(_app_sql(replica_raw), [])
 
+    def test_query_etag_fallback_304_from_cache_runs_zero_sql(self) -> None:
+        # The public edge strips If-None-Match while forwarding cookies, so
+        # the room script sends its held ETag as ?known_etag= as well. The
+        # fallback answers the same warm zero-SQL 304 with no header at all.
+        client = self._returning(self.voter_token)
+        first = client.get(self.api_url)
+        self.assertEqual(first.status_code, 200)
+        etag = first["ETag"]
+        with standby_routing() as (primary_raw, replica_raw):
+            cached = client.get(self.api_url, {"known_etag": etag})
+        self.assertEqual(cached.status_code, 304)
+        self.assertEqual(cached.content, b"")
+        self.assertEqual(cached["ETag"], etag)
+        self.assertEqual(_app_sql(primary_raw), [])
+        self.assertEqual(_app_sql(replica_raw), [])
+
+    def test_query_etag_fallback_304_without_warm_cache(self) -> None:
+        # Without a warm state entry the fallback still matches on the
+        # database path (with SQL), so edge traffic gets 304s before any
+        # cache entry exists too.
+        client = self._returning(self.voter_token)
+        first = client.get(self.api_url)
+        cache.clear()
+        with standby_routing() as (primary_raw, replica_raw):
+            missed = client.get(self.api_url, {"known_etag": first["ETag"]})
+        self.assertEqual(missed.status_code, 304)
+        self.assertEqual(missed["ETag"], first["ETag"])
+        self.assertTrue(_app_sql(primary_raw) or _app_sql(replica_raw))
+
+    def test_query_etag_mismatch_returns_current_200(self) -> None:
+        client = self._returning(self.voter_token)
+        first = client.get(self.api_url)
+        mistaken = client.get(self.api_url, {"known_etag": 'W/"00000000000000000000"'})
+        self.assertEqual(mistaken.status_code, 200)
+        self.assertEqual(mistaken["ETag"], first["ETag"])
+
+    def test_header_validator_wins_over_query_fallback(self) -> None:
+        client = self._returning(self.voter_token)
+        first = client.get(self.api_url)
+        etag = first["ETag"]
+        with standby_routing() as (primary_raw, replica_raw):
+            cached = client.get(
+                self.api_url,
+                {"known_etag": 'W/"00000000000000000000"'},
+                HTTP_IF_NONE_MATCH=etag,
+            )
+        self.assertEqual(cached.status_code, 304)
+        self.assertEqual(cached["ETag"], etag)
+        self.assertEqual(_app_sql(primary_raw), [])
+        self.assertEqual(_app_sql(replica_raw), [])
+
+    def test_unknown_query_param_still_rejected(self) -> None:
+        client = self._returning(self.voter_token)
+        self.assertEqual(client.get(f"{self.api_url}?bogus=1").status_code, 400)
+
     def test_200_from_cache_runs_zero_sql_and_matches_db(self) -> None:
         cold = Client()
         first = cold.get(self.api_url)

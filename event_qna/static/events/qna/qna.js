@@ -57,7 +57,14 @@
   function poll(sort, callback) {
     var settings = config.settings || {};
     var path = "questions/?sort=" + encodeURIComponent(sort || settings.default_sort || "popular");
+    // The public edge strips If-None-Match while forwarding cookies, so the
+    // held ETag rides along as ?known_etag= too (the server prefers the
+    // header when both arrive). Query strings reach the origin; the value is
+    // a validator only and never changes the representation.
     var headers = etag ? { "If-None-Match": etag } : {};
+    if (etag) {
+      path += "&known_etag=" + encodeURIComponent(etag);
+    }
     api(path, { headers: headers }).then(function (result) {
       // Any server answer — 200 or 304 — proves the transport healthy.
       if (connectionBroken) {

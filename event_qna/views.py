@@ -49,6 +49,16 @@ from .errors import QnaError
 
 _PUBLIC_RATE_LIMIT = 2000
 _PUBLIC_RATE_WINDOW = 300
+# Query validator fallback for conditional polls. The public edge (CloudFront)
+# strips If-None-Match/If-Modified-Since whenever it forwards cookies, so the
+# header conditional never reaches the origin through datatalks.club while the
+# participant cookie (which the per-reader ETag varies on) must keep flowing.
+# Query strings do reach the origin, so the room script sends its held ETag
+# both as If-None-Match and as ?known_etag=: direct/edge-function traffic keeps
+# using the header, edge traffic falls back to the query value. The value is a
+# validator only: it never joins the ETag computation and is never reflected.
+_KNOWN_ETAG_PARAM = "known_etag"
+_POLL_QUERY_PARAMS = frozenset({"sort", "status", _KNOWN_ETAG_PARAM})
 _API_EVENT_DEFER = (
     "description",
     "description_html",
@@ -598,6 +608,18 @@ def _cached_room_is_public_for(cached: dict[str, Any], user: Any) -> bool:
     return True
 
 
+def _request_validator(request: HttpRequest) -> str | None:
+    """The conditional validator the client holds, if any.
+
+    Prefers the ``If-None-Match`` header; falls back to the ``known_etag``
+    query value the room script sends alongside it for edges that strip
+    conditional headers but forward query strings. Empty values mean no
+    validator either way.
+    """
+
+    return request.headers.get("If-None-Match") or request.GET.get(_KNOWN_ETAG_PARAM) or None
+
+
 def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> HttpResponse | None:
     """Serve a poll from Redis with zero SQL: an ETag 304 or short-TTL 200.
 
@@ -616,7 +638,7 @@ def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> Htt
             return None
         if _may_be_moderator(request):
             return None
-        if set(request.GET) - {"sort", "status"}:
+        if set(request.GET) - _POLL_QUERY_PARAMS:
             return None
         sort = request.GET.get("sort") or None
         valid_sorts = {choice.value for choice in services.EventQnaSession.DefaultSort}
@@ -638,7 +660,7 @@ def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> Htt
             digest = services.participant_digest(participant)
         else:
             digest = ""
-        if_none_match = request.headers.get("If-None-Match")
+        if_none_match = _request_validator(request)
         cached = services.get_cached_poll_state(str(event_id))
         if cached is None or cached.get("slug") != slug:
             return None
@@ -765,14 +787,14 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 return cached
         event, session, actor = _api_context(request, event_id, slug, using=using, skip_rate=safe)
         if safe:
-            unknown = set(request.GET) - {"sort", "status"}
+            unknown = set(request.GET) - _POLL_QUERY_PARAMS
             if unknown:
                 raise QnaError(400, "invalid_query", "Only sort and status are supported.")
             sort = request.GET.get("sort") or None
             raw_statuses = request.GET.get("status", "")
             statuses = {item for item in raw_statuses.split(",") if item} or None
             participant, token = _participant(request)
-            if_none_match = request.headers.get("If-None-Match")
+            if_none_match = _request_validator(request)
             items, counts, etag, current = services.list_questions(
                 event.id,
                 participant=participant,
