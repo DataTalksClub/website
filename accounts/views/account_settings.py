@@ -75,6 +75,7 @@ def _account_settings_context(request, user, form):
     enrollments = list(
         Enrollment.objects.filter(student=user)
         .select_related("course__course")
+        .only("display_name", "course__title", "course__identifier", "course__course__slug")
         .order_by("course__title")
     )
     preferred_timezone_label = get_timezone_label(user.preferred_timezone)
@@ -117,6 +118,7 @@ def _user_course_registrations(user):
     return (
         CourseRegistration.objects.filter(filters)
         .select_related("campaign")
+        .only("email_normalized", "email_confirmed", "campaign__title")
         .order_by("-created_at")
     )
 

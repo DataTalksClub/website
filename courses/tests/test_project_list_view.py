@@ -133,6 +133,22 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
             ).exists()
         )
 
+    def test_vote_and_volunteer_rows_stay_distinct_in_one_viewer_read(self):
+        from courses.models import ProjectVote
+        from courses.views.project_submission_viewer import project_viewer_state
+
+        ProjectVote.objects.create(voter=self.user, submission=self.other_submission)
+        self.submission.volunteer_review_only = True
+        self.submission.save(update_fields=["volunteer_review_only"])
+        # One viewer query plus one review query, even with votes and assignments.
+        with self.assertNumQueries(2):
+            viewer = project_viewer_state(self.project, self.course, self.user)
+        self.assertEqual(viewer.voted_submission_ids, {self.other_submission.pk})
+        self.assertEqual(viewer.project_vote_counts, {self.project.pk: 1})
+        self.assertFalse(viewer.has_submission)
+        self.assertTrue(viewer.has_assigned_reviews)
+        self.assertEqual(viewer.review_ids[self.other_submission.pk], self.peer_review)
+
     def test_authenticated_list_reads_votes_once(self):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext

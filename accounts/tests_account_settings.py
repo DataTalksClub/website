@@ -865,6 +865,11 @@ class AccountSettingsGetBudgetTests(AccountSettingsViewTestBase):
         self.assertEqual(len(enrollment_reads), 1, sql)
         self.assertEqual([s for s in sql if 'FROM "courses_course_family"' in s], [], sql)
         self.assertEqual(len(registration_reads), 1, sql)
+        # Do not transfer whole cohort descriptions or registration details.
+        self.assertNotIn('"description"', enrollment_reads[0])
+        self.assertNotIn('"country"', registration_reads[0])
+        self.assertContains(response, "Budget Camp 1")
+        self.assertContains(response, "Budget Student 2")
         self.assertIn("courses_registrationcampaign", registration_reads[0])
         self.assertNotIn('JOIN "courses_course"', registration_reads[0])
         self.assertEqual([s for s in sql if 'FROM "socialaccount_socialapp"' in s], [], sql)
