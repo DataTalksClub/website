@@ -46,17 +46,19 @@
   <p class="admin-status" role="status">Saved.</p>
   {% endif %}
   <section class="admin-section" aria-labelledby="qna-summary-heading">
-    <div class="admin-section-head"><h2 id="qna-summary-heading">Session</h2></div>
+    <div class="admin-section-head">
+      <h2 id="qna-summary-heading">Session</h2>
+      {% include "core/_button.html" with href=qna.present_url label="Present" variant="secondary" compact=True %}
+    </div>
     <div class="qna-session-summary">
       <div class="admin-stack">
         <dl class="admin-facts">
       <div><dt>State</dt><dd>{{ qna.state }}</dd></div>
       <div><dt>Share URL</dt><dd><a href="{{ qna.share_url }}">Open attendee Q&amp;A</a></dd></div>
-      <div><dt>Presenter</dt><dd><a href="{{ qna.present_url }}">Open presenter view</a></dd></div>
       {% if event.event_series_id %}
         <div><dt>Room</dt><dd>{% if separate_room %}Separate room for this event{% else %}Shared with {{ event.event_series.name }}{% endif %}</dd></div>
       {% endif %}
-      <div><dt>Questions</dt><dd>{{ qna.counts.questions }} total · {{ qna.counts.answered }} answered</dd></div>
+      <div><dt>Questions</dt><dd>{{ qna.counts.visible }} visible · {{ qna.counts.answered }} answered</dd></div>
         </dl>
         {% if can_change_room %}
       <form method="post" action="{% url 'studio:event-qna-update' event.id %}">

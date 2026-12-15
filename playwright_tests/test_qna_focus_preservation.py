@@ -6,9 +6,13 @@ from types import SimpleNamespace
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Response, Route, ViewportSize, expect
 
+from accounts.studio_test_support import make_studio_user
 from event_qna import security, services
 from event_qna.models import EventQnaSession
+from events.identity import create_event_identity
+from playwright_tests.test_studio_foundation import authenticated_cookie
 from test_support.design_review_data import ensure_checked_event_identity_snapshot
+from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
@@ -360,3 +364,94 @@ def test_host_keyboard_moderation_keeps_focus(
             helper.context.close()
         stop_polling(page)
         context.close()
+
+
+def test_presenter_question_flow(browser: Browser, live_server) -> None:
+    event = create_event_identity(
+        picture=TEST_EVENT_PICTURE,
+        description=TEST_EVENT_DESCRIPTION,
+        event_type="webinar",
+        speakers=[("demo-speaker", "Demo Speaker")],
+        title="Data Engineering Q&A",
+        source_repository="DataTalksClub/events",
+        source_revision="3" * 40,
+        source_key="presenter-browser-flow",
+    )
+    services.transition_session(event.content_id, EventQnaSession.State.OPEN)
+    for question in (Q1, Q2):
+        asker, _token = security.new_participant()
+        services.submit_question(event.id, text=question, author_name="", participant=asker)
+
+    root_url = f"{live_server.url}{services.event_qna_path(event)}/"
+    evidence = Path(".tmp/qna-presenter")
+    evidence.mkdir(parents=True, exist_ok=True)
+    with browser.new_context() as moderator, browser.new_context() as attendee:
+        host = moderator.new_page()
+        operator = make_studio_user(username="demo-presenter", roles=("event_operator",))
+        authenticated_cookie(host, live_server, operator)
+        goto_with_retry(host, root_url + "host/")
+        consent = host.get_by_role("button", name="Keep analytics off")
+        if consent.is_visible():
+            consent.click()
+        operator_actions = host.get_by_role("navigation", name="Q&A management")
+        expect(operator_actions.get_by_role("link", name="Studio")).to_be_visible()
+        studio_url = operator_actions.get_by_role("link", name="Studio").get_attribute("href")
+        present_url = operator_actions.get_by_role("link", name="Present").get_attribute("href")
+        assert studio_url and present_url
+
+        participant = attendee.new_page()
+        denied = participant.request.get(live_server.url + present_url)
+        assert denied.status == 403
+        goto_with_retry(participant, root_url)
+
+        studio = moderator.new_page()
+        goto_with_retry(studio, live_server.url + studio_url)
+        expect(studio.get_by_role("link", name="Present", exact=True)).to_have_attribute(
+            "href", present_url
+        )
+        expect(studio.get_by_text("2 visible · 0 answered", exact=True)).to_be_visible()
+        presenter = moderator.new_page()
+        for width, height in ((390, 844), (1440, 900), (1920, 1080)):
+            viewport: ViewportSize = {"width": width, "height": height}
+            for page, name in ((host, "host"), (studio, "studio"), (presenter, "present")):
+                page.bring_to_front()
+                page.set_viewport_size(viewport)
+                if name == "present":
+                    goto_with_retry(page, live_server.url + present_url)
+                    expect(page.get_by_text(Q1, exact=True)).to_be_visible(timeout=FIRST_LOAD)
+                    expect(page.get_by_test_id("analytics-preferences-dialog")).to_have_count(0)
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= window.innerWidth + 1"
+                )
+                page.screenshot(path=evidence / f"{name}-{width}.png", full_page=True)
+        stop_polling(host)
+
+        participant.bring_to_front()
+        submit_question_from(participant, Q3)
+        presenter.bring_to_front()
+        arrived = presenter.locator(".qna-present-item").filter(has_text=Q3)
+        expect(arrived).to_be_visible(timeout=FIRST_LOAD)
+        arrived.get_by_role("button", name="Spotlight").click()
+        expect(presenter.locator("#qna-present-heading")).to_have_text("Spotlight")
+        expect(presenter.locator(".qna-present-item")).to_have_count(1)
+        presenter.get_by_role("heading", name="Spotlight", exact=True).focus()
+        presenter.screenshot(path=evidence / "spotlight-1920.png", full_page=True)
+        presenter.get_by_role("button", name="All questions").click()
+
+        arrived.get_by_role("button", name="Hide on this screen").click()
+        expect(arrived).to_have_count(0)
+        expect(participant.get_by_text(Q3, exact=True)).to_be_visible()
+        presenter.get_by_role("button", name="Show hidden questions").click()
+        expect(arrived).to_be_visible()
+
+        presenter.once("dialog", lambda dialog: dialog.accept())
+        with presenter.expect_response(
+            lambda response: response.request.method == "PATCH" and "/questions/" in response.url
+        ) as capture:
+            arrived.get_by_role("button", name="Remove from Q&A").click()
+        assert capture.value.ok
+        expect(arrived).to_have_count(0)
+        poll_now(participant)
+        expect(participant.get_by_text(Q3, exact=True)).to_have_count(0, timeout=FIRST_LOAD)
+        stop_polling(presenter)
+        stop_polling(participant)

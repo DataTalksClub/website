@@ -1,20 +1,43 @@
 {% extends "events/qna/_base.html" %}
 {% load static breadcrumbs %}
 {% block qna_title %}Present Q&amp;A · {{ event.title }}{% endblock %}
+{% block body_attributes %}data-qna-presenter{% endblock %}
 {% block qna_body_class %}qna-present-page{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="presentation"{% endblock %}
 {% block qna_header %}
   {% breadcrumbs "Events" "/events" event.title event_url "Q&A" qna.share_url %}
   <div class="qna-head-row">
-    <h1 class="qna-title">Questions</h1>
+    <h1 class="qna-title">{{ event.title }}</h1>
     <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
   </div>
-  <p class="qna-event">Live Q&amp;A · {{ event.title }}</p>
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}
 {% block qna_content %}
-  <ol id="qna-list" class="qna-list qna-presentation-list"></ol>
-  <p id="qna-empty" class="qna-empty">No questions yet.</p>
+  <div class="qna-present-toolbar">
+    <h2 id="qna-present-heading">Live queue</h2>
+    <div class="qna-item-actions">
+      <span id="qna-present-back" hidden>{% include "core/_button.html" with tag="button" type="button" label="All questions" variant="secondary" compact=True %}</span>
+      <span id="qna-present-restore" hidden>{% include "core/_button.html" with tag="button" type="button" label="Show hidden questions" variant="secondary" compact=True %}</span>
+    </div>
+  </div>
+  <div aria-labelledby="qna-present-heading">
+    <ol id="qna-list" class="qna-list qna-presentation-list"></ol>
+    <p id="qna-empty" class="qna-empty">No questions yet.</p>
+  </div>
+  <template id="qna-present-question">
+    <div class="qna-item-main">
+      <p class="qna-question-text"></p>
+      <p class="qna-meta"></p>
+      <p class="qna-item-note" role="status"></p>
+    </div>
+    <div class="qna-item-actions">
+      {% include "core/_button.html" with tag="button" type="button" name="spotlight" label="Spotlight" variant="secondary" compact=True %}
+      {% include "core/_button.html" with tag="button" type="button" name="hide" label="Hide on this screen" variant="secondary" compact=True %}
+      {% if can_remove_question %}
+        {% include "core/_button.html" with tag="button" type="button" name="remove" label="Remove from Q&A" variant="secondary" compact=True %}
+      {% endif %}
+    </div>
+  </template>
 {% endblock %}
 {% block qna_scripts %}
   {{ qna_config|json_script:"qna-config" }}

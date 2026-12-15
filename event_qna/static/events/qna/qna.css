@@ -350,12 +350,29 @@
   text-align: center;
 }
 
-.qna-present-page .qna-column {
+[data-qna-presenter] .qna-column {
   max-width: var(--content-width);
 }
 
+.qna-present-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.qna-present-toolbar h2 {
+  margin: 0;
+}
+
 .qna-presentation-list {
-  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.qna-presentation-list.is-spotlight .qna-question-text {
+  font-size: clamp(2rem, 5vw, 4rem);
 }
 
 .qna-present-item {

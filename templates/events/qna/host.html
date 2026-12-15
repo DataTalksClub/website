@@ -10,10 +10,15 @@
     <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
   </div>
   <p class="qna-event">Studio / co-host · {{ event.title }}</p>
-  <div class="qna-host-actions">
-    {% include "core/_button.html" with href=qna.present_url label="Presentation view" variant="secondary" compact=True %}
+  <nav class="qna-host-actions" aria-label="Q&amp;A management">
+    {% if can_open_qna_studio %}
+      {% url "studio:event-qna-detail" event_id=event.pk as studio_url %}
+      {% include "core/_button.html" with href=studio_url label="Studio" variant="secondary" compact=True %}
+    {% endif %}
+    {% url "public-event-qna-present" event_id=event.public_id slug=event.slug as present_url %}
+    {% include "core/_button.html" with href=present_url label="Present" variant="primary" compact=True %}
     {% include "core/_button.html" with href=qna.share_url label="Participant view" variant="secondary" compact=True %}
-  </div>
+  </nav>
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}
 {% block qna_content %}

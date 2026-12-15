@@ -987,6 +987,11 @@ def _host_page(
         if actor is None:
             raise QnaError(403, "forbidden", "A co-host grant or Studio authorization is required.")
         template = "events/qna/present.html" if presentation else "events/qna/host.html"
+        config = _config(session, event, moderator=True)
+        can_remove = presentation and (
+            actor.cohost_invite_id is not None
+            or _staff_principal(request, capability_key="events.qna.moderate") is not None
+        )
         return _private(
             render(
                 request,
@@ -995,8 +1000,11 @@ def _host_page(
                     "event": event,
                     "event_url": f"/events/{event.public_id}/{event.slug}",
                     "session": session,
-                    "qna": _config(session, event, moderator=True),
-                    "qna_config": _config(session, event, moderator=True),
+                    "qna": config,
+                    "qna_config": config,
+                    "can_open_qna_studio": actor.user_id is not None,
+                    "can_remove_question": can_remove,
+                    "qna_presentation": presentation,
                 },
             )
         )
@@ -1008,6 +1016,7 @@ def qna_host(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     return _host_page(request, event_id, slug, presentation=False)
 
 
+@ensure_csrf_cookie
 def qna_present(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     return _host_page(request, event_id, slug, presentation=True)
 

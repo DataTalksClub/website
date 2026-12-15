@@ -8,7 +8,9 @@
   way, leaving the account menu unable to close).  A page adds its own page-specific
   scripts after this include, never inside it.
 {% endcomment %}
-{% include "core/_site_footer.html" %}
+{% if not qna_presentation %}
+  {% include "core/_site_footer.html" %}
+{% endif %}
 <script>
   /* Shared theme application, and the signed-out masthead pill that drives it.
 
