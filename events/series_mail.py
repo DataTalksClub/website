@@ -71,19 +71,21 @@ class _Recipient:
     invitation: EventAudienceInvitation | None = None
 
 
-def send_series_registration(sender, *, series, user, standing, **kwargs):
+def send_series_registration(
+    sender, *, series, user, standing, confirmation_queued=False, **kwargs
+):
     """Queue the standing confirmation; the worker sends it (intake series-register-post-deep).
 
-    The member POST used to record the delivery and queue its send job here,
-    synchronously after commit (about six primary statements plus the
-    preference and template reads).  Now it writes one durable job intent in
-    its own transaction; ``series_confirmation_job`` sends the confirmation
-    asynchronously exactly once per standing.
+    The one-click POST queues the durable intent with the standing. Signals
+    from other enrollment paths still need to queue it here. The worker
+    sends the confirmation asynchronously once per standing.
     """
 
     from django.db import transaction
 
     del sender, kwargs
+    if confirmation_queued:
+        return
     with transaction.atomic():
         queue_series_confirmation(standing_id=standing.pk, series_id=series.pk, user_id=user.pk)
 

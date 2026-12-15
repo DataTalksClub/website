@@ -39,7 +39,7 @@ from events.series_mail import SERIES_CONFIRMED_HANDLER, series_confirmation_job
 def _data_statements(ctx: CaptureQueriesContext) -> list[str]:
     """Data statements only: transaction control is backend noise, not work."""
 
-    kinds = ("SELECT", "INSERT", "UPDATE", "DELETE")
+    kinds = ("SELECT", "INSERT", "UPDATE", "DELETE", "WITH")
     return [q["sql"] for q in ctx if q["sql"].split(" ", 1)[0].upper().rstrip(";") in kinds]
 
 
@@ -47,7 +47,7 @@ def _primary_writes(statements: list[str]) -> list[str]:
     return [
         sql
         for sql in statements
-        if sql.startswith(("INSERT", "UPDATE", "DELETE")) or "FOR UPDATE" in sql
+        if sql.startswith(("INSERT", "UPDATE", "DELETE", "WITH seats AS")) or "FOR UPDATE" in sql
     ]
 
 
@@ -218,6 +218,44 @@ class SeriesRegisterPostBudgetTests(TestCase):
             if sql.startswith("INSERT ") and f"INTO {quote(meta.db_table)} (" in sql
         )
         self.assertNotIn(quote(meta.pk.column), standing_insert.split(" VALUES ", 1)[0])
+
+    def test_outbox_failure_rolls_back_standing_seats_and_metadata(self) -> None:
+        from unittest.mock import patch
+
+        from event_registrants.models import EventRegistrationMeta
+        from events.registration import commit_series_register_batch, load_series_register_batch
+
+        batch = load_series_register_batch(self.series.slug, self.member)
+        with patch(
+            "events.series_mail.queue_series_confirmation", side_effect=RuntimeError("outbox")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "outbox"):
+                commit_series_register_batch(batch, self.member)
+        self.assertFalse(SeriesRegistration.objects.filter(user=self.member).exists())
+        self.assertFalse(EventRegistration.objects.filter(user=self.member).exists())
+        self.assertFalse(
+            EventRegistrationMeta.objects.filter(registration__user=self.member).exists()
+        )
+
+    def test_first_post_queues_before_commit_and_only_wakes_worker_after_commit(self) -> None:
+        from unittest.mock import patch
+
+        from community_base.jobs.models import JobIntent
+
+        self.client.force_login(self.member)
+        with patch("community_base.jobs.dispatch._best_effort_submit") as wake:
+            with (
+                self.captureOnCommitCallbacks(execute=True),
+                CaptureQueriesContext(connection) as ctx,
+            ):
+                self.assertEqual(self.client.post(self.url).status_code, 302)
+                intent = JobIntent.objects.get(handler=SERIES_CONFIRMED_HANDLER)
+                wake.assert_not_called()
+            wake.assert_called_once_with(intent.pk)
+        if connection.vendor == "postgresql":
+            statements = _primary_writes(_data_statements(ctx))
+            self.assertEqual(len(statements), 3)
+            self.assertIn("event_registrants_eventregistrationmeta", statements[1])
 
     def test_second_post_is_idempotent(self) -> None:
         """Replaying the POST seats nothing twice and queues no second mail."""

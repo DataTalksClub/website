@@ -501,9 +501,7 @@ def resolve_uuid(event_id: uuid.UUID | str) -> Event:
         raise EventIdentityNotFound("unknown_event") from exc
 
 
-def resolve_public_id(public_id: int | str) -> Event:
-    """Resolve the stable numeric identifier used only by public event routes."""
-
+def parse_public_id(public_id: int | str) -> int:
     if isinstance(public_id, bool):
         raise EventIdentityNotFound("unknown_event")
     if isinstance(public_id, int):
@@ -514,6 +512,13 @@ def resolve_public_id(public_id: int | str) -> Event:
         raise EventIdentityNotFound("unknown_event")
     if parsed < 1 or parsed > MAX_PUBLIC_ID:
         raise EventIdentityNotFound("unknown_event")
+    return parsed
+
+
+def resolve_public_id(public_id: int | str) -> Event:
+    """Resolve the stable numeric identifier used only by public event routes."""
+
+    parsed = parse_public_id(public_id)
     try:
         return Event.objects.select_related(
             "event_series",

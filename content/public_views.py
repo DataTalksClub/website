@@ -1761,7 +1761,9 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         if csrf_failure is not None:
             return csrf_failure
     try:
-        identity = resolve_public_id(event_id)
+        identity = _event_registration.registration_event(
+            event_id, request.user.email if request.user.is_authenticated else ""
+        )
     except EventIdentityNotFound as exc:
         raise Http404 from exc
     canonical = canonical_detail_path(identity)

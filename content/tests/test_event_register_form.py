@@ -206,8 +206,10 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         import uuid
         from datetime import timedelta
 
-        from community_base.events.models import Event, EventSeries
+        from community_base.events.models import Event, EventHost, EventSeries, Host
         from django.utils import timezone
+
+        from events.identity import encode_event_tags
 
         self.series = EventSeries.objects.create(slug="test-register-series", name="Series")
         self.event = Event.objects.create(
@@ -215,10 +217,14 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             public_id=9480,
             slug="query-budget-event",
             title="Query Budget Event",
+            description="Registration timing fixture.",
+            tags=encode_event_tags(event_type="webinar", season=None, episode=None),
             status="upcoming",
             start_datetime=timezone.now() + timedelta(days=5),
             event_series=self.series,
         )
+        speaker = Host.objects.create(name="Budget host", slug="registration-budget-host")
+        EventHost.objects.create(event=self.event, host=speaker, role="speaker")
         self.url = f"/events/{self.event.public_id}/{self.event.slug}/register"
 
     def test_warm_anonymous_post_stays_within_query_budget_and_preserves_verification(self) -> None:
@@ -363,6 +369,8 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             ):
                 response = client.post(self.url, {})
 
+            # The next request clears the connection query log.
+            measured = list(ctx)
             # Replay must remain idempotent and send no second confirmation email.
             replay = client.post(self.url, {})
 
@@ -371,22 +379,26 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             response["Location"], f"/events/{self.event.public_id}/{self.event.slug}?registered=ok"
         )
         self.assertEqual(replay.status_code, 302)
-        # Count every non-pre-write SQL statement including SAVEPOINT/RELEASE SAVEPOINT.
-        # The 4 pre-write reads (session, user, event, EmailVerification) route to
-        # replica in prod, leaving 3 primary writes + 1 WAL LSN.
+        # The confirmed address rides the event read. PostgreSQL inserts
+        # the seat and metadata together, followed by the durable mail intent.
         primary_sql = [
             q["sql"]
-            for q in ctx
-            if (q["sql"].startswith(("INSERT", "UPDATE", "DELETE")) or "FOR UPDATE" in q["sql"])
+            for q in measured
+            if q["sql"].startswith(("INSERT", "UPDATE", "DELETE", "WITH"))
+            or "FOR UPDATE" in q["sql"]
         ]
-        self.assertLessEqual(
-            len(primary_sql) + 1,  # +1 for ReadReplicaMiddleware primary_wal_lsn()
-            5,
-            msg=(
-                f"Expected <= 5 primary SQL (incl WAL LSN), got {len(primary_sql) + 1}: "
-                f"{primary_sql}"
-            ),
-        )
+        reads = [q["sql"] for q in measured if q["sql"].startswith("SELECT")]
+        event_reads = [sql for sql in reads if 'FROM "events_event"' in sql]
+        self.assertEqual(len(event_reads), 1)
+        self.assertNotIn('"transcript_text"', event_reads[0])
+        self.assertNotIn('"event_qna_eventqnasession"', event_reads[0])
+        self.assertIn('"courses_emailverification"', event_reads[0])
+        self.assertEqual(sum('"courses_emailverification"' in sql for sql in reads), 1)
+        if connection.vendor == "postgresql":
+            self.assertEqual(len(primary_sql), 2)
+            self.assertIn("event_registrants_eventregistrationmeta", primary_sql[0])
+        else:
+            self.assertLessEqual(len(primary_sql), 4)
         self.assertLessEqual(
             len(cache_writes), 3, msg=f"Expected <= 3 cache ops, got {cache_writes}"
         )
@@ -410,6 +422,53 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             ).count(),
             1,
         )
+
+    def test_verified_event_precheck_cannot_confirm_a_different_address(self):
+        from unittest.mock import patch
+
+        from django.utils import timezone
+
+        from courses.models.email_verification import EmailVerification
+        from events.registration import register_seat, registration_event
+
+        verified = "confirmed@example.invalid"
+        EmailVerification.objects.create(email_normalized=verified, confirmed_at=timezone.now())
+        with patch("events.registration._can_precheck_email_on_replica", return_value=True):
+            event = registration_event(str(self.event.public_id), verified)
+        with patch("events.registration.send_seat_verification"):
+            seat = register_seat(
+                event,
+                account=None,
+                email="different@example.invalid",
+                display_name="Test",
+                newsletter_consent=False,
+            )
+        self.assertFalse(seat.confirmed)
+
+    def test_conflicting_seat_insert_preserves_original_metadata(self):
+        from community_base.events.models import EventRegistration
+        from django.utils import timezone
+
+        from events.registration import _insert_seats_with_metadata
+
+        def seat():
+            return EventRegistration(event=self.event, normalized_email="fixture@example.invalid")
+
+        first = seat()
+        now = timezone.now()
+        self.assertEqual(
+            _insert_seats_with_metadata(
+                [first],
+                company="First",
+                sponsor_sharing_consent=True,
+                sponsor_sharing_consented_at=now,
+            ),
+            {self.event.pk: first.pk},
+        )
+        self.assertEqual(_insert_seats_with_metadata([seat()], company="Second"), {})
+        self.assertEqual(first.meta.company, "First")
+        self.assertIs(first.meta.sponsor_sharing_consent, True)
+        self.assertEqual(first.meta.sponsor_sharing_consented_at, now)
 
     def test_public_event_register_uses_replica_until_write_and_skips_claim_when_confirmed(
         self,

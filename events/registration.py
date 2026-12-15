@@ -151,28 +151,31 @@ def _claim_and_stamp_email_verification(email: str, now: datetime) -> bool:
     return confirmed_at is not None
 
 
-def _insert_event_registration_once(registration: Any) -> bool:
-    """Insert a new ``EventRegistration`` in one statement without a savepoint."""
+def registration_event(public_id: str, member_email: str) -> Event:
+    """Load registration policy, without the detail page's Q&A and cohort joins."""
+    from community_base.events.models import Event
+    from django.db.models import Subquery
 
-    from community_base.events.models import EventRegistration
-    from django.db.models.constants import OnConflict
-    from django.db.models.sql import InsertQuery
+    from courses.models.email_verification import EmailVerification
+    from events.identity import EventIdentityNotFound, parse_public_id
 
-    query = InsertQuery(
-        EventRegistration,
-        on_conflict=OnConflict.IGNORE,
-        unique_fields=[
-            EventRegistration._meta.get_field("event"),
-            EventRegistration._meta.get_field("normalized_email"),
-        ],
+    events = Event.objects.select_related("operator_config").defer(
+        "description", "description_html", "transcript_text", "timestamps", "materials"
     )
-    query.insert_values(EventRegistration._meta.concrete_fields, [registration])
-    connection = connections[DEFAULT_DB_ALIAS]
-    ((sql, params),) = query.get_compiler(using=DEFAULT_DB_ALIAS).as_sql()
-    sql = f"{sql} RETURNING {connection.ops.quote_name(EventRegistration._meta.pk.column)}"
-    with connection.cursor() as cursor:
-        cursor.execute(sql, params)
-        return cursor.fetchone() is not None
+    if member_email and _can_precheck_email_on_replica():
+        # Return the exact address, never an unscoped "verified" flag. A miss
+        # on a lagging standby still goes through the locked primary claim.
+        events = events.annotate(
+            _confirmed_registration_email=Subquery(
+                EmailVerification.objects.filter(
+                    email_normalized=member_email.strip().lower(), confirmed_at__isnull=False
+                ).values("email_normalized")[:1]
+            )
+        )
+    try:
+        return events.get(public_id=parse_public_id(public_id))
+    except Event.DoesNotExist as exc:
+        raise EventIdentityNotFound("unknown_event") from exc
 
 
 def register_seat(
@@ -228,7 +231,9 @@ def register_seat(
     Status = EventRegistration.Status
     consent_required = newsletter_consent
     address_confirmed = False
-    if _can_precheck_email_on_replica():
+    if hasattr(identity, "_confirmed_registration_email"):
+        address_confirmed = identity._confirmed_registration_email == normalized_email
+    elif _can_precheck_email_on_replica():
         from courses.models.email_verification import EmailVerification
 
         # Confirmed addresses never unconfirm, so a replica hit avoids
@@ -273,7 +278,16 @@ def register_seat(
             created_at=now,
             updated_at=now,
         )
-        created = _insert_event_registration_once(registration)
+        collect_company = config is not None and config.collect_company
+        sharing = (
+            sponsor_consent if (config is not None and config.sponsor_sharing_enabled) else None
+        )
+        meta_defaults: dict[str, Any] = {
+            "company": company.strip()[:200] if collect_company else "",
+            "sponsor_sharing_consent": sharing,
+            "sponsor_sharing_consented_at": now if sharing is not None else None,
+        }
+        created = bool(_insert_seats_with_metadata([registration], **meta_defaults))
         if created:
             invalidate_event_record_caches_on_commit()
             if not use_deferred_jobs:
@@ -331,20 +345,7 @@ def register_seat(
         if changed:
             registration.save()
 
-        collect_company = config is not None and config.collect_company
-        sharing = (
-            sponsor_consent if (config is not None and config.sponsor_sharing_enabled) else None
-        )
-        meta_defaults = {
-            "company": company.strip()[:200] if collect_company else "",
-            "sponsor_sharing_consent": sharing,
-            "sponsor_sharing_consented_at": now if sharing is not None else None,
-        }
-        if created:
-            EventRegistrationMeta.objects.bulk_create(
-                [EventRegistrationMeta(registration=registration, **meta_defaults)]
-            )
-        else:
+        if not created:
             # The outer transaction still holds the row locks. Skip the
             # update_or_create savepoint and any write for unchanged answers.
             meta, meta_created = EventRegistrationMeta.objects.select_for_update().get_or_create(
@@ -905,7 +906,13 @@ def _insert_standing_once(series_id: int, user: Any, now: Any) -> tuple[Any | No
     return row[0], True
 
 
-def _upsert_series_seats(rows: list[Any]) -> dict[int, Any]:
+def _insert_seats_with_metadata(
+    rows: list[Any],
+    *,
+    company: str = "",
+    sponsor_sharing_consent: bool | None = None,
+    sponsor_sharing_consented_at: datetime | None = None,
+) -> dict[int, Any]:
     """Insert the batch seats, skipping rows a concurrent seater won.
 
     One multi-row ``INSERT ... ON CONFLICT DO NOTHING RETURNING``: no
@@ -917,6 +924,8 @@ def _upsert_series_seats(rows: list[Any]) -> dict[int, Any]:
     from community_base.events.models import EventRegistration
     from django.db.models.constants import OnConflict
     from django.db.models.sql import InsertQuery
+
+    from event_registrants.models import EventRegistrationMeta
 
     if not rows:
         return {}
@@ -936,9 +945,34 @@ def _upsert_series_seats(rows: list[Any]) -> dict[int, Any]:
     compiled_sql = (
         f"{compiled_sql} RETURNING {quote(meta.pk.column)}, {quote(meta.get_field('event').column)}"
     )
+    if connection.vendor == "postgresql":
+        # Only rows actually inserted by this request feed the metadata write.
+        # A concurrent winner's consent and company must never be overwritten.
+        table = quote(EventRegistrationMeta._meta.db_table)
+        compiled_sql = (
+            f"WITH seats AS ({compiled_sql}), metadata AS ("
+            f"INSERT INTO {table} (registration_id, company, sponsor_sharing_consent, "
+            "sponsor_sharing_consented_at, created_at, updated_at) "
+            f"SELECT {quote(meta.pk.column)}, %s, %s, %s, statement_timestamp(), "
+            "statement_timestamp() FROM seats) SELECT * FROM seats"
+        )
+        params = (*params, company, sponsor_sharing_consent, sponsor_sharing_consented_at)
     with connection.cursor() as cursor:
         cursor.execute(compiled_sql, params)
-        return {int(event_id): pk for pk, event_id in cursor.fetchall()}
+        inserted = {int(event_id): meta.pk.to_python(pk) for pk, event_id in cursor.fetchall()}
+    if inserted and connection.vendor != "postgresql":
+        EventRegistrationMeta.objects.bulk_create(
+            [
+                EventRegistrationMeta(
+                    registration_id=pk,
+                    company=company,
+                    sponsor_sharing_consent=sponsor_sharing_consent,
+                    sponsor_sharing_consented_at=sponsor_sharing_consented_at,
+                )
+                for pk in inserted.values()
+            ]
+        )
+    return inserted
 
 
 def invalidate_series_registration_caches_on_commit() -> None:
@@ -1051,9 +1085,8 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
     The loader above already read everything on the standby, so this
     transaction only writes: the standing row (one upsert without a
     savepoint), the restored seats (only on a rejoin that cancelled its own
-    series seats), the new seats (one multi-row upsert), and their metadata
-    (one ``bulk_create``).  The confirmation mail is queued by the
-    ``series_registered`` receiver in its own transaction.  Capped sessions
+    series seats), the new seats with their metadata (one PostgreSQL
+    statement), and the durable confirmation intent. Capped sessions
     recount under their row locks; every other gate rides the batch, which is
     seconds old at most.
     """
@@ -1073,7 +1106,6 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
     from community_base.kernel.access import can_access
     from django.db.models import Count
 
-    from event_registrants.models import EventRegistrationMeta
     from event_registrants.signup_events import ACTIVE_SEAT_STATUSES
     from events.lifecycle import PUBLISHED_STATUS, PUBLISHED_STATUSES
 
@@ -1251,11 +1283,7 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
                 },
             )
         )
-    inserted = _upsert_series_seats(new_rows)
-    if inserted:
-        EventRegistrationMeta.objects.bulk_create(
-            [EventRegistrationMeta(registration_id=pk) for pk in inserted.values()]
-        )
+    inserted = _insert_seats_with_metadata(new_rows)
     summary = SeriesEnrollmentSummary(
         registered=counts["registered"],
         already_registered=counts["already_registered"],
@@ -1277,28 +1305,9 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
             slug=batch.slug,
             name=batch.series_name,
         )
-        registrations: list[Any] = []
-        for event in to_create_events:
-            if event.id in inserted:
-                registrations.append(
-                    EventRegistration(
-                        id=inserted[event.id],
-                        event_id=event.id,
-                        user_id=user.pk,
-                        original_email=user.email,
-                        normalized_email=email,
-                        display_name=batch.display_name,
-                        status=EventRegistration.Status.CONFIRMED,
-                        verified_at=now,
-                        created_at=now,
-                        updated_at=now,
-                        acquisition_metadata={
-                            "source": SERIES_SEAT_SOURCE,
-                            "series_enrollment": SERIES_ENROLLMENT_REGISTRATION,
-                            "series_id": batch.series_id,
-                        },
-                    )
-                )
+        # The insert compiler populated the timestamps on these same objects.
+        # Only send seats whose INSERT won the uniqueness race.
+        registrations = [seat for seat in new_rows if inserted.get(seat.event_id) == seat.pk]
         for seat in to_restore:
             metadata = dict(seat.acquisition_metadata or {})
             metadata.pop(CANCELLED_BY_SERIES, None)
@@ -1317,6 +1326,11 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
                     acquisition_metadata=metadata,
                 )
             )
+        from events.series_mail import queue_series_confirmation
+
+        # A committed standing must always have its durable outbox entry.
+        # The worker is notified after commit, as are other signal receivers.
+        queue_series_confirmation(standing_id=standing.pk, series_id=series.pk, user_id=user.pk)
         # The payload instances mirror the written rows for read-only
         # receivers; the confirmation worker reloads its own rows.
         transaction.on_commit(
@@ -1327,6 +1341,7 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
                 user=user,
                 summary=summary,
                 registrations=registrations,
+                confirmation_queued=True,
             )
         )
     invalidate_series_registration_caches_on_commit()
