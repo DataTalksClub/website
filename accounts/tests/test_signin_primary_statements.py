@@ -812,9 +812,11 @@ class PasswordFlowPrimaryBudgetTests(TransactionTestCase):
         )
         verify_path = urlsplit(delivery.context_data["verify_url"]).path
 
-        with _caught_up_routing() as routed:
+        with _caught_up_routing() as routed, count_round_trips() as trips:
             self._warm_runtime_settings()
             routed.statements.clear()
+            trips.statements.clear()
+            trips.commits = 0
             response = client.post(verify_path)
 
         self.assertEqual(response.status_code, 302)
@@ -840,6 +842,14 @@ class PasswordFlowPrimaryBudgetTests(TransactionTestCase):
             ],
             routed.describe(),
         )
+        # The survey certificate queue answers the verified save from one
+        # unlocked read; only the course-side signal transaction commits here.
+        self.assertEqual(trips.commits, 1, routed.describe())
+        survey_statements = [sql for sql in trips.statements if "surveys_surveyresponse" in sql]
+        self.assertEqual(len(survey_statements), 1, routed.describe())
+        self.assertTrue(
+            survey_statements[0].lstrip().upper().startswith("SELECT"), routed.describe()
+        )
 
         # Replay of the same link fails cleanly with 404.
         self.assertEqual(Client().post(verify_path).status_code, 404)
@@ -860,14 +870,17 @@ class PasswordFlowPrimaryBudgetTests(TransactionTestCase):
         )
         other_path = urlsplit(other_delivery.context_data["verify_url"]).path
         other_browser = Client()
-        with _caught_up_routing() as routed:
+        with _caught_up_routing() as routed, count_round_trips() as other_trips:
             self._warm_runtime_settings()
             routed.statements.clear()
+            other_trips.statements.clear()
+            other_trips.commits = 0
             other_resp = other_browser.post(other_path)
         self.assertEqual(other_resp.status_code, 302)
         self.assertNotIn("_auth_user_id", other_browser.session)
         self.assertTrue(EmailAddress.objects.get(email="confirm-other@example.invalid").verified)
         self.assertLessEqual(len(_primary(routed)), 4, routed.describe())
+        self.assertEqual(other_trips.commits, 1, routed.describe())
 
     def test_password_reset_within_primary_budget(self) -> None:
         from community_base.jobs.models import JobIntent

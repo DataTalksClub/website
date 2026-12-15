@@ -9,11 +9,14 @@ import uuid
 from unittest import mock
 
 from community_base.mail.models import EmailDelivery
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
 from accounts.navigation import login_url_for_path
+from accounts.tests.test_signin_phases import count_round_trips
+from course_management.package_mail import mail_idempotency_key
 from courses.models.learner_profile import ensure_learner_profile
 from surveys import respondents, services
 from surveys.models import SurveyResponse
@@ -349,3 +352,78 @@ class OldLinkTests(CertificateTestCase):
         response = SurveyResponse.objects.get()
         self.assertEqual(response.contact_email, user.email)
         self.assertEqual(response.answers["want_more"], ["podcasts"])
+
+
+class QueuePendingCertificatesTests(TransactionTestCase):
+    """The queue's round-trip shape: no transaction while nothing waits.
+
+    Every address verification and account creation calls
+    ``queue_pending_certificates``; the overwhelming answer is "nothing
+    pending".  That answer must cost one unlocked read -- no ``BEGIN``/``COMMIT``
+    pair around it -- while a waiting response still queues through the
+    locked pass (transactions.py owns the confirmed-address flow this rides).
+    """
+
+    def _verified_member(self, email: str) -> User:
+        from allauth.account.models import EmailAddress
+
+        user = User.objects.create_user(username=email.split("@")[0], email=email, password="x")
+        EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
+        return user
+
+    def _named_response(self, user: User) -> SurveyResponse:
+        from surveys.models import Survey, SurveyVersion
+
+        survey = Survey.objects.create(slug="queue-cert", account_after_submit=True)
+        version = SurveyVersion.objects.create(survey=survey, number=1, definition={})
+        return SurveyResponse.objects.create(
+            version=version,
+            user=user,
+            submission_token=str(uuid.uuid4()),
+            share_id=uuid.uuid4(),
+            submitted_at=timezone.now(),
+            certificate_requested=True,
+            certificate_name="Ada Lovelace",
+            certificate_name_confirmed_at=timezone.now(),
+        )
+
+    @staticmethod
+    def _seen(trips) -> str:
+        return "\n".join(f"commit={trips.commits} {sql[:120]}" for sql in trips.statements)
+
+    def test_empty_queue_opens_no_transaction(self) -> None:
+        user = self._verified_member("queue-empty@example.invalid")
+        with count_round_trips() as trips:
+            respondents.queue_pending_certificates(user.pk)
+        survey_statements = [sql for sql in trips.statements if "surveys_surveyresponse" in sql]
+        self.assertEqual(len(survey_statements), 1, self._seen(trips))
+        self.assertTrue(
+            survey_statements[0].lstrip().upper().startswith("SELECT"), self._seen(trips)
+        )
+        self.assertEqual(trips.commits, 0, self._seen(trips))
+        self.assertFalse(_deliveries().exists())
+
+    def test_waiting_response_still_queues_through_the_locked_pass(self) -> None:
+        user = self._verified_member("queue-waiting@example.invalid")
+        response = self._named_response(user)
+        with count_round_trips() as trips:
+            respondents.queue_pending_certificates(user.pk)
+        key = mail_idempotency_key(respondents.PURPOSE_TREE, str(response.pk))
+        self.assertTrue(
+            EmailDelivery.objects.filter(idempotency_key=key).exists(), self._seen(trips)
+        )
+        survey_statements = [sql for sql in trips.statements if "surveys_surveyresponse" in sql]
+        # The unlocked pre-check plus the locked pass's own read of the rows
+        # it takes (SQLite drops the FOR UPDATE clause from its rendering,
+        # PostgreSQL keeps it).
+        self.assertEqual(len(survey_statements), 2, self._seen(trips))
+        self.assertEqual(trips.commits, 1, self._seen(trips))
+
+    def test_unknown_user_id_opens_no_transaction(self) -> None:
+        self._verified_member("queue-someone@example.invalid")
+        other = self._verified_member("queue-other@example.invalid")
+        self._named_response(other)
+        with count_round_trips() as trips:
+            respondents.queue_pending_certificates(other.pk + 1000)
+        self.assertEqual(trips.commits, 0, self._seen(trips))
+        self.assertFalse(_deliveries().exists())

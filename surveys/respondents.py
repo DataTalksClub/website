@@ -390,21 +390,23 @@ def confirm_account_certificate_name(response_id, user, *, name=None, previewed_
     return True
 
 
-@transaction.atomic
-def queue_pending_certificates(user_id, response_id=None) -> None:
-    """Issue pending named certificates when the account can receive them."""
-    responses = (
-        SurveyResponse.objects.select_for_update(of=("self",))
-        .select_related("version__survey", "user")
-        .filter(
-            user_id=user_id,
-            user__is_active=True,
-            certificate_requested=True,
-            certificate_name_confirmed_at__isnull=False,
-            version__survey__account_after_submit=True,
-            edit_token_digest__isnull=True,
-        )
-        .order_by("pk")
+def _certificate_candidate_responses(user_id, response_id=None):
+    """The account's responses whose certificate may still be waiting.
+
+    One filter builder for both passes of ``queue_pending_certificates``: the
+    unlocked pre-check and the locked pass read the same candidate set, so a
+    pre-check hit is exactly what the ``FOR UPDATE`` pass takes.  Pinned to
+    the primary, like the locked pass -- a candidate the standby has not
+    replayed yet would silently skip the very recheck that came to catch it.
+    """
+
+    responses = SurveyResponse.objects.filter(
+        user_id=user_id,
+        user__is_active=True,
+        certificate_requested=True,
+        certificate_name_confirmed_at__isnull=False,
+        version__survey__account_after_submit=True,
+        edit_token_digest__isnull=True,
     )
     if response_id is not None:
         responses = responses.filter(pk=response_id)
@@ -420,6 +422,37 @@ def queue_pending_certificates(user_id, response_id=None) -> None:
         responses = responses.filter(
             ~Exists(EmailDelivery.objects.filter(idempotency_key=delivery_key))
         )
+    return responses
+
+
+def queue_pending_certificates(user_id, response_id=None) -> None:
+    """Issue pending named certificates when the account can receive them.
+
+    Every address verification and account creation calls this, and almost
+    always nothing waits: an unlocked ``EXISTS`` answers that from one round
+    trip, instead of opening a transaction -- a ``BEGIN`` and a ``COMMIT``
+    around the locked query -- to look at zero rows.  A response that turns
+    pending while the pre-check runs does not rely on it either way: the
+    write that confirmed its name queues it through ``_queue_when_ready``'s
+    ``on_commit`` pass.  With candidates present the locked pass runs exactly
+    as before.
+    """
+
+    if not _certificate_candidate_responses(user_id, response_id).using("default").exists():
+        return
+    _issue_pending_certificates(user_id, response_id)
+
+
+@transaction.atomic
+def _issue_pending_certificates(user_id, response_id=None) -> None:
+    """Take the candidate rows' locks and queue what they can issue."""
+
+    responses = (
+        _certificate_candidate_responses(user_id, response_id)
+        .select_for_update(of=("self",))
+        .select_related("version__survey", "user")
+        .order_by("pk")
+    )
     for response in responses:
         _queue_verified_certificate(response, response.user)
 
