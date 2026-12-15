@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.registry import registered_schedules
@@ -93,8 +94,10 @@ def local_schedule_names() -> tuple[str, ...]:
     return tuple(getattr(settings, "WORKER_LOCAL_SCHEDULES", ()) or ())
 
 
-def dispatch_due_schedules(now: datetime | None = None) -> int:
-    """Queue one durable job per due fire of each allowlisted schedule."""
+def dispatch_due_schedules(
+    now: datetime | None = None, *, committed_fires: dict[str, datetime] | None = None
+) -> int:
+    """Queue due fires, optionally remembering committed fires within one worker."""
 
     names = set(local_schedule_names())
     if not names:
@@ -107,9 +110,14 @@ def dispatch_due_schedules(now: datetime | None = None) -> int:
         fire = latest_fire(definition.cron, now)
         if fire is None:
             continue
+        if committed_fires is not None and committed_fires.get(definition.name) == fire:
+            continue
         key = f"local-schedule:{definition.name}:{fire:%Y%m%dT%H%M}Z"
         with transaction.atomic():
             _intent, created = dispatch_after_commit(definition.handler, key, definition.payload)
+            if committed_fires is not None:
+                # The durable intent may still roll back with an enclosing transaction.
+                transaction.on_commit(partial(committed_fires.__setitem__, definition.name, fire))
         if created:
             queued += 1
             logger.info(

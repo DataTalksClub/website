@@ -4,6 +4,7 @@ import logging
 import signal
 import threading
 import time
+from datetime import datetime
 
 from django.conf import settings
 from django.core.management import call_command
@@ -45,6 +46,7 @@ class Command(BaseCommand):
         previous_handler = None
         stop_handoffs = threading.Event()
         handoffs = None
+        committed_fires: dict[str, datetime] = {}
         if threading.current_thread() is threading.main_thread():
             previous_handler = signal.getsignal(signal.SIGTERM)
 
@@ -70,7 +72,7 @@ class Command(BaseCommand):
                 touch_worker_heartbeat()
                 try:
                     recover_launches_from_old_workers()
-                    dispatch_due_schedules()
+                    dispatch_due_schedules(committed_fires=committed_fires)
                 except Exception as error:
                     logger.error(
                         "worker schedules failed (%s); retry next poll",

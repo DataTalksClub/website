@@ -6,7 +6,9 @@ from unittest.mock import patch
 from community_base.jobs.dispatch import hash_key
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import registered_schedules
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import connection, transaction
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 import accounts.newsletter_jobs  # noqa: F401  (registers the newsletter schedules)
 from core.worker_schedules import cron_matches, dispatch_due_schedules, latest_fire
@@ -80,3 +82,40 @@ class DispatchTests(TestCase):
     def test_nothing_fires_where_relay_hosts_the_schedules(self):
         self.assertEqual(self._run(at(4, 31)), 0)
         self.assertFalse(JobIntent.objects.exists())
+
+
+@override_settings(RELAY_SYNC_SCHEDULES=False, WORKER_LOCAL_SCHEDULES=(RECONCILE, HEALTH))
+class CommittedFireTests(TransactionTestCase):
+    def _run(self, now: datetime, committed_fires: dict[str, datetime]) -> int:
+        with patch("community_base.jobs.dispatch._best_effort_submit"):
+            return dispatch_due_schedules(now, committed_fires=committed_fires)
+
+    def test_worker_skips_known_fires_but_checks_new_fires_against_the_database(self):
+        committed_fires: dict[str, datetime] = {}
+        self.assertEqual(self._run(at(4, 31), committed_fires), 2)
+
+        with self.assertNumQueries(0):
+            self.assertEqual(self._run(at(4, 33), committed_fires), 0)
+
+        new_worker_fires: dict[str, datetime] = {}
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self._run(at(4, 33), new_worker_fires), 0)
+        lookups = [
+            query["sql"]
+            for query in queries
+            if query["sql"].startswith("SELECT") and JobIntent._meta.db_table in query["sql"]
+        ]
+        self.assertEqual(len(lookups), 2)
+        self.assertEqual(new_worker_fires, committed_fires)
+        self.assertEqual(self._run(at(4, 46), committed_fires), 1)
+
+    def test_rolled_back_fires_remain_eligible(self):
+        committed_fires: dict[str, datetime] = {}
+        with transaction.atomic():
+            self.assertEqual(self._run(at(4, 31), committed_fires), 2)
+            self.assertEqual(committed_fires, {})
+            transaction.set_rollback(True)
+
+        self.assertEqual(committed_fires, {})
+        self.assertFalse(JobIntent.objects.exists())
+        self.assertEqual(self._run(at(4, 32), committed_fires), 2)
