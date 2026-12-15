@@ -363,15 +363,14 @@ def _submit_question_html(
     text = request.POST.get("text", "")
     name = request.POST.get("author_name", "")
     try:
-        _rate_identity(f"question:{session.id}", participant, window=10, limit=1)
-        _rate_identity(f"question-hour:{session.id}", participant, window=3600, limit=20)
-        _rate_ip(request, "question-ip", window=3600, limit=300)
+        _admit_question_budgets(request, session.id, participant)
         services.submit_question(
             event.id,
             text=text,
             author_name=name,
             participant=participant,
             expected_session=str(session.pk),
+            session=session,
         )
     except QnaError as error:
         return _with_participant(
@@ -550,6 +549,26 @@ def _rate_ip(request: HttpRequest, scope: str, *, window: int, limit: int) -> No
     result = services.admit_rate(identity, window_seconds=window, limit=limit)
     if result is not None:
         raise _refuse(result)
+
+
+def _admit_question_budgets(request: HttpRequest, session_id: str, participant: str) -> None:
+    """Charge one question submission against the reviewed budget chain.
+
+    question 10s/1 -> question-hour 20/h -> source-IP 300/h
+    (event-qna-integration.md "Rate limits and errors"): the same ordered
+    chain the JSON and HTML POST branches always enforced, one primary
+    round trip on PostgreSQL (event-qna-submit-post-speed).
+    """
+
+    retry = services.admit_rates(
+        [
+            (f"question:{session_id}:{participant}", 10, 1),
+            (f"question-hour:{session_id}:{participant}", 3600, 20),
+            (f"question-ip:{_client_ip(request)}", 3600, 300),
+        ]
+    )
+    if retry is not None:
+        raise _refuse(retry)
 
 
 def _rate_public(request: HttpRequest) -> None:
@@ -830,9 +849,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             return _with_participant(_private(response), token)
         if request.method == "POST":
             participant, token = _participant(request)
-            _rate_identity(f"question:{session.id}", participant, window=10, limit=1)
-            _rate_identity(f"question-hour:{session.id}", participant, window=3600, limit=20)
-            _rate_ip(request, "question-ip", window=3600, limit=300)
+            _admit_question_budgets(request, session.id, participant)
             payload = _body(request)
             question = services.submit_question(
                 event.id,

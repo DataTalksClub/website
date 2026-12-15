@@ -1734,6 +1734,89 @@ def admit_rate(
     return None
 
 
+def admit_rates(
+    admissions: list[tuple[str, int, int]], *, using: str = DEFAULT_DB_ALIAS
+) -> int | None:
+    """Admit a chain of fixed-window anonymous actions in order.
+
+    Each budget is admitted exactly as ``admit_rate`` would; the first
+    exhausted budget ends the chain and the later budgets are never charged,
+    so the denial scope, retry window, and bucket contents match calling
+    ``admit_rate`` in sequence. On PostgreSQL the chain is one primary round
+    trip (event-qna-submit-post-speed); other backends fall back to the
+    sequential calls.
+    """
+
+    if not admissions:
+        return None
+    # Fail fast before any write: every tuple must satisfy the same rules
+    # ``admit_rate`` enforces per call, and a duplicate (scope, window_seconds)
+    # pair would make two CTE UPSERTs hit the same conflict row in one
+    # statement, which PostgreSQL rejects ("cannot affect row a second time").
+    seen_pairs: set[tuple[str, int]] = set()
+    for scope, window_seconds, limit in admissions:
+        if not scope or window_seconds < 1 or limit < 1:
+            raise ValueError("invalid Q&A rate-limit arguments")
+        pair = (scope, window_seconds)
+        if pair in seen_pairs:
+            raise ValueError("duplicate Q&A rate-limit scope and window seconds")
+        seen_pairs.add(pair)
+    if _is_postgres(using):
+        return _admit_rates_cte(admissions, using=using)
+    for scope, window_seconds, limit in admissions:
+        denied = admit_rate(scope, window_seconds=window_seconds, limit=limit, using=using)
+        if denied is not None:
+            return denied
+    return None
+
+
+def _admit_rates_cte(admissions: list[tuple[str, int, int]], *, using: str) -> int | None:
+    """One-statement ordered admission chain on PostgreSQL.
+
+    Every budget is the same single-row UPSERT ``admit_rate`` runs; each
+    later INSERT is gated on ``WHERE EXISTS (SELECT 1 FROM <previous>)`` so
+    evaluation follows the chain order and a denied budget charges nothing
+    after it. One clock instant buckets the whole chain, which the
+    sequential calls computed per admission (a boundary-straddling request
+    could split its buckets across two windows by microseconds).
+    """
+
+    from django.db import connections as _connections
+
+    table = EventQnaRateLimit._meta.db_table
+    quoted = _connections[using].ops.quote_name(table)
+    conflict = (
+        f"ON CONFLICT (scope_digest, window_seconds, window_started_at) "
+        f"DO UPDATE SET hits = {quoted}.hits + 1 WHERE {quoted}.hits < %s "
+        "RETURNING hits"
+    )
+    now = timezone.now()
+    epoch = int(now.timestamp())
+    ctes: list[str] = []
+    params: list[Any] = []
+    for index, (scope, window_seconds, limit) in enumerate(admissions):
+        bucket = datetime.fromtimestamp(epoch - (epoch % window_seconds), tz=UTC)
+        scope_digest = hashlib.sha256(f"{settings.SECRET_KEY}:{scope}".encode()).hexdigest()
+        values = "VALUES (%s, %s, %s, 1)"
+        if index:
+            values = f"SELECT %s, %s, %s, 1 WHERE EXISTS (SELECT 1 FROM adm{index - 1})"
+        ctes.append(
+            f"adm{index} AS (INSERT INTO {quoted} "
+            "(scope_digest, window_seconds, window_started_at, hits) "
+            f"{values} {conflict})"
+        )
+        params.extend([scope_digest, window_seconds, bucket, limit])
+    counts = ", ".join(f"(SELECT count(*) FROM adm{index})" for index in range(len(admissions)))
+    with _connections[using].cursor() as cursor:
+        cursor.execute(f"WITH {', '.join(ctes)} SELECT {counts}", params)
+        row = cursor.fetchone()
+    assert row is not None
+    for index, (_scope, window_seconds, _limit) in enumerate(admissions):
+        if not row[index]:
+            return max(1, window_seconds - (epoch % window_seconds))
+    return None
+
+
 def prune_expired_rate_buckets(
     *, now: datetime | None = None, using: str = DEFAULT_DB_ALIAS, batch_size: int = 5_000
 ) -> int:
