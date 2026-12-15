@@ -475,8 +475,10 @@ def _api_context(
     *,
     actor_capability: str = "events.qna.read",
     using: str | None = None,
+    skip_rate: bool = False,
 ) -> tuple[Any, Any, ModerationActor | None]:
-    _rate_public(request)
+    if not skip_rate:
+        _rate_public(request)
     # Pre-write reads ride the standby until the first primary write: the
     # middleware sets ``_use_replica`` for the Q&A API write routes in
     # ``DB_REPLICA_UNTIL_WRITE_URL_NAMES``, so ``db_for_read`` returns the
@@ -559,6 +561,43 @@ def _rate_public(request: HttpRequest) -> None:
         _rate_ip(request, "public", window=window, limit=limit)
 
 
+def _poll_access_descriptor(event: Any) -> dict[str, Any]:
+    """The in-memory access fields a cached poll must vouch for.
+
+    ``can_attend_qna`` is pure in-memory policy over the event row
+    (published status plus required levels), so the snapshot carries those
+    fields and warm reads re-evaluate them against the current user with no
+    SQL. Entries written before this descriptor existed miss on purpose.
+    """
+
+    series = getattr(event, "event_series", None)
+    return {
+        "required_level": getattr(event, "required_level", 0),
+        "series_required_level": (
+            getattr(series, "required_level", None) if series is not None else None
+        ),
+        "is_published": event.status in PUBLISHED_STATUSES,
+    }
+
+
+def _cached_room_is_public_for(cached: dict[str, Any], user: Any) -> bool:
+    """Whether a cached room snapshot may answer ``user`` without a DB read."""
+
+    if not cached.get("is_published", False):
+        return False
+    required = cached.get("required_level")
+    if not isinstance(required, int):
+        return False
+    series_required = cached.get("series_required_level")
+    if series_required is not None and not isinstance(series_required, int):
+        return False
+    if not can_access(user, required):
+        return False
+    if series_required is not None and not can_access(user, series_required):
+        return False
+    return True
+
+
 def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> HttpResponse | None:
     """Serve a poll from Redis with zero SQL: an ETag 304 or short-TTL 200.
 
@@ -602,6 +641,13 @@ def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> Htt
         if_none_match = request.headers.get("If-None-Match")
         cached = services.get_cached_poll_state(str(event_id))
         if cached is None or cached.get("slug") != slug:
+            return None
+        # Warm reads keep the restricted-occurrence guarantee: only a room
+        # snapshot that vouches public access may answer, and only for a
+        # user who could attend it. Anything else misses to the database
+        # path, which enforces the full check (and never populates the
+        # cache for restricted rooms).
+        if not _cached_room_is_public_for(cached, request.user):
             return None
         cached_state = cached.get("state")
         cached_revision = cached.get("revision")
@@ -666,21 +712,31 @@ def _store_poll_cache(
     items: list[dict[str, Any]],
     counts: dict[str, int],
 ) -> None:
-    """Snapshot a database 200 for zero-SQL polls until the short TTL lapses."""
+    """Snapshot a database 200 for zero-SQL polls until the short TTL lapses.
+
+    Only rooms anyone may attend are cached: an authorized response for a
+    restricted occurrence must never populate entries a later anonymous
+    poll could reuse. The access descriptor rides along so warm reads can
+    re-enforce the attendance check with no SQL.
+    """
 
     try:
+        if not can_attend_qna(event, None):
+            return
         expires_at = current.expires_at
+        state_payload: dict[str, Any] = {
+            "session_pk": str(current.pk),
+            "slug": event.slug,
+            "state": current.state,
+            "revision": int(current.revision),
+            "answered_placement": current.answered_placement,
+            "default_sort": current.default_sort,
+            "expires_at_ts": expires_at.timestamp() if expires_at is not None else None,
+        }
+        state_payload.update(_poll_access_descriptor(event))
         services.store_cached_poll_state(
             str(event.public_id),
-            {
-                "session_pk": str(current.pk),
-                "slug": event.slug,
-                "state": current.state,
-                "revision": int(current.revision),
-                "answered_placement": current.answered_placement,
-                "default_sort": current.default_sort,
-                "expires_at_ts": expires_at.timestamp() if expires_at is not None else None,
-            },
+            state_payload,
         )
         services.store_cached_poll_full(
             etag, {"items": items, "counts": counts, "state": current.state}
@@ -700,10 +756,14 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             # primary write via DB_REPLICA_UNTIL_WRITE_URL_NAMES.
             using = router.db_for_read(services.Event)
         if safe:
+            # The public budget covers cached polls too: warm 304/200 hits
+            # return below without reaching _api_context, so rate here once
+            # and skip the second charge inside _api_context.
+            _rate_public(request)
             cached = _poll_cached_response(request, event_id, slug)
             if cached is not None:
                 return cached
-        event, session, actor = _api_context(request, event_id, slug, using=using)
+        event, session, actor = _api_context(request, event_id, slug, using=using, skip_rate=safe)
         if safe:
             unknown = set(request.GET) - {"sort", "status"}
             if unknown:

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from unittest import mock
 
+from community_base.kernel.access import LEVEL_REGISTERED
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import Client, TestCase
 
 from event_qna import security, services
+from event_qna import views as qna_views
 from event_qna.models import EventQnaSession
 from event_qna.tests.test_qna_questions_standby import _app_sql, standby_routing
 from events.identity import create_event_identity
@@ -141,3 +145,56 @@ class QnaPollCacheTests(TestCase):
         closed = Client().get(self.api_url, HTTP_IF_NONE_MATCH=stale["ETag"])
         self.assertEqual(closed.status_code, 200)
         self.assertEqual(closed.json()["state"], "closed")
+
+    def test_restricted_room_never_serves_from_cache(self) -> None:
+        self.event.required_level = LEVEL_REGISTERED
+        self.event.save(update_fields=("required_level",))
+        cache.clear()
+        anonymous = Client()
+        self.assertEqual(anonymous.get(self.api_url).status_code, 404)
+        member = get_user_model().objects.create_user(
+            username=f"qna-cache-member-{uuid.uuid4().hex[:6]}",
+            email="qna-cache-member@example.invalid",
+            password="unused-Pass-1234",
+        )
+        allowed_client = Client()
+        allowed_client.force_login(member)
+        allowed_client.cookies[security.PARTICIPANT_COOKIE] = self.voter_token
+        allowed = allowed_client.get(self.api_url)
+        self.assertEqual(allowed.status_code, 200)
+        # An authorized poll for a restricted occurrence must not poison the
+        # cache: anonymous warm reads still 404 via the database path.
+        self.assertEqual(anonymous.get(self.api_url).status_code, 404)
+        self.assertEqual(Client().get(self.api_url).status_code, 404)
+
+    def test_legacy_cache_entry_without_access_descriptor_misses(self) -> None:
+        first = Client().get(self.api_url)
+        self.assertEqual(first.status_code, 200)
+        state = services.get_cached_poll_state(str(self.event.public_id))
+        self.assertIsNotNone(state)
+        assert state is not None
+        legacy = {
+            key: state[key]
+            for key in state
+            if key
+            not in {
+                "required_level",
+                "series_required_level",
+                "is_published",
+            }
+        }
+        services.store_cached_poll_state(str(self.event.public_id), legacy)
+        with standby_routing() as (primary_raw, replica_raw):
+            missed = Client().get(self.api_url, HTTP_IF_NONE_MATCH=first["ETag"])
+        # The database path computes the same validator, so the status is
+        # still 304 — but it must cost SQL, proving the descriptor-less
+        # snapshot did not answer from cache.
+        self.assertEqual(missed.status_code, 304)
+        self.assertTrue(_app_sql(primary_raw) or _app_sql(replica_raw))
+
+    def test_cached_hit_still_applies_the_public_rate_limit(self) -> None:
+        first = Client().get(self.api_url)
+        self.assertEqual(first.status_code, 200)
+        with mock.patch.object(qna_views, "_PUBLIC_RATE_LIMIT", 1):
+            limited = Client().get(self.api_url, HTTP_IF_NONE_MATCH=first["ETag"])
+        self.assertEqual(limited.status_code, 429)
