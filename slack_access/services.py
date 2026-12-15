@@ -1009,9 +1009,15 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
     application = (
         Application.objects.select_for_update().select_related("user").get(pk=application_id)
     )
+    evidence = LinkedInEvidence.objects.select_for_update().filter(application=application).first()
+    return _review_linkedin_locked(
+        user, application, evidence, outcome=outcome, issue=issue, confirmed=confirmed
+    )
+
+
+def _review_linkedin_locked(user, application, evidence, *, outcome, issue, confirmed):
     if application.state != Application.State.PENDING and not appealing(application):
         raise PermissionDenied("This application is no longer pending.")
-    evidence = LinkedInEvidence.objects.select_for_update().filter(application=application).first()
     if evidence is None or evidence.status != LinkedInEvidence.Status.SUBMITTED:
         raise PermissionDenied("No LinkedIn evidence is awaiting review.")
     if outcome == "verify":

@@ -398,10 +398,17 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
     @transaction.atomic
     def effect():
         services._lock()
-        application = Application.objects.select_for_update().filter(public_id=identifier).first()
+        application = (
+            Application.objects.select_for_update()
+            .select_related("user")
+            .filter(public_id=identifier)
+            .first()
+        )
         if application is None:
             raise SlackManagementError(404, "not_found", "The application was not found.")
-        current = LinkedInEvidence.objects.filter(application=application).first()
+        current = (
+            LinkedInEvidence.objects.select_for_update().filter(application=application).first()
+        )
         if (
             (application.state != Application.State.PENDING and not services.appealing(application))
             or current is None
@@ -410,8 +417,9 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
             raise SlackManagementError(
                 409, "state_conflict", "The LinkedIn evidence is no longer awaiting review."
             )
-        evidence = services.review_linkedin(
-            actor, application.pk, outcome=outcome, issue=issue or "", confirmed=confirmed
+        services.reviewer(actor)
+        evidence = services._review_linkedin_locked(
+            actor, application, current, outcome=outcome, issue=issue or "", confirmed=confirmed
         )
         # The audit row and replay record carry no URLs or code.
         return {

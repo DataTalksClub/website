@@ -595,7 +595,25 @@ class StudioAndApiTests(Base):
         self.assertEqual(post({**verify, "checklist": failing}, "li-api-0").status_code, 400)
         partial = {"post_public": True}
         self.assertEqual(post({**verify, "checklist": partial}, "li-api-00").status_code, 400)
-        first = post(verify, "li-api-1")
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            first = post(verify, "li-api-1")
+        app_table = services.Application._meta.db_table
+        evidence_table = services.LinkedInEvidence._meta.db_table
+        app_selects = [
+            q
+            for q in ctx.captured_queries
+            if q["sql"].startswith("SELECT") and f'FROM "{app_table}"' in q["sql"]
+        ]
+        evidence_selects = [
+            q
+            for q in ctx.captured_queries
+            if q["sql"].startswith("SELECT") and f'FROM "{evidence_table}"' in q["sql"]
+        ]
+        self.assertEqual(len(app_selects), 1)
+        self.assertEqual(len(evidence_selects), 1)
         self.assertEqual(first.status_code, 200, first.content)
         self.assertEqual(first.json()["linkedin_status"], "verified")
         replay = post(verify, "li-api-1")
