@@ -50,6 +50,10 @@ def _stamp_entries(path: str, *, editorial_only: bool, event_detail: bool) -> li
             (event_queries._PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
         )
     )
+    if path == "/events/past" or path.startswith("/events/series/"):
+        from content import podcast_hub
+
+        entries.append((podcast_hub._EVENT_INDEX_STAMP_CACHE._shared, "published"))
     if not event_detail:
         from content import wiki_reader
 

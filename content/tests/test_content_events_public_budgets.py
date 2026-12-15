@@ -49,6 +49,31 @@ def _first_path(kind: str) -> str | None:
 
 
 class ContentEventsPublicBudgetTests(TestCase):
+    def test_past_archive_batches_podcast_stamp_on_a_cold_worker(self) -> None:
+        from django.core.cache import caches
+
+        from content import podcast_hub
+        from content.public_prefetch import prefetch_public_stamps
+        from core.request_cache import bind_request_memo, reset_request_memo
+
+        stamp = podcast_hub._EVENT_INDEX_STAMP_CACHE
+        stamp.clear()
+        self.addCleanup(stamp.clear)
+        expected = podcast_hub._event_index_stamp()
+        # A second worker has no local copy. Its existing archive batch
+        # should include the podcast stamp and avoid a fresh Event aggregate.
+        stamp.clear()
+        backend = caches["default"]
+        token = bind_request_memo("/events/past")
+        try:
+            with mock.patch.object(backend, "get_many", wraps=backend.get_many) as batches:
+                prefetch_public_stamps()
+                with self.assertNumQueries(0):
+                    self.assertEqual(podcast_hub._event_index_stamp(), expected)
+            self.assertEqual(batches.call_count, 1)
+        finally:
+            reset_request_memo(token)
+
     def test_person_detail_warm_stays_within_tightened_sql_budget(self) -> None:
         path = _first_path("person")
         if path is None:

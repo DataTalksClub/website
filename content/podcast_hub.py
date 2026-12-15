@@ -28,7 +28,7 @@ from typing import Any
 from community_base.events.models import Event, EventHost
 from django.db.models import Count, Max
 
-from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from events.identity import decode_event_tags
 from events.lifecycle import PUBLISHED_STATUSES
 from events.queries import speaker_titles_by_short
@@ -240,7 +240,10 @@ class _EventIndex:
         return found[0] if found else None
 
 
-_EVENT_INDEX_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+# Batch this aggregate with the other public stamps on a cold worker. Only
+# Event writes invalidate it, so registrations never rebuild the episode map.
+_EVENT_INDEX_STAMP_CACHE: TieredTTLCache[str, tuple[int, str]] = TieredTTLCache(
+    "podcast-event-index-stamp",
     invalidated_by_labels=frozenset({Event._meta.label_lower}),
 )
 
