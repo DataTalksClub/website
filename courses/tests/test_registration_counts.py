@@ -6,6 +6,7 @@ from django.test import TestCase
 
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
 from courses.services.registration_counts import (
+    public_course_and_family_registration_counts,
     public_course_registration_count,
     public_family_registration_count,
 )
@@ -295,10 +296,6 @@ class PublicCourseRegistrationCountTests(TestCase):
         self.assertEqual(count.count, 6)
 
     def test_family_count_sums_across_active_and_historical_campaigns(self) -> None:
-        from courses.services.registration_counts import (
-            public_course_and_family_registration_counts,
-        )
-
         family = self.cohort.course
         earlier_cohort = Cohort.objects.create(
             course=family,
@@ -337,3 +334,37 @@ class PublicCourseRegistrationCountTests(TestCase):
         _, family_without_active = public_course_and_family_registration_counts(None, family)
         self.assertIsNotNone(family_without_active)
         self.assertEqual(family_without_active.count, 3)
+
+    def test_combined_counts_apply_cutover_even_with_zero_baseline(self):
+        self.campaign.registration_baseline_cohort = self.cohort
+        self.campaign.registration_native_start_at = NATIVE_START
+        self.campaign.registration_baseline_count = 0
+
+        first = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email="first@example.com",
+        )
+        second = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email="second@example.com",
+        )
+
+        CourseRegistration.objects.filter(pk=first.pk).update(
+            created_at=NATIVE_START - timedelta(days=1)
+        )
+        CourseRegistration.objects.filter(pk=second.pk).update(created_at=NATIVE_START)
+
+        family = self.cohort.course
+
+        with self.assertNumQueries(1) as captured:
+            current, total = public_course_and_family_registration_counts(
+                self.campaign,
+                family,
+                visible_cohort_ids=[self.cohort.pk],
+            )
+
+        self.assertIn("UNION ALL", captured[0]["sql"])
+        self.assertEqual(current.count, 1)
+        self.assertEqual(total.count, 1)

@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db import connection
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Value
 
 from core.request_cache import memoized
 from core.ttl_cache import MonotonicTTLCache
@@ -155,6 +155,31 @@ def public_family_registration_count(
     return result  # type: ignore[return-value]
 
 
+def _bucket_counts(
+    branches: list[tuple[Q, str]],
+) -> dict[str, int]:
+    """Count rows per independently indexable branch in one round trip.
+
+    Each branch is a plain ``filter()`` so the database can use the matching
+    index directly; branches are combined with ``union(all)`` and every row is
+    tagged with a constant bucket label, so the aggregation groups by that
+    constant alone and can be satisfied from the indexes without a sort.
+    """
+
+    if not branches:
+        return {}
+    qs = [
+        CourseRegistration.objects.filter(branch_q)
+        .order_by()
+        .annotate(bucket=Value(label))
+        .values("bucket")
+        .annotate(total=Count("*"))
+        .values_list("bucket", "total")
+        for branch_q, label in branches
+    ]
+    return dict(qs[0].union(*qs[1:], all=True))
+
+
 def public_course_and_family_registration_counts(
     campaign: RegistrationCampaign | None,
     family: Course,
@@ -172,10 +197,6 @@ def public_course_and_family_registration_counts(
     def _compute() -> tuple[
         PublicCourseRegistrationCount | None, PublicCourseRegistrationCount | None
     ]:
-        query_ids = set(cohort_ids)
-        if current_id is not None:
-            query_ids.add(current_id)
-
         baseline_cohort_id = (
             campaign.registration_baseline_cohort_id if campaign is not None else None
         )
@@ -192,53 +213,39 @@ def public_course_and_family_registration_counts(
             else 0
         )
 
-        if not query_ids:
-            current_res = (
-                PublicCourseRegistrationCount(count=current_baseline)
-                if current_id is not None
-                else None
-            )
-            family_res = (
-                PublicCourseRegistrationCount(count=family_baseline) if family_baseline else None
-            )
-            return (current_res, family_res)
+        branches: list[tuple[Q, str]] = []
+        if current_id is not None:
+            current_q = Q(campaign=campaign, course_id=current_id)
+            if baseline_cohort_id == current_id and native_start_at is not None:
+                current_q &= Q(created_at__gte=native_start_at)
+            branches.append((current_q, "current"))
 
-        current_q = (
-            Q(campaign=campaign, course_id=current_id)
-            if campaign is not None and current_id is not None
-            else Q(pk__in=[])
-        )
-        if (
-            campaign is not None
-            and current_id is not None
-            and baseline_cohort_id == current_id
-            and native_start_at
-        ):
-            current_q &= Q(created_at__gte=native_start_at)
+        if cohort_ids:
+            branches.append((Q(course_id__in=cohort_ids), "family"))
+            if (
+                campaign is not None
+                and baseline_cohort_id in cohort_ids
+                and native_start_at is not None
+            ):
+                branches.append(
+                    (
+                        Q(
+                            campaign=campaign,
+                            course_id=baseline_cohort_id,
+                            created_at__lt=native_start_at,
+                        ),
+                        "excluded",
+                    )
+                )
 
-        family_q = Q(course_id__in=cohort_ids) if cohort_ids else Q(pk__in=[])
-        if (
-            campaign is not None
-            and baseline_cohort_id in cohort_ids
-            and native_start_at is not None
-        ):
-            family_q &= ~(
-                Q(campaign=campaign, course_id=baseline_cohort_id)
-                & Q(created_at__lt=native_start_at)
-            )
+        buckets = _bucket_counts(branches)
 
-        agg = CourseRegistration.objects.filter(
-            course_id__in=query_ids,
-        ).aggregate(
-            current_native=Count("id", filter=current_q),
-            family_native=Count("id", filter=family_q),
-        )
         current_res = (
-            PublicCourseRegistrationCount(count=current_baseline + int(agg["current_native"] or 0))
+            PublicCourseRegistrationCount(count=current_baseline + buckets.get("current", 0))
             if current_id is not None
             else None
         )
-        family_total = family_baseline + int(agg["family_native"] or 0)
+        family_total = family_baseline + buckets.get("family", 0) - buckets.get("excluded", 0)
         family_res = PublicCourseRegistrationCount(count=family_total) if family_total else None
         return (current_res, family_res)
 

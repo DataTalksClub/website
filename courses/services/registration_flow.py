@@ -1185,6 +1185,8 @@ def _account_for_email(email: str):
     from allauth.account.models import EmailAddress
     from django.contrib.auth import get_user_model
 
+    from accounts_ext.models import IdentityState
+
     # The learner profile rides in the same read: the click fills it next.
     address = (
         EmailAddress.objects.filter(email__iexact=email)
@@ -1193,9 +1195,22 @@ def _account_for_email(email: str):
     )
     if address is not None:
         return address.user
+
+    # The OR across the identity join forced a full scan of every user row.
+    # Union the two candidate key sets instead, then fetch by primary key.
+    user_model = get_user_model()
+    email_pks = (
+        user_model.objects.filter(email__iexact=email).order_by().values_list("pk", flat=True)
+    )
+    identity_pks = (
+        IdentityState.objects.filter(normalized_email=email)
+        .order_by()
+        .values_list("user_id", flat=True)
+    )
+    candidate_pks = email_pks.union(identity_pks, all=True)
+
     return (
-        get_user_model()
-        .objects.filter(Q(email__iexact=email) | Q(identity__normalized_email=email))
+        user_model.objects.filter(pk__in=candidate_pks)
         .select_related("learner_profile")
         .order_by("pk")
         .first()

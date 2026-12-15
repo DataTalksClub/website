@@ -415,7 +415,6 @@ class ActiveContentPath(models.Model):
         ]
         indexes = [
             models.Index(fields=("source", "release"), name="content_active_path_owner"),
-            models.Index(fields=("release",), name="content_active_path_release"),
         ]
 
     def __str__(self) -> str:
