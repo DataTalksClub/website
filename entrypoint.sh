@@ -28,6 +28,9 @@ case "${1:-web}" in
     fi
     exec gunicorn website.wsgi:application --config gunicorn.conf.py --bind 0.0.0.0:8000 --workers "${WEB_CONCURRENCY:-4}" --threads "${WEB_THREADS:-2}" --worker-class gthread --timeout 90 --access-logfile - --access-logformat "$GUNICORN_ACCESS_LOG_FORMAT" --logger-class "$GUNICORN_LOGGER_CLASS" --error-logfile -
     ;;
+  staging-worker)
+    exec python -m core.staging_worker_gate
+    ;;
   worker)
     # The service selects its backend through DJANGO_SETTINGS_MODULE.
     # Coolify's worker profile executes domain jobs locally with the database
@@ -36,7 +39,7 @@ case "${1:-web}" in
     exec python manage.py jobs_worker
     ;;
   *)
-    echo "Usage: entrypoint.sh [web|web-migrate|worker]" >&2
+    echo "Usage: entrypoint.sh [web|web-migrate|staging-worker|worker]" >&2
     exit 64
     ;;
 esac

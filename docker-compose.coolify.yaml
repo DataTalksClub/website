@@ -33,25 +33,17 @@ services:
       # loaded host; measured ~3 min container-start -> serving 2026-12-12).
       # Production keeps the default sync warmup for steady p95.
       GUNICORN_ASYNC_WARMUP: "true"
+      # Gate each Gunicorn worker before it accepts staging traffic.
+      STAGING_WEB_READINESS: "true"
     # Capped, and the lowest CPU weight on the host when production is busy.
     cpus: "0.75"
     cpu_shares: 256
     stop_grace_period: 40s
     healthcheck:
-      test:
-        - CMD
-        - /app/.venv/bin/python
-        - -S
-        - -c
-        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=5); assert r.status == 200"
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 360s
-      start_interval: 15s
+      disable: true
   worker:
     <<: *website
-    command: [worker]
+    command: [staging-worker]
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: website.settings.worker
@@ -63,19 +55,11 @@ services:
     stop_grace_period: 30s
     depends_on:
       web:
-        condition: service_healthy
+        # The staging-worker entrypoint waits for this rollout's HTTP
+        # readiness and release identity before starting the job loop.
+        condition: service_started
     healthcheck:
-      test:
-        - CMD
-        - /app/.venv/bin/python
-        - -S
-        - -m
-        - core.worker_healthcheck
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-      start_interval: 15s
+      disable: true
 
 networks:
   coolify:

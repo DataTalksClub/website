@@ -19,20 +19,25 @@ process. Migrations receive a 120-second PostgreSQL statement timeout while
 ordinary app connections retain their configured 30-second timeout. Preflight
 and migration failures remain fatal (exit code 21); Relay schedule and
 mail-template synchronization remain best effort and report failures to
-stderr. Retry the named management command after Relay recovers. Keep the worker's `service_healthy` dependency: it
-prevents jobs from executing against an unapplied schema. The ordinary `web`
+stderr. Retry the named management command after Relay recovers.
+
+Staging disables periodic Docker exec checks on both containers. Each Gunicorn
+worker checks configuration, database availability and migrations before it
+accepts traffic. Compose starts the job container after web starts. Its
+`staging-worker` entrypoint derives the paired web container from Coolify's
+resource UUID and rollout timestamp. It waits for HTTP 200 on that container's
+port 8000 at `/health/ready` with the exact source SHA and image digest. Only
+then does it replace itself with the usual worker entrypoint. Invalid names or
+release identities fail closed. After ten minutes without readiness it exits
+and the restart policy retries. A running container alone does not prove that
+jobs are executing. Check the external staging readiness and worker heartbeat
+monitors on Hetzner, including after a redeploy.
+
+The ordinary `web`
 entrypoint stays available for controllers that run a separate migration task.
 Run only one web service with this startup migration owner; scaling web requires
 a separate serialized release task first. Review schema and data migrations
 before deploying, including their compatibility with the previous worker.
-
-A worker left in `Created` can be an intentional Compose dependency wait.
-Inspect web readiness and deployment logs before treating it as a Docker start
-failure. In the 2026-10-25 incident, missing courses migrations 0029/0030 made
-web unhealthy; Compose exited before starting worker and the generic watchdog
-started it after 181–215 seconds. The three API deployments used distinct source
-commits; they were unrelated to the Berlin clock change at 01:00 UTC. The
-watchdog is a recovery backstop, not evidence of successful deployment.
 
 The worker service selects `website.settings.worker`, which inherits production
 database, security and Relay email settings but runs domain jobs through the
@@ -44,16 +49,12 @@ caller's settings, including development deployments.
 life of the container. The command calls `jobs_run_due` and `jobs_sweep` with
 `limit=100` and `skip_checks=True`, then pauses ten seconds. It closes obsolete
 database connections and updates `/tmp/jobs-worker.heartbeat` each tick. The
-stdlib-only healthcheck marks the container unhealthy when that heartbeat is
-missing or older than 90 seconds, including when a handler wedges the loop.
-Command failures include redacted traceback locations in structured logs and
-the loop continues to the next poll. Django checks remain in deployment
-validation. Web checks call the venv interpreter directly every 30 seconds;
-they do not start `uv` or Django for the probe. The singleton worker has no
-public port or router, a 240 MiB memory ceiling, and a 1 CPU limit. Both
-services use the existing external
-`coolify` network and the website database on pg-shared through its private
-bridge; do not create a separate worker database.
+staging monitor reads this heartbeat externally. A missing file or one older
+than 90 seconds signals a stalled worker. Command failures include redacted
+traceback locations in structured logs and the loop continues to the next
+poll. The staging worker has no public port or router, a 240 MiB memory
+ceiling and a 0.50 CPU limit. Both services use the external `coolify`
+network and the existing staging database.
 
 This implements the per-application execution part of Option C for Compose
 deployments. Relay remains

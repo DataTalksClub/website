@@ -491,6 +491,22 @@ def post_worker_init(worker) -> None:
     database does not prevent the app from starting.
     """
 
+    if os.getenv("STAGING_WEB_READINESS") == "true":
+        # Docker no longer filters staging traffic on container health.
+        # Run the same checks before this worker can accept a request.
+        from django.db import connections
+        from django.http import HttpRequest
+
+        from core.views import readiness
+
+        request = HttpRequest()
+        request.method = "GET"
+        try:
+            if readiness(request).status_code != 200:
+                raise RuntimeError("Staging web readiness failed")
+        finally:
+            connections.close_all()
+
     _install_request_phase_timing(worker)
     _start_provider_keepwarm(worker)
     async_warmup = worker is not None and os.getenv(

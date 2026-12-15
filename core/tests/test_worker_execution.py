@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import sys
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -146,6 +147,29 @@ class WorkerSettingsTests(SimpleTestCase):
         self.assertEqual(exception_type, "RuntimeError")
         self.assertNotIn("private warmup data", str(logger.warning.call_args))
 
+    def test_staging_worker_rejects_traffic_until_ready(self):
+        config = self._load_gunicorn_config()
+        with (
+            patch.dict(os.environ, STAGING_WEB_READINESS="true"),
+            patch("core.views.readiness") as readiness,
+            patch("django.db.connections.close_all") as close,
+            patch.object(config, "_install_request_phase_timing") as install,
+            patch.object(config, "_start_provider_keepwarm"),
+            patch.object(config, "_warm_worker"),
+        ):
+            readiness.return_value.status_code = 503
+            with self.assertRaisesRegex(RuntimeError, "readiness failed"):
+                config.post_worker_init(None)
+            install.assert_not_called()
+            readiness.return_value.status_code = 200
+            config.post_worker_init(None)
+            install.assert_called_once()
+            self.assertEqual(close.call_count, 2)
+            self.assertEqual(readiness.call_args.args[0].method, "GET")
+            del os.environ["STAGING_WEB_READINESS"]
+            config.post_worker_init(None)
+            self.assertEqual(readiness.call_count, 2)
+
     def test_coolify_web_migrates_before_serving_and_releasing_worker(self):
         root = Path(__file__).resolve().parents[2]
         compose = yaml.safe_load((root / "docker-compose.coolify.yaml").read_text())
@@ -153,22 +177,13 @@ class WorkerSettingsTests(SimpleTestCase):
         worker = compose["services"]["worker"]
         self.assertEqual(web["command"], ["web-migrate"])
         self.assertEqual(web["stop_grace_period"], "40s")
-        self.assertEqual(web["healthcheck"]["interval"], "30s")
-        self.assertEqual(web["healthcheck"]["start_period"], "360s")
-        # Keep readiness mandatory while avoiding a new Python process every two
-        # seconds during migrations. Staging took six minutes to boot on Dec 15.
-        self.assertEqual(web["healthcheck"]["start_interval"], "15s")
-        self.assertEqual(worker["healthcheck"]["start_interval"], "15s")
-        self.assertEqual(
-            worker["depends_on"]["web"]["condition"],
-            "service_healthy",
-        )
+        self.assertEqual(web["healthcheck"], {"disable": True})
+        self.assertEqual(web["environment"]["STAGING_WEB_READINESS"], "true")
+        self.assertEqual(worker["command"], ["staging-worker"])
+        self.assertEqual(worker["depends_on"]["web"]["condition"], "service_started")
+        self.assertEqual(worker["healthcheck"], {"disable": True})
         self.assertEqual(worker["cpus"], "0.50")
         self.assertEqual(worker["mem_limit"], "240m")
-        self.assertEqual(
-            worker["healthcheck"]["test"],
-            ["CMD", "/app/.venv/bin/python", "-S", "-m", "core.worker_healthcheck"],
-        )
         scratch = root / ".tmp"
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as temporary:
@@ -337,7 +352,7 @@ class WorkerLoopTests(SimpleTestCase):
         self.assertTrue(extra["traceback"])
         self.assertEqual(extra["exception_type"], "RuntimeError")
 
-    def test_compose_worker_healthcheck_runs_stdlib_only_and_detects_stale_heartbeat(self):
+    def test_worker_healthcheck_command_detects_stale_heartbeat(self):
         root = Path(__file__).resolve().parents[2]
         heartbeat = root / ".tmp" / "worker-heartbeat-test"
         heartbeat.parent.mkdir(exist_ok=True)
@@ -349,11 +364,15 @@ class WorkerLoopTests(SimpleTestCase):
         with patch("core.worker_healthcheck.HEARTBEAT_FILE", heartbeat):
             self.assertFalse(heartbeat_is_fresh(now=100, max_age_seconds=90))
 
-        compose = yaml.safe_load((root / "docker-compose.coolify.yaml").read_text())
-        self.assertEqual(
-            compose["services"]["worker"]["healthcheck"]["test"],
-            ["CMD", "/app/.venv/bin/python", "-S", "-m", "core.worker_healthcheck"],
+        result = subprocess.run(
+            [sys.executable, "-m", "core.worker_healthcheck"],
+            cwd=root,
+            env={**os.environ, "JOBS_WORKER_HEARTBEAT_PATH": str(heartbeat)},
+            timeout=10,
+            capture_output=True,
         )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"heartbeat missing or stale", result.stderr)
 
     def test_worker_healthcheck_accepts_a_recent_heartbeat(self):
         scratch = Path(__file__).resolve().parents[2] / ".tmp"

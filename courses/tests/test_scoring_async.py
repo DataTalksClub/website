@@ -114,17 +114,15 @@ class ServingConfigTests(SimpleTestCase):
         self.assertIn("WEB_CONCURRENCY", conf)
         self.assertIn("WEB_THREADS", conf)
 
-    def test_compose_worker_has_restart_and_healthcheck(self):
+    def test_compose_worker_restarts_through_staging_readiness_gate(self):
         root = Path(__file__).resolve().parents[2]
         compose = yaml.safe_load((root / "docker-compose.coolify.yaml").read_text())
         worker = compose["services"]["worker"]
         self.assertEqual(worker["restart"], "unless-stopped")
-        healthcheck = worker["healthcheck"]
-        self.assertNotIn("disable", healthcheck)
-        self.assertEqual(
-            healthcheck["test"],
-            ["CMD", "/app/.venv/bin/python", "-S", "-m", "core.worker_healthcheck"],
-        )
+        self.assertEqual(worker["command"], ["staging-worker"])
+        self.assertEqual(worker["healthcheck"], {"disable": True})
+        self.assertEqual(worker["depends_on"]["web"]["condition"], "service_started")
+        self.assertEqual(compose["services"]["web"]["command"], ["web-migrate"])
 
     def test_deployment_target_pins_threads(self):
         from deploy.deployment_targets import SELECTED_TARGET
