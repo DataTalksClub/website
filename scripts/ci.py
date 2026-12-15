@@ -262,6 +262,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_time_spent_parsing_conventions.py",
     "courses/tests/test_project_submission_error_containment.py",
     "courses/tests/test_project_eval_review_binding.py",
+    "courses/tests/test_project_review_slash_aliases.py",
     "courses/tests/test_cmp_learner_history_run_binding.py",
     "courses/services/courses_host_routing.py",
     "courses/tests/test_courses_host_routing.py",

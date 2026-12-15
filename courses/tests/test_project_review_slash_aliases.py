@@ -157,7 +157,7 @@ class ProjectReviewSlashAliasTests(ProjectEvaluationTestBase):
             )
         )
         token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', list_page.content.decode())
-        self.assertIsNotNone(token, "the list page carries a CSRF token")
+        assert token is not None, "the list page carries a CSRF token"
         form = {"csrfmiddlewaretoken": token.group(1)}
         source = self.slashed_add_url(self.other_submission.id)
         canonical = reverse(
@@ -173,13 +173,13 @@ class ProjectReviewSlashAliasTests(ProjectEvaluationTestBase):
         response = client.post(source, form)
 
         self.assertEqual(response.status_code, 308)
-        self.assertEqual(response.url, canonical)
+        self.assertEqual(response.headers["Location"], canonical)
         self.assertNotIn("public", response.headers.get("Cache-Control", ""))
 
         # The replayed post lands where the canonical action sends it. (The
         # test client follows every redirect with GET, so the replay is made
         # by hand here; a browser keeps the post for a 308.)
-        replayed = client.post(response.url, form, follow=True)
+        replayed = client.post(canonical, form, follow=True)
 
         self.assertEqual(replayed.status_code, 200)
         self.assertTrue(
