@@ -357,13 +357,13 @@ def test_staging_build_and_certify_queue_instead_of_replacing_each_other() -> No
 def test_staging_web_is_cpu_capped_and_never_warms_or_refreshes_the_page_cache() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.coolify.yaml").read_text(encoding="utf-8"))
     web = compose["services"]["web"]
-    assert web["cpus"] == "1.5"
+    assert web["cpus"] == "0.75"
     assert web["cpu_shares"] == 256
     assert web["environment"]["PAGE_CACHE_WARM_ON_BOOT"] == "false"
     assert web["environment"]["PAGE_CACHE_REFRESH"] == "false"
     # The worker keeps its own settings.
     worker = compose["services"]["worker"]
-    assert worker["cpus"] == "1.0"
+    assert worker["cpus"] == "0.50"
     assert "PAGE_CACHE_WARM_ON_BOOT" not in worker.get("environment", {})
     # Production runs the refresher in the worker by default; staging none.
     assert worker["environment"]["PAGE_CACHE_REFRESH"] == "false"

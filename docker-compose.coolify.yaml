@@ -34,7 +34,7 @@ services:
       # Production keeps the default sync warmup for steady p95.
       GUNICORN_ASYNC_WARMUP: "true"
     # Capped, and the lowest CPU weight on the host when production is busy.
-    cpus: "1.5"
+    cpus: "0.75"
     cpu_shares: 256
     stop_grace_period: 40s
     healthcheck:
@@ -59,7 +59,7 @@ services:
       # intake e232976d); staging refreshes nothing (see web above).
       PAGE_CACHE_REFRESH: "false"
     mem_limit: 240m
-    cpus: "1.0"
+    cpus: "0.50"
     stop_grace_period: 30s
     depends_on:
       web:

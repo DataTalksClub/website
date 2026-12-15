@@ -163,7 +163,7 @@ class WorkerSettingsTests(SimpleTestCase):
             worker["depends_on"]["web"]["condition"],
             "service_healthy",
         )
-        self.assertEqual(worker["cpus"], "1.0")
+        self.assertEqual(worker["cpus"], "0.50")
         self.assertEqual(worker["mem_limit"], "240m")
         self.assertEqual(
             worker["healthcheck"]["test"],
