@@ -1157,6 +1157,12 @@ class CourseRegistration(models.Model):
                 fields=["campaign", "course", "-created_at"],
                 name="courses_reg_camp_course_dt_idx",
             ),
+            # The cohort page and dashboard count distinct registrant addresses
+            # per cohort; the pair answers that from the index alone.
+            models.Index(
+                fields=["course", "email_normalized"],
+                name="courses_reg_course_email_idx",
+            ),
         ]
 
     def save(self, *args, **kwargs):

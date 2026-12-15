@@ -86,6 +86,7 @@ class AddIndexConcurrentlyOperationTests(SimpleTestCase):
     def test_all_new_index_migrations_are_non_atomic_and_concurrent(self) -> None:
         migration_modules = (
             "courses.migrations.0054_concurrent_perf_indexes",
+            "courses.migrations.0087_courseregistration_course_email_idx",
             "event_registrants.migrations.0012_eventregistrantidentity_norm_email_idx",
             "content.migrations.0010_synceddocument_source_updated_idx",
             "event_registrants.migrations.0017_eventregistration_index_cleanup",
@@ -105,15 +106,17 @@ class AddIndexConcurrentlyOperationTests(SimpleTestCase):
 
 class PerformanceIndexesPresentTests(TestCase):
     def test_all_five_performance_indexes_exist_in_schema(self) -> None:
-        expected = {
-            "courses_courseregistration": "courses_reg_camp_course_dt_idx",
-            "courses_enrollment": "courses_enr_cert_course_idx",
-            "event_registrants_eventregistrantidentity": "event_reg_ident_norm_email_idx",
-            "event_registrants_eventregistration": "evt_reg_attending_evt_id_idx",
-            "content_synceddocument": "synced_doc_source_updated_idx",
-        }
+        expected = (
+            ("courses_courseregistration", "courses_reg_camp_course_dt_idx"),
+            # registered_count per cohort (intake 91ac3fc5).
+            ("courses_courseregistration", "courses_reg_course_email_idx"),
+            ("courses_enrollment", "courses_enr_cert_course_idx"),
+            ("event_registrants_eventregistrantidentity", "event_reg_ident_norm_email_idx"),
+            ("event_registrants_eventregistration", "evt_reg_attending_evt_id_idx"),
+            ("content_synceddocument", "synced_doc_source_updated_idx"),
+        )
         with connection.cursor() as cursor:
-            for table, index_name in expected.items():
+            for table, index_name in expected:
                 with self.subTest(table=table, index=index_name):
                     constraints = connection.introspection.get_constraints(cursor, table)
                     self.assertIn(index_name, constraints)

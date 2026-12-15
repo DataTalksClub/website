@@ -35,6 +35,26 @@ def account_selects(context) -> list[dict[str, str]]:
     ]
 
 
+def assert_index_driven_fallback(test: TestCase, selects: list[dict[str, str]]) -> None:
+    """The unkeyed fallback reads are the two index-driven shapes.
+
+    One ``normalized_email IS NULL OR identity IS NULL`` filter over the
+    LEFT JOIN is a sequential scan of every account on PostgreSQL even though
+    it names ``normalized_email``; it must not come back.
+    """
+
+    keyless, rowless = (query["sql"] for query in selects)
+    test.assertIn('"normalized_email" IS NULL', keyless)
+    test.assertIn(" IN (SELECT ", keyless)
+    test.assertIn('UPPER("accounts_user"."email")', rowless)
+    test.assertIn("NOT EXISTS", rowless)
+    for sql in (keyless, rowless):
+        # The old shape filtered the joined row itself (``... IS NULL OR
+        # "accounts_ext_identitystate"."id" IS NULL``); the key test now runs
+        # only inside the indexed semi-join.
+        test.assertNotIn('"accounts_ext_identitystate"."normalized_email" IS NULL', sql)
+
+
 class EmailCandidateLookupTests(TestCase):
     def setUp(self) -> None:
         self.backend = DurableAccountBackend()
@@ -60,13 +80,12 @@ class EmailCandidateLookupTests(TestCase):
             candidates = self.backend._email_candidates("nobody@example.invalid")
 
         self.assertEqual(candidates, ())
-        # The indexed lookup misses, so the constrained blank-key fallback
-        # runs too -- but every account query keeps the normalized_email
-        # predicate, so neither can be a full-table scan.
+        # The indexed lookup misses, so the two unkeyed populations are read
+        # too, each by its own index: blank/NULL keys by ``normalized_email``,
+        # row-less accounts by the UPPER(email) index (intake 91ac3fc5).
         selects = account_selects(context)
-        self.assertEqual(len(selects), 2)
-        for query in selects:
-            self.assertIn("normalized_email", query["sql"])
+        self.assertEqual(len(selects), 3)
+        assert_index_driven_fallback(self, selects[1:])
 
     def test_duplicate_addresses_stay_ambiguous(self) -> None:
         # The partial unique constraint keeps distinct normalized keys unique
@@ -106,13 +125,21 @@ class EmailCandidateLookupTests(TestCase):
             candidates = self.backend._email_candidates("fallback@example.invalid")
 
         self.assertEqual([candidate.pk for candidate in candidates], [fallback_user.pk])
-        # Two queries: the indexed column, then the blank-key population. No
-        # account query is allowed to skip the normalized_email predicate --
-        # that is what would make it a full-table scan (audit BE-09).
+        # Three queries: the indexed column, then the blank-key population and
+        # the row-less population, each through an index (audit BE-09,
+        # intake 91ac3fc5).
         selects = account_selects(context)
-        self.assertEqual(len(selects), 2)
-        for query in selects:
-            self.assertIn("normalized_email", query["sql"])
+        self.assertEqual(len(selects), 3)
+        assert_index_driven_fallback(self, selects[1:])
+
+    def test_accounts_without_an_identity_row_are_still_compared(self) -> None:
+        make_user("backfilled@example.com")
+        rowless = make_user("Rowless@Example.invalid", username="rowless")
+        IdentityState.objects.filter(user=rowless).delete()
+
+        candidates = self.backend._email_candidates("  rowless@example.INVALID ")
+
+        self.assertEqual([candidate.pk for candidate in candidates], [rowless.pk])
 
     def test_a_backfilled_population_never_scans_all_accounts(self) -> None:
         for index in range(30):

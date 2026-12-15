@@ -5,7 +5,8 @@ from contextvars import ContextVar
 from allauth.account.auth_backends import AuthenticationBackend
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Upper
 
 from accounts import signin_phases
 from accounts.development_owner import is_exact_development_owner
@@ -111,25 +112,52 @@ class DurableAccountBackend(AuthenticationBackend):
         if candidates:
             return candidates
         matches = []
-        for user in (
-            self._eligible()
-            .filter(
-                Q(identity__normalized_email="")
-                | Q(identity__normalized_email__isnull=True)
-                | Q(identity__isnull=True)
-            )
-            .order_by("pk")
-            .iterator()
-        ):
+        for user in self._unkeyed_candidates(normalized):
             if normalize_account_email(user.email) == normalized:
                 matches.append(user)
                 if len(matches) >= self._MAX_EMAIL_CANDIDATES:
                     break
         return tuple(matches)
 
-    def _authenticate_by_username(self, username, password, *, request):
-        from django.db.models.functions import Upper
+    def _unkeyed_candidates(self, normalized):
+        """Accounts without a normalized key, each set read through an index.
 
+        One ``identity__normalized_email`` OR ``identity__isnull`` filter over
+        the LEFT JOIN cannot use any index: on PostgreSQL it was a sequential
+        scan of every account and identity row (36k rows, 100-250 ms in prod)
+        on every username sign-in and every unknown address.  The two
+        populations are read separately instead:
+
+        - identity rows with an empty or NULL key, by the ``normalized_email``
+          index (8 rows in prod);
+        - accounts with no identity row at all (0 in prod; only a bulk insert
+          that bypasses ``post_save`` makes one), by the
+          ``accounts_user_email_upper_idx`` UPPER equality.  That is the same
+          comparison the email-collision check in ``accounts.auth`` uses for
+          row-less accounts.  ``normalize`` is strip + casefold; UPPER agrees
+          with it for ASCII addresses without surrounding whitespace, so a
+          row-less account stored with padding or a non-ASCII casefold form
+          (``ß``) is no longer found -- accepted because no runtime path
+          creates a row-less account and its next ORM save writes the row.
+
+        The caller still compares ``normalize_account_email`` in Python.
+        """
+
+        keyless = self._eligible().filter(
+            pk__in=IdentityState.objects.filter(
+                Q(normalized_email="") | Q(normalized_email__isnull=True)
+            ).values("user_id")
+        )
+        rowless = (
+            self._eligible()
+            .alias(email_upper=Upper("email"))
+            .filter(email_upper=normalized.upper())
+            .filter(~Exists(IdentityState.objects.filter(user_id=OuterRef("pk"))))
+        )
+        yield from keyless.order_by("pk")
+        yield from rowless.order_by("pk")
+
+    def _authenticate_by_username(self, username, password, *, request):
         # ``username__iexact`` is an ILIKE sequential scan; the UPPER equality
         # rides ``accounts_user_uname_upper_idx`` (same fix as the email
         # collision check in accounts.auth).
