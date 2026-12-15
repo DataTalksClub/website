@@ -255,35 +255,6 @@ def send_enrollment_confirmation_mail(enrollment):
     )
 
 
-def send_deadline_reminder_mail(event, member, user=None):
-    """Remind one learner about one deadline through the package (D1.2b).
-
-    Replaces the transient recipient-list campaign: the reminder event
-    identifies the deadline window and each member one learner, so the
-    replay key is the event key plus the member source key. The member
-    metadata carries the deadline formatted in the learner's own
-    timezone, which the event-level context cannot know.
-    """
-
-    context = event.send_payload["context"]
-    metadata = member.get("metadata") or {}
-    return send_package_mail(
-        purpose=PURPOSE_DEADLINE_REMINDER,
-        to=member["email"],
-        context={
-            "course_title": context["course_title"],
-            "course_url": context["action_url"],
-            "deadline": metadata.get("deadline_at") or context["deadline_at"],
-        },
-        idempotency_key=mail_idempotency_key(
-            event.key,
-            member.get("source_object_key", ""),
-        ),
-        category="email_deadline_reminders",
-        user=user,
-    )
-
-
 def send_certificate_ready_mail(enrollment):
     """Tell a graduate their certificate is ready (D1.2b).
 

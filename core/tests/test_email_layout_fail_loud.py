@@ -83,9 +83,11 @@ class DtcMailShellTests(SimpleTestCase):
             EmailDelivery(template_key="deadline-reminder", recipient_email="learner@example.com"),
             {
                 "user_name": "Ada",
-                "course_title": "ML Zoomcamp",
-                "course_url": "https://x.invalid/",
+                "email_subject": "ML Zoomcamp: Homework 1 is due on Monday",
+                "intro_text": "Please submit Homework 1 for ML Zoomcamp.",
                 "deadline": "Monday",
+                "action_text": "Submit homework",
+                "action_url": "https://x.invalid/",
             },
         )
         self.assertIn('<div class="email-footer">', with_note.html)

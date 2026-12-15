@@ -576,3 +576,59 @@ class ButtonTests(SimpleTestCase):
         without_certificate = render_delivery(delivery, context)
         self.assertNotIn("Download your certificate", without_certificate.body_html)
         self.assertNotIn("<img", without_certificate.body_html)
+
+
+class DeadlineReminderTemplateTests(SimpleTestCase):
+    """The deadline reminder names the work, the deadline and the one action.
+
+    It goes only to learners who still miss that one piece of coursework, so
+    the retired "you have something due, go to the course, ignore if you have
+    already submitted" wording is gone: homework, project and peer-review
+    reminders each name their item, its course, the deadline in the learner's
+    timezone and the page where the work is done.
+    """
+
+    TEMPLATE_CONTEXT = {
+        "user_name": "Ada",
+        "site_name": "DataTalks.Club",
+        "site_url": "https://datatalks.club",
+        "email_subject": (
+            "Machine Learning Zoomcamp 2026: Homework 10 is due on "
+            "Tuesday, 22 December 2026, 23:00 Europe/Berlin"
+        ),
+        "intro_text": "Please submit Homework 10 for Machine Learning Zoomcamp 2026.",
+        "deadline": "Tuesday, 22 December 2026, 23:00 Europe/Berlin",
+        "action_text": "Submit homework",
+        "action_url": "https://courses.datatalks.club/ml-zoomcamp/2026/homework/homework-10",
+    }
+
+    def template(self):
+        return {item.key: item for item in mail_templates.load_templates()}["deadline-reminder"]
+
+    def test_it_names_the_item_the_course_the_deadline_and_the_action(self):
+        template = self.template()
+        delivery = EmailDelivery(template_key=template.key, recipient_email="learner@example.com")
+        rendered = render_delivery(delivery, self.TEMPLATE_CONTEXT)
+        self.assertEqual(rendered.subject, self.TEMPLATE_CONTEXT["email_subject"])
+        self.assertIn(self.TEMPLATE_CONTEXT["intro_text"], rendered.body_html)
+        self.assertIn(f"Deadline: {self.TEMPLATE_CONTEXT['deadline']}", rendered.plain_text)
+        self.assertIn(f">{self.TEMPLATE_CONTEXT['action_text']}</a>", rendered.body_html)
+        self.assertIn(f'href="{self.TEMPLATE_CONTEXT["action_url"]}"', rendered.body_html)
+        # The opt-out information is the footer note, once, not a body paragraph.
+        self.assertIn(template.footer_note, rendered.html)
+        self.assertNotIn("email settings", rendered.body_html)
+        for retired in ("has something due", "Go to the course", "already submitted"):
+            self.assertNotIn(retired, f"{rendered.subject}\n{rendered.body_html}")
+
+    def test_the_body_is_one_static_design_with_one_deadline_and_one_button(self):
+        template = self.template()
+        self.assertIn('<table role="presentation"', template.body)
+        self.assertEqual(template.body.count("Deadline:"), 1)
+        # No kind branches: the per-kind wording is built per send; the only
+        # block tags are the shared unconfirmed-email banner's.
+        body_without_banner = template.body.replace(
+            "{% if unconfirmed_email_confirm_url %}", ""
+        ).replace("{% endif %}", "")
+        self.assertNotIn("{%", body_without_banner)
+        self.assertEqual([line for line in template.body.splitlines() if line.startswith("#")], [])
+        self.assertTrue(template.body.rstrip().endswith(SITE_SIGN_OFF))

@@ -63,6 +63,7 @@ def create_peer_review_reminder_users(test_case):
     opted_out_reviewer = test_case.create_user(
         "opted-out-reviewer",
         "opted-out-reviewer@example.com",
+        email_deadline_reminders=False,
     )
     author = test_case.create_user("author", "author@example.com")
     return PeerReviewReminderUsers(
@@ -173,19 +174,36 @@ def create_pending_peer_review(author_submission, reviewer):
 
 
 def assert_peer_review_reminder_deliveries(test_case, expectation, submit_mock):
+    """One batch: the reviewer who still owes a required review."""
+
     submit_mock.assert_called_once()
     kwargs = submit_mock.call_args.kwargs
     test_case.assertEqual(kwargs["category"], "deadline-reminders")
+    test_case.assertEqual(kwargs["template_key"], "deadline-reminder")
+    test_case.assertTrue(kwargs["list_key"].startswith("deadline-reminders:peer-review:"))
     members = {m["email"]: m for m in kwargs["members"]}
-    test_case.assertEqual(
-        set(members),
-        {
-            "reviewer@example.com",
-            "opted-out-reviewer@example.com",
-        },
-    )
+    test_case.assertEqual(set(members), {"reviewer@example.com"})
     reviewer = members["reviewer@example.com"]
+    context = kwargs["context"]
+    test_case.assertEqual(context["item_type"], "peer_review")
+    test_case.assertEqual(context["item_title"], "Project 1")
+    test_case.assertEqual(context["course_title"], "ML Zoomcamp 2026")
+    test_case.assertEqual(context["action_text"], "Complete peer reviews")
     test_case.assertEqual(
-        reviewer["metadata"]["course_url"],
+        context["action_url"],
         "https://courses.example.com/courses/ml-zoomcamp/2026/project/project-1/eval",
+    )
+    test_case.assertEqual(reviewer["metadata"]["pending_count"], 1)
+    test_case.assertEqual(
+        reviewer["source_object_key"],
+        f"project-submission:{expectation.reviewer_submission.pk}",
+    )
+    test_case.assertEqual(
+        reviewer["metadata"]["intro_text"],
+        "You have 1 peer review left for Project 1 in ML Zoomcamp 2026.",
+    )
+    test_case.assertEqual(
+        reviewer["metadata"]["email_subject"],
+        f"ML Zoomcamp 2026: peer reviews for Project 1 are due on "
+        f"{reviewer['metadata']['deadline']}",
     )

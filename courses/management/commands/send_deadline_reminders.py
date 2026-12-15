@@ -1,13 +1,31 @@
-from django.contrib.auth import get_user_model
+"""Send deadline reminders through Relay as one batch per due item.
+
+    uv run python manage.py send_deadline_reminders [--course-slug <cohort>] [--now <ISO-8601>] [--dry-run]
+
+The scheduled worker (``courses.services.deadline_reminders``) sends these
+reminders on the package's checkpoint schedule; this command is the operator
+path. Both build the same context for the ``deadline-reminder`` template, both
+skip a learner who already did the work or turned reminders off, and neither
+knows about the other's batches: a reminder this command sends for a deadline
+is not the same Relay batch as the worker's, so run it for a deadline the
+worker already reminded only on purpose.
+"""
+
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from course_management.package_mail import PURPOSE_DEADLINE_REMINDER
-from course_management.relay_campaigns import RelayCampaignError, submit_transient_list
+from course_management.relay_campaigns import RelayCampaignError
 from courses.deadline_reminder_events import (
     build_reminder_events,
     reminder_event_member_count,
+)
+from courses.deadline_reminder_payloads import (
+    CLOSED,
+    DRY_RUN,
+    EMPTY,
+    SUBMITTED,
+    submit_reminder_event,
 )
 
 
@@ -24,71 +42,8 @@ def aware_now(value: str):
     return parsed
 
 
-def member_user_ids(event):
-    ids = []
-    for member in event.members:
-        user_id = (member.get("metadata") or {}).get("user_id")
-        if user_id is not None:
-            ids.append(user_id)
-    return ids
-
-
-def reminder_users(events):
-    """Learners referenced by the reminder members, keyed by id.
-
-    The package records the recipient user on the delivery, which the
-    studio views and the preference resolver both read.
-    """
-
-    ids = {user_id for event in events for user_id in member_user_ids(event)}
-    if not ids:
-        return {}
-    users = get_user_model().objects.filter(pk__in=ids)
-    return {user.pk: user for user in users}
-
-
-def send_reminder_event(event, users=None):
-    """Submit one reminder event in ONE request to Relay."""
-    del users
-    if not event.members:
-        return []
-
-    context = event.send_payload["context"]
-    members = []
-    for member in event.members:
-        metadata = member.get("metadata") or {}
-        members.append(
-            {
-                "source_object_key": member.get("source_object_key", ""),
-                "email": member["email"],
-                "metadata": {
-                    "course_title": context["course_title"],
-                    "course_url": context["action_url"],
-                    "deadline": metadata.get("deadline_at") or context["deadline_at"],
-                },
-            }
-        )
-    try:
-        submit_transient_list(
-            list_key=event.list_key,
-            name=event.list_name,
-            template_key=PURPOSE_DEADLINE_REMINDER,
-            idempotency_key=event.key,
-            context={
-                "course_title": context["course_title"],
-                "course_url": context["action_url"],
-                "deadline": context["deadline_at"],
-            },
-            members=members,
-            category="deadline-reminders",
-        )
-    except RelayCampaignError as error:
-        return [(member, str(error)) for member in event.members]
-    return []
-
-
 class Command(BaseCommand):
-    help = "Send deadline reminders through the package mail app."
+    help = "Send deadline reminders through Relay, one batch per due item."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -104,10 +59,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--dry-run",
             action="store_true",
-            help="Print planned reminder sends without sending mail.",
+            help="Print planned reminder batches without sending mail.",
         )
 
     def handle(self, *args, **options):
+        # The submission rechecks each item and member against this same
+        # moment, so a run planned for ``--now`` is also judged at ``--now``.
         now = aware_now(options["now"])
         events = build_reminder_events(
             now,
@@ -120,25 +77,31 @@ class Command(BaseCommand):
             self.write_dry_run_events(events)
             return
 
-        self.send_events(events)
+        self.send_events(events, now)
 
     def write_dry_run_events(self, events):
         for event in events:
             self.stdout.write(f"{event.list_key}: {len(event.members)} member(s)")
 
-    def send_events(self, events):
-        users = reminder_users(events)
+    def send_events(self, events, now):
+        """Submit every batch; one Relay failure must not cancel the others."""
         total_failures = 0
         for event in events:
-            failures = send_reminder_event(event, users)
-            total_failures += len(failures)
-            if failures:
-                for member, error in failures:
-                    self.stderr.write(
-                        f"Failed {event.list_key} {member.get('source_object_key')}: {error}"
-                    )
+            try:
+                result = submit_reminder_event(event, now=now)
+            except RelayCampaignError as error:
+                total_failures += len(event.members)
+                self.stderr.write(
+                    f"Failed {event.list_key} ({len(event.members)} member(s)): {error}"
+                )
                 continue
-            self.stdout.write(f"Sent {event.list_key}: {len(event.members)} member(s)")
+            note = {
+                SUBMITTED: "Sent",
+                DRY_RUN: "Suppressed (transactional dry run)",
+                CLOSED: "Skipped (no longer open)",
+                EMPTY: "Skipped (nobody still misses it)",
+            }[result.status]
+            self.stdout.write(f"{note} {event.list_key}: {result.members} member(s)")
 
         if not total_failures:
             return

@@ -6,6 +6,7 @@ from courses.tests.deadline_reminder_base import (
     DATAMAILER_SETTINGS,
     NO_PREFERENCE_LOOKUP,
     DeadlineReminderTestBase,
+    relay_acknowledges,
 )
 from courses.tests.deadline_reminder_homework import (
     assert_homework_reminder_deliveries,
@@ -26,7 +27,8 @@ class HomeworkDeadlineReminderCommandTest(DeadlineReminderTestBase):
         fixture = create_homework_reminder_fixture(self, now)
 
         with patch(
-            "courses.management.commands.send_deadline_reminders.submit_transient_list"
+            "courses.deadline_reminder_payloads.submit_transient_list",
+            side_effect=relay_acknowledges,
         ) as submit_mock:
             self.run_deadline_reminders(now)
 

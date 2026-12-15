@@ -1,47 +1,44 @@
+from courses.deadline_reminder_items import (
+    HOMEWORK_REMINDER_COPY,
+    PEER_REVIEW_REMINDER_COPY,
+    PROJECT_SUBMISSION_REMINDER_COPY,
+)
 from courses.deadline_reminder_types import ReminderSpec
 
+#: ``item_type`` values, in the order a cohort meets them.
+HOMEWORK_ITEM_TYPE = "homework"
+PROJECT_ITEM_TYPE = "project"
+PEER_REVIEW_ITEM_TYPE = "peer_review"
 
-HOMEWORK_REMINDER_SPEC_VALUES = {
-    "deadline_kind": "homework",
-    "event_kind": "homework",
-    "list_kind": "homework",
-    "item_type": "homework",
-    "route_name": "cohort_homework",
-    "route_slug_kwarg": "homework_slug",
-    "metadata_slug_key": "homework_slug",
-    "metadata_id_key": "homework_id",
-    "list_name_suffix": "deadline reminders",
-}
-
-
-PROJECT_SUBMISSION_REMINDER_SPEC_VALUES = {
-    "deadline_kind": "project_submission",
-    "event_kind": "project",
-    "list_kind": "project-submission",
-    "item_type": "project",
-    "route_name": "cohort_project",
-    "route_slug_kwarg": "project_slug",
-    "metadata_slug_key": "project_slug",
-    "metadata_id_key": "project_id",
-    "list_name_suffix": "submission deadline reminders",
-}
-
-
-PEER_REVIEW_REMINDER_SPEC_VALUES = {
-    "deadline_kind": "peer_review",
-    "event_kind": "peer-review",
-    "list_kind": "peer-review",
-    "item_type": "peer_review",
-    "route_name": "cohort_projects_eval",
-    "route_slug_kwarg": "project_slug",
-    "metadata_slug_key": "project_slug",
-    "metadata_id_key": "project_id",
-    "list_name_suffix": "peer review deadline reminders",
-}
-
-
-HOMEWORK_REMINDER_SPEC = ReminderSpec(**HOMEWORK_REMINDER_SPEC_VALUES)
-PROJECT_SUBMISSION_REMINDER_SPEC = ReminderSpec(
-    **PROJECT_SUBMISSION_REMINDER_SPEC_VALUES
+HOMEWORK_REMINDER_SPEC = ReminderSpec(
+    event_kind="homework",
+    list_kind="homework",
+    item_type=HOMEWORK_ITEM_TYPE,
+    # The homework page is where the learner submits.
+    route_name="cohort_homework",
+    route_slug_kwarg="homework_slug",
+    list_name_suffix="deadline reminders",
+    copy=HOMEWORK_REMINDER_COPY,
 )
-PEER_REVIEW_REMINDER_SPEC = ReminderSpec(**PEER_REVIEW_REMINDER_SPEC_VALUES)
+
+PROJECT_SUBMISSION_REMINDER_SPEC = ReminderSpec(
+    event_kind="project",
+    list_kind="project-submission",
+    item_type=PROJECT_ITEM_TYPE,
+    # The project page is where the learner submits.
+    route_name="cohort_project",
+    route_slug_kwarg="project_slug",
+    list_name_suffix="submission deadline reminders",
+    copy=PROJECT_SUBMISSION_REMINDER_COPY,
+)
+
+PEER_REVIEW_REMINDER_SPEC = ReminderSpec(
+    event_kind="peer-review",
+    list_kind="peer-review",
+    item_type=PEER_REVIEW_ITEM_TYPE,
+    # The evaluations page lists the learner's assigned reviews.
+    route_name="cohort_projects_eval",
+    route_slug_kwarg="project_slug",
+    list_name_suffix="peer review deadline reminders",
+    copy=PEER_REVIEW_REMINDER_COPY,
+)

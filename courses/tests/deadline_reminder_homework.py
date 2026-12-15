@@ -47,6 +47,7 @@ def create_homework_reminder_users(test_case):
     opted_out_user = test_case.create_user(
         "opted-out",
         "opted-out@example.com",
+        email_deadline_reminders=False,
     )
     return HomeworkReminderUsers(
         eligible_user=eligible_user,
@@ -105,27 +106,47 @@ def create_homework_reminder_fixture(test_case, now):
 
 
 def assert_homework_reminder_deliveries(test_case, expectation, submit_mock):
+    """One batch: the learner who still misses the homework, with the context
+    the shipped ``deadline-reminder`` template renders."""
+
     submit_mock.assert_called_once()
     kwargs = submit_mock.call_args.kwargs
     test_case.assertEqual(kwargs["category"], "deadline-reminders")
-    members = {m["email"]: m for m in kwargs["members"]}
+    test_case.assertEqual(kwargs["template_key"], "deadline-reminder")
     test_case.assertEqual(
-        set(members),
-        {"eligible@example.com", "opted-out@example.com"},
+        kwargs["idempotency_key"], f"deadline-reminder:homework:{expectation.homework.pk}:24h"
     )
-    eligible = members["eligible@example.com"]
-    opted_out = members["opted-out@example.com"]
-    for row in (eligible, opted_out):
-        test_case.assertEqual(row["metadata"]["course_title"], "ML Zoomcamp 2026")
-        test_case.assertEqual(
-            row["metadata"]["course_url"],
-            "https://courses.example.com/courses/ml-zoomcamp/2026/homework/homework-1",
-        )
+    members = kwargs["members"]
+    test_case.assertEqual([member["email"] for member in members], ["eligible@example.com"])
+    (eligible,) = members
+    context = kwargs["context"]
+    test_case.assertEqual(context["item_type"], "homework")
+    test_case.assertEqual(context["item_title"], "Homework 1")
+    test_case.assertEqual(context["course_title"], "ML Zoomcamp 2026")
+    test_case.assertEqual(context["action_text"], "Submit homework")
     test_case.assertEqual(
-        eligible["metadata"]["deadline"],
+        context["action_url"],
+        "https://courses.example.com/courses/ml-zoomcamp/2026/homework/homework-1",
+    )
+    test_case.assertEqual(context["course_url"], context["action_url"])
+    # Relay lets the batch context win over a member's value, so the
+    # per-learner deadline lives on the member only.
+    test_case.assertNotIn("deadline", context)
+    test_case.assertEqual(
+        eligible["source_object_key"],
+        f"enrollment:{expectation.eligible_enrollment.pk}",
+    )
+    metadata = eligible["metadata"]
+    test_case.assertEqual(metadata["user_name"], "there")
+    test_case.assertEqual(
+        metadata["deadline"],
         "Thursday, 18 June 2026, 01:00 Europe/Berlin",
     )
     test_case.assertEqual(
-        opted_out["metadata"]["deadline"],
-        "Wednesday, 17 June 2026, 23:00 UTC",
+        metadata["intro_text"],
+        "Please submit Homework 1 for ML Zoomcamp 2026.",
+    )
+    test_case.assertEqual(
+        metadata["email_subject"],
+        "ML Zoomcamp 2026: Homework 1 is due on Thursday, 18 June 2026, 01:00 Europe/Berlin",
     )

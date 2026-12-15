@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as datetime_timezone
+from datetime import UTC, datetime
 
 from community_base.mail.models import EmailDelivery
 from django.conf import settings
@@ -7,7 +7,6 @@ from django.test import TestCase
 
 from accounts.models import User
 from courses.models import Cohort, Enrollment
-
 
 #: for preference lookups: the site resolver would try HTTP against them.
 #: Overriding the hook with the package's allow-all default keeps these
@@ -19,6 +18,19 @@ NO_PREFERENCE_LOOKUP = {
         "MAIL_PREFERENCE_RESOLVER": "community_base.mail.preferences.allow_all",
     },
 }
+
+
+def relay_acknowledges(**payload):
+    """What Relay answers to a well-formed transient list submission."""
+
+    return {
+        "idempotency_key": payload["idempotency_key"],
+        "template_key": payload["template_key"],
+        "transient_recipient_list": {
+            "key": payload["list_key"],
+            "member_count": len(payload["members"]),
+        },
+    }
 
 
 def deliveries_for_purpose(test_case, purpose):
@@ -38,7 +50,7 @@ DATAMAILER_SETTINGS = {
 
 class DeadlineReminderTestBase(TestCase):
     def reminder_run_time(self):
-        return datetime(2026, 6, 16, 9, tzinfo=datetime_timezone.utc)
+        return datetime(2026, 6, 16, 9, tzinfo=UTC)
 
     def create_user(
         self,
@@ -46,6 +58,7 @@ class DeadlineReminderTestBase(TestCase):
         email,
         *,
         preferred_timezone="",
+        email_deadline_reminders=None,
     ):
         user = User.objects.create_user(
             username=username,
@@ -53,7 +66,8 @@ class DeadlineReminderTestBase(TestCase):
             password="password",
         )
         user.preferred_timezone = preferred_timezone
-        user.save(update_fields=["preferred_timezone"])
+        user.email_deadline_reminders = email_deadline_reminders
+        user.save(update_fields=["preferred_timezone", "email_deadline_reminders"])
         return user
 
     def create_enrollment(self, user, course):

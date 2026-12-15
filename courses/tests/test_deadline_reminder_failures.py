@@ -11,10 +11,11 @@ from courses.tests.deadline_reminder_base import (
     DATAMAILER_SETTINGS,
     NO_PREFERENCE_LOOKUP,
     DeadlineReminderTestBase,
+    relay_acknowledges,
 )
 
 
-SEND_TARGET = "courses.management.commands.send_deadline_reminders.submit_transient_list"
+SEND_TARGET = "courses.deadline_reminder_payloads.submit_transient_list"
 
 
 class DeadlineReminderFailureIsolationTest(DeadlineReminderTestBase):
@@ -52,10 +53,15 @@ class DeadlineReminderFailureIsolationTest(DeadlineReminderTestBase):
         self.create_enrollment(user, course)
         self.create_two_homeworks(course, now)
 
-        send_mail.side_effect = [
-            RelayCampaignError("recipient rejected"),
-            None,
-        ]
+        failures = iter([RelayCampaignError("recipient rejected")])
+
+        def first_fails_then_acknowledges(**payload):
+            try:
+                raise next(failures)
+            except StopIteration:
+                return relay_acknowledges(**payload)
+
+        send_mail.side_effect = first_fails_then_acknowledges
 
         err = StringIO()
         with self.assertRaises(CommandError):
