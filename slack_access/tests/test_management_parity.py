@@ -20,7 +20,7 @@ from management_api.parity import parity_errors
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from management_registry import CAPABILITY_REGISTRY
-from slack_access import branch_management, management_services
+from slack_access import branch_management, management_services, services
 from slack_access.models import (
     Application,
     Decision,
@@ -176,6 +176,37 @@ class ManagementParityTests(TestCase):
         evidence += str(list(IdempotencyRecord.objects.values("request_hash", "result")))
         self.assertNotIn("Synthetic questionnaire canary", evidence)
         self.assertNotIn("Synthetic workplace", evidence)
+
+    def test_reviewer_api_approves_a_pending_vouch_renewal_once(self):
+        applicant = self.person("pending-vouch-renewal")
+        application = Application.objects.create(user=applicant)
+        services.vouch(self.sponsor.user, application.vouch_key)
+        Application.objects.filter(pk=application.pk).update(
+            redirect_issued_at=timezone.now() - timedelta(hours=25)
+        )
+        pending = services.request_manual_renewal(applicant)
+        self.assertTrue(pending.awaiting_manual_renewal)
+
+        response = self.review_api(pending)
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()["application"]
+        self.assertEqual(result["state"], Application.State.APPROVED)
+        self.assertEqual(result["approval_source"], Application.VOUCH_RENEWAL)
+        self.assertEqual(result["sponsor_id"], str(self.sponsor.public_id))
+        pending.refresh_from_db()
+        self.assertEqual(pending.invite_status(), "active")
+
+        replay = self.review_api(pending)
+        self.assertEqual(replay.status_code, 200)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(
+            Decision.objects.filter(application=pending, action="approve_vouch_renewal").count(),
+            1,
+        )
+        self.assertEqual(
+            EmailDelivery.objects.filter(purpose="slack-access", recipient_user=applicant).count(),
+            2,
+        )
 
     def test_review_replay_and_stale_state_match_for_html_and_api(self):
         application = self.application("replay")

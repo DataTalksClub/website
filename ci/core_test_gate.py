@@ -174,6 +174,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # The Slack rate counter's raw ON CONFLICT upsert and the one-read
     # standing check run on the deployed engine too (intake 1c6399a0).
     "slack_access.tests.test_post_round_trips",
+    # Approval reads the nullable sponsor but may lock only the application.
+    "slack_access.tests.test_management_parity.ManagementParityTests."
+    "test_reviewer_api_approves_a_pending_vouch_renewal_once",
     # Overlapping course-download Weekly signups race on the row lock: one
     # confirmation token and email per cooldown (intake ac98c9c5).
     "accounts.tests.test_course_interest",

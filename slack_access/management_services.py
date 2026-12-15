@@ -345,8 +345,9 @@ def review_application(payload, *, context: ServiceContext):
         # application, so the 404/409 fast path keeps its mapping. The graph
         # lock is taken once, authoritatively, inside services.review before
         # any write; taking it here too cost a primary round trip per review.
+        # PostgreSQL cannot lock the nullable sponsor side of the outer join.
         application = (
-            Application.objects.select_for_update()
+            Application.objects.select_for_update(of=("self",))
             .select_related("sponsor")
             .filter(public_id=identifier)
             .first()
