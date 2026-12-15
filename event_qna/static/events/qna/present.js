@@ -14,6 +14,77 @@
   var failures = new Map();
   var items = [];
   var spotlight = null;
+  var previews = new Map();
+  var previewEpoch = 0;
+  var revision = qna.config.revision || 0;
+  var presenterKey;
+  var previewTimeout;
+
+  function acceptSnapshot(result) {
+    if (!result) {
+      clearPreview();
+      return true;
+    }
+    // A replica may answer 304 while a newer preview is still decrypting.
+    // The trailing read will reconcile it, with a hard expiry as a backstop.
+    if (result.notModified) return true;
+    if (Number.isSafeInteger(result.value.revision)) {
+      if (result.value.revision < revision) return false;
+      revision = result.value.revision;
+    } else {
+      previewEpoch++;
+    }
+    previews.clear();
+    window.clearTimeout(previewTimeout);
+    return true;
+  }
+
+  function clearPreview() {
+    previewEpoch++;
+    window.clearTimeout(previewTimeout);
+    if (previews.size) {
+      previews.clear();
+      repaint();
+    }
+  }
+
+  // Never wait for decryption before the HTTP read. An opaque change (including
+  // moderation) or disconnect supersedes pending decrypts. A newer HTTP
+  // revision also rejects any older preview that finishes decrypting late.
+  async function preview(encoded) {
+    var key = qna.config.presenter_key;
+    if (!encoded || typeof encoded !== "string" || encoded.length > 16384 ||
+        !/^[a-f0-9]{64}$/.test(key) || !window.crypto || !window.crypto.subtle) {
+      clearPreview();
+      return;
+    }
+    var epoch = previewEpoch;
+    try {
+      if (!presenterKey) {
+        var bytes = Uint8Array.from(key.match(/../g), function (pair) { return parseInt(pair, 16); });
+        presenterKey = crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["decrypt"]);
+      }
+      var data = Uint8Array.from(atob(encoded), function (c) { return c.charCodeAt(0); });
+      var plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: data.slice(0, 12) }, await presenterKey, data.slice(12)
+      );
+      if (epoch !== previewEpoch || document.hidden || banner.dataset.state !== "open") return;
+      var item = JSON.parse(new TextDecoder().decode(plaintext));
+      var id = item.question_id;
+      if (!Number.isSafeInteger(item.revision) || item.revision <= revision ||
+          typeof id !== "string" || !/^[A-Za-z0-9_-]{1,26}$/.test(id) || id in Object.prototype ||
+          typeof item.text !== "string" || !item.text.trim() || item.status !== "visible" ||
+          item.score !== 1 || item.pinned !== false || item.author_name !== null ||
+          !Number.isFinite(Date.parse(item.created_at))) return;
+      revision = item.revision;
+      if (items.some(function (row) { return row.question_id === id; })) return;
+      if (!previews.size) previewTimeout = window.setTimeout(clearPreview, 10000);
+      previews.set(id, item);
+      repaint();
+    } catch (_) {
+      // Invalid or unsupported previews still have the ordinary HTTP fallback.
+    }
+  }
 
   function removeQuestion(id) {
     if (pending.has(id) || !window.confirm("Remove this question from the Q&A for everyone?")) {
@@ -81,7 +152,7 @@
   });
 
   function repaint() {
-    var visible = items.filter(function (item) {
+    var visible = items.concat(Array.from(previews.values())).filter(function (item) {
       return item.status !== "deleted" && !hidden.has(item.question_id) &&
         !removed.has(item.question_id);
     });
@@ -174,5 +245,7 @@
       banner.setAttribute("data-state", value.state);
     }
     repaint();
-  }, 1000, { presenter: true });
+  }, 1000, {
+    presenter: true, preview: preview, clearPreview: clearPreview, acceptSnapshot: acceptSnapshot,
+  });
 }());

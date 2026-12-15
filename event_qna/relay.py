@@ -10,6 +10,8 @@ unless QNA_WEBSOCKETS_ENABLED is false or no Redis URL is configured.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import re
 from collections import defaultdict
@@ -19,14 +21,40 @@ from urllib.parse import urlsplit
 from redis import asyncio as aioredis
 
 CHANNEL = "dtc:qna:changed:v1"
+PREVIEW_CHANNEL = CHANNEL + ":preview"
+_MAX_PREVIEW = 16 * 1024
+_TOPIC = re.compile(r"[a-f0-9]{64}")
 _PATH = re.compile(r"/ws/qna/([a-f0-9]{64})/")
 
 
+class _Pending(asyncio.Event):
+    """Hold only the newest encrypted preview while the socket is busy."""
+
+    preview: str | None = None
+
+
+def _hint(channel: str, data: str) -> tuple[str, str | None] | None:
+    if channel == CHANNEL and _TOPIC.fullmatch(data):
+        return data, None
+    if channel != PREVIEW_CHANNEL or len(data) > 65 + _MAX_PREVIEW:
+        return None
+    topic, _, preview = data.partition(":")
+    if not _TOPIC.fullmatch(topic) or not preview:
+        return None
+    try:
+        decoded = base64.b64decode(preview, validate=True)
+    except ValueError:
+        return None
+    if base64.b64encode(decoded).decode("ascii") != preview:
+        return None
+    return topic, preview
+
+
 class ChangeFeed:
-    """One Redis subscription per ASGI process, one pending bit per socket."""
+    """One Redis subscription per ASGI process, one pending hint per socket."""
 
     def __init__(self) -> None:
-        self.listeners: dict[str, set[asyncio.Event]] = defaultdict(set)
+        self.listeners: dict[str, set[_Pending]] = defaultdict(set)
         self.ready = asyncio.Event()
         self.reader: asyncio.Task[None] | None = None
 
@@ -38,12 +66,21 @@ class ChangeFeed:
                 ) as client,
                 client.pubsub() as subscription,
             ):
-                await subscription.subscribe(CHANNEL)
+                waiting = {CHANNEL, PREVIEW_CHANNEL}
+                await subscription.subscribe(CHANNEL, PREVIEW_CHANNEL)
                 async for message in subscription.listen():
                     if message["type"] == "subscribe":
-                        self.ready.set()
+                        waiting.discard(message["channel"])
+                        if not waiting:
+                            self.ready.set()
                     elif message["type"] == "message":
-                        for pending in self.listeners.get(message["data"], ()):
+                        hint = _hint(message["channel"], message["data"])
+                        if hint is None:
+                            continue
+                        topic, preview = hint
+                        for pending in self.listeners.get(topic, ()):
+                            # A later moderation hint must cancel an unsent preview.
+                            pending.preview = preview
                             pending.set()
         except Exception:
             # Lose the socket with the upstream feed so clients resume HTTP.
@@ -63,7 +100,7 @@ class ChangeFeed:
         return reader
 
     async def stream(self, topic: str, send: Any) -> None:
-        pending = asyncio.Event()
+        pending = _Pending()
         self.listeners[topic].add(pending)
         try:
             reader = await self.subscribe()
@@ -75,7 +112,16 @@ class ChangeFeed:
                 await pending.wait()
                 pending.clear()
                 if not reader.done():
-                    await send({"type": "websocket.send", "text": '{"type":"changed"}'})
+                    payload = {"type": "changed"}
+                    if pending.preview is not None:
+                        payload["preview"] = pending.preview
+                        pending.preview = None
+                    await send(
+                        {
+                            "type": "websocket.send",
+                            "text": json.dumps(payload, separators=(",", ":")),
+                        }
+                    )
         finally:
             self.listeners[topic].discard(pending)
             if not self.listeners[topic]:
@@ -93,7 +139,7 @@ def _same_origin(scope: dict[str, Any], origin: str) -> bool:
 
 
 async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
-    """No client commands, no session cookies, no question or identity payloads."""
+    """No client commands, no session cookies, no plaintext questions or identities."""
 
     origin = os.getenv("QNA_ALLOWED_ORIGIN", "").rstrip("/")
     configured = bool(os.getenv("QNA_REDIS_URL") and origin)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from playwright.sync_api import Browser, Page, Route, WebSocketRoute, expect
 
 pytestmark = pytest.mark.full
@@ -28,11 +31,17 @@ PRESENTER = """
 
 
 def _present(
-    page: Page, path: str | None, *, script_name: str = "present.js"
+    page: Page,
+    path: str | None,
+    *,
+    script_name: str = "present.js",
+    presenter_key: str | None = None,
 ) -> tuple[list[str], list[WebSocketRoute]]:
     reads: list[str] = []
     sockets: list[WebSocketRoute] = []
     config = {"api_base": "/api/", "ws_path": path}
+    if presenter_key:
+        config["presenter_key"] = presenter_key
     html = (
         PRESENTER + f'<script id="qna-config" type="application/json">{json.dumps(config)}</script>'
     )
@@ -185,3 +194,103 @@ def test_present_coalesces_changes_during_a_read_without_losing_the_last_one(
         page.clock.run_for(7000)
         expect(question).to_have_text("Snapshot 4")
         assert len(reads) == 4
+
+
+def _changed(key: str, revision: int = 3) -> str:
+    payload = {
+        "question_id": "two",
+        "text": "<img src=x> Preview",
+        "status": "visible",
+        "score": 1,
+        "author_name": None,
+        "pinned": False,
+        "created_at": "2026-12-15T21:40:00Z",
+        "revision": revision,
+    }
+    iv = secrets.token_bytes(12)
+    cipher = AESGCM(bytes.fromhex(key)).encrypt(iv, json.dumps(payload).encode(), None)
+    return json.dumps({"type": "changed", "preview": base64.b64encode(iv + cipher).decode()})
+
+
+def test_encrypted_presenter_preview_reconciles_without_resurrecting_deletions(
+    browser: Browser,
+) -> None:
+    key = "12" * 32
+    with browser.new_page() as page:
+        _, sockets = _present(page, SOCKET_PATH, presenter_key=key)
+        socket = sockets[0]
+        socket.send('{"type":"ready"}')
+        rows = page.locator(".qna-question-text")
+        expect(rows).to_have_text("Snapshot 2")
+        pending: list[Route] = []
+        page.route(ORIGIN + "/api/questions/**", lambda route: pending.append(route))
+        message = _changed(key)
+        with page.expect_request("**/api/questions/**"):
+            socket.send(message)
+        expect(rows).to_have_text(["Snapshot 2", "<img src=x> Preview"])
+        expect(page.locator("img")).to_have_count(0)
+        pending.pop().fulfill(json={"revision": 2, "items": []})
+        with page.expect_request("**/api/questions/**"):
+            page.clock.fast_forward(7100)
+        expect(rows).to_have_count(2)
+        pending.pop().fulfill(json={"revision": 4, "items": []})
+        expect(rows).to_have_count(0)
+        for changed in [message, _changed("34" * 32, 5), '{"type":"changed"}']:
+            page.route(
+                ORIGIN + "/api/questions/**", lambda route: route.fulfill(status=304), times=1
+            )
+            with page.expect_response(lambda response: response.status == 304):
+                socket.send(changed)
+            expect(rows).to_have_count(0)
+
+
+def _defer_decryption(page: Page) -> None:
+    page.evaluate("""() => {
+        const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+        crypto.subtle.decrypt = async (...args) => {
+            const data = await decrypt(...args);
+            await new Promise(resolve => window.resumeDecrypt = resolve);
+            return data;
+        };
+    }""")
+
+
+def test_moderation_cancels_pending_presenter_preview(browser: Browser) -> None:
+    key = "12" * 32
+    with browser.new_page() as page:
+        _, sockets = _present(page, SOCKET_PATH, presenter_key=key)
+        socket = sockets[0]
+        socket.send('{"type":"ready"}')
+        rows = page.locator(".qna-question-text")
+        expect(rows).to_have_text("Snapshot 2")
+        _defer_decryption(page)
+        pending: list[Route] = []
+        page.route(ORIGIN + "/api/questions/**", lambda route: pending.append(route))
+        socket.send(_changed(key))
+        page.wait_for_function("!!window.resumeDecrypt")
+        socket.send('{"type":"changed"}')
+        with page.expect_request("**/api/questions/**"):
+            pending.pop().fulfill(json={"items": [{"question_id": "two", "text": "Stale"}]})
+        page.evaluate("window.resumeDecrypt()")
+        expect(rows).to_have_text("Snapshot 2")
+        pending.pop().fulfill(json={"items": [], "revision": 4})
+        expect(rows).to_have_count(0)
+
+
+def test_stale_304_during_decryption_keeps_preview_until_expiry(browser: Browser) -> None:
+    key = "12" * 32
+    with browser.new_page() as page:
+        _, sockets = _present(page, SOCKET_PATH, presenter_key=key)
+        socket = sockets[0]
+        socket.send('{"type":"ready"}')
+        rows = page.locator(".qna-question-text")
+        expect(rows).to_have_text("Snapshot 2")
+        _defer_decryption(page)
+        page.route(ORIGIN + "/api/questions/**", lambda route: route.fulfill(status=304))
+        with page.expect_response(lambda response: response.status == 304):
+            socket.send(_changed(key))
+        page.wait_for_function("!!window.resumeDecrypt")
+        page.evaluate("window.resumeDecrypt()")
+        expect(rows).to_have_count(2)
+        page.clock.fast_forward(11000)
+        expect(rows).to_have_text("Snapshot 2")

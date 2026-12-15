@@ -86,6 +86,34 @@ class FailOpenRedisCacheTests(SimpleTestCase):
             {"KEY_PREFIX": "dtc:test", "OPTIONS": {"socket_timeout": 0.1}},
         )
 
+    def test_fixed_window_uses_one_namespaced_write_for_cold_and_warm_hits(self) -> None:
+        backend = self._backend()
+        client = mock.Mock()
+        client.eval.side_effect = [1, 2001]
+        key = "qna:public-rate:example:42"
+        namespaced = backend.make_and_validate_key(key)
+        with patch.object(cast(Any, backend)._cache, "get_client", return_value=client) as get:
+            self.assertEqual(backend.incr_fixed_window(key, 180), 1)
+            self.assertEqual(backend.incr_fixed_window(key, 10), 2001)
+        self.assertEqual(get.call_args_list, [mock.call(namespaced, write=True)] * 2)
+        self.assertEqual(
+            client.method_calls,
+            [mock.call.eval(mock.ANY, 1, namespaced, ttl) for ttl in (180, 10)],
+        )
+
+    def test_fixed_window_outage_returns_zero_and_invalid_lifetime_never_writes(self) -> None:
+        backend = self._backend()
+        client = mock.Mock()
+        client.eval.side_effect = RedisConnectionError("down")
+        with patch.object(cast(Any, backend)._cache, "get_client", return_value=client) as get:
+            with self.assertRaises(ValueError):
+                backend.incr_fixed_window("key", 0)
+            get.assert_not_called()
+            self.assertEqual(backend.incr_fixed_window("key", 5), 0)
+            get.side_effect = OSError("network unreachable")
+            self.assertEqual(backend.incr_fixed_window("key", 5), 0)
+        client.eval.assert_called_once()
+
     def test_all_operations_fail_open_on_redis_error(self) -> None:
         backend: Any = self._backend()
         error = RedisConnectionError("connection refused")

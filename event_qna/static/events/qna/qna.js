@@ -59,9 +59,9 @@
   // an HTTP response is in flight. A late snapshot must never undo a push.
   var polling = false;
   var pendingPoll = null;
-  function poll(sort, callback) {
+  function poll(sort, callback, guard) {
     if (polling) {
-      pendingPoll = function () { poll(sort, callback); };
+      pendingPoll = function () { poll(sort, callback, guard); };
       return;
     }
     polling = true;
@@ -78,6 +78,8 @@
     var controller = new AbortController();
     var timeout = window.setTimeout(function () { controller.abort(); }, 15000);
     api(path, { headers: headers, signal: controller.signal }).then(function (result) {
+      // A newer change already queued a read. Never adopt the older ETag.
+      if (guard && !guard(result)) return;
       // Any server answer — 200 or 304 — proves the transport healthy.
       if (connectionBroken) {
         connectionBroken = false;
@@ -93,6 +95,7 @@
       etag = result.response.headers.get("ETag") || result.value.etag || etag;
       callback(result.value);
     }).catch(function (error) {
+      if (guard && !guard()) return;
       connectionBroken = true;
       if (reschedule) reschedule();
       setConnection(
@@ -232,6 +235,13 @@
     var subscribed = false;
     var failures = 0;
     var suspended = false;
+    var generation = 0;
+    function invalidatePreview() {
+      if (options && options.clearPreview) {
+        generation++;
+        options.clearPreview();
+      }
+    }
     var path = config.ws_path;
     var supported = typeof window.WebSocket === "function" &&
       typeof path === "string" && /^\/ws\/qna\/[a-f0-9]{64}\/$/.test(path);
@@ -239,7 +249,7 @@
     function schedule() {
       window.clearTimeout(timer);
       if (suspended) return;
-      // The socket only invalidates. Revalidate access and recover missed
+      // HTTP remains authoritative. Revalidate access and recover missed
       // notifications once a minute, even on an apparently healthy socket.
       var delay = subscribed && !connectionBroken ? 60000 :
         (document.hidden ? 30000 : visibleMs + Math.floor(Math.random() * 2000));
@@ -250,7 +260,12 @@
       if (suspended) return;
       window.clearTimeout(change);
       change = null;
-      poll(typeof sort === "function" ? sort() : sort, callback);
+      var started = generation;
+      poll(typeof sort === "function" ? sort() : sort, callback,
+        options && options.acceptSnapshot ? function (result) {
+          if (started !== generation) return false;
+          return options.acceptSnapshot(result);
+        } : null);
       schedule();
     }
 
@@ -259,6 +274,7 @@
       window.clearTimeout(handshake);
       if (subscribed) {
         subscribed = false;
+        invalidatePreview();
         run();
       }
       if (suspended || failures >= 5) return;
@@ -297,8 +313,11 @@
           // Present has a single display to refresh. Start its read now;
           // poll() coalesces changes during that read into one follow-up.
           // Keep the jitter for the room so viewers don't all fetch at once.
-          if (options && options.presenter) run();
-          else if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
+          if (options && options.presenter) {
+            generation++;
+            run();
+            if (options.preview) options.preview(message.preview);
+          } else if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
           // The immediate read can race replica replay or a four-second room
           // cache. Recheck once after the burst, including after a stale 304.
           window.clearTimeout(reconcile);
@@ -311,6 +330,7 @@
 
     reschedule = schedule;
     document.addEventListener("visibilitychange", function () {
+      invalidatePreview();
       run();
       if (!document.hidden && !socket && failures >= 5) {
         window.clearTimeout(retry);
@@ -320,6 +340,7 @@
     });
     window.addEventListener("pagehide", function () {
       suspended = true;
+      invalidatePreview();
       window.clearTimeout(reconcile);
       window.clearTimeout(timer);
       window.clearTimeout(change);

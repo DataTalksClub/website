@@ -754,6 +754,7 @@ def submit_question(
     using: str = DEFAULT_DB_ALIAS,
     session: EventQnaSession | None = None,
     source_ip: str | None = None,
+    public_preview: bool = False,
 ) -> EventQnaQuestion:
     if source_ip is not None and session is None:
         raise ValueError("A public submission requires the resolved session")
@@ -804,7 +805,13 @@ def submit_question(
     # Writes always go to the primary even when the reused session object
     # itself was read from the standby.
     return _submit_question_write(
-        session, clean_text, clean_name, digest, using=DEFAULT_DB_ALIAS, admissions=admissions
+        session,
+        clean_text,
+        clean_name,
+        digest,
+        using=DEFAULT_DB_ALIAS,
+        admissions=admissions,
+        public_preview=public_preview,
     )
 
 
@@ -816,11 +823,14 @@ def _submit_question_write(
     *,
     using: str,
     admissions: list[tuple[str, int, int]] | None = None,
+    public_preview: bool = False,
 ) -> EventQnaQuestion:
     if _is_postgres(using):
-        return _submit_question_cte(
+        question = _submit_question_cte(
             session, clean_text, clean_name, digest, using=using, admissions=admissions
         )
+        _submitted(session, question, public_preview)
+        return question
     # SQLite/test fallback: no savepoint nesting, no refresh, no extra
     # exists. Question INSERT + self-vote INSERT + session bump = 3 writes
     # plus the reused session (0 reads here).
@@ -859,7 +869,7 @@ def _submit_question_write(
                     is_event_override=True
                 )
                 session.is_event_override = True
-        _invalidate_poll_state_for_session(session.pk)
+        _submitted(session, question, public_preview)
         return question
 
 
@@ -958,7 +968,6 @@ def _submit_question_cte(
     ) = row[:-1]
     session.revision = int(new_revision)
     session.q_total = int(new_total)
-    _invalidate_poll_state_for_session(session.pk)
     return EventQnaQuestion(
         question_id=qid,
         session_id=session.pk,
@@ -971,6 +980,24 @@ def _submit_question_cte(
         created_at=qcreated,
         answered_at=qanswered,
     )
+
+
+def _submitted(session: EventQnaSession, question: EventQnaQuestion, public_preview: bool) -> None:
+    preview = None
+    if public_preview and question.status == EventQnaQuestion.Status.VISIBLE:
+        # Never pass the model, author identity or participant-specific fields
+        # to the relay. The authorized snapshot supplies attribution and order.
+        preview = {
+            "question_id": question.question_id,
+            "text": question.text,
+            "author_name": None,
+            "score": 1,
+            "status": "visible",
+            "pinned": False,
+            "created_at": question.created_at.isoformat(),
+            "revision": session.revision,
+        }
+    _invalidate_poll_state_for_session(session.pk, preview=preview)
 
 
 def _set_status_locked(
@@ -1382,7 +1409,9 @@ def store_cached_poll_full(etag: str, payload: dict[str, Any]) -> None:
         pass
 
 
-def _invalidate_poll_state_for_session(session_pk: object) -> None:
+def _invalidate_poll_state_for_session(
+    session_pk: object, *, preview: dict[str, Any] | None = None
+) -> None:
     """Drop the cached room fields after a revision-bumping write.
 
     Old full-200 entries need no deletion: they are keyed by the old ETag,
@@ -1399,7 +1428,7 @@ def _invalidate_poll_state_for_session(session_pk: object) -> None:
             pass
 
     invalidate()
-    notify_after_commit(session_pk, invalidate)
+    notify_after_commit(session_pk, invalidate, preview=preview)
 
 
 def invalidate_poll_cache_for_event_public_id(public_id: object) -> None:

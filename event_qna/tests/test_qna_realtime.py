@@ -78,9 +78,10 @@ class RelayTests(SimpleTestCase):
         self.pubsub = connection
         self.enterContext(patch.object(relay.aioredis, "from_url", connection))
 
-    async def subscribe(self, channel):
-        self.subscriptions.append(channel)
-        await self.messages.put({"type": "subscribe"})
+    async def subscribe(self, *channels):
+        self.subscriptions.extend(channels)
+        for channel in channels:
+            await self.messages.put({"type": "subscribe", "channel": channel})
 
     async def listen(self):
         while (item := await self.messages.get()) is not None:
@@ -111,11 +112,19 @@ class RelayTests(SimpleTestCase):
             self.assertEqual(
                 await ws.receive_output(), {"type": "websocket.send", "text": '{"type":"ready"}'}
             )
-        self.assertEqual(self.subscriptions, [relay.CHANNEL])
-        await self.messages.put({"type": "message", "data": "a" * 64})
+        self.assertEqual(self.subscriptions, [relay.CHANNEL, relay.PREVIEW_CHANNEL])
+        await self.messages.put({"type": "message", "channel": relay.CHANNEL, "data": "a" * 64})
         for ws in connections[:2]:
             self.assertEqual(
                 await ws.receive_output(), {"type": "websocket.send", "text": '{"type":"changed"}'}
+            )
+        await self.messages.put(
+            {"type": "message", "channel": relay.PREVIEW_CHANNEL, "data": "a" * 64 + ":AA=="}
+        )
+        for ws in connections[:2]:
+            self.assertEqual(
+                await ws.receive_output(),
+                {"type": "websocket.send", "text": '{"type":"changed","preview":"AA=="}'},
             )
         self.assertTrue(await connections[2].receive_nothing(timeout=0.01))
         await connections[2].send_input({"type": "websocket.disconnect"})

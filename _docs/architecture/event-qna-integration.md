@@ -5,9 +5,11 @@
 
 Alexey approved replacing periodic room and Present reads with same-origin WebSocket change notifications. This supersedes the initial polling decision recorded below for issue #215. The Lambda reference used conditional HTTP. Its specification §5.1 rejected an API Gateway connection registry and a separate delivery call for each viewer.
 
-The site publishes a keyed topic to Redis after the database commit and room cache invalidation. The ASGI relay subscribes once per process. It accepts the configured browser origin and host and sends only ready and changed signals. The browser reads the private HTTP endpoint for all question data, permissions, votes and moderation state. No question text, name or credentials travel in notifications.
+Django publishes a room change after commit and cache invalidation. The relay subscribes to hints and encrypted previews once per process. It accepts the configured browser origin and host. Present starts a conditional HTTP read on every change. That read determines access, ordering, attribution, votes and moderation state.
 
-Present starts a conditional read immediately on a change. Audience tabs spread their reads across 100–350 ms. Changes during a read produce at most one queued follow-up. A delayed reconciliation covers replica lag, and connected clients revalidate every minute. On disconnect clients resume conditional polling with bounded reconnect attempts. Without Redis or with QNA_WEBSOCKETS_ENABLED=false, pages omit the socket path.
+For a new visible question on an event accessible without signing in, Present can show the text while that read runs. Only the authorized Present page receives the room-specific AES-256-GCM key. It is derived separately from the socket topic. Each preview uses a fresh 96-bit nonce. The relay receives ciphertext without a decryption key. The encrypted fields exclude names, participant identifiers and credentials. Restricted rooms, votes and moderation use plain change hints without question data. If a browser cannot decrypt a preview or a relay has no preview subscription, the ordinary HTTP read still works.
+
+A newer moderation hint clears pending previews. Present discards stale snapshots and expires unconfirmed previews after ten seconds. Audience tabs spread their reads across 100–350 ms. Changes during a read produce at most one queued follow-up. A delayed reconciliation covers replica lag, and connected clients revalidate every minute. On disconnect clients resume conditional polling with bounded reconnect attempts. Without Redis or with QNA_WEBSOCKETS_ENABLED=false, pages omit the socket path.
 
 ### Original integration record
 

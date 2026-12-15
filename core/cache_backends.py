@@ -46,6 +46,15 @@ _ALLOWED_REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
 MANAGEMENT_RATE_CACHE_ALIAS = "management_rate"
 
 
+# Django stores integer counts as decimal bytes. Keep the existing expiry
+# on every warm hit, including counts seeded by older workers during rollout.
+_INCR_FIXED_WINDOW_SCRIPT = """
+if redis.call('SET', KEYS[1], 1, 'EX', ARGV[1], 'NX') then
+  return 1
+end
+return redis.call('INCR', KEYS[1])
+"""
+
 #: Stores every (key, value, seconds) triple it is given in one command: one
 #: round trip for any number of entries, each with its own lifetime.
 _SET_MANY_WITH_TTLS_SCRIPT = """
@@ -365,6 +374,18 @@ class FailOpenRedisCache(RedisCache):
         except (RedisError, OSError) as exc:
             self._warn_outage("touch", exc)
             return False
+
+    def incr_fixed_window(self, key: str, remaining: int) -> int:
+        """Charge a window-specific key in one round trip. Return zero on outage."""
+        if remaining < 1:
+            raise ValueError("A fixed window needs a positive lifetime")
+        namespaced = self.make_and_validate_key(key)
+        try:
+            client = cast(Any, self)._cache.get_client(namespaced, write=True)
+            return int(client.eval(_INCR_FIXED_WINDOW_SCRIPT, 1, namespaced, remaining))
+        except (RedisError, OSError) as exc:
+            self._warn_outage("incr_fixed_window", exc)
+            return 0
 
     def incr(self, key: Any, delta: int = 1, version: int | None = None) -> int:
         try:

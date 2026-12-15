@@ -559,7 +559,11 @@ def _rate_public(request: HttpRequest) -> None:
     key = f"qna:public-rate:{digest}:{epoch // window}"
     remaining = window - epoch % window
     try:
-        hits = 1 if cache.add(key, 1, remaining) else cache.incr(key)
+        increment = getattr(cache, "incr_fixed_window", None)
+        if increment is not None:
+            hits = increment(key, remaining)
+        else:
+            hits = 1 if cache.add(key, 1, remaining) else cache.incr(key)
     except ValueError:
         hits = 0  # Cache entry missing, e.g. evicted between add and incr.
     if hits > limit:
@@ -822,6 +826,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                     "counts": counts,
                     "etag": etag,
                     "state": current.state,
+                    **({"revision": current.revision} if actor is not None else {}),
                     "capabilities": {"can_ask": open_now, "can_vote": open_now},
                 }
             )
@@ -845,6 +850,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 participant=participant,
                 expected_session=str(session.pk),
                 session=session,
+                public_preview=can_attend_qna(event, None),
             )
             response = JsonResponse(
                 services.serialize_question(question, participant=participant, voted=True),
@@ -1016,6 +1022,9 @@ def _host_page(
             raise QnaError(403, "forbidden", "A co-host grant or Studio authorization is required.")
         template = "events/qna/present.html" if presentation else "events/qna/host.html"
         config = _config(session, event, moderator=True)
+        if presentation and "ws_path" in config and can_attend_qna(event, None):
+            config["presenter_key"] = realtime.presenter_key(session.pk)
+            config["revision"] = session.revision
         can_remove = presentation and (
             actor.cohost_invite_id is not None
             or _staff_principal(request, capability_key="events.qna.moderate") is not None
