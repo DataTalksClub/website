@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import click
 import httpx
 
-from dtc_cli.client import APIError, EdgeBlockedError, get_client
+from dtc_cli.client import APIError, DtcClient, EdgeBlockedError, get_client
 from dtc_cli.output import emit, format_csv
 from dtc_cli.pictures import validated_png, write_new_file
 
@@ -69,8 +69,7 @@ def _load_json_or_file(raw: str | None, *, label: str) -> Any:
 def _event_ref(event_ref: str) -> str:
     """The path segment naming an event: its UUID, numeric public_id or slug.
 
-    Every ``/events/<event>`` route accepts all three, so the CLI no longer
-    looks the event up with a list call first.
+    Event detail accepts all three without a list call first.
     """
     ref = event_ref.strip()
     if not ref or "/" in ref:
@@ -1214,6 +1213,52 @@ def series_detach(series_ref: str, event_ref: str) -> None:
         get_client().post(
             f"{API}/event-series/{series_ref}/events/detach",
             json_body={"event_id": event_ref},
+        )
+    )
+
+
+@events.group("launch")
+def launch() -> None:
+    """Inspect or explicitly launch an event's YouTube announcement."""
+
+
+def _read_launch(client: DtcClient, event: str) -> dict[str, Any]:
+    result = client.get(f"{API}/events/{_event_ref(event)}", params={"view": "launch"})
+    status = result.get("launch")
+    if not isinstance(status, dict):
+        raise click.ClickException("This server does not expose event launch status.")
+    return status
+
+
+@launch.command("status")
+@click.argument("event")
+def launch_status(event: str) -> None:
+    """Read the launch job and delivery counts for a public ID, slug, or UUID."""
+    emit({"launch": _read_launch(get_client(), event)})
+
+
+@launch.command("now")
+@click.argument("event")
+@click.option("--yes", is_flag=True, help="Confirm sending the launch announcement to attendees.")
+@click.option("--if-match", help="Use the revision from a previously reviewed launch status.")
+@click.option(
+    "--youtube-url", help="Use this HTTPS YouTube video URL instead of the prepared link."
+)
+def launch_now(event: str, yes: bool, if_match: str | None, youtube_url: str | None) -> None:
+    """Update Join and queue the event's announcement with its native Q&A link."""
+    if not yes:
+        raise click.UsageError("Pass --yes to confirm the attendee announcement.")
+    client = get_client()
+    status = _read_launch(client, event)
+    event_id = uuid.UUID(status["event"]["id"])
+    payload: dict[str, Any] = {"confirmed": True}
+    if youtube_url is not None:
+        payload["youtube_url"] = youtube_url
+    emit(
+        client.post(
+            f"{API}/events/{event_id}/launch",
+            json_body=payload,
+            extra_headers={"If-Match": status["if_match"] if if_match is None else if_match},
         )
     )
 

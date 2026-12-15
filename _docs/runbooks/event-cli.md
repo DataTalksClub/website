@@ -489,6 +489,44 @@ a link in a description.
   development do not run `configure`/`retry` against real 451/469 rows; use a
   draft or synthetic event and confirm with `show`.
 
+## 6e. Launch an occurrence and check its announcement
+
+```bash
+dtc events launch status <event>
+dtc events launch now <event> --yes --if-match '"rev-123"'
+dtc events launch now <event> --yes --if-match '"rev-123"' --youtube-url https://youtu.be/VIDEO_ID
+```
+
+Use the event's public ID, slug, or UUID. Check the occurrence and start time with
+`status` before confirming a send, then copy its `if_match` value to `--if-match`.
+Omit that flag to launch from a fresh status read. `now` uses the YouTube video prepared for the
+current start unless you supply a specific HTTPS YouTube watch, live, or short
+link. The command updates attendee **Join** and queues the same audience
+announcement with the native Q&A link as the T−10 workflow. Repeating the current
+launch link reuses its job, including when T−10 queued it first.
+
+- `status` is read-only and needs the existing `events.manage.detail` scope.
+  `now` also needs an explicitly scoped `events.launch.send` credential with
+  `event_registrants.manage_events` and `core.access_studio`. Human operators
+  must be active staff. Existing publishing credentials need an explicit scope grant
+  through the normal management credential approval process before they can launch.
+- `enqueued: true` means the website saved a durable job. Use `status` for the
+  latest job's ID, attempts, and error code. A failed job with pending members has
+  an incomplete submission. `relay_accepted` counts members whose current
+  states show Relay acceptance, excluding pending and suppressed members.
+  `delivery_states` breaks out provider acceptance,
+  delivery, suppression and ambiguity, while `delivery_failed` counts terminal
+  delivery failures. `matches_current_join` tells you whether the batch refers to
+  the current Join link.
+- The read uses `GET /api/v1/admin/events/<event>?view=launch`. The write uses the
+  resolved Event UUID in `POST /api/v1/admin/events/<uuid>/launch` with
+  `If-Match` from status and an `Idempotency-Key`. A `revision_conflict` means
+  the event, prepared link, or launch job changed. Read status again before deciding
+  whether to launch. Replaying an identical request with the same key returns the
+  original queue result.
+- On a deployed site use `status` for verification. Run launch tests with a
+  synthetic audience and fake Relay in an isolated test database.
+
 ## 7. Newsletter consent sync to Relay
 
 - `newsletter_consent` is stored on each `EventRegistration` row and pushed to Relay

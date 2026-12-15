@@ -1201,6 +1201,35 @@
         ],
         "type": "object"
       },
+      "EventAdminDetail": {
+        "properties": {
+          "event": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "type": "object"
+      },
+      "EventAdminRead": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EventAdminDetail"
+          },
+          {
+            "properties": {
+              "launch": {
+                "$ref": "#/components/schemas/EventLaunchStatus"
+              }
+            },
+            "required": [
+              "launch"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "EventIdentity": {
         "additionalProperties": false,
         "properties": {
@@ -1307,6 +1336,152 @@
           "page_size",
           "total_count"
         ],
+        "type": "object"
+      },
+      "EventLaunchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true
+          },
+          "youtube_url": {
+            "description": "Optional override of the prepared video.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "EventLaunchResult": {
+        "properties": {
+          "enqueued": {
+            "type": "boolean"
+          },
+          "event_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "join_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event_id",
+          "join_url",
+          "job_id",
+          "enqueued",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "EventLaunchStatus": {
+        "properties": {
+          "event": {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "public_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "slug": {
+                "type": "string"
+              },
+              "start_datetime": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "if_match": {
+            "description": "Pass as If-Match to launch.",
+            "type": "string"
+          },
+          "job": {
+            "properties": {
+              "attempts": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "delivery_failed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "delivery_states": {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "last_error_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "matches_current_join": {
+                "type": "boolean"
+              },
+              "relay_accepted": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "join_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "launch_available": {
+            "type": "boolean"
+          },
+          "prepared_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "EventLivestreamResponse": {
@@ -13286,12 +13461,25 @@
     "/events/{event_id}": {
       "get": {
         "operationId": "events.manage.detail",
+        "parameters": [
+          {
+            "description": "Return only the current event launch and batch status.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "enum": [
+                "launch"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EventAdminDetail"
+                  "$ref": "#/components/schemas/EventAdminRead"
                 }
               }
             },
@@ -14129,6 +14317,188 @@
         "x-concurrency": "none",
         "x-django-permission": "event_registrants.manage_events",
         "x-idempotency": "optional",
+        "x-rate-class": "write",
+        "x-rate-cost": 1
+      }
+    },
+    "/events/{event_id}/launch": {
+      "post": {
+        "operationId": "events.launch.send",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"rev-[1-9][0-9]*\"$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventLaunchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventLaunchResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "events.launch.send"
+            ]
+          }
+        ],
+        "summary": "Launch one occurrence and queue its attendee announcement",
+        "x-audit-action": "events.admin.launched",
+        "x-capability-key": "events.launch.send",
+        "x-concurrency": "if_match",
+        "x-django-permission": "event_registrants.manage_events",
+        "x-idempotency": "required",
         "x-rate-class": "write",
         "x-rate-cost": 1
       }

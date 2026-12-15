@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from uuid import UUID
 
 from community_base.events.audiences import occurrence_invitation_exclusions
 from community_base.events.models import Event, EventRegistration, SeriesOccurrenceOptOut
@@ -171,6 +172,7 @@ def _latest_launch(event_id: int) -> JobIntent | None:
 
 @dataclass(frozen=True)
 class LaunchResult:
+    job_id: UUID
     stream_url: str
     repeat: bool
     pending: int
@@ -220,6 +222,7 @@ def _launch_result(job: JobIntent, stream_url: str, *, repeat: bool) -> LaunchRe
         pending = 0
     suppressed = states[EmailDelivery.State.SUPPRESSED]
     return LaunchResult(
+        job_id=job.pk,
         stream_url=stream_url,
         repeat=repeat,
         pending=pending,

@@ -505,6 +505,7 @@ urlpatterns = [
         name="admin-event-registrations-totals",
     ),
     path("events/<str:event_id>", event_item, name="admin-event-detail"),
+    path("events/<uuid:event_id>/launch", event_views.event_launch, name="admin-event-launch"),
     path(
         "events/<str:event_id>/livestream",
         livestream_api.livestream_item,

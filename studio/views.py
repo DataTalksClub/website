@@ -1648,7 +1648,7 @@ def event_identity_detail(request: HttpRequest, event_id: uuid.UUID) -> HttpResp
     return _render_event_identity(request, event)
 
 
-@capability_required("events.manage.update")
+@capability_required("events.launch.send")
 def event_launch(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
     if not has_studio_capability(request, "events.identity.detail"):
         return HttpResponse("Studio access denied", status=403)
@@ -1793,7 +1793,7 @@ def _render_event_identity(
         zone = ZoneInfo(event.timezone)
     except (ValueError, ZoneInfoNotFoundError):
         zone = ZoneInfo(DEFAULT_TIMEZONE)
-    can_launch = launch_available(event) and has_studio_capability(request, "events.manage.update")
+    can_launch = launch_available(event) and has_studio_capability(request, "events.launch.send")
     return render(
         request,
         "studio/event_identity_detail.html",

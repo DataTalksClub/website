@@ -515,6 +515,81 @@ def _privacy_erasure_schemas() -> dict[str, Any]:
     }
 
 
+def _event_launch_schemas() -> dict[str, Any]:
+    url = {"type": "string", "format": "uri"}
+    nullable_url = {"anyOf": [url, {"type": "null"}]}
+    uuid = {"type": "string", "format": "uuid"}
+    count = {"type": "integer", "minimum": 0}
+    return {
+        "EventAdminDetail": {
+            "type": "object",
+            "required": ["event"],
+            "properties": {"event": {"type": "object"}},
+        },
+        "EventAdminRead": {
+            "oneOf": [
+                {"$ref": "#/components/schemas/EventAdminDetail"},
+                {
+                    "type": "object",
+                    "required": ["launch"],
+                    "properties": {"launch": {"$ref": "#/components/schemas/EventLaunchStatus"}},
+                },
+            ]
+        },
+        "EventLaunchStatus": {
+            "type": "object",
+            "properties": {
+                "event": {
+                    "type": "object",
+                    "properties": {
+                        "id": uuid,
+                        "public_id": {"type": ["integer", "null"]},
+                        "slug": {"type": "string"},
+                        "start_datetime": {"type": "string", "format": "date-time"},
+                    },
+                },
+                "if_match": {"type": "string", "description": "Pass as If-Match to launch."},
+                "launch_available": {"type": "boolean"},
+                "join_url": nullable_url,
+                "prepared_url": nullable_url,
+                "job": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "id": uuid,
+                        "status": {"type": "string"},
+                        "attempts": count,
+                        "last_error_code": {"type": ["string", "null"]},
+                        "matches_current_join": {"type": "boolean"},
+                        "relay_accepted": count,
+                        "delivery_failed": count,
+                        "delivery_states": {"type": "object", "additionalProperties": count},
+                    },
+                },
+            },
+        },
+        "EventLaunchRequest": {
+            "type": "object",
+            "required": ["confirmed"],
+            "additionalProperties": False,
+            "properties": {
+                "confirmed": {"const": True},
+                "youtube_url": {**url, "description": "Optional override of the prepared video."},
+            },
+        },
+        "EventLaunchResult": {
+            "type": "object",
+            "required": ["event_id", "join_url", "job_id", "enqueued", "replayed"],
+            "properties": {
+                "event_id": uuid,
+                "join_url": url,
+                "job_id": uuid,
+                "enqueued": {"type": "boolean"},
+                "replayed": {"type": "boolean"},
+            },
+        },
+    }
+
+
 def generate_document() -> dict[str, Any]:
     paths: dict[str, Any] = {}
     for capability in CAPABILITY_REGISTRY:
@@ -582,6 +657,24 @@ def generate_document() -> dict[str, Any]:
         parameters = slack_parameters(capability.key, parameters)
         if capability.key == "events.manage.list":
             parameters.extend(_event_list_parameters())
+        if capability.key == "events.manage.detail":
+            parameters.append(
+                {
+                    "name": "view",
+                    "in": "query",
+                    "description": "Return only the current event launch and batch status.",
+                    "schema": {"type": "string", "enum": ["launch"]},
+                }
+            )
+        if capability.key == "events.launch.send":
+            parameters.append(
+                {
+                    "name": "event_id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string", "format": "uuid"},
+                }
+            )
         if capability.key == "academy.report":
             parameters.extend(
                 {
@@ -660,6 +753,7 @@ def generate_document() -> dict[str, Any]:
                 **_resource_page_schemas(),
                 **_project_repo_schemas(),
                 **_privacy_erasure_schemas(),
+                **_event_launch_schemas(),
                 "EventSpeakerTitleUpdate": {
                     "type": "object",
                     "additionalProperties": False,

@@ -30,6 +30,7 @@ from .admin_services import (
     update_speaker_title,
     upload_event_banner,
 )
+from .launch_operations import launch_event_now
 from .picture_services import generate_event_pictures
 from .series_admin_services import (
     attach_event_to_series_admin,
@@ -155,7 +156,7 @@ EVENT_ADMIN_CAPABILITIES = (
         studio_method="GET",
         api_route="/api/v1/admin/events/{event_id}",
         api_method="GET",
-        schema="EventAdminDetail",
+        schema="EventAdminRead",
         audit_action="events.admin.viewed",
     ),
     _cap(
@@ -172,6 +173,33 @@ EVENT_ADMIN_CAPABILITIES = (
         audit_action="events.admin.updated",
         idempotency=IdempotencyPolicy.OPTIONAL,
         rate_class="write",
+    ),
+    Capability(
+        key="events.launch.send",
+        description="Launch one occurrence and queue its attendee announcement",
+        service_kind=ServiceKind.COMMAND,
+        service=launch_event_now,
+        django_permission="event_registrants.manage_events",
+        studio=AdapterMetadata(
+            route="studio:event-launch", method="POST", operation_id="events.launch.send.html"
+        ),
+        admin_api=AdapterMetadata(
+            route="/api/v1/admin/events/{event_id}/launch",
+            method="POST",
+            operation_id="events.launch.send",
+            scopes=("events.launch.send",),
+            request_schema="EventLaunchRequest",
+            result_schema="EventLaunchResult",
+            writable_fields=("confirmed", "youtube_url"),
+            rate_class="write",
+            success_status=202,
+        ),
+        idempotency=IdempotencyPolicy.REQUIRED,
+        concurrency=ConcurrencyPolicy.IF_MATCH,
+        audit_action="events.admin.launched",
+        redacted_fields=_REDACTED,
+        test_factory=dict,
+        function_policy=staff_or_active_principal,
     ),
     _cap(
         key="events.manage.publish",

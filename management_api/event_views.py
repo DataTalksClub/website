@@ -10,6 +10,7 @@ from community_base.kernel.services import ServiceContext
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
+from core.idempotency import IdempotencyConflict, IdempotencyInProgress, execute_idempotent
 from events.admin_services import DataOpsCardKey, EventAdminError
 from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
@@ -21,10 +22,13 @@ from management_api.authentication import (
     complete_capability_admission,
     mark_used,
 )
+from management_api.concurrency import require_if_match
 from management_api.dispatch import _classify_unhandled_error, admin_capability
 from management_api.errors import APIError, error_response, permission_denied, strip_cors
 from management_api.json_input import parse_json_object
+from management_api.views import _idempotency_key, _idempotency_scope
 from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.services import principal_has_permission
 from management_registry import CAPABILITY_REGISTRY
 
 logger = logging.getLogger(__name__)
@@ -131,7 +135,49 @@ def _dataops_card_key(request: Any, raw: Any) -> DataOpsCardKey:
 
 @admin_capability("events.manage.detail")
 def event_detail(request: Any, event_id: str) -> JsonResponse:
-    return _invoke(request, "events.manage.detail", {}, event_id=event_id)
+    return _invoke(
+        request, "events.manage.detail", {"view": request.GET.get("view")}, event_id=event_id
+    )
+
+
+@admin_capability("events.launch.send")
+def event_launch(request: Any, event_id: uuid.UUID) -> JsonResponse:
+    principal = request.api_identity.principal
+    if not principal_has_permission(principal, "core.access_studio") or (
+        principal.kind == APIPrincipal.Kind.HUMAN and not principal.user.is_staff
+    ):
+        raise permission_denied()
+    capability = request.management_capability
+    payload = parse_json_object(request, max_bytes=4096)
+    if set(payload) - set(capability.admin_api.writable_fields):
+        raise APIError(400, "invalid_fields", "The request fields are invalid.")
+    if payload.get("confirmed") is not True:
+        raise APIError(400, "confirmation_required", "Confirm the attendee announcement.")
+    if "youtube_url" in payload and (
+        not isinstance(payload["youtube_url"], str) or not payload["youtube_url"].strip()
+    ):
+        raise APIError(400, "invalid_youtube_url", "Supply a nonempty YouTube video URL.")
+    key = _idempotency_key(request)
+    if len(request.headers.get("If-Match", "")) > 45:
+        raise APIError(400, "invalid_if_match", "If-Match must contain one strong revision ETag.")
+    revision = require_if_match(request)
+    context = ServiceContext.from_current(
+        actor_ref=f"api_principal:{principal.pk}", idempotency_key=key
+    )
+    try:
+        result = execute_idempotent(
+            scope=_idempotency_scope(request, capability),
+            key=key,
+            request={"event_id": str(event_id), "revision": str(revision), **payload},
+            command=lambda: capability.service(
+                {**payload, "revision": revision}, event_id=event_id, context=context
+            ),
+        )
+    except EventAdminError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    except (IdempotencyConflict, IdempotencyInProgress) as exc:
+        raise APIError(409, "idempotency_conflict", "The idempotency request conflicts.") from exc
+    return JsonResponse({**result.value, "replayed": result.replayed}, status=202)
 
 
 @admin_capability("events.manage.update")

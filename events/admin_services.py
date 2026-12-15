@@ -758,6 +758,10 @@ def get_event_detail(
     target = event_id if event_id is not None else (payload or {}).get("event_id")
     if target is None:
         raise EventAdminError("event_id is required.")
+    if (payload or {}).get("view") == "launch":
+        from .launch_operations import read_launch_status
+
+        return read_launch_status(target)
     event = _resolve_event(target, queryset=admin_event_queryset())
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
@@ -1161,6 +1165,11 @@ def publish_prepared_stream(
     return event
 
 
+def lock_event_for_launch(event_id: uuid.UUID) -> Event:
+    """Lock the exact occurrence inside the surrounding launch transaction."""
+    return _resolve_event(event_id, queryset=Event.objects.select_for_update())
+
+
 def _stream_target(event_id: uuid.UUID, stream_url: str) -> tuple[Event, str]:
     from events.launch_mail import launch_available
     from events.stream_location import youtube_stream_url
@@ -1168,7 +1177,7 @@ def _stream_target(event_id: uuid.UUID, stream_url: str) -> tuple[Event, str]:
     canonical = youtube_stream_url(stream_url)
     if not canonical:
         raise EventAdminError("Enter an HTTPS YouTube watch, live, or youtu.be URL.")
-    event = _resolve_event(event_id, queryset=Event.objects.select_for_update())
+    event = lock_event_for_launch(event_id)
     if not launch_available(event):
         raise EventAdminError("Only scheduled or live online events can be launched.", status=409)
     return event, canonical
