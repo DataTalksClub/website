@@ -24,8 +24,9 @@ stderr. Retry the named management command after Relay recovers.
 Staging disables periodic Docker exec checks on both containers. Each Gunicorn
 worker checks configuration, database availability and migrations before it
 accepts traffic. Compose starts the job container after web starts. Its
-`staging-worker` entrypoint derives the paired web container from Coolify's
-resource UUID and rollout timestamp. It waits for HTTP 200 on that container's
+`staging-worker` entrypoint resolves `web.<COOLIFY_RESOURCE_UUID>` on the
+private Compose network. Coolify timestamps the containers independently.
+The gate waits for a single web address and HTTP 200 on that container's
 port 8000 at `/health/ready` with the exact source SHA and image digest. Only
 then does it replace itself with the usual worker entrypoint. Invalid names or
 release identities fail closed. After ten minutes without readiness it exits

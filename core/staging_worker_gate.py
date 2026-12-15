@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import time
 
 from deploy.development_target import DEVELOPMENT_HOSTNAME
@@ -13,18 +14,27 @@ from deploy.development_target import DEVELOPMENT_HOSTNAME
 
 def web_container() -> str:
     # Docker's shared coolify network has several unrelated services called
-    # "web". Coolify gives this Compose pair a common resource and rollout ID.
+    # "web". Scope Docker DNS to this resource's private network. Coolify
+    # timestamps web and worker independently, sometimes a second apart.
     resource = os.environ["COOLIFY_RESOURCE_UUID"]
     worker = os.environ["COOLIFY_CONTAINER_NAME"]
     if not re.fullmatch(r"[a-z0-9]+", resource) or not re.fullmatch(
         rf"worker-{resource}-[0-9]{{8}}T[0-9]{{6}}", worker
     ):
         raise SystemExit("Cannot identify the matching staging web container")
-    return "web-" + worker.removeprefix("worker-")
+    return f"web.{resource}"
 
 
 def ready(host: str, sha: str, digest: str) -> bool:
-    connection = http.client.HTTPConnection(host, 8000, timeout=5)
+    # An overlapping rollout can advertise two web addresses. Wait for one
+    # target and pin the HTTP request to that lookup, then validate the release.
+    try:
+        addresses = set(socket.gethostbyname_ex(host)[2])
+    except OSError:
+        return False
+    if len(addresses) != 1:
+        return False
+    connection = http.client.HTTPConnection(addresses.pop(), 8000, timeout=5)
     try:
         connection.request("GET", "/health/ready", headers={"Host": DEVELOPMENT_HOSTNAME})
         response = connection.getresponse()

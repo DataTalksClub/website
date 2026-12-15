@@ -19,15 +19,51 @@ ENV = {
     "SOURCE_SHA": SHA,
     "IMAGE_DIGEST": DIGEST,
 }
-WEB = "web-test123-20261215T193100"
+WEB = "web.test123"
+WEB_IP = "10.0.6.3"
 
 
 @patch.dict(os.environ, ENV)
 class StagingWorkerTests(SimpleTestCase):
+    def test_independent_web_and_worker_timestamps_resolve_on_private_network(self):
+        with (
+            patch.dict(os.environ, COOLIFY_CONTAINER_NAME="worker-test123-20261215T201941"),
+            patch.object(
+                gate.socket,
+                "gethostbyname_ex",
+                return_value=("web-test123-20261215T201940", [], [WEB_IP]),
+            ) as resolve,
+            patch.object(gate.http.client, "HTTPConnection") as connect,
+        ):
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(
+                {"status": "ready", "source_sha": SHA, "image_digest": DIGEST}
+            ).encode()
+            self.assertTrue(gate.ready(gate.web_container(), SHA, DIGEST))
+            resolve.assert_called_once_with("web.test123")
+            connect.assert_called_once_with(WEB_IP, 8000, timeout=5)
+
+    def test_unavailable_or_ambiguous_dns_is_retried_without_connecting(self):
+        with (
+            patch.object(
+                gate.socket,
+                "gethostbyname_ex",
+                side_effect=[OSError(), (WEB, [], []), (WEB, [], [WEB_IP, "10.0.6.5"])],
+            ),
+            patch.object(gate.http.client, "HTTPConnection") as connect,
+        ):
+            for _ in range(3):
+                self.assertFalse(gate.ready(WEB, SHA, DIGEST))
+            connect.assert_not_called()
+
     def test_matching_container_and_release_only(self):
         self.assertEqual(gate.web_container(), WEB)
         ready = {"status": "ready", "source_sha": SHA, "image_digest": DIGEST}
-        with patch.object(gate.http.client, "HTTPConnection") as connect:
+        with (
+            patch.object(gate.socket, "gethostbyname_ex", return_value=(WEB, [], [WEB_IP])),
+            patch.object(gate.http.client, "HTTPConnection") as connect,
+        ):
             client = connect.return_value
             response = client.getresponse.return_value
             for status, body, expected in (
@@ -46,7 +82,7 @@ class StagingWorkerTests(SimpleTestCase):
             self.assertFalse(gate.ready(WEB, SHA, DIGEST))
             client.getresponse.side_effect = ConnectionRefusedError()
             self.assertFalse(gate.ready(WEB, SHA, DIGEST))
-            connect.assert_called_with(WEB, 8000, timeout=5)
+            connect.assert_called_with(WEB_IP, 8000, timeout=5)
             client.request.assert_called_with(
                 "GET", "/health/ready", headers={"Host": DEVELOPMENT_HOSTNAME}
             )
