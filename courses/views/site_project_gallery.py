@@ -643,7 +643,7 @@ def _assignment_max_score(project: Project) -> int | None:
 def _build_assignment_max_scores() -> dict[int, int | None]:
     """Read each rubric's maximum with the set, explicit, legacy precedence."""
 
-    from courses.models.project import ReviewCriteria
+    from courses.models.project import ReviewCriteria, normalize_stored_criteria
 
     def options_for(group: str, **filters) -> Subquery:
         return Subquery(
@@ -654,31 +654,31 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
             .values("options_rows")
         )
 
-    projects = (
-        Project.objects.select_related("criteria_set")
-        .only("id", "evaluation_criteria", "criteria_set_id", "criteria_set__criteria")
-        .annotate(
-            assigned_options=options_for(
-                "project_assignments__project_id", project_assignments__project_id=OuterRef("pk")
-            ),
-            legacy_options=Case(
-                When(
-                    course__curriculum_format="legacy",
-                    then=options_for("course_id", course_id=OuterRef("course_id")),
-                )
-            ),
-        )
+    projects = Project.objects.annotate(
+        assigned_options=options_for(
+            "project_assignments__project_id", project_assignments__project_id=OuterRef("pk")
+        ),
+        legacy_options=Case(
+            When(
+                course__curriculum_format="legacy",
+                then=options_for("course_id", course_id=OuterRef("course_id")),
+            )
+        ),
+    ).values_list(
+        "id",
+        "evaluation_criteria",
+        "criteria_set__criteria",
+        "assigned_options",
+        "legacy_options",
     )
     scored: dict[int, int | None] = {}
-    for assignment in projects:
-        yaml_criteria = project_yaml_criteria(assignment)
+    for project_id, evaluation_criteria, set_criteria, assigned, legacy in projects:
+        yaml_criteria = normalize_stored_criteria(set_criteria or list(evaluation_criteria or []))
         if yaml_criteria:
-            scored[assignment.pk] = (
-                sum(max_points(criterion) for criterion in yaml_criteria) or None
-            )
+            scored[project_id] = sum(max_points(criterion) for criterion in yaml_criteria) or None
         else:
-            options = assignment.assigned_options or assignment.legacy_options or ()
-            scored[assignment.pk] = _options_max_score(options)
+            options = assigned or legacy or ()
+            scored[project_id] = _options_max_score(options)
     return scored
 
 

@@ -9,6 +9,7 @@ map for all of them. These tests pin the single read and the labels it feeds.
 from datetime import timedelta
 from unittest import mock
 
+from community_base.coursework.models import ReviewCriteriaSet
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -158,6 +159,24 @@ class GalleryMaxScoresTests(TestCase):
         self.assertLessEqual(len(captured), 6, [entry["sql"][:120] for entry in captured])
         with self.assertNumQueries(0):
             self.assertEqual(gallery_view.assignment_max_scores(), scored)
+
+    def test_bulk_scores_prefer_the_reusable_set_without_loading_project_instances(self):
+        project = self.yaml_project
+        project.criteria_set = ReviewCriteriaSet.objects.create(
+            slug="shared-score",
+            title="Shared score",
+            criteria=[
+                *project.evaluation_criteria,
+                {**project.evaluation_criteria[0], "id": "docs"},
+            ],
+        )
+        project.save(update_fields=["criteria_set"])
+
+        with self.assertNumQueries(1), mock.patch.object(Project, "from_db") as hydrate:
+            scores = gallery_view._build_assignment_max_scores()
+
+        hydrate.assert_not_called()
+        self.assertEqual(scores[project.pk], 10)
 
     def test_page_build_reads_max_scores_once(self):
         from django.core.cache import caches
