@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 from allauth.account.auth_backends import AuthenticationBackend
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
@@ -10,6 +12,11 @@ from accounts.development_owner import is_exact_development_owner
 from accounts.identity_values import normalize_account_email
 from accounts.models import User
 from accounts_ext.models import IdentityState
+
+# Bound only while Django resolves the session user for an onboarding action POST.
+action_post_member_scope: ContextVar[tuple[str, bool] | None] = ContextVar(
+    "action_post_member_scope", default=None
+)
 
 
 class DurableAccountBackend(AuthenticationBackend):
@@ -25,13 +32,27 @@ class DurableAccountBackend(AuthenticationBackend):
         as a separate lookup would.
         """
 
-        try:
-            user = User._default_manager.select_related("identity", "learner_profile").get(
-                pk=user_id
+        scope = action_post_member_scope.get()
+        users = User._default_manager.select_related("identity", "learner_profile")
+        if scope is not None:
+            from onboarding.services import action_post_user_queryset
+
+            campaign, newsletter_offer = scope
+            users = action_post_user_queryset(
+                users, campaign=campaign, newsletter_offer=newsletter_offer
             )
+        try:
+            user = users.get(pk=user_id)
         except User.DoesNotExist:
             return None
-        return user if self.user_can_authenticate(user) else None
+        if not self.user_can_authenticate(user):
+            return None
+        if scope is not None:
+            from onboarding.services import remember_action_post_member
+
+            campaign, newsletter_offer = scope
+            remember_action_post_member(user, campaign=campaign, newsletter_offer=newsletter_offer)
+        return user
 
     def _authenticate(self, request, **credentials):
         password = credentials.get("password") or ""

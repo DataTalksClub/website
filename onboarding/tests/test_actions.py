@@ -21,14 +21,18 @@ from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration
+from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
 from accounts.tests.relay_fixtures import NEWSLETTER_KEY, RELAY_SETTINGS
 from accounts.tests.test_downloads_catalog import DE, DownloadsBase
+from accounts_ext.models import IdentityState
 from core.models import PendingNewsletterSignup
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.email_verification import EmailVerification
@@ -37,8 +41,9 @@ from courses.models.pending_registration import PendingCourseRegistration
 from courses.services import email_verification, registration_flow
 from event_registrants.models import EventOperatorConfig, RegistrationRule
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
-from onboarding import services
+from onboarding import entry, jobs, services
 from onboarding.models import PendingIntent
+from onboarding.views import SESSION_INTENTS
 
 #: Every questionnaire is the profile step (intake 2955fb98): a short bio and
 #: optional links, for the Slack request and every other signup alike.
@@ -382,6 +387,52 @@ class CourseOnEngineTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             return client.post(_confirm_path(email))
 
+    def test_signed_in_action_reads_the_member_once_and_keeps_first_touch_proof(self):
+        email = _address("course-action-member")
+        member = _ready_member(email, bio=False, confirmed=False)
+        self.client.force_login(member)
+        start = self.client.post(self.action, self._payload(email))
+        self.assertEqual(start["Location"], "/onboarding/course/")
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.post(start["Location"], PROFILE)
+        user_reads = [
+            query["sql"]
+            for query in captured.captured_queries
+            if query["sql"].startswith("SELECT") and 'FROM "accounts_user"' in query["sql"]
+        ]
+        self.assertEqual(len(user_reads), 1)
+        self.assertIn('"account_emailaddress"', user_reads[0])
+        self.assertIn('"courses_emailverification"', user_reads[0])
+
+        intent = PendingIntent.objects.get(user=member)
+        self.assertIsNone(intent.completed_at)
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.assertEqual(response["Location"], reverse("onboarding:sent", args=[intent.public_id]))
+        session = self.client.session
+        self.assertNotIn("course", session.get(entry.SESSION_CARRY, {}))
+        self.assertIn(str(intent.public_id), session[SESSION_INTENTS])
+        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
+        self.assertEqual(delivery.state, EmailDelivery.State.PENDING)
+        self.assertTrue(
+            JobIntent.objects.filter(
+                handler=jobs.DELIVER_HANDLER, payload={"delivery_id": str(delivery.pk)}
+            ).exists()
+        )
+
+    def test_action_does_not_use_preloaded_proof_for_a_quarantined_session(self):
+        member = _ready_member(_address("course-action-quarantined"), bio=False)
+        self.client.force_login(member)
+        start = self.client.post(self.action, self._payload(member.email))
+        self.assertEqual(start["Location"], "/onboarding/course/")
+        IdentityState.objects.filter(user=member).update(
+            identity_state=IdentityState.States.QUARANTINED
+        )
+
+        self.assertEqual(self.client.post(start["Location"], PROFILE).status_code, 404)
+        self.assertFalse(PendingIntent.objects.exists())
+        self.assertFalse(CourseRegistration.objects.exists())
+
     def test_new_visitor_registers_once_after_the_link_with_one_email(self):
         email = _address("course-new")
         response = self.client.post(self.action, self._payload(email))
@@ -575,6 +626,21 @@ class NewsletterOnEngineTests(TestCase):
         answer = self._post_json(self.client, email).json()
         self.assertEqual(answer["status"], "subscribed")
         self.assertTrue(PendingNewsletterSignup.objects.filter(normalized_email=email).exists())
+
+    def test_action_proof_matches_the_literal_account_address(self):
+        email = "test_member@example.invalid"
+        member = User.objects.create_user(username=email, email=email)
+        EmailAddress.objects.create(user=member, email=email, primary=True, verified=False)
+        EmailAddress.objects.create(user=member, email="testXmember@example.invalid", verified=True)
+        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+        self.client.force_login(member)
+
+        response = self.client.post("/onboarding/newsletter/", {**PROFILE, "newsletter": "on"})
+
+        intent = PendingIntent.objects.get(user=member)
+        self.assertIsNone(intent.completed_at)
+        self.assertEqual(response["Location"], reverse("onboarding:sent", args=[intent.public_id]))
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
 
 class FollowUpCopyTests(TestCase):

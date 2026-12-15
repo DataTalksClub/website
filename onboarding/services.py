@@ -50,6 +50,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, router, transaction
 from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Upper
+from django.db.models.lookups import Exact
 from django.urls import reverse
 from django.utils import timezone
 
@@ -195,6 +197,38 @@ _MEMBER_STATE_ATTR = "_onboarding_member_state"
 _NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 
 
+def action_post_user_queryset(users: Any, *, campaign: str, newsletter_offer: bool) -> Any:
+    """Fetch action preflight fields with the authenticated user's own row."""
+
+    email = OuterRef("email")
+    return users.annotate(
+        **_member_annotations(
+            email=email,
+            email_norm=email,
+            course_campaign=campaign,
+            newsletter_history_needed=newsletter_offer,
+        )
+    )
+
+
+def remember_action_post_member(user: Any, *, campaign: str, newsletter_offer: bool) -> None:
+    email = user.email or ""
+    if not email or not email.isascii() or normalized(email) != email:
+        # The regular lookup uses Python's exact address normalization.
+        return
+    from courses.models.learner_profile import learner_profile_for
+
+    state = _member_state_from_row(
+        user,
+        learner_profile_for(user),
+        slack_join=None,
+        course_campaign=campaign,
+        newsletter_offer=newsletter_offer,
+        newsletter_history_needed=newsletter_offer and _needs_newsletter_history(user),
+    )
+    setattr(user, _MEMBER_STATE_ATTR, state)
+
+
 def member_state(
     user: Any,
     *,
@@ -228,15 +262,69 @@ def member_state(
         and (not course_campaign or cached.course_campaign == course_campaign)
     ):
         return cached
-    from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
+
+    from courses.models.learner_profile import LearnerProfile, learner_profile_for
+
+    newsletter_history_needed = bool(
+        (slack_join or newsletter_offer) and _needs_newsletter_history(user)
+    )
+    users = get_user_model().objects.filter(pk=user.pk)
+    profile_cached = LearnerProfile.user.field.remote_field.is_cached(user)
+    if not profile_cached:
+        users = users.select_related("learner_profile")
+    selected = ("pk", "is_active") if profile_cached else ("pk", "is_active", "learner_profile")
+    users = users.only(*selected)
+    row = users.annotate(
+        **_member_annotations(
+            email=email,
+            email_norm=normalized(email),
+            slack_join=slack_join,
+            course_campaign=course_campaign,
+            newsletter_history_needed=newsletter_history_needed,
+        )
+    ).first()
+    if row is None:
+        return _NO_MEMBER
+    profile = learner_profile_for(user if profile_cached else row)
+    if not profile_cached:
+        if profile is not None:
+            profile.user = user
+        LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
+    state = _member_state_from_row(
+        row,
+        profile,
+        slack_join=slack_join,
+        course_campaign=course_campaign,
+        newsletter_offer=newsletter_offer,
+        newsletter_history_needed=newsletter_history_needed,
+    )
+    if slack_join != "panel":
+        setattr(user, _MEMBER_STATE_ATTR, state)
+    return state
+
+
+def _needs_newsletter_history(user: Any) -> bool:
+    return (
+        newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF
+        and user.newsletter_preference_changed_at is None
+    )
+
+
+def _member_annotations(
+    *,
+    email: str | OuterRef,
+    email_norm: str | OuterRef,
+    course_campaign: str,
+    newsletter_history_needed: bool,
+    slack_join: Literal["panel", "submit"] | None = None,
+) -> dict[str, Any]:
+    from allauth.socialaccount.models import SocialAccount
 
     from courses.models.cohort import CourseRegistration, Enrollment
     from courses.models.email_verification import EmailVerification
-    from courses.models.learner_profile import LearnerProfile, learner_profile_for
     from slack_access.models import Application
 
-    email_norm = normalized(email)
     completion_fields: dict[str, Any] = {}
     if slack_join != "panel":
         completion_fields = {
@@ -259,29 +347,20 @@ def member_state(
         )
     applications = Application.objects.filter(user_id=OuterRef("pk"))
     slack_fields: dict[str, Any] = {"_ob_slack_app": Exists(applications)}
-    newsletter_history: dict[str, Any] = {}
-    if slack_join or newsletter_offer:
+    if newsletter_history_needed:
         from community_base.events.models import EventRegistration
 
-        if (
-            newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF
-            and user.newsletter_preference_changed_at is None
-        ):
-            newsletter_history["_ob_newsletter_history"] = Exists(
-                CourseRegistration.objects.filter(
-                    Q(user_id=OuterRef("pk"))
-                    | (Q(email_normalized=email_norm) if email_norm else Q()),
-                    accepted_newsletter=True,
-                )
-            ) | Exists(
-                EventRegistration.objects.filter(
-                    Q(user_id=OuterRef("pk"))
-                    | (Q(normalized_email=email_norm) if email_norm else Q()),
-                    newsletter_consent=True,
-                )
+        completion_fields["_ob_newsletter_history"] = Exists(
+            CourseRegistration.objects.filter(
+                Q(user_id=OuterRef("pk")) | (Q(email_normalized=email_norm) if email_norm else Q()),
+                accepted_newsletter=True,
             )
-        else:
-            newsletter_history["_ob_newsletter_history"] = Value(True)
+        ) | Exists(
+            EventRegistration.objects.filter(
+                Q(user_id=OuterRef("pk")) | (Q(normalized_email=email_norm) if email_norm else Q()),
+                newsletter_consent=True,
+            )
+        )
     if slack_join:
         from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
         from accounts_ext.models import IdentityState
@@ -296,39 +375,35 @@ def member_state(
                 )
             ),
         }
-    users = get_user_model().objects.filter(pk=user.pk)
-    profile_cached = LearnerProfile.user.field.remote_field.is_cached(user)
-    if not profile_cached:
-        users = users.select_related("learner_profile")
-    selected = ("pk", "is_active") if profile_cached else ("pk", "is_active", "learner_profile")
-    users = users.only(*selected)
-    row: Any = users.annotate(
-        _ob_verified=(
-            Exists(
-                EmailAddress.objects.filter(
-                    user_id=OuterRef("pk"), email__iexact=email, verified=True
-                )
-            )
-            if email
-            else Value(False)
-        ),
-        _ob_slack_pi=Exists(
+    addresses = EmailAddress.objects.filter(user_id=OuterRef("pk"), verified=True)
+    if isinstance(email, OuterRef):
+        # SQLite's iexact uses LIKE and cannot escape wildcards in a column RHS.
+        addresses = addresses.filter(Exact(Upper("email"), Upper(email)))
+    else:
+        addresses = addresses.filter(email__iexact=email)
+    return {
+        "_ob_verified": Exists(addresses) if email else Value(False),
+        "_ob_slack_pi": Exists(
             PendingIntent.objects.filter(
                 user_id=OuterRef("pk"), action="slack", completed_at__isnull=False
-            ),
+            )
         ),
         **completion_fields,
         **slack_fields,
-        **newsletter_history,
-    ).first()
-    if row is None:
-        return _NO_MEMBER
-    profile = learner_profile_for(user if profile_cached else row)
-    if not profile_cached:
-        if profile is not None:
-            profile.user = user
-        LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
-    state = MemberState(
+    }
+
+
+def _member_state_from_row(
+    row: Any,
+    profile: LearnerProfile | None,
+    *,
+    slack_join: Literal["panel", "submit"] | None,
+    course_campaign: str,
+    newsletter_offer: bool,
+    newsletter_history_needed: bool,
+) -> MemberState:
+    asks_newsletter = newsletter_history_needed and not row._ob_newsletter_history
+    return MemberState(
         email_verified=bool(row._ob_verified),
         address_confirmed=bool(getattr(row, "_ob_confirmed", False)),
         profile=profile,
@@ -352,14 +427,11 @@ def member_state(
             if slack_join
             else None
         ),
-        asks_slack_newsletter=bool(slack_join and not row._ob_newsletter_history),
-        asks_newsletter=not row._ob_newsletter_history if newsletter_history else None,
+        asks_slack_newsletter=bool(slack_join and asks_newsletter),
+        asks_newsletter=asks_newsletter if slack_join or newsletter_offer else None,
         course_campaign=course_campaign,
         has_campaign_registration=bool(getattr(row, "_ob_campaign_reg", True)),
     )
-    if slack_join != "panel":
-        setattr(user, _MEMBER_STATE_ATTR, state)
-    return state
 
 
 def forget_member_state(user: Any) -> None:

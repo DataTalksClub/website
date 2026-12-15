@@ -6,7 +6,7 @@ from functools import lru_cache
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest, HttpResponse
-from django.urls import NoReverseMatch, reverse
+from django.urls import NoReverseMatch, Resolver404, resolve, reverse
 
 from accounts.identity_resolution import (
     identity_state_eligible,
@@ -30,7 +30,7 @@ class DurableAccountSessionMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         user = getattr(request, "user", None)
-        if user is None or not getattr(user, "is_authenticated", False):
+        if user is None or not _session_user_authenticated(request):
             return self.get_response(request)
         if identity_state_of(user) == IdentityState.States.ABSORBED:
             source_user_id = user.pk
@@ -73,6 +73,40 @@ class DurableAccountSessionMiddleware:
                 },
             )
         return self.get_response(request)
+
+
+def _session_user_authenticated(request: HttpRequest) -> bool:
+    """Resolve the lazy user with the member fields an action POST will read."""
+
+    if request.method != "POST" or not request.path_info.startswith("/onboarding/"):
+        return bool(request.user.is_authenticated)
+    try:
+        match = resolve(request.path_info, getattr(request, "urlconf", None))
+    except Resolver404:
+        return bool(request.user.is_authenticated)
+    if match.view_name != "onboarding:start":
+        return bool(request.user.is_authenticated)
+
+    from accounts.backends import action_post_member_scope
+    from onboarding.entry import carried
+    from onboarding.registry import get_handler
+
+    action = match.kwargs["action"]
+    handler = get_handler(action)
+    if handler is None:
+        return bool(request.user.is_authenticated)
+    carry = carried(request, action)
+    if handler.requires_context and carry is None:
+        return bool(request.user.is_authenticated)
+    campaign = ((carry or {}).get("context") or {}).get("campaign") if action == "course" else None
+    newsletter_offer = not handler.newsletter_is_action and (carry or {}).get("newsletter") is None
+    token = action_post_member_scope.set(
+        (campaign if isinstance(campaign, str) else "", newsletter_offer)
+    )
+    try:
+        return bool(request.user.is_authenticated)
+    finally:
+        action_post_member_scope.reset(token)
 
 
 def _record_session_rebound(*, source_user_id: int, survivor_user_id: int) -> None:
