@@ -212,6 +212,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/registration_flow.py",
     "courses/views/registration_panel.py",
     "courses/tests/test_registration_flow.py",
+    "courses/tests/test_registration_account_lookup.py",
     "accounts/tests/test_newsletter_decision.py",
     "courses/models/homework_solution.py",
     "courses/tests/test_homework_solutions.py",

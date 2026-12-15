@@ -556,6 +556,7 @@ module = [
     "courses.models.pending_registration",
     "courses.services.registration_flow",
     "courses.tests.test_registration_flow",
+    "courses.tests.test_registration_account_lookup",
     "courses.views.registration_panel",
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
