@@ -1,4 +1,8 @@
+import re
+
 from django.urls import reverse
+
+from courses.models import PeerReview
 
 from .project_list_view_base import ProjectListViewTestBase
 
@@ -22,6 +26,17 @@ class ProjectListViewTests(ProjectListViewTestBase):
         self.assert_project_list_response(response)
         self.assertTrue(response.context["has_submission"])
         self.assert_add_to_evaluation_visible(response)
+
+    def test_group_rows_span_exactly_the_table_columns(self):
+        # "100%" is not a percentage: it parses as 100 columns, and under
+        # ``table-layout: fixed`` each spare column took a share of the width
+        # left for the Project column, which collapsed to a few pixels for
+        # every signed-in learner on a desktop (found in the d3ddf544 review).
+        response = self.get_project_list_response(login=True)
+
+        self.assertContains(response, 'class="gallery-group-row"', status_code=200)
+        self.assertContains(response, 'colspan="4"')
+        self.assertNotContains(response, 'colspan="100%"')
 
 
 class ProjectListLinkViewTests(ProjectListViewTestBase):
@@ -84,7 +99,10 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
                 "enrollment_id": self.other_enrollment.id,
             },
         )
-        self.assertContains(response, leaderboard_url)
+        # The whole attributes, not substrings: both routes end as the literal
+        # paths do, and a path ending in "/" still contains its route -- as a
+        # 404 (intake d3ddf544).
+        self.assertContains(response, f'href="{leaderboard_url}"')
         eval_add_url = reverse(
             "cohort_projects_eval_add",
             kwargs={
@@ -94,7 +112,26 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
                 "submission_id": self.other_submission.id,
             },
         )
-        self.assertContains(response, eval_add_url)
+        self.assertContains(response, f'action="{eval_add_url}"')
+        self.assertNotContains(response, f'action="{eval_add_url}/"')
+
+    def test_rendered_review_form_action_adds_the_evaluation(self):
+        # The learner's path: the "Review" form posts where the page says.
+        self.submission.delete()
+        response = self.get_project_list_response(login=True)
+
+        action = re.search(r'action="([^"]*/eval/add/\d+)"', response.content.decode())
+
+        self.assertIsNotNone(action)
+        landed = self.client.post(action.group(1), follow=True)
+
+        self.assertEqual(landed.redirect_chain[0][1], 302)
+        self.assertEqual(landed.status_code, 200)
+        self.assertTrue(
+            PeerReview.objects.filter(
+                submission_under_evaluation=self.other_submission, optional=True
+            ).exists()
+        )
 
     def test_authenticated_list_reads_votes_once(self):
         from django.db import connection

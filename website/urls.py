@@ -567,6 +567,22 @@ urlpatterns = [
         course_aliases.shared_lesson_slash_redirect,
         name="shared-lesson-slash-redirect",
     ),
+    # The slashed spellings of the two slashless project review addresses: one evaluation
+    # form (``.../eval/<review id>``) and its add-review action (``.../eval/add/<submission
+    # id>``).  From 2026-12-13 to 2026-12-15 the site itself linked and posted to the slashed
+    # spelling, so open tabs, history and copied links carry it.  Declared here for the same
+    # reason as the two above; the review form is answered for GET/HEAD only, the action also
+    # replays a stale tab's POST with its method (308).
+    path(
+        "courses/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval/add/<int:submission_id>/",
+        course_aliases.project_review_add_slash_redirect,
+        name="project-review-add-slash-redirect",
+    ),
+    path(
+        "courses/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval/<int:review_id>/",
+        course_aliases.project_review_slash_redirect,
+        name="project-review-slash-redirect",
+    ),
     path(
         "<slug:course_slug>/",
         course_aliases.legacy_course_redirect,

@@ -365,6 +365,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.wiki_slash_alias": PERMANENT_REDIRECT,
     "courses.views.course_aliases.course_page_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.shared_lesson_slash_redirect": PERMANENT_REDIRECT,
+    # The slashed spelling of one project evaluation form and of its add-review
+    # action: a clean GET/HEAD is the usual one-hop 301; the action's 308 (a
+    # stale tab's POST) is an unsafe-method response and so is never shared.
+    "courses.views.course_aliases.project_review_slash_redirect": PERMANENT_REDIRECT,
+    "courses.views.course_aliases.project_review_add_slash_redirect": PERMANENT_REDIRECT,
     # A course's old gallery paths (/courses/<course>/projects and
     # .../projects/all): a GET/HEAD one-hop 301 to /courses/projects?course=
     # that resolves only a visible course and emits stable slug/query values,

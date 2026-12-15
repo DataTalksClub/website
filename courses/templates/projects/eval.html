@@ -101,7 +101,8 @@
         <div class="row-list">
           {% for review in selected_reviews %}
             <div class="list-row review-row">
-              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}/">
+              {# Literal path, not {% url %} (intake project-pages-speed). Byte-identical to reverse('cohort_projects_eval_submit'), which is slashless: a trailing slash here is a 404. #}
+              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}">
                 Review {{ review.submission_under_evaluation.enrollment.display_name }}'s submission
               </a>
               <span class="status-pill">{{ review.get_state_display }}</span>
@@ -129,7 +130,8 @@
         <div class="row-list">
           {% for review in assigned_reviews %}
             <div class="list-row review-row">
-              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}/">
+              {# Literal path, not {% url %} (intake project-pages-speed). Byte-identical to reverse('cohort_projects_eval_submit'), which is slashless: a trailing slash here is a 404. #}
+              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}">
                 Evaluate {{ review.submission_under_evaluation.enrollment.display_name }}'s submission
               </a>
               <span class="status-pill">{{ review.get_state_display }}</span>
@@ -153,7 +155,8 @@
         <div class="row-list">
           {% for review in selected_reviews %}
             <div class="list-row review-row">
-              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}/">
+              {# Literal path, not {% url %} (intake project-pages-speed). Byte-identical to reverse('cohort_projects_eval_submit'), which is slashless: a trailing slash here is a 404. #}
+              <a href="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/{{ review.id }}">
                 Evaluate {{ review.submission_under_evaluation.enrollment.display_name }}'s submission
               </a>
               <span class="status-pill">{{ review.get_state_display }}</span>

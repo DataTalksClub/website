@@ -409,6 +409,80 @@ def shared_lesson_slash_redirect(
     )
 
 
+def _require_cohort_project(course_slug: str, cohort_identifier: str, project_slug: str) -> None:
+    """Refuse a hop unless the cohort and its project are real: no target is inferred."""
+    smap = slug_map()
+    pair = (course_slug, cohort_identifier)
+    if pair not in smap.pairs:
+        raise Http404("No course matches the given query.")
+    if project_slug not in smap.projects.get(pair, frozenset()):
+        raise Http404("No project matches the given query.")
+
+
+@require_safe
+def project_review_slash_redirect(
+    request: HttpRequest,
+    course_slug: str,
+    cohort_identifier: str,
+    project_slug: str,
+    review_id: int,
+) -> HttpResponse:
+    """Answer ``.../project/<slug>/eval/<review id>/``, the slashed spelling of an evaluation form.
+
+    The peer-evaluation list linked that spelling from 2026-12-13 to 2026-12-15 while
+    ``cohort_projects_eval_submit`` is slashless, so history, open tabs and copied links carry
+    it.  The review itself is not looked up: the canonical view answers it -- sign-in for an
+    anonymous visitor, 404 for an unknown review -- exactly as it does at its own address, so
+    the hop tells nothing about a review.
+    """
+    _require_cohort_project(course_slug, cohort_identifier, project_slug)
+    return permanent_public_redirect(
+        request,
+        target=reverse(
+            "cohort_projects_eval_submit",
+            kwargs={
+                "course_slug": course_slug,
+                "cohort_identifier": cohort_identifier,
+                "project_slug": project_slug,
+                "review_id": review_id,
+            },
+        ),
+    )
+
+
+@require_http_methods(["GET", "HEAD", "POST"])
+def project_review_add_slash_redirect(
+    request: HttpRequest,
+    course_slug: str,
+    cohort_identifier: str,
+    project_slug: str,
+    submission_id: int,
+) -> HttpResponse:
+    """Answer ``.../eval/add/<submission id>/``, the slashed spelling of the add-review action.
+
+    The submission list rendered its "Review" form with that action in the same days.  A form
+    still open in a tab posts here, and a 301 would turn that POST into a GET and drop it, so
+    a POST is answered with 308, which keeps the method and body (the token in the form still
+    validates: it was issued by this host).  A GET or HEAD takes the one public permanent hop.
+    """
+    _require_cohort_project(course_slug, cohort_identifier, project_slug)
+    target = reverse(
+        "cohort_projects_eval_add",
+        kwargs={
+            "course_slug": course_slug,
+            "cohort_identifier": cohort_identifier,
+            "project_slug": project_slug,
+            "submission_id": submission_id,
+        },
+    )
+    if request.method == "POST":
+        query = request.META.get("QUERY_STRING", "")
+        response = HttpResponsePermanentRedirect(f"{target}?{query}" if query else target)
+        response.status_code = 308
+        return response
+    return permanent_public_redirect(request, target=target)
+
+
 # -- The course-management platform's root-level URLs -------------------------------------------
 #
 # ``courses.datatalks.club`` served ``/<cohort>/leaderboard``, ``/<cohort>/homework/<slug>``,

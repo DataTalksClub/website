@@ -633,8 +633,9 @@
             <tbody>
               {% for submission in submissions %}
                 {% if submission.group_heading %}
+                  {# The real column count, as the head above lays them out. "100%" is not a percentage: it parses as 100 columns, and under table-layout: fixed every spare one takes a share of the width left for the Project column, which collapses to a few pixels. #}
                   <tr class="gallery-group-row">
-                    <th colspan="100%" scope="colgroup">{{ submission.group_heading }}</th>
+                    <th colspan="{% if gallery_show_course %}5{% else %}4{% endif %}" scope="colgroup">{{ submission.group_heading }}</th>
                   </tr>
                 {% endif %}
                 <tr class="gallery-submission-row" data-repo-available="{{ submission.repo_unavailable|yesno:'false,true' }}">
@@ -736,8 +737,8 @@
                           {% elif submission.own %}
                             <span class="status-pill">Your project</span>
                           {% else %}
-                            {# Literal path, not {% url %}: this form renders once per row (intake project-pages-speed). #}
-                            <form method="post" action="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/add/{{ submission.id }}/" data-confirm-message="Are you sure you want to add this project to the list of projects you need to evaluate?">
+                            {# Literal path, not {% url %}: this form renders once per row (intake project-pages-speed). Byte-identical to reverse('cohort_projects_eval_add'), which is slashless: a trailing slash here is a 404 on post. #}
+                            <form method="post" action="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/add/{{ submission.id }}" data-confirm-message="Are you sure you want to add this project to the list of projects you need to evaluate?">
                               {% csrf_token %}
                               {% include "core/_button.html" with tag="button" type="submit" label="Review" variant="secondary" compact=True aria_label="Add to evaluation" %}
                             </form>

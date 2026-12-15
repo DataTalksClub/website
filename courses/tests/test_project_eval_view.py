@@ -1,3 +1,5 @@
+import re
+
 from django.urls import reverse
 
 from courses.models import (
@@ -52,9 +54,7 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
     def test_assigned_reviewer_sees_invalid_repository_flag(self):
         # CMP db90301.
         self.other_submission.invalid_repository_flagged = True
-        self.other_submission.save(
-            update_fields=["invalid_repository_flagged"]
-        )
+        self.other_submission.save(update_fields=["invalid_repository_flagged"])
 
         response = self.get_eval_submit_response()
 
@@ -196,12 +196,8 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
 
                     self.assertEqual(response.status_code, 200)
                     self.assertContains(response, not_open_text)
-                    self.assertNotContains(
-                        response, "Peer review form is closed"
-                    )
-                    self.assertNotContains(
-                        response, "submission window is closed"
-                    )
+                    self.assertNotContains(response, "Peer review form is closed")
+                    self.assertNotContains(response, "submission window is closed")
                     self.assertNotContains(response, "Review progress")
 
     def test_eval_view_anonymous_sees_not_open_message_before_peer_review(self):
@@ -258,10 +254,70 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
             status_code=200,
         )
 
+    def eval_submit_url_for(self, review):
+        return reverse(
+            "cohort_projects_eval_submit",
+            args=[
+                self.course.course.slug,
+                self.course.identifier,
+                self.project.slug,
+                review.id,
+            ],
+        )
+
+    def assert_review_link_is_the_route(self, response, review):
+        # The whole attribute, not a substring: the route is slashless, and a
+        # link ending in "/" still contains it -- as a 404 (intake d3ddf544).
+        self.assertContains(response, f'href="{self.eval_submit_url_for(review)}">')
+        self.assertNotContains(response, f'href="{self.eval_submit_url_for(review)}/"')
+
     def test_eval_review_links_match_reverse_without_reversing(self):
         # The per-review links are literal paths (no {% url %} per row);
         # they must keep matching the named route (speed intake).
         response = self.get_authenticated_eval_view()
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, self.eval_submit_url())
+        self.assert_review_link_is_the_route(response, self.peer_review)
+
+    def test_selected_review_links_match_reverse_without_reversing(self):
+        selected = PeerReview.objects.create(
+            submission_under_evaluation=self.other_submission,
+            reviewer=self.submission,
+            note_to_peer="",
+            optional=True,
+        )
+
+        response = self.get_authenticated_eval_view()
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_review_link_is_the_route(response, self.peer_review)
+        self.assert_review_link_is_the_route(response, selected)
+
+    def test_volunteer_review_link_matches_reverse_without_submission(self):
+        self.open_peer_review_without_submission()
+        self.create_volunteer_review()
+        selected = PeerReview.objects.get(optional=True)
+
+        response = self.get_authenticated_eval_view()
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_review_link_is_the_route(response, selected)
+
+    def test_every_rendered_review_link_opens_its_evaluation_form(self):
+        # The learner's path: each "Evaluate" link on the list opens the form.
+        PeerReview.objects.create(
+            submission_under_evaluation=self.other_submission,
+            reviewer=self.submission,
+            note_to_peer="",
+            optional=True,
+        )
+        response = self.get_authenticated_eval_view()
+
+        links = re.findall(r'href="([^"]*/eval/\d+)"', response.content.decode())
+
+        self.assertEqual(len(links), 2)
+        for link in links:
+            with self.subTest(link=link):
+                page = self.client.get(link)
+                self.assertEqual(page.status_code, 200)
+                self.assertTemplateUsed(page, "projects/eval_submit.html")
