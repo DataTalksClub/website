@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
@@ -43,6 +44,7 @@ class Command(BaseCommand):
             .order_by("event__start_datetime")
         )
         report = {
+            "environment": getattr(settings, "ENVIRONMENT", ""),
             "enabled": announce.enabled(),
             "channel": announce.channel() if announce.enabled() else None,
             "rows": [

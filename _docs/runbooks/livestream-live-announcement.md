@@ -84,9 +84,10 @@ JSON
 Dapier's Slack proxy (`/api/agent/slack/*`) is operator-only, so a machine
 token can only reach Slack this way.
 
-`EVENT_LIVESTREAM_ANNOUNCE_ENABLED=false` turns the whole feature off; it is
-on by default and needs no setting of its own beyond the livestream Dapier
-URL, token and agent. `EVENT_LIVESTREAM_ANNOUNCE_CHANNEL` (default
+Like every live transport, it posts in production only; a development
+worker never posts a second copy. `EVENT_LIVESTREAM_ANNOUNCE_ENABLED=false`
+turns the whole feature off; it is on by default and needs no setting of its
+own beyond the livestream Dapier URL, token and agent. `EVENT_LIVESTREAM_ANNOUNCE_CHANNEL` (default
 `C01BQC114P2`) and `EVENT_LIVESTREAM_SLACK_CONNECTION` (default `slack`)
 name the one channel and the connection.
 
@@ -101,8 +102,9 @@ deploy/oneoff.sh run --name check-live-announcement-access --target production \
   --session <session-id> -- python manage.py livestream_announcements access
 ```
 
-`inventory` lists the events around now with their eligibility, window,
-announcement state and receipt. `access` reports the bot, its workspace and
+`inventory` lists the environment, whether the feature is on there, and the
+events around now with their eligibility, window, announcement state and
+receipt. `access` reports the bot, its workspace and
 its membership in the channel; it posts nothing and prints no token. Verify a
 real post with `dapier slack history --channel C01BQC114P2 --connection slack
 --limit 5`.

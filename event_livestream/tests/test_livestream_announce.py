@@ -173,8 +173,16 @@ class AnnouncementTests(TestCase):
         return row
 
     def _tick(self, at=None) -> dict[str, int]:
-        with self.captureOnCommitCallbacks(execute=True):
+        # Like every live transport, the announcement only runs in production.
+        with (
+            override_settings(ENVIRONMENT="production"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             return announce.reconcile_due(at or self.start)
+
+    def _run(self, at) -> dict[str, int]:
+        with override_settings(ENVIRONMENT="production"):
+            return announce.reconcile_due(at)
 
     def _row(self, event=None) -> EventLivestream:
         return EventLivestream.objects.get(event=event or self.event)
@@ -268,10 +276,7 @@ class AnnouncementTests(TestCase):
         self._prepared()
         self._tick(self.start - timedelta(minutes=30))
         self.observation.live()
-        self.assertEqual(
-            announce.reconcile_due(self.start - timedelta(minutes=11)),
-            {"rows": 0, "claimed": 0},
-        )
+        self.assertEqual(self._run(self.start - timedelta(minutes=11)), {"rows": 0, "claimed": 0})
         self.assertEqual(self.observation.calls, [])
 
     def test_finished_unseen_and_expired_rows_are_never_caught_up(self) -> None:
@@ -288,7 +293,7 @@ class AnnouncementTests(TestCase):
         self._schedule(later, self.now - timedelta(hours=3))
         self._prepared(later)
         self.observation.live()
-        announce.reconcile_due(self.now)
+        self._run(self.now)
         self.assertEqual(self._row(later).announcement_state, "expired")
         self._tick(self.now - timedelta(days=1))
         self.assertEqual(self.web.requests, [])
@@ -369,6 +374,9 @@ class AnnouncementTests(TestCase):
         with override_settings(EVENT_LIVESTREAM_ANNOUNCE_ENABLED=False):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         with override_settings(EVENT_LIVESTREAM_SLACK_CONNECTION=""):
+            self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
+        # Outside production nothing is observed, so dev never posts a twin.
+        with override_settings(ENVIRONMENT="development"):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         self.assertEqual(self.observation.calls, [])
 
@@ -586,9 +594,13 @@ class AnnouncementTests(TestCase):
         self._prepared()
         self.observation.live()
         out = StringIO()
-        call_command("livestream_announcements", "inventory", "--hours", "2", stdout=out)
+        with override_settings(ENVIRONMENT="production"):
+            call_command("livestream_announcements", "inventory", "--hours", "2", stdout=out)
         report = json.loads(out.getvalue())
-        self.assertEqual(report["channel"], CHANNEL)
+        self.assertEqual(
+            (report["environment"], report["enabled"], report["channel"]),
+            ("production", True, CHANNEL),
+        )
         entry = report["rows"][0]
         self.assertEqual(
             (entry["eligible"], entry["reason"], entry["state"]), (True, "eligible", None)

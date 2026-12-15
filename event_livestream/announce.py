@@ -72,10 +72,16 @@ logger = logging.getLogger(__name__)
 
 
 def enabled() -> bool:
-    """Whether the live-start announcement runs here at all."""
+    """Whether the live-start announcement runs here at all.
 
-    return bool(getattr(settings, "EVENT_LIVESTREAM_ANNOUNCE_ENABLED", False)) and (
-        slack.configured()
+    Like every live transport, it only posts in production, so a development
+    worker that shares the Dapier connection never posts a second copy.
+    """
+
+    return (
+        getattr(settings, "ENVIRONMENT", "") == "production"
+        and bool(getattr(settings, "EVENT_LIVESTREAM_ANNOUNCE_ENABLED", False))
+        and slack.configured()
     )
 
 
