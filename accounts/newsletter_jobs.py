@@ -1,12 +1,10 @@
 """Leased, retryable Relay pushes of a member's newsletter decisions."""
 
 import logging
-from datetime import timedelta
 
-from community_base.jobs import dispatch_after_commit, schedule
+from community_base.jobs import schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
-from django.utils import timezone
 
 from accounts.services.course_interest import CONTACTS_HANDLER
 from accounts.services.newsletter_consent import (
@@ -25,22 +23,6 @@ from accounts.services.newsletter_relay import (
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
 
 logger = logging.getLogger(__name__)
-# A part pushes ~60 addresses at the reconciler's share of the Relay edge
-# budget (one call per 3 s), so a 300-part chain covers ~18,000 per day.
-MAX_PARTS = 300
-CONTINUE_DELAY = timedelta(seconds=30)
-HALT_DELAY = timedelta(minutes=15)
-# A chain stops continuing before the next daily start so two chains never
-# share the edge budget; the daily run picks up what is left.
-MAX_CHAIN_AGE = timedelta(hours=20)
-
-
-def _chain_started(payload: JobPayload):
-    from django.utils.dateparse import parse_datetime
-
-    value = payload.get("chain_started")
-    started = parse_datetime(value) if isinstance(value, str) else None
-    return started or timezone.now()
 
 
 def _user_id(payload: JobPayload) -> int:
@@ -112,34 +94,12 @@ def dispatch_newsletter_opt_out(context: JobContext, payload: JobPayload) -> Non
 
 @register_handler(RECONCILE_HANDLER)
 def dispatch_newsletter_reconcile(context: JobContext, payload: JobPayload) -> None:
-    """Daily: push every opted-in address missing from ``dtc-newsletter``."""
+    """Report gaps once, including when an old continuation is delivered."""
 
-    del context
-    from django.db import transaction
-
+    del context, payload
     from accounts.services.newsletter_reconcile import reconcile
 
-    chain_started = _chain_started(payload)
-    run = reconcile()
-    part = int(payload.get("part", 0))
-    # A bounded run leaves the rest for a continuation (pushed ones are on
-    # the list by then); a report-only run never continues.
-    # Each run is paced (~60 pushes), so a large backlog needs many parts;
-    # after a Relay/edge refusal -- also of the export, which leaves no
-    # deferred count -- the continuation waits instead of retrying now.
-    halted = bool(run.counts.get("halted"))
-    more = run.counts.get("deferred") or halted
-    young = timezone.now() - chain_started < MAX_CHAIN_AGE
-    if run.applied and more and part < MAX_PARTS and young:
-        delay = HALT_DELAY if halted else CONTINUE_DELAY
-        with transaction.atomic():
-            dispatch_after_commit(
-                RECONCILE_HANDLER,
-                f"newsletter-reconcile:{run.pk}:{part + 1}",
-                {"part": part + 1, "chain_started": chain_started.isoformat()},
-                max_attempts=3,
-                available_at=timezone.now() + delay,
-            )
+    reconcile()
 
 
 @register_handler(HEALTH_HANDLER)

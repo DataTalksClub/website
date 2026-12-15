@@ -165,6 +165,12 @@ class HistoricalRegistrationImportTests(TestCase):
         self.assertTrue(alice_2022.campaign.exclude_from_suggestions)
         self.assertIsNone(alice_2022.campaign.current_course)
 
+        self.assertFalse(
+            CourseRegistration.objects.filter(
+                source="mc-test-batch", accepted_newsletter=True
+            ).exists()
+        )
+
         # Rollback by batch tag removes only imported rows.
         deleted, _ = CourseRegistration.objects.filter(source="mc-test-batch").delete()
         self.assertEqual(deleted, 3)
@@ -198,6 +204,6 @@ class HistoricalRegistrationImportTests(TestCase):
         early = CourseRegistration.objects.get(
             course=self.de_2022, email_normalized="early@example.com"
         )
-        self.assertTrue(early.accepted_newsletter)
+        self.assertFalse(early.accepted_newsletter)
         self.assertEqual(early.created_at, datetime(2022, 1, 3, 12, 0, 0, tzinfo=UTC))
         self.assertEqual(early.source, "mc-2022-pre")

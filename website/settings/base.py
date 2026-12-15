@@ -18,9 +18,6 @@ from core.runtime_identity import read_runtime_identity
 from website.loginas_policy import can_login_as
 
 from .announcements import announcement_configuration, livestream_configuration
-from .operator_alerts import (
-    NEWSLETTER_RECONCILE_APPLY as NEWSLETTER_RECONCILE_APPLY,
-)
 from .operator_alerts import OPS_ALERT_EMAIL as OPS_ALERT_EMAIL
 from .operator_alerts import OPS_ALERT_RELAY_SENDER_ID as OPS_ALERT_RELAY_SENDER_ID
 

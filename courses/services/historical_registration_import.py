@@ -47,6 +47,7 @@ from django.utils.dateparse import parse_datetime
 
 from accounts.identity_values import normalize_account_email
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
+from courses.models.cohort import HISTORICAL_CAMPAIGN_PREFIX
 from courses.services.mailchimp_course_tag_import import TAG_COHORT_MAP
 
 __all__ = [
@@ -60,7 +61,6 @@ __all__ = [
 ]
 
 DEFAULT_BATCH_TAG = "mc-20261126"
-HISTORICAL_CAMPAIGN_PREFIX = "historical-"
 _BULK_BATCH_SIZE = 2000
 
 
@@ -73,7 +73,6 @@ class _SourceRecord:
     email_normalized: str
     name: str
     created_at: datetime | None
-    accepted_newsletter: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +190,6 @@ def _extract_name(row: Mapping[str, str]) -> str:
 @dataclass(frozen=True, slots=True)
 class _CsvSource:
     display_name: str
-    is_subscribed_file: bool
     path: Path
     zip_member: str | None = None
 
@@ -207,11 +205,6 @@ class _CsvSource:
                     yield handle
 
 
-def _is_subscribed_name(name: str) -> bool:
-    lowered = name.lower()
-    return "subscribed" in lowered and "unsubscribed" not in lowered
-
-
 def _resolve_csv_sources(export_dir: Path) -> tuple[_CsvSource, ...]:
     if not export_dir.exists() or not export_dir.is_dir():
         raise HistoricalRegistrationImportError("export-dir-not-found")
@@ -222,7 +215,6 @@ def _resolve_csv_sources(export_dir: Path) -> tuple[_CsvSource, ...]:
         sources = [
             _CsvSource(
                 display_name=p.name,
-                is_subscribed_file=_is_subscribed_name(p.name),
                 path=p,
             )
             for p in csv_files
@@ -240,15 +232,13 @@ def _resolve_csv_sources(export_dir: Path) -> tuple[_CsvSource, ...]:
                     sources.append(
                         _CsvSource(
                             display_name=f"{zp.name}:{member}",
-                            is_subscribed_file=_is_subscribed_name(member),
                             path=zp,
                             zip_member=member,
                         )
                     )
     if not sources:
         raise HistoricalRegistrationImportError("export-dir-has-no-csv-files")
-    # Process subscribed first so accepted_newsletter=True wins on ties.
-    sources.sort(key=lambda src: (0 if src.is_subscribed_file else 1, src.display_name))
+    sources.sort(key=lambda src: src.display_name)
     return tuple(sources)
 
 
@@ -272,7 +262,6 @@ def _merge_record(existing: _SourceRecord | None, incoming: _SourceRecord) -> _S
         email_normalized=existing.email_normalized,
         name=existing.name or incoming.name,
         created_at=created_at,
-        accepted_newsletter=existing.accepted_newsletter or incoming.accepted_newsletter,
     )
 
 
@@ -310,7 +299,6 @@ def import_historical_course_registrations(
     rows_with_course_tag = 0
 
     for csv_source in csv_sources:
-        is_subscribed_file = csv_source.is_subscribed_file
         with csv_source.open_text() as handle:
             reader = csv.DictReader(handle)
             fieldnames = set(reader.fieldnames or ())
@@ -328,15 +316,10 @@ def import_historical_course_registrations(
                 if email is None:
                     continue
                 rows_with_course_tag += 1
-                status_val = (row.get("status") or "").strip().lower()
-                accepted_newsletter = (
-                    status_val == "subscribed" if status_val else is_subscribed_file
-                )
                 record = _SourceRecord(
                     email_normalized=email,
                     name=_extract_name(row),
                     created_at=_earliest_timestamp(row),
-                    accepted_newsletter=accepted_newsletter,
                 )
                 seen_cohorts: set[int] = set()
                 for tag in matched_tags:
@@ -401,7 +384,8 @@ def import_historical_course_registrations(
                         country="",
                         region="",
                         role="",
-                        accepted_newsletter=rec.accepted_newsletter,
+                        # A historical list snapshot cannot establish current consent.
+                        accepted_newsletter=False,
                         email_confirmed=True,
                         email_confirmation_confirmed_at=rec.created_at,
                         status=CourseRegistration.Status.APPROVED,

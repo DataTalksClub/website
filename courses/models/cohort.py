@@ -798,6 +798,9 @@ class Cohort(TimingOwner, SourceProvenanceModel):
         ]
 
 
+HISTORICAL_CAMPAIGN_PREFIX = "historical-"
+
+
 class RegistrationCampaign(models.Model):
     slug = models.SlugField(unique=True, blank=False)
     title = models.CharField(max_length=200)

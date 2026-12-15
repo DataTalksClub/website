@@ -2,21 +2,21 @@
 
 import json
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from accounts.services.newsletter_reconcile import reconcile
 
 
 class Command(BaseCommand):
-    help = (
-        "Compare every confirmed, ticked newsletter consent with Relay dtc/dtc-newsletter. "
-        "--report-only counts gaps without pushing; --apply pushes them (Relay opt-outs are never "
-        "overridden). Without either flag NEWSLETTER_RECONCILE_APPLY decides. Prints counts only."
-    )
+    help = "Compare newsletter consent with Relay and report counts only. Never subscribe contacts."
 
     def add_arguments(self, parser):
         mode = parser.add_mutually_exclusive_group()
-        mode.add_argument("--apply", action="store_true", help="Push the gaps.")
+        mode.add_argument(
+            "--apply",
+            action="store_true",
+            help="Disabled. Historical consent cannot restore a subscription.",
+        )
         mode.add_argument("--report-only", action="store_true", help="Count only; push nothing.")
         parser.add_argument(
             "--time-budget",
@@ -26,8 +26,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        apply = True if options["apply"] else False if options["report_only"] else None
-        run = reconcile(apply=apply, time_budget=options["time_budget"])
+        if options["apply"]:
+            raise CommandError(
+                "Reconciliation is report-only. Missing contacts may have been erased."
+            )
+        run = reconcile(time_budget=options["time_budget"])
         self.stdout.write(
             json.dumps(
                 {

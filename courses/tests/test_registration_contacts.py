@@ -428,6 +428,20 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
             email_confirmation_confirmed_at=timezone.now() if confirmed else None,
         )
 
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_historical_registration_cannot_restore_an_erased_contact(self, request):
+        from courses.services.registration_contacts import (
+            registration_newsletter_consent,
+            sync_registration_to_relay,
+        )
+
+        self.campaign.slug = "historical-de"
+        self.campaign.save(update_fields=["slug"])
+        registration = self.registration(subscribed=True)
+        self.assertFalse(registration_newsletter_consent(registration))
+        self.assertEqual(sync_registration_to_relay(registration.pk), "skipped")
+        request.assert_not_called()
+
     @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
     def test_ticked_confirmed_registration_waits_for_account_double_opt_in(self, request):
         from accounts.services.newsletter_consent import confirm_from_token, confirmation_token

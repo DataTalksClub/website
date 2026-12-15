@@ -17,7 +17,7 @@ from accounts.services.newsletter_relay import (
 )
 from core.operator_alerts import notify_operator_alert, safe_error_fields
 from course_management.mail_payloads import registration_email
-from courses.models.cohort import CourseRegistration
+from courses.models.cohort import HISTORICAL_CAMPAIGN_PREFIX, CourseRegistration
 
 logger = logging.getLogger(__name__)
 HANDLER = "courses.registration_contacts"
@@ -99,6 +99,8 @@ def registration_newsletter_consent(registration) -> bool:
     Only a later site opt-out by the same member outranks it.
     """
 
+    if registration.campaign.slug.startswith(HISTORICAL_CAMPAIGN_PREFIX):
+        return False
     if not registration.accepted_newsletter or not registration.email_confirmed:
         return False
     if registration.user_id is not None and not registration.user.newsletter_subscribed:
@@ -109,14 +111,12 @@ def registration_newsletter_consent(registration) -> bool:
 
 def sync_registration_to_relay(registration_id: int) -> str:
     registration = (
-        CourseRegistration.objects.select_related("course__course", "user")
+        CourseRegistration.objects.select_related("campaign", "course__course", "user")
         .filter(pk=registration_id)
         .first()
     )
-    if registration is None:
+    if registration is None or registration.campaign.slug.startswith(HISTORICAL_CAMPAIGN_PREFIX):
         return "skipped"
-    # Imports never enqueue this job; the daily reconciliation
-    # (``accounts.services.newsletter_reconcile``) covers imported consent.
     # A member already subscribed on the site was not asked again
     # (``has_newsletter_decision``) and still gets the course tags.
     consented = registration_newsletter_consent(registration)

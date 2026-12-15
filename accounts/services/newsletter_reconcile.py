@@ -1,17 +1,8 @@
-"""Daily reconciliation of the site's newsletter consent with Relay ``dtc-newsletter``.
+"""Compare site consent with Relay without ever creating a subscription.
 
-Every confirmed address with a ticked newsletter box -- a course
-registration, an event registration or an account subscribed on the site --
-is compared with Relay ``dtc``/``dtc-newsletter``.  An address that is not
-subscribed there and holds no opt-out (global, audience or client unsubscribe,
-hard bounce, complaint) is a *gap*; an applying run pushes each gap through
-``push_consent`` with its consent source and consent date as tags, plus a
-per-run tag that ``manage.py undo_subscriptions --tag`` on Relay can undo.
-
-Pushing is switched on by ``settings.NEWSLETTER_RECONCILE_APPLY``; without it a
-run only counts.  Counts are the only output: addresses never reach logs,
-alerts or the run row.  A run is bounded in time; when gaps remain it queues
-a continuation job.
+An erased contact and an address that never reached Relay can both appear
+absent with no opt-outs. A missing row cannot authorize a new subscription.
+Only aggregate counts are stored.
 """
 
 from __future__ import annotations
@@ -37,8 +28,6 @@ from accounts.services.newsletter_relay import (
     OPT_OUT_REASONS,
     RELAY_AUDIENCE,
     RELAY_CLIENT,
-    consent_tags,
-    push_consent,
     relay_batch_opt_out_reasons,
 )
 
@@ -47,7 +36,7 @@ logger = logging.getLogger(__name__)
 SOURCE_COURSE = "course registration"
 SOURCE_EVENT = "event registration"
 SOURCE_ACCOUNT = "account"
-# Gaps older than this mean the automatic push did not work (AC3).
+# Report old gaps separately for operator review.
 STALE_AFTER = timedelta(hours=24)
 # Keep one invocation well inside the job lease (300 s).
 TIME_BUDGET_SECONDS = 200
@@ -63,8 +52,6 @@ EDGE_REQUESTS_PER_WINDOW = 300
 RECONCILE_REQUESTS_PER_WINDOW = EDGE_REQUESTS_PER_WINDOW // 3
 CALL_INTERVAL_SECONDS = EDGE_WINDOW_SECONDS / RECONCILE_REQUESTS_PER_WINDOW
 REPORT_BATCH_SIZE = 100
-# A small apply batch limits the time between the preference read and each write.
-APPLY_BATCH_SIZE = 10
 # Relay permits 20 preference batches per minute per client per web worker.
 BATCH_INTERVAL_SECONDS = 3.2
 # A retryable failure (429, 5xx, timeout) backs off 2, 4, 8 s before giving up.
@@ -72,10 +59,7 @@ BACKOFF_SECONDS = (2.0, 4.0, 8.0)
 # A 429 is the edge's per-IP budget (Relay docs: wait, then retry): cool down
 # longer before giving up on it.
 RATE_LIMIT_COOLDOWN_SECONDS = (20.0, 40.0)
-# An edge/rate-limit refusal, or this many failed candidates in a row, halts the
-# run: the rest is deferred to a delayed continuation instead of hammering Relay.
 HALT_STATUSES = frozenset({403, 429})
-MAX_CONSECUTIVE_FAILURES = 5
 
 
 @dataclass
@@ -112,12 +96,13 @@ def opted_in_consents(counts: Counter) -> dict[str, Consent]:
 
     from accounts.models import User
     from courses.models import CourseRegistration
+    from courses.models.cohort import HISTORICAL_CAMPAIGN_PREFIX
 
     found: dict[str, Consent] = {}
     course_rows = list(
-        CourseRegistration.objects.filter(
-            accepted_newsletter=True, email_confirmed=True
-        ).values_list(
+        CourseRegistration.objects.filter(accepted_newsletter=True, email_confirmed=True)
+        .exclude(campaign__slug__startswith=HISTORICAL_CAMPAIGN_PREFIX)
+        .values_list(
             "email_normalized", "email", "user_id", "email_confirmation_confirmed_at", "created_at"
         )
     )
@@ -271,22 +256,14 @@ class _Pacer:
         raise AssertionError("unreachable")  # pragma: no cover
 
 
-def run_tags(consent: Consent, run_day: str) -> list[str]:
-    return [
-        *consent_tags(consent.source),
-        f"consent-date-{consent.consented_at.date().isoformat()}",
-        f"newsletter-reconcile-{run_day}",
-    ]
-
-
 def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_BUDGET_SECONDS):
     """Run one reconciliation pass; return its ``NewsletterReconcileRun``."""
 
     from accounts.models import NewsletterReconcileRun
 
-    apply = settings.NEWSLETTER_RECONCILE_APPLY if apply is None else apply
+    del apply  # accepted for compatibility; reconciliation is read-only
     now = now or timezone.now()
-    run = NewsletterReconcileRun.objects.create(applied=apply)
+    run = NewsletterReconcileRun.objects.create(applied=False)
     counts: Counter = Counter()
     started = time.monotonic()
     deadline = started + time_budget
@@ -309,7 +286,6 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
             else:
                 gaps.append((email, consent))
         counts["candidates"] = len(gaps)
-        run_day = now.date().isoformat()
         remaining = 0
         valid_gaps = []
         for email, consent in gaps:
@@ -321,9 +297,7 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
             else:
                 valid_gaps.append((email, consent))
         halted = False
-        failures = 0
-        batch_size = APPLY_BATCH_SIZE if apply else REPORT_BATCH_SIZE
-        for batch in batched(valid_gaps, batch_size, strict=False):
+        for batch in batched(valid_gaps, REPORT_BATCH_SIZE, strict=False):
             if halted or time.monotonic() >= deadline:
                 counts["deferred"] += len(batch)
                 continue
@@ -336,12 +310,12 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
                     counts[f"halt_http_{error.args[0]}"] = 1
                 else:
                     counts["check_failed"] += len(batch)
-                # Revisit the unchecked batch and the rest in a delayed continuation.
+                # Revisit the unchecked batch and the rest on the next daily run.
                 halted = True
                 counts["deferred"] += len(batch)
                 continue
             counts["preference_batches"] += 1
-            for (email, consent), reason in zip(batch, reasons, strict=True):
+            for (_, consent), reason in zip(batch, reasons, strict=True):
                 if reason is not None:
                     counts[f"excluded_{reason}"] += 1
                     continue
@@ -349,27 +323,8 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
                 counts["gaps"] += 1
                 counts["gaps_stale"] += int(stale)
                 counts[f"gaps_{consent.source.replace(' ', '_')}"] += 1
-                if not apply:
-                    remaining += 1
-                    counts["remaining_stale"] += int(stale)
-                    continue
-                if halted or time.monotonic() >= deadline:
-                    counts["deferred"] += 1
-                    counts["remaining_stale"] += int(stale)
-                    continue
-                try:
-                    pacer.call(push_consent, email, run_tags(consent, run_day))
-                except Exception as error:
-                    counts["push_failed"] += 1
-                    counts["remaining_stale"] += int(stale)
-                    remaining += 1
-                    failures += 1
-                    if isinstance(error, _Halt):
-                        counts[f"halt_http_{error.args[0]}"] = 1
-                    halted = isinstance(error, _Halt) or failures >= MAX_CONSECUTIVE_FAILURES
-                    continue
-                failures = 0
-                counts["pushed"] += 1
+                remaining += 1
+                counts["remaining_stale"] += int(stale)
         remaining += counts["deferred"]
         if halted:
             counts["halted"] = 1
@@ -379,8 +334,6 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
         counts["error"] = 1
         status = getattr(error, "status", None)
         if isinstance(error, _Halt) or status in HALT_STATUSES:
-            # The edge refused the export: the job continues after the
-            # halt cool-down instead of waiting for the next daily run.
             counts["halted"] = 1
             counts[f"halt_http_{error.args[0] if isinstance(error, _Halt) else status}"] = 1
         run.status = NewsletterReconcileRun.Status.FAILED
@@ -394,6 +347,6 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
     run.save(update_fields=["counts", "status", "finished_at"])
     logger.info(
         "newsletter_reconcile_finished",
-        extra={"run_id": run.pk, "applied": apply, "status": run.status, **run.counts},
+        extra={"run_id": run.pk, "applied": run.applied, "status": run.status, **run.counts},
     )
     return run

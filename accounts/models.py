@@ -305,7 +305,7 @@ class NewsletterReconcileRun(models.Model):
 
     ``accounts.services.newsletter_reconcile`` compares every confirmed,
     ticked newsletter consent on the site with Relay ``dtc``/``dtc-newsletter``
-    and pushes the gaps; the health check reads the latest row.
+    and records gaps for the health check. Earlier runs could also push gaps.
     """
 
     class Status(models.TextChoices):

@@ -13,7 +13,3 @@ OPS_ALERT_EMAIL = os.getenv("OPS_ALERT_EMAIL", "dev@dtcdev.click").strip()
 # ``hello@datatalks.club`` From, so every ops alert names this dedicated sender;
 # customer mail keeps the client default.  An empty override falls back here.
 OPS_ALERT_RELAY_SENDER_ID = os.getenv("OPS_ALERT_RELAY_SENDER_ID", "").strip() or "ops-alerts"
-
-# The daily newsletter reconciliation pushes the gaps it finds (owner
-# go-ahead t4288u, 2026-12-07).  "0" makes it report counts and push nothing.
-NEWSLETTER_RECONCILE_APPLY = os.getenv("NEWSLETTER_RECONCILE_APPLY", "1").strip() != "0"
