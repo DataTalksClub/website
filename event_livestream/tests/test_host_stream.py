@@ -35,30 +35,20 @@ class HostStreamTests(TestCase):
         EmailAddress.objects.create(user=self.owner, email=OWNER, verified=True)
         self.url = reverse("host-stream-control", kwargs={"card_id": self.card_id})
 
-    def test_owner_get_and_prefetch_are_read_only_and_post_requires_csrf_confirmation(self):
+    def test_existing_private_calendar_link_is_read_only(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.owner)
         response = client.get(self.url)
-        self.assertContains(response, "Confirm End Stream")
+        self.assertContains(response, "Start the prepared custom livestream in Zoom")
+        self.assertNotContains(response, "Confirm End Stream")
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(client.head(self.url).status_code, 200)
+        self.assertEqual(client.post(self.url, {"confirm": "old-proof"}).status_code, 403)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(self.url, {"confirm": "old-proof"}).status_code, 405)
         self.row.refresh_from_db()
         self.assertIsNone(self.row.finish_requested_at)
-        proof = response.context["confirmation"]
-        self.assertEqual(client.post(self.url, {"confirm": proof}).status_code, 403)
-        csrf = client.cookies["csrftoken"].value
-        self.assertEqual(client.post(self.url, {"csrfmiddlewaretoken": csrf}).status_code, 400)
-        data = {"csrfmiddlewaretoken": csrf, "confirm": proof}
-        self.assertRedirects(client.post(self.url, data), self.url)
-        self.row.refresh_from_db()
-        finish = self.row.finish_requested_at
-        self.assertIsNotNone(finish)
-        self.assertRedirects(client.post(self.url, data), self.url)
-        self.row.refresh_from_db()
-        self.assertEqual(self.row.finish_requested_at, finish)
-        self.assertContains(client.get(self.url), "End Stream requested")
-        self.assertNotContains(client.get(self.url), "Confirm End Stream")
 
     def test_guest_other_staff_and_unverified_host_cannot_access_control(self):
         self.assertEqual(self.client.get(self.url).status_code, 302)
@@ -67,17 +57,8 @@ class HostStreamTests(TestCase):
         )
         self.client.force_login(colleague)
         self.assertEqual(self.client.get(self.url).status_code, 404)
-        self.assertEqual(self.client.post(self.url).status_code, 404)
         EmailAddress.objects.filter(user=self.owner).update(verified=False)
         self.client.force_login(self.owner)
         self.assertEqual(self.client.get(self.url).status_code, 404)
-        self.row.refresh_from_db()
-        self.assertIsNone(self.row.finish_requested_at)
-
-    def test_stale_confirmation_cannot_end_a_different_broadcast(self):
-        self.client.force_login(self.owner)
-        confirmation = self.client.get(self.url).context["confirmation"]
-        EventLivestream.objects.filter(pk=self.row.pk).update(broadcast_id="different-video")
-        self.assertEqual(self.client.post(self.url, {"confirm": confirmation}).status_code, 400)
         self.row.refresh_from_db()
         self.assertIsNone(self.row.finish_requested_at)

@@ -23,6 +23,7 @@ from event_livestream import services as livestream_services
 from event_livestream.dapier import DapierError
 from event_livestream.models import EventLivestream
 from event_livestream.services import (
+    LivestreamError,
     _safe_error_text,
     configure_livestream,
     reconcile_due,
@@ -169,7 +170,7 @@ class LivestreamStateMachineTests(TestCase):
         self._tick(self.start - timedelta(minutes=20))
         self.assertIsNone(self.fake.calls[-1][1]["zoom_meeting_id"])
 
-    def test_full_timeline_prepares_at_t60_waits_for_host_and_sends_once_live(self) -> None:
+    def test_prepares_at_t60_notifies_at_t10_and_leaves_start_to_host(self) -> None:
         row = self._enable(privacy="unlisted")
         self.assertEqual(row.state, "waiting")
 
@@ -212,29 +213,15 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(row.state, "prepared")
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
 
-        # At start time but the host has not started Zoom: wait, no error.
-        self.fake.meeting_started = False
-        row = self._tick(self.start + timedelta(seconds=30))
-        self.assertEqual(row.state, "prepared")
-        self.assertEqual(row.last_error_code, "")
-
-        self.fake.meeting_started = True
-        row = self._tick(self.start + timedelta(minutes=1))
-        self.assertEqual(row.state, "starting")
-
-        # Going live confirms the same link: no second batch.
-        self.fake.youtube_live = True
-        row = self._tick(self.start + timedelta(minutes=2))
-        self.assertEqual(row.state, "sent")
-        self.event.refresh_from_db()
-        self.assertEqual(self.event.location, WATCH)
-        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
-
-        # The managed broadcast is monitored without sending again.
-        calls = len(self.fake.calls)
-        self._tick(self.start + timedelta(minutes=3))
-        self.assertEqual(self.fake.ops()[calls:], ["recovery-check"])
-        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+        # Provider state may change as the host starts and stops from Zoom.
+        calls = list(self.fake.calls)
+        for minutes in (0, 1, 5, 120):
+            with self.subTest(minutes=minutes):
+                row = self._tick(self.start + timedelta(minutes=minutes))
+                self.assertEqual(row.state, "prepared")
+                self.assertIsNone(row.started_at)
+                self.assertEqual(self.fake.calls, calls)
+        self.assertEqual(self._batches(), 1)
 
     def test_prepared_broadcast_gets_the_event_poster_once(self) -> None:
         self._enable()
@@ -333,50 +320,19 @@ class LivestreamStateMachineTests(TestCase):
                 REAL_POSTER(self.event)
         self.assertEqual(raised.exception.code, "thumbnail_unavailable")
 
-    def test_waiting_for_zoom_alerts_once_without_stopping_automatic_retries(self) -> None:
-        self._enable()
-        self._tick(self.start - timedelta(minutes=59))
-        with patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert:
-            row = self._tick(self.start + timedelta(minutes=5))
-            self.assertEqual(row.state, "prepared")
-            self.assertEqual(row.last_error_code, "meeting_not_started")
-            self._tick(self.start + timedelta(minutes=6))
-            self.assertEqual(alert.call_count, 1)
-            self.fake.meeting_started = True
-            row = self._tick(self.start + timedelta(minutes=7))
-        self.assertEqual(row.state, "starting")
-        self.assertEqual(row.last_error_code, "")
-
-    def test_zoom_manual_custom_launch_preserves_the_prepared_link(self) -> None:
+    def test_manual_zoom_launch_is_left_alone_after_the_prepared_notice(self) -> None:
         self._enable()
         self._tick(self.start - timedelta(minutes=59))
         self._tick(self.start - timedelta(minutes=10))
-        self.fake.youtube_live = True
-        self.fake.fail["start"] = DapierError("provider_error", "Zoom is already streaming.")
-        row = self._tick(self.start + timedelta(minutes=1))
-        self.assertEqual(row.state, "sent")
-        self.assertEqual(row.last_error_code, "")
+        self.fake.meeting_started = self.fake.youtube_live = True
+        calls = list(self.fake.calls)
+        with patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert:
+            row = self._tick(self.start + timedelta(minutes=6))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(self.fake.calls, calls)
+        alert.assert_not_called()
         self.assertEqual(self._location(), WATCH)
         self.assertEqual(self._batches(), 1)
-        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
-
-    def test_completed_youtube_broadcast_records_actual_start_without_sending_a_launch(
-        self,
-    ) -> None:
-        self._enable()
-        self._tick(self.start - timedelta(minutes=59))
-        started = self.start + timedelta(minutes=2)
-
-        def ended_broadcast(op, payload, **kwargs):
-            if op == "check":
-                return {"life_cycle_status": "complete", "actual_start_time": started.isoformat()}
-            return self.fake(op, payload, **kwargs)
-
-        with patch.object(dapier, "call", ended_broadcast):
-            row = self._tick(self.start + timedelta(hours=2))
-        self.assertEqual(row.state, "finished")
-        self.assertEqual(row.live_at, started)
-        self.assertEqual(self._batches(), 0)
 
     def test_thumbnail_failure_is_loud_retried_and_never_blocks_the_stream(self) -> None:
         self._enable()
@@ -425,15 +381,15 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(len(self.fake.thumbnails), 2)
         self.assertEqual(row.thumbnail_sha256, self.poster[1])
 
-    def test_retry_puts_the_poster_on_an_already_sent_stream_at_once(self) -> None:
+    def test_retry_leaves_an_already_sent_stream_untouched(self) -> None:
         row = self._enable()
         row.state = "sent"
         row.broadcast_id = "abcDeFG1234"
         row.save()
         self.assertEqual(self.fake.thumbnails, [])
-        result = retry_livestream({}, event_id=self.event.content_id)
-        self.assertEqual(len(self.fake.thumbnails), 1)
-        self.assertTrue(result["livestream"]["thumbnail"]["set"])
+        with self.assertRaisesRegex(LivestreamError, "under host control"):
+            retry_livestream({}, event_id=self.event.content_id)
+        self.assertEqual(self.fake.calls, [])
 
     def test_reschedule_reprepares_with_the_same_ids(self) -> None:
         self._enable()
@@ -548,9 +504,12 @@ class LivestreamStateMachineTests(TestCase):
             context=ServiceContext.from_current(actor_ref="staff:test"),
         )
         self.fake.meeting_started = self.fake.youtube_live = True
-        row = self._tick(self.start + timedelta(minutes=1))
+        row = self._tick(self.start - timedelta(minutes=5))
         self.assertEqual(row.state, "manual")
         self.assertEqual(row.last_error_code, "manual_launch_exists")
+        calls = list(self.fake.calls)
+        self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(self.fake.calls, calls)
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
 
     def _batches(self) -> int:
@@ -613,7 +572,7 @@ class LivestreamStateMachineTests(TestCase):
         self._tick(self.start - timedelta(minutes=2))
         self.assertEqual(self._batches(), 1)
 
-    def test_failed_notice_is_soft_and_the_live_path_still_sends_once(self) -> None:
+    def test_failed_prepared_notice_retries_before_the_start_only(self) -> None:
         from events.admin_services import EventAdminError
 
         self._enable()
@@ -627,16 +586,12 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(row.last_error_code, "notice_failed")
         self.assertEqual(row.attempts, 0)
         self.assertEqual(self._batches(), 0)
-        # The notice never went out: the host-gated start and go-live send still run.
-        self.fake.meeting_started = self.fake.youtube_live = True
-        with patch(
-            "events.admin_services.launch_event",
-            side_effect=EventAdminError("Open the on-site Q&A before emailing attendees."),
-        ):
-            row = self._tick(self.start + timedelta(minutes=1))
-        self.assertEqual(row.state, "live")
-        row = self._tick(self.start + timedelta(minutes=2))
-        self.assertEqual(row.state, "sent")
+        row = self._tick(self.start - timedelta(minutes=9))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(self._batches(), 1)
+        calls = list(self.fake.calls)
+        self._tick(self.start + timedelta(minutes=2))
+        self.assertEqual(self.fake.calls, calls)
         self.assertEqual(self._batches(), 1)
         self.assertEqual(self._location(), WATCH)
 
@@ -656,7 +611,7 @@ class LivestreamStateMachineTests(TestCase):
             context=ServiceContext.from_current(actor_ref="staff:test"),
         )
         row = self._tick(self.start - timedelta(minutes=10))
-        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.state, "manual")
         self.assertEqual(self._batches(), 1)
         self.assertEqual(self._location(), other)
 
@@ -720,15 +675,18 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(self._batches(), 1)
         self.assertTrue(row.published_ref)
 
-    def test_resume_automatic_after_manual_still_starts(self) -> None:
+    def test_resume_preparation_after_manual_does_not_start_zoom(self) -> None:
         self._enable()
         self._tick(self.start - timedelta(minutes=30))
         configure_livestream({"mode": "manual"}, event_id=self.event.content_id)
         configure_livestream({"mode": "auto"}, event_id=self.event.content_id)
         self.fake.meeting_started = True
-        row = self._tick(self.start + timedelta(minutes=1))
-        self.assertEqual(row.state, "starting")
+        row = self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(row.state, "prepared")
         self.assertEqual(self.fake.ops().count("prepare"), 1)
+        self.assertEqual(self._batches(), 1)
+        self._tick(self.start + timedelta(minutes=1))
+        self.assertNotIn("start", self.fake.ops())
 
     def test_unconfigured_dapier_reports_not_configured(self) -> None:
         self._enable()

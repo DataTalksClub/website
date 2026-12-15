@@ -1,28 +1,9 @@
-"""The livestream state machine for one event occurrence.
+"""Prepare DTC livestream assets and send the verified watch link.
 
-Timeline for an ``auto`` row (all provider work goes through Dapier):
-
-* before start − 60 min: ``waiting``;
-* from start − 60 min: ``prepare`` creates or reconciles the YouTube broadcast
-  and stream and points the Zoom meeting's custom livestream at them
-  (``prepared``). The event's own 1280x720 poster is uploaded as the broadcast
-  thumbnail first; only then do the event and its attendee calendar invites
-  point at the YouTube link, so a thumbnail failure never blocks the link.
-  A reschedule re-prepares against the same ids;
-* from start − 10 min: when the row holds a real prepared watch URL, the
-  existing launch path queues the one launch email batch. The row
-  stays ``prepared``: the notice is tracked by ``published_ref``, never by the
-  lifecycle, so it can neither end the row nor hold the start back;
-* from the scheduled start: ``start`` asks Dapier to start Zoom's livestream,
-  which Dapier refuses until Zoom reports the meeting as started by the host —
-  so the stream never goes out early (``starting``);
-* YouTube auto-starts on ingest; ``check`` confirms ``live``;
-* the launch path runs once more: a link that already has its batch queues
-  nothing, and only a stream that never got its notice is mailed here
-  (``sent``).
-
-``manual`` suspends every provider call: the operator's own Zoom "Stream on
-YouTube" plus the Studio paste-and-save form keep working unchanged.
+At T−60, Dapier prepares the YouTube broadcast and custom Zoom ingest and the
+Website attaches the event cover. At T−10, the Website queues one announcement
+for the verified original watch link. The host starts the stream in Zoom and
+ends the broadcast in YouTube.
 """
 
 from __future__ import annotations
@@ -39,12 +20,11 @@ from community_base.events.models import Event
 from community_base.kernel.services import ServiceContext
 from django.conf import settings
 from django.db import connections, transaction
-from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
 from core.mail_context import site_url
-from events.lifecycle import PUBLISHED_STATUSES, has_ended, is_published
+from events.lifecycle import PUBLISHED_STATUSES, is_published
 
 from . import dapier, recovery
 from .dapier import DapierError
@@ -59,11 +39,7 @@ MAX_ATTEMPTS = 6
 THUMBNAIL_RETRY = timedelta(minutes=3)
 THUMBNAIL_ALERT_EVERY = timedelta(hours=1)
 #: Look this far around now for rows the reconcile tick should advance.
-HORIZON_PAST = timedelta(hours=6)
 HORIZON_FUTURE = timedelta(days=30)
-#: After this long without YouTube reporting live, record it for the operator.
-LIVE_GRACE = timedelta(minutes=10)
-HOST_START_ALERT_DELAY = timedelta(minutes=5)
 _ZOOM_ID = re.compile(r"[0-9]{9,12}")
 _SOURCE_REF = re.compile(r"[a-z0-9:._-]{0,120}")
 _TITLE_UNSAFE = re.compile(r"[<>]")
@@ -194,7 +170,7 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
         "started_at": _iso(row.started_at),
         "live_at": _iso(row.live_at),
         "sent_at": _iso(row.sent_at),
-        "recovery": recovery.status(row),
+        "recovery": {**recovery.status(row), "managed": False},
         "last_error": error,
         "thumbnail": {
             "set": bool(
@@ -412,13 +388,12 @@ def retry_livestream(
     event = _resolve(event_id)
     row = _row(event, lock=True)
     if row.mode != Mode.AUTO:
-        raise LivestreamError("Only automatic livestreams can be retried.", status=409)
+        raise LivestreamError("Only scheduled livestream preparation can be retried.", status=409)
+    now = timezone.now()
+    if now >= event.start_datetime or row.started_at or row.live_at or row.state == State.SENT:
+        raise LivestreamError("This livestream is under host control.", status=409)
     if row.state == State.FAILED:
-        if row.live_at:
-            row.state = State.LIVE
-        elif row.started_at:
-            row.state = State.STARTING
-        elif row.broadcast_id:
+        if row.broadcast_id:
             row.state = State.PREPARED
             row.prepared_for_start = None
         else:
@@ -435,9 +410,8 @@ def retry_livestream(
     row.academy_playlist_error = ""
     row.academy_playlist_attempted_at = None
     if row.broadcast_id:
-        # Now, not on a later tick: a stream that is already live is no longer reconciled.
-        ensure_thumbnail(row, event, timezone.now())
-        ensure_academy_playlist(row, event, timezone.now())
+        ensure_thumbnail(row, event, now)
+        ensure_academy_playlist(row, event, now)
     row.save()
     return {"livestream": serialize(row)}
 
@@ -515,7 +489,9 @@ def _prepare(row: EventLivestream, event: Event, now: datetime) -> None:
         raise DapierError(
             "recovery_ineligible", "Dapier did not confirm the managed stream settings."
         )
-    row.managed_recovery = result.get("managed_recovery") is True
+    # The broker option preserves AutoStart on and AutoStop off. DTC event
+    # rows do not enroll in automatic monitoring or recovery.
+    row.managed_recovery = False
     if "zoom_create" in payload:
         meeting = re.sub(r"\D", "", str(result.get("zoom_meeting_id") or ""))
         if not _ZOOM_ID.fullmatch(meeting):
@@ -739,80 +715,6 @@ def ensure_academy_playlist(
         return False
 
 
-def _record_waiting_for_host(row: EventLivestream, now: datetime) -> None:
-    if row.last_error_code == "meeting_not_started" or now < (
-        row.event.start_datetime + HOST_START_ALERT_DELAY
-    ):
-        return
-    row.last_error_code = "meeting_not_started"
-    row.last_error_message = "Zoom has not reported the host meeting as started."
-    row.last_error_at = now
-    logger.warning("livestream_waiting_for_zoom_host", extra={"event_ref": event_ref(row.event)})
-    try:
-        from accounts.services.newsletter_sync_health import send_ops_alert
-
-        send_ops_alert(
-            f"Zoom host meeting not started for event {row.event.public_id or row.event.slug}",
-            {"livestream_waiting_for_zoom_host": 1},
-            period=f"livestream-wait-{row.event.content_id}-{row.event.start_datetime.isoformat()}",
-        )
-    except Exception:
-        logger.exception("livestream_host_start_alert_failed")
-
-
-def _start(row: EventLivestream, now: datetime) -> bool:
-    try:
-        dapier.call(
-            "start",
-            {
-                "zoom_meeting_id": row.zoom_meeting_id,
-                "broadcast_id": row.broadcast_id,
-                "stream_id": row.stream_id,
-            },
-        )
-    except DapierError as error:
-        # The host can start the preconfigured custom stream from Zoom before
-        # the worker's request reaches it. Keep the existing broadcast in use.
-        try:
-            _check(row, now)
-        except DapierError:
-            pass
-        if row.state in {State.LIVE, State.FINISHED}:
-            return True
-        if error.code in dapier.WAITING_CODES:
-            _record_waiting_for_host(row, now)
-            return False
-        raise
-    row.started_at = now
-    row.state = State.STARTING
-    return True
-
-
-def _check(row: EventLivestream, now: datetime) -> None:
-    result = dapier.call("check", {"broadcast_id": row.broadcast_id, "stream_id": row.stream_id})
-    provider_state = result.get("life_cycle_status")
-    actual_start = result.get("actual_start_time")
-    if isinstance(actual_start, str):
-        try:
-            observed = datetime.fromisoformat(actual_start)
-        except ValueError:
-            observed = None
-        if observed is not None and observed.utcoffset() is not None:
-            row.live_at = observed
-    if provider_state == "live":
-        row.live_at = row.live_at or now
-        row.state = State.LIVE
-    elif provider_state == "complete":
-        row.state = State.FINISHED
-        if row.live_at is not None:
-            _clear_error(row)
-    elif row.started_at and now - row.started_at > LIVE_GRACE:
-        raise DapierError(
-            "not_live",
-            "Zoom started streaming but YouTube has not reported the broadcast as live.",
-        )
-
-
 def _link_ref(row: EventLivestream) -> str:
     """The launch-batch reference of the row's prepared watch URL, or ``""``."""
     from events.series_mail import _member_key
@@ -904,13 +806,13 @@ def _notice(row: EventLivestream, event: Event, now: datetime) -> bool:
 
     Only a real watch URL prepared for the current start goes out; a launch
     made from Studio with another link is left alone.  A failure is recorded
-    for the operator and retried next tick, but never fails the row: the
-    host-gated start and the go-live send still run.
+    for the operator and retried before the scheduled start.
     """
 
     ref = _link_ref(row)
     if (
         not ref
+        or row.provider_ready is not True
         or row.published_ref == ref
         or row.prepared_for_start != event.start_datetime
         or _studio_launch(row, event, ref)
@@ -935,26 +837,6 @@ def _notice(row: EventLivestream, event: Event, now: datetime) -> bool:
     if row.last_error_code == "notice_failed":
         _clear_error(row)
     return True
-
-
-def _send(row: EventLivestream, event: Event, now: datetime) -> None:
-    """The existing launch path: save the watch URL and queue one batch."""
-
-    ref = _link_ref(row)
-    if _studio_launch(row, event, ref):
-        # Someone already launched this occurrence by hand: never email twice.
-        row.state = State.MANUAL
-        row.mode = Mode.MANUAL
-        row.last_error_code = "manual_launch_exists"
-        row.last_error_message = "A launch email was already sent from Studio; automation stopped."
-        row.last_error_at = now
-        return
-    already_queued = row.published_ref == ref
-    _publish_link(row, event, ref)
-    if not already_queued:
-        _warn_late_notice(row, event, now)
-    row.sent_at = now
-    row.state = State.SENT
 
 
 def _cleanup(row: EventLivestream) -> None:
@@ -1037,20 +919,22 @@ def advance(row: EventLivestream, now: datetime) -> None:
     """Move one row as far as the clock and the providers allow; persist ids each step."""
 
     event = row.event
-    ended = has_ended(event.start_datetime, event.end_datetime, now)
-    if row.finish_requested_at and row.state != State.FINISHED:
-        recovery.finish(row, event_ref(event), now)
+    if (
+        now >= event.start_datetime
+        or row.started_at
+        or row.live_at
+        or row.finish_requested_at
+        or row.state in {State.STARTING, State.LIVE, State.SENT, State.FINISHED}
+    ):
         return
-    if row.managed_recovery and row.live_at and row.mode == Mode.AUTO:
-        if row.state != State.FINISHED:
-            recovery.monitor(row, event_ref(event), now)
-            if (
-                row.state != State.LIVE
-                or ended
-                or not is_published(event)
-                or row.finish_requested_at
-            ):
-                return
+    if (
+        row.mode == Mode.AUTO
+        and is_published(event)
+        and row.prepared_for_start == event.start_datetime
+        and notice_sent(row)
+        and event.location == row.watch_url
+    ):
+        return
     if row.next_attempt_at and now < row.next_attempt_at:
         return
     before = _row_snapshot(row)
@@ -1064,17 +948,16 @@ def advance(row: EventLivestream, now: datetime) -> None:
             return
         if row.mode == Mode.MANUAL or row.state in {State.SENT, State.FAILED}:
             return
-        if ended and not (row.managed_recovery and row.state == State.STARTING):
-            if row.broadcast_id and not row.live_at and row.state != State.FINISHED:
-                try:
-                    _check(row, now)
-                except DapierError:
-                    logger.warning(
-                        "livestream_final_provider_check_failed",
-                        extra={"event_ref": event_ref(event)},
-                    )
-            if row.state != State.FINISHED:
-                row.state = State.FINISHED
+        if (
+            row.watch_url
+            and event.location != row.watch_url
+            and _studio_launch(row, event, _link_ref(row))
+        ):
+            row.mode = Mode.MANUAL
+            row.state = State.MANUAL
+            row.last_error_code = "manual_launch_exists"
+            row.last_error_message = "A launch email was already sent from Studio."
+            row.last_error_at = now
             return
         if now < prepare_at(event):
             if row.state not in {State.STARTING, State.LIVE}:
@@ -1117,15 +1000,6 @@ def advance(row: EventLivestream, now: datetime) -> None:
         noticed = True
         if row.state == State.PREPARED and now >= notice_at(event):
             noticed = _notice(row, event, now)
-        if row.state == State.PREPARED and now >= event.start_datetime:
-            if not _start(row, now):
-                return
-            row.save()
-        if row.state == State.STARTING:
-            _check(row, now)
-            row.save()
-        if row.state == State.LIVE:
-            _send(row, event, now)
         if row.state != State.MANUAL and (noticed or row.state != State.PREPARED):
             # A manual hand-over and a pending notice keep their reason visible.
             _clear_error(row)
@@ -1143,21 +1017,15 @@ def due_rows(now: datetime, *, using: str | None = None):
     return (
         qs.select_related("event")
         .filter(
-            Q(
-                event__start_datetime__gte=now - HORIZON_PAST,
-                event__start_datetime__lte=now + HORIZON_FUTURE,
-            )
-            | Q(managed_recovery=True, live_at__isnull=False, mode=Mode.AUTO)
-            | Q(finish_requested_at__isnull=False)
+            event__start_datetime__gt=now,
+            event__start_datetime__lte=now + HORIZON_FUTURE,
+            started_at__isnull=True,
+            live_at__isnull=True,
+            finish_requested_at__isnull=True,
         )
-        .exclude(state=State.FINISHED)
-        .exclude(
-            Q(state=State.SENT)
-            & ~Q(managed_recovery=True, mode=Mode.AUTO)
-            & Q(finish_requested_at__isnull=True)
-        )
+        .exclude(state__in=(State.STARTING, State.LIVE, State.SENT, State.FINISHED))
         .exclude(mode=Mode.OFF, broadcast_id="", stream_id="", state=State.OFF)
-        .exclude(mode=Mode.MANUAL, state=State.MANUAL, finish_requested_at__isnull=True)
+        .exclude(mode=Mode.MANUAL, state=State.MANUAL)
         .exclude(
             mode=Mode.AUTO,
             state=State.WAITING,
@@ -1165,11 +1033,7 @@ def due_rows(now: datetime, *, using: str | None = None):
             event__status__in=PUBLISHED_STATUSES,
             event__start_datetime__gt=now + PREPARE_LEAD,
         )
-        .exclude(
-            Q(next_attempt_at__gt=now)
-            & Q(finish_requested_at__isnull=True)
-            & ~Q(managed_recovery=True, live_at__isnull=False, mode=Mode.AUTO)
-        )
+        .exclude(next_attempt_at__gt=now)
         .order_by("event__start_datetime")
     )
 
