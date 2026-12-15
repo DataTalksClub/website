@@ -945,7 +945,10 @@ def _insert_seats_with_metadata(
     compiled_sql = (
         f"{compiled_sql} RETURNING {quote(meta.pk.column)}, {quote(meta.get_field('event').column)}"
     )
-    if connection.vendor == "postgresql":
+    from onboarding.pg_writes import is_postgres
+
+    combine_metadata = is_postgres(DEFAULT_DB_ALIAS)
+    if combine_metadata:
         # Only rows actually inserted by this request feed the metadata write.
         # A concurrent winner's consent and company must never be overwritten.
         table = quote(EventRegistrationMeta._meta.db_table)
@@ -960,7 +963,7 @@ def _insert_seats_with_metadata(
     with connection.cursor() as cursor:
         cursor.execute(compiled_sql, params)
         inserted = {int(event_id): meta.pk.to_python(pk) for pk, event_id in cursor.fetchall()}
-    if inserted and connection.vendor != "postgresql":
+    if inserted and not combine_metadata:
         EventRegistrationMeta.objects.bulk_create(
             [
                 EventRegistrationMeta(

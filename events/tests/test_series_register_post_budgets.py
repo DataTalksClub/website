@@ -252,7 +252,9 @@ class SeriesRegisterPostBudgetTests(TestCase):
                 intent = JobIntent.objects.get(handler=SERIES_CONFIRMED_HANDLER)
                 wake.assert_not_called()
             wake.assert_called_once_with(intent.pk)
-        if connection.vendor == "postgresql":
+        from onboarding.pg_writes import is_postgres
+
+        if is_postgres():
             statements = _primary_writes(_data_statements(ctx))
             self.assertEqual(len(statements), 3)
             self.assertIn("event_registrants_eventregistrationmeta", statements[1])

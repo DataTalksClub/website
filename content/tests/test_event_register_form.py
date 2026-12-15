@@ -394,7 +394,9 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         self.assertNotIn('"event_qna_eventqnasession"', event_reads[0])
         self.assertIn('"courses_emailverification"', event_reads[0])
         self.assertEqual(sum('"courses_emailverification"' in sql for sql in reads), 1)
-        if connection.vendor == "postgresql":
+        from onboarding.pg_writes import is_postgres
+
+        if is_postgres():
             self.assertEqual(len(primary_sql), 2)
             self.assertIn("event_registrants_eventregistrationmeta", primary_sql[0])
         else:
