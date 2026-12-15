@@ -111,6 +111,10 @@ def livestream_announcement_configuration(environment):
       one channel a post may ever go to.
     * ``EVENT_LIVESTREAM_SLACK_CONNECTION`` (default ``slack``): the Dapier
       connection whose bot posts (the Au-Tomator app).
+    * ``EVENT_LIVESTREAM_ANNOUNCE_SITE_URL`` (default ``https://datatalks.club``):
+      the one site that may post. Development is a production-shaped deployment
+      that also reports ``ENVIRONMENT=production``, so the public origin is
+      what tells the real site from it.
     """
 
     channel = str(environment.get("EVENT_LIVESTREAM_ANNOUNCE_CHANNEL", "C01BQC114P2") or "").strip()
@@ -124,4 +128,13 @@ def livestream_announcement_configuration(environment):
         environment.get("EVENT_LIVESTREAM_ANNOUNCE_ENABLED"),
         default=True,
     )
-    return enabled, channel, connection
+    site = str(
+        environment.get("EVENT_LIVESTREAM_ANNOUNCE_SITE_URL", "https://datatalks.club") or ""
+    )
+    try:
+        URLValidator(schemes=["https"])(site)
+    except ValidationError as error:
+        raise ImproperlyConfigured(
+            "EVENT_LIVESTREAM_ANNOUNCE_SITE_URL must be an HTTPS URL"
+        ) from error
+    return enabled, channel, connection, site.rstrip("/")

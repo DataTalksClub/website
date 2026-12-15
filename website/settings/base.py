@@ -916,12 +916,14 @@ COMMUNITY_BASE: dict[str, Any] = {
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED,
 ) = livestream_configuration(os.environ)
 # The live-start announcement in DTC #announcements: on by default, one
-# channel, delivered through the Dapier ``slack`` connection named here and
-# observed through the livestream Dapier endpoint above.
+# channel, delivered through the Dapier ``slack`` connection named here,
+# observed through the livestream Dapier endpoint above, and only from the
+# site whose own URL is the public one (dev reports production too).
 (
     EVENT_LIVESTREAM_ANNOUNCE_ENABLED,
     EVENT_LIVESTREAM_ANNOUNCE_CHANNEL,
     EVENT_LIVESTREAM_SLACK_CONNECTION,
+    EVENT_LIVESTREAM_ANNOUNCE_SITE_URL,
 ) = livestream_announcement_configuration(os.environ)
 # Matches the existing private organizer calendar's verified staff sign-in.
 EVENT_LIVESTREAM_HOST_EMAIL = os.getenv(

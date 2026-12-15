@@ -23,6 +23,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from core.mail_context import site_url
 from event_registrants.registrant_mail import event_page_url
 from events.lifecycle import is_published
 
@@ -73,14 +74,17 @@ logger = logging.getLogger(__name__)
 def enabled() -> bool:
     """Whether the live-start announcement runs here at all.
 
-    Like every live transport, it only posts in production, so a development
-    worker that shares the Dapier connection never posts a second copy.
+    It posts from the real public site only. Development is a production-shaped
+    deployment that reports ``ENVIRONMENT=production`` too, so the site's own
+    URL is what tells them apart: a development worker never posts a second
+    copy, whatever it shares with production.
     """
 
     return (
         getattr(settings, "ENVIRONMENT", "") == "production"
         and bool(getattr(settings, "EVENT_LIVESTREAM_ANNOUNCE_ENABLED", False))
         and slack.configured()
+        and site_url() == str(getattr(settings, "EVENT_LIVESTREAM_ANNOUNCE_SITE_URL", ""))
     )
 
 

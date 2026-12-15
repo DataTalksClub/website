@@ -86,10 +86,14 @@ JSON
 Dapier's Slack proxy (`/api/agent/slack/*`) is operator-only, so a machine
 token can only reach Slack this way.
 
-Like every live transport, it posts in production only; a development
-worker never posts a second copy. `EVENT_LIVESTREAM_ANNOUNCE_ENABLED=false`
-turns the whole feature off; it is on by default and needs no setting of its
-own beyond the livestream Dapier URL, token and agent. `EVENT_LIVESTREAM_ANNOUNCE_CHANNEL` (default
+It posts from the real public site only. Development is a production-shaped
+deployment that also reports `ENVIRONMENT=production`, so what tells the two
+apart is the site's own URL: the announcement runs only where that equals
+`EVENT_LIVESTREAM_ANNOUNCE_SITE_URL` (default `https://datatalks.club`). A
+development worker therefore never posts a second copy, whatever it shares
+with production. `EVENT_LIVESTREAM_ANNOUNCE_ENABLED=false` turns the whole
+feature off; it is on by default and needs no setting of its own beyond the
+livestream Dapier URL, token and agent. `EVENT_LIVESTREAM_ANNOUNCE_CHANNEL` (default
 `C01BQC114P2`) and `EVENT_LIVESTREAM_SLACK_CONNECTION` (default `slack`)
 name the one channel and the connection.
 

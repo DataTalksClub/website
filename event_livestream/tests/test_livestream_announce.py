@@ -35,6 +35,7 @@ SETTINGS = {
     "EVENT_LIVESTREAM_ANNOUNCE_CHANNEL": CHANNEL,
     "EVENT_LIVESTREAM_SLACK_CONNECTION": "slack",
     "SLACK_WORKSPACE_ID": "T01TEAM001",
+    "EVENT_LIVESTREAM_ANNOUNCE_SITE_URL": "https://datatalks.club",
 }
 
 
@@ -385,10 +386,22 @@ class AnnouncementTests(TestCase):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         with override_settings(EVENT_LIVESTREAM_SLACK_CONNECTION=""):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
-        # Outside production nothing is observed, so dev never posts a twin.
+        # Outside production nothing is observed.
         with override_settings(ENVIRONMENT="development"):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         self.assertEqual(self.observation.calls, [])
+
+    def test_development_reports_production_but_is_told_apart_by_its_site_url(self) -> None:
+        self._prepared()
+        self.observation.live()
+        with (
+            override_settings(ENVIRONMENT="production"),
+            patch.object(announce, "site_url", return_value="https://dev.datatalks.club"),
+        ):
+            self.assertFalse(announce.enabled())
+            self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
+        self.assertEqual(self.observation.calls, [])
+        self.assertEqual(self.web.requests, [])
 
     # --- delivery -----------------------------------------------------------
 
