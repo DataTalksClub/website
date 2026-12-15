@@ -231,6 +231,8 @@ class EventLaunchCLITests(TestCase):
 
     def test_ten_minute_notice_then_cli_reuses_canonical_link(self):
         row = self._prepare()
+        # The notice publishes only a broadcast YouTube reports ready.
+        row.provider_ready = True
         self.assertTrue(_notice(row, self.event, self.event.start_datetime - timedelta(minutes=10)))
         status = self._read()
         response = self._post(
