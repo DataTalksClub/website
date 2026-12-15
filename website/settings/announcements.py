@@ -1,6 +1,7 @@
 """Typed bootstrap values. Destinations and bot credentials never enter database rows."""
 
 import json
+import re
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import URLValidator
@@ -95,3 +96,32 @@ def livestream_configuration(environment):
         playlist_id,
         playlist_enabled,
     )
+
+
+def livestream_announcement_configuration(environment):
+    """The live-start announcement in DTC #announcements, delivered by Dapier's bot.
+
+    It reuses the livestream Dapier URL, token and agent above and needs no
+    secret of its own: the Slack bot token is minted per delivery and never
+    stored.
+
+    * ``EVENT_LIVESTREAM_ANNOUNCE_ENABLED`` (default True): kill switch; False
+      observes no broadcast and posts nothing.
+    * ``EVENT_LIVESTREAM_ANNOUNCE_CHANNEL`` (default DTC #announcements): the
+      one channel a post may ever go to.
+    * ``EVENT_LIVESTREAM_SLACK_CONNECTION`` (default ``slack``): the Dapier
+      connection whose bot posts (the Au-Tomator app).
+    """
+
+    channel = str(environment.get("EVENT_LIVESTREAM_ANNOUNCE_CHANNEL", "C01BQC114P2") or "").strip()
+    if not re.fullmatch(r"C[A-Z0-9]{2,32}", channel):
+        raise ImproperlyConfigured("EVENT_LIVESTREAM_ANNOUNCE_CHANNEL must be a Slack channel id")
+    connection = str(environment.get("EVENT_LIVESTREAM_SLACK_CONNECTION", "slack") or "").strip()
+    if not re.fullmatch(r"[a-z0-9_-]{1,128}", connection):
+        raise ImproperlyConfigured("EVENT_LIVESTREAM_SLACK_CONNECTION must be a connection id")
+    enabled = parse_bool(
+        "EVENT_LIVESTREAM_ANNOUNCE_ENABLED",
+        environment.get("EVENT_LIVESTREAM_ANNOUNCE_ENABLED"),
+        default=True,
+    )
+    return enabled, channel, connection

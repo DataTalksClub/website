@@ -3,6 +3,8 @@
 The schedule runs only where it is named in ``WORKER_LOCAL_SCHEDULES``
 (``website.settings.worker``); each fire is one durable job keyed by its
 minute, so a restart or a second worker never runs the same minute twice.
+The same tick watches prepared public broadcasts and posts the live-start
+announcement in DTC #announcements the minute YouTube reports one live.
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ def run_reconcile(context: JobContext, payload: JobPayload) -> None:
     from .rehearsals import reconcile_due as reconcile_rehearsals_due
 
     reconcile_rehearsals_due()
+    from . import announce
+
+    announce.reconcile_due()
 
 
 @register_handler(REHEARSAL_RECONCILE_HANDLER)

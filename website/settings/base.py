@@ -17,7 +17,11 @@ from core.cache_backends import cache_configuration
 from core.runtime_identity import read_runtime_identity
 from website.loginas_policy import can_login_as
 
-from .announcements import announcement_configuration, livestream_configuration
+from .announcements import (
+    announcement_configuration,
+    livestream_announcement_configuration,
+    livestream_configuration,
+)
 from .operator_alerts import OPS_ALERT_EMAIL as OPS_ALERT_EMAIL
 from .operator_alerts import OPS_ALERT_RELAY_SENDER_ID as OPS_ALERT_RELAY_SENDER_ID
 
@@ -909,6 +913,14 @@ COMMUNITY_BASE: dict[str, Any] = {
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID,
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED,
 ) = livestream_configuration(os.environ)
+# The live-start announcement in DTC #announcements: on by default, one
+# channel, delivered through the Dapier ``slack`` connection named here and
+# observed through the livestream Dapier endpoint above.
+(
+    EVENT_LIVESTREAM_ANNOUNCE_ENABLED,
+    EVENT_LIVESTREAM_ANNOUNCE_CHANNEL,
+    EVENT_LIVESTREAM_SLACK_CONNECTION,
+) = livestream_announcement_configuration(os.environ)
 # Matches the existing private organizer calendar's verified staff sign-in.
 EVENT_LIVESTREAM_HOST_EMAIL = os.getenv(
     "EVENT_LIVESTREAM_HOST_EMAIL", "alexey.s.grigoriev@gmail.com"

@@ -100,6 +100,21 @@ class EventLivestream(ManagedBroadcast):
     last_error_code = models.CharField(max_length=64, blank=True, default="")
     last_error_message = models.CharField(max_length=300, blank=True, default="")
     last_error_at = models.DateTimeField(null=True, blank=True)
+    #: The live-start announcement in DTC #announcements.  ``live_observed_at``
+    #: is when the exact prepared broadcast was first seen live; the claim
+    #: (state ``sending``) is written before the post, so a reconnect, a late
+    #: tick or a retry never posts twice for one broadcast.  ``sent`` holds the
+    #: provider receipt (``<channel>:<ts>``); ``skipped``/``expired``/``failed``
+    #: are terminal and carry the reason in ``announcement_error``.
+    live_observed_at = models.DateTimeField(null=True, blank=True)
+    announcement_broadcast_id = models.CharField(max_length=64, blank=True, default="")
+    announcement_state = models.CharField(max_length=12, blank=True, default="")
+    announcement_claimed_at = models.DateTimeField(null=True, blank=True)
+    announcement_attempts = models.PositiveSmallIntegerField(default=0)
+    announcement_next_attempt_at = models.DateTimeField(null=True, blank=True)
+    announcement_sent_at = models.DateTimeField(null=True, blank=True)
+    announcement_receipt = models.CharField(max_length=64, blank=True, default="")
+    announcement_error = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
