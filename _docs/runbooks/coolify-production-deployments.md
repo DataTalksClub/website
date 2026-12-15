@@ -221,10 +221,13 @@ still fail the run when they fail.
 
 Staging (`website-staging`) runs `website.settings.production` on the same host
 as production web (contabo-a). `docker-compose.coolify.yaml` caps its web at
-`cpus: "1.5"` with `cpu_shares: 256` and sets `PAGE_CACHE_WARM_ON_BOOT=false`
+`cpus: "0.75"` with `cpu_shares: 256` and sets `PAGE_CACHE_WARM_ON_BOOT=false`
 and `PAGE_CACHE_REFRESH=false` there, so a staging deploy no longer renders the
 whole page cache (1,378 pages, up to 15 minutes, 0.3-0.45 cores on 9 Dec 2026).
 Production's settings are separate (native applications) and unchanged.
+The staging worker is capped at 0.50 CPU. Both services probe every 15 seconds
+during startup and every 30 seconds afterwards. Web gets six minutes for
+migrations and startup. The worker still requires a healthy web service.
 
 ### Production readiness during a rolling update
 
