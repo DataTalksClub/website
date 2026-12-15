@@ -101,7 +101,9 @@ class EventLivestream(ManagedBroadcast):
     last_error_message = models.CharField(max_length=300, blank=True, default="")
     last_error_at = models.DateTimeField(null=True, blank=True)
     #: The live-start announcement in DTC #announcements.  ``live_observed_at``
-    #: is when the exact prepared broadcast was first seen live; the claim
+    #: is when the exact prepared broadcast was first seen live by the
+    #: announcement tick (``live_at`` above stays the notice reconcile's own);
+    #: the claim
     #: (state ``sending``) is written before the post, so a reconnect, a late
     #: tick or a retry never posts twice for one broadcast.  ``sent`` holds the
     #: provider receipt (``<channel>:<ts>``); ``skipped``/``expired``/``failed``

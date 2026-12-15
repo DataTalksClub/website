@@ -40,8 +40,10 @@ to the site's social image, so no banner is attached. A block with no value
   Dapier's read-only `check` op. The post happens the first time YouTube
   reports the broadcast `live` with an `active` feed.
 - Expected lag is up to one tick (60 s) plus the read and the post, about a
-  second. `livestream_announcement_sent` logs `lag_seconds` from YouTube's
-  own `actualStartTime`.
+  second. `livestream_announcement_live_observed` logs `delay_seconds` from
+  YouTube's own `actualStartTime` to the tick that first saw the broadcast
+  live, and `livestream_announcement_sent` logs `lag_seconds` from that tick
+  to the post.
 - A broadcast that completes before it was seen live is never announced late
   (`skipped: completed_unseen`); neither is one whose window passed
   (`expired`).

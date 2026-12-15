@@ -56,7 +56,6 @@ _SUMMARY_LIMIT = 200
 TEXT_LIMIT = 40000
 
 _FIELDS = (
-    "live_at",
     "live_observed_at",
     "announcement_broadcast_id",
     "announcement_state",
@@ -301,13 +300,26 @@ def _claim(row: EventLivestream, now: datetime) -> None:
     row.announcement_error = ""
 
 
+def _log_observed(row: EventLivestream, observation: dict[str, Any], now: datetime) -> None:
+    """How long after YouTube's own start the tick first saw the broadcast live."""
+
+    started = _parse_moment(observation.get("actual_start_time"))
+    logger.info(
+        "livestream_announcement_live_observed",
+        extra={
+            "event_ref": event_ref(row.event),
+            "delay_seconds": int((now - started).total_seconds()) if started else None,
+        },
+    )
+
+
 def _mark_sent(row: EventLivestream, channel: str, ts: str, now: datetime) -> None:
     row.announcement_state = "sent"
     row.announcement_receipt = f"{channel}:{ts}"[:64]
     row.announcement_sent_at = now
     row.announcement_error = ""
     row.announcement_next_attempt_at = None
-    started = row.live_at or row.announcement_claimed_at or now
+    started = row.live_observed_at or row.announcement_claimed_at or now
     logger.info(
         "livestream_announcement_sent",
         extra={
@@ -472,8 +484,11 @@ def advance(row: EventLivestream, now: datetime, *, budget: list[int]) -> None:
             return
         if not is_live(observation):
             return
-        row.live_at = row.live_at or _parse_moment(observation.get("actual_start_time")) or now
-        row.live_observed_at = row.live_observed_at or now
+        if not row.live_observed_at:
+            # The row's own ``live_at`` is left alone: the T-10 notice
+            # reconcile reads it as its stop signal.
+            row.live_observed_at = now
+            _log_observed(row, observation, now)
         if budget[0] >= MAX_POSTS_PER_TICK:
             return
         # Access is checked before anything is claimed, so a missing grant or

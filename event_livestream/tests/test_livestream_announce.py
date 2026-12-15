@@ -7,7 +7,7 @@ so no test can reach YouTube, Zoom, Dapier or any Slack channel.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from io import StringIO
 from typing import Any
 from unittest.mock import patch
@@ -244,7 +244,9 @@ class AnnouncementTests(TestCase):
         row = self._row()
         self.assertEqual(row.announcement_state, "sent")
         self.assertEqual(row.announcement_receipt, f"{CHANNEL}:{TS}")
-        self.assertEqual(row.live_at, datetime.fromisoformat("2026-12-15T18:00:05+00:00"))
+        self.assertEqual(row.live_observed_at, self.start - timedelta(minutes=1))
+        # The T-10 notice reconcile reads ``live_at`` as its stop signal.
+        self.assertIsNone(row.live_at)
         self.assertEqual(
             self.observation.calls, [{"broadcast_id": WATCH_ID, "stream_id": "stream-1"}]
         )
@@ -269,7 +271,9 @@ class AnnouncementTests(TestCase):
         self._tick(self.start + timedelta(minutes=1))
         row = self._row()
         self.assertEqual(row.announcement_state, "sent")
-        self.assertEqual(row.live_at, datetime.fromisoformat("2026-12-15T18:00:05+00:00"))
+        self.assertEqual(row.live_observed_at, self.start + timedelta(minutes=1))
+        # The T-10 notice reconcile reads ``live_at`` as its stop signal.
+        self.assertIsNone(row.live_at)
 
     def test_delayed_start_is_announced_until_the_event_ends(self) -> None:
         self._prepared()
@@ -513,7 +517,7 @@ class AnnouncementTests(TestCase):
         self.assertEqual(
             (row.announcement_state, row.announcement_error), ("", "access_mint_forbidden")
         )
-        self.assertIsNotNone(row.live_at)
+        self.assertIsNotNone(row.live_observed_at)
         self.assertEqual(self.web.posts, [])
         self.alert.assert_called_once()
         # A second blocked minute reuses the same day period, so ops hears once.
@@ -557,9 +561,7 @@ class AnnouncementTests(TestCase):
                 'Join us for the "Practical Data Workflows" Event!',
             ],
         )
-        self.assertEqual(
-            self._row(earlier).live_at, datetime.fromisoformat("2026-12-15T17:30:10+00:00")
-        )
+        self.assertEqual(self._row(earlier).live_observed_at, self.start)
 
     def test_tick_posts_are_bounded_and_the_rest_follow_next_tick(self) -> None:
         rows = [self._prepared()]
