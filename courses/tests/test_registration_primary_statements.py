@@ -1117,7 +1117,7 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         primary = _real(routed.primary)
         standby = self._standby(routed)
         self.assertEqual(len(primary), 1, routed.describe())
-        self.assertLessEqual(len(primary) + len(standby), 4, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), 3, routed.describe())
         self.assertLessEqual(calls.total, 1, calls)
         all_sql = [*standby, *primary]
         self.assertFalse(

@@ -78,16 +78,22 @@ class DurableAccountSessionMiddleware:
 def _session_user_authenticated(request: HttpRequest) -> bool:
     """Resolve the lazy user with the member fields an action POST will read."""
 
-    if request.method != "POST" or not request.path_info.startswith("/onboarding/"):
+    if request.method != "POST" or not request.path_info.startswith(
+        ("/onboarding/", "/courses/register/")
+    ):
         return bool(request.user.is_authenticated)
     try:
         match = resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
         return bool(request.user.is_authenticated)
+    if match.view_name == "registration_campaign":
+        # The course POST also reads member_state before taking a seat or
+        # carrying the answers to onboarding. Include the newsletter history
+        # because the user's preference isn't known until this lookup.
+        return _resolve_member(request, match.kwargs["campaign_slug"], True)
     if match.view_name != "onboarding:start":
         return bool(request.user.is_authenticated)
 
-    from accounts.backends import action_post_member_scope
     from onboarding.entry import carried
     from onboarding.registry import get_handler
 
@@ -100,9 +106,13 @@ def _session_user_authenticated(request: HttpRequest) -> bool:
         return bool(request.user.is_authenticated)
     campaign = ((carry or {}).get("context") or {}).get("campaign") if action == "course" else None
     newsletter_offer = not handler.newsletter_is_action and (carry or {}).get("newsletter") is None
-    token = action_post_member_scope.set(
-        (campaign if isinstance(campaign, str) else "", newsletter_offer)
-    )
+    return _resolve_member(request, campaign if isinstance(campaign, str) else "", newsletter_offer)
+
+
+def _resolve_member(request: HttpRequest, campaign: str, newsletter_offer: bool) -> bool:
+    from accounts.backends import action_post_member_scope
+
+    token = action_post_member_scope.set((campaign, newsletter_offer))
     try:
         return bool(request.user.is_authenticated)
     finally:
