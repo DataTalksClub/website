@@ -90,6 +90,8 @@ for _name in [name for name in os.environ if name.startswith("PUBLIC_MEDIA_")]: 
 # Tests never connect to an external Redis instance from the host shell; a test
 # that exercises the Redis backend opts in with ``override_settings``.
 CACHE_REDIS_URL = ""
+QNA_REDIS_URL = ""
+QNA_WEBSOCKETS_ENABLED = False
 ANONYMOUS_PAGE_CACHE_REDIS_URL = ""
 CACHES = cache_configuration(environment="test")  # noqa: F405
 # The default cache is not cleared between tests, so the route-wide anonymous

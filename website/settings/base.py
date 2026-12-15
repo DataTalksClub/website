@@ -724,6 +724,8 @@ ANONYMOUS_PAGE_CACHE_ENABLED = False
 # LocMemCache and ``anonymous_pages`` stays DatabaseCache on the table created
 # by core migration 0011.
 CACHE_REDIS_URL = os.getenv("CACHE_REDIS_URL", "").strip()
+QNA_REDIS_URL = os.getenv("QNA_REDIS_URL", "").strip() or CACHE_REDIS_URL
+QNA_WEBSOCKETS_ENABLED = env_flag("QNA_WEBSOCKETS_ENABLED", default=bool(QNA_REDIS_URL))
 ANONYMOUS_PAGE_CACHE_REDIS_URL = os.getenv("ANONYMOUS_PAGE_CACHE_REDIS_URL", "").strip()
 CACHES = cache_configuration(
     default_redis_url=CACHE_REDIS_URL,

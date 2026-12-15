@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.studio_test_support import authenticated_studio_client, make_studio_user
@@ -87,6 +87,14 @@ class PublicConfigContractTests(TestCase):
         self.assertTrue(config["can_vote"])
         self.assertEqual(config["banner"], "")
         self.assertEqual(config["settings"]["default_sort"], "popular")
+
+    @override_settings(QNA_WEBSOCKETS_ENABLED=True, QNA_REDIS_URL="redis://localhost")
+    def test_socket_enabled_only_adds_the_opaque_topic(self) -> None:
+        session = EventQnaSession.objects.get(event=self.event)
+        config = _embedded_config(self.client.get(self.path))
+        self.assertEqual(set(config), PUBLIC_SCHEMA | {"ws_path"})
+        self.assertRegex(config["ws_path"], r"^/ws/qna/[0-9a-f]{64}/$")
+        self.assertNotIn(str(session.pk), config["ws_path"])
 
     def test_no_management_identifier_reaches_the_public_page(self) -> None:
         session = EventQnaSession.objects.get(event=self.event)

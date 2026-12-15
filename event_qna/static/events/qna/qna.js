@@ -46,6 +46,7 @@
   // lifecycle banner — a failed poll must not make a room look opened or
   // closed, and recovery says so once.
   var connectionBroken = false;
+  var reschedule = null;
 
   function setConnection(message) {
     var node = document.getElementById("qna-connection");
@@ -54,7 +55,16 @@
     node.textContent = message || "";
   }
 
+  // Keep the latest requested sort and at most one follow-up read while
+  // an HTTP response is in flight. A late snapshot must never undo a push.
+  var polling = false;
+  var pendingPoll = null;
   function poll(sort, callback) {
+    if (polling) {
+      pendingPoll = function () { poll(sort, callback); };
+      return;
+    }
+    polling = true;
     var settings = config.settings || {};
     var path = "questions/?sort=" + encodeURIComponent(sort || settings.default_sort || "popular");
     // The public edge strips If-None-Match while forwarding cookies, so the
@@ -65,11 +75,14 @@
     if (etag) {
       path += "&known_etag=" + encodeURIComponent(etag);
     }
-    api(path, { headers: headers }).then(function (result) {
+    var controller = new AbortController();
+    var timeout = window.setTimeout(function () { controller.abort(); }, 15000);
+    api(path, { headers: headers, signal: controller.signal }).then(function (result) {
       // Any server answer — 200 or 304 — proves the transport healthy.
       if (connectionBroken) {
         connectionBroken = false;
         setConnection("Connection restored.");
+        if (reschedule) reschedule();
       }
       // A 304 vouches for the session state as well as the question rows:
       // the ETag covers the session revision, so an unchanged list cannot
@@ -81,11 +94,18 @@
       callback(result.value);
     }).catch(function (error) {
       connectionBroken = true;
+      if (reschedule) reschedule();
       setConnection(
         error && error.name === "TypeError"
           ? "The connection to the Q&A was lost. Retrying…"
           : (error && error.message) || "The connection to the Q&A was lost. Retrying…"
       );
+    }).finally(function () {
+      window.clearTimeout(timeout);
+      polling = false;
+      var next = pendingPoll;
+      pendingPoll = null;
+      if (next) next();
     });
   }
 
@@ -207,26 +227,114 @@
   }
 
   function startPolling(sort, callback, visibleMs) {
-    var timer;
-    function currentSort() {
-      return typeof sort === "function" ? sort() : sort;
+    var timer, retry, handshake, change, reconcile;
+    var socket = null;
+    var subscribed = false;
+    var failures = 0;
+    var suspended = false;
+    var path = config.ws_path;
+    var supported = typeof window.WebSocket === "function" &&
+      typeof path === "string" && /^\/ws\/qna\/[a-f0-9]{64}\/$/.test(path);
+
+    function schedule() {
+      window.clearTimeout(timer);
+      if (suspended) return;
+      // The socket only invalidates. Revalidate access and recover missed
+      // notifications once a minute, even on an apparently healthy socket.
+      var delay = subscribed && !connectionBroken ? 60000 :
+        (document.hidden ? 30000 : visibleMs + Math.floor(Math.random() * 2000));
+      timer = window.setTimeout(run, delay);
     }
-    function delay() {
-      // Visible polls run every 8-10s (base plus jitter) so herd polls spread
-      // instead of landing on the same second; hidden tabs stay at 30s.
-      if (document.hidden) return 30000;
-      return visibleMs + Math.floor(Math.random() * 2000);
-    }
+
     function run() {
-      poll(currentSort(), callback);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(run, delay());
+      if (suspended) return;
+      window.clearTimeout(change);
+      change = null;
+      poll(typeof sort === "function" ? sort() : sort, callback);
+      schedule();
     }
+
+    function disconnected() {
+      window.clearTimeout(reconcile);
+      window.clearTimeout(handshake);
+      if (subscribed) {
+        subscribed = false;
+        run();
+      }
+      if (suspended || failures >= 5) return;
+      var delay = Math.min(30000, 2000 * Math.pow(2, failures++));
+      retry = window.setTimeout(connect, delay + Math.floor(Math.random() * 1000));
+    }
+
+    function connect() {
+      if (!supported || suspended || socket) return;
+      var scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+      try {
+        socket = new WebSocket(scheme + "//" + window.location.host + path);
+      } catch (_) {
+        disconnected();
+        return;
+      }
+      var current = socket;
+      handshake = window.setTimeout(function () { current.close(); }, 10000);
+      current.onclose = function () {
+        if (socket !== current) return;
+        socket = null;
+        disconnected();
+      };
+      current.onmessage = function (event) {
+        if (socket !== current) return;
+        var message;
+        try { message = JSON.parse(event.data); } catch (_) { return; }
+        if (!message) return;
+        if (message.type === "ready" && !subscribed) {
+          window.clearTimeout(handshake);
+          subscribed = true;
+          failures = 0;
+          // Cover changes between the initial HTTP snapshot and subscription.
+          run();
+        } else if (message.type === "changed" && subscribed && !document.hidden) {
+          // Coalesce bursts and spread the room's reads across a short window.
+          if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
+          // The immediate read can race replica replay or a four-second room
+          // cache. Recheck once after the burst, including after a stale 304.
+          window.clearTimeout(reconcile);
+          reconcile = window.setTimeout(function () {
+            if (!document.hidden) run();
+          }, 5000 + Math.floor(Math.random() * 2000));
+        }
+      };
+    }
+
+    reschedule = schedule;
     document.addEventListener("visibilitychange", function () {
-      window.clearTimeout(timer);
       run();
+      if (!document.hidden && !socket && failures >= 5) {
+        window.clearTimeout(retry);
+        failures = 0;
+        connect();
+      }
+    });
+    window.addEventListener("pagehide", function () {
+      suspended = true;
+      window.clearTimeout(reconcile);
+      window.clearTimeout(timer);
+      window.clearTimeout(change);
+      window.clearTimeout(retry);
+      window.clearTimeout(handshake);
+      if (socket) socket.close();
+      socket = null;
+      subscribed = false;
+    });
+    window.addEventListener("pageshow", function () {
+      if (!suspended) return;
+      suspended = false;
+      failures = 0;
+      run();
+      connect();
     });
     run();
+    connect();
   }
 
   window.EventQna = {

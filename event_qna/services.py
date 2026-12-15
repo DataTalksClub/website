@@ -43,6 +43,7 @@ from .models import (
     EventQnaSession,
     EventQnaVote,
 )
+from .realtime import notify_after_commit
 from .security import (
     constant_time_equals,
     new_passcode,
@@ -1341,12 +1342,16 @@ def _invalidate_poll_state_for_session(session_pk: object) -> None:
     Best-effort and fail-open; a missed delete only costs one DB poll.
     """
 
-    try:
-        public_id = cache.get(_poll_sessmap_key(session_pk))
-        if public_id is not None:
-            cache.delete(_poll_state_key(public_id))
-    except Exception:
-        pass
+    def invalidate() -> None:
+        try:
+            public_id = cache.get(_poll_sessmap_key(session_pk))
+            if public_id is not None:
+                cache.delete(_poll_state_key(public_id))
+        except Exception:
+            pass
+
+    invalidate()
+    notify_after_commit(session_pk, invalidate)
 
 
 def invalidate_poll_cache_for_event_public_id(public_id: object) -> None:

@@ -45,7 +45,7 @@ from events.lifecycle import PUBLISHED_STATUSES
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial
 
-from . import qr, security, services
+from . import qr, realtime, security, services
 from .errors import QnaError
 
 _PUBLIC_RATE_LIMIT = 2000
@@ -306,7 +306,11 @@ def _route_session(
 def _config(session: Any, event: Any, *, moderator: bool) -> dict[str, Any]:
     # EVT-09: the public page embeds the allowlisted participant config, never
     # the management serializer with its internal identifiers.
-    return services.serialize_public_config(session, event=event, moderator=moderator)
+    config = services.serialize_public_config(session, event=event, moderator=moderator)
+    path = realtime.socket_path(session.pk)
+    if path:
+        config["ws_path"] = path
+    return config
 
 
 def _hosted_cohort(event: Any) -> dict[str, Any] | None:

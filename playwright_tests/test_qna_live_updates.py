@@ -1,0 +1,151 @@
+"""Exercise the actual presenter scripts with a controlled HTTP and socket peer."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Browser, Page, Route, WebSocketRoute, expect
+
+pytestmark = pytest.mark.full
+
+STATIC = Path(__file__).resolve().parents[1] / "event_qna/static/events/qna"
+ORIGIN = "https://127.0.0.1:9443"
+SOCKET_PATH = "/ws/qna/" + "a" * 64 + "/"
+PRESENTER = """
+<p id="qna-banner"></p><h2 id="qna-present-heading"></h2>
+<p id="qna-empty"></p><ol id="qna-list"></ol>
+<div id="qna-present-back"><button></button></div>
+<div id="qna-present-restore"><button></button></div>
+<template id="qna-present-question">
+  <p class="qna-question-text"></p><p class="qna-meta"></p>
+  <p class="qna-item-note"></p><button name="spotlight"></button>
+  <button name="hide"></button>
+</template>
+"""
+
+
+def _present(page: Page, path: str | None) -> tuple[list[str], list[WebSocketRoute]]:
+    reads: list[str] = []
+    sockets: list[WebSocketRoute] = []
+    config = {"api_base": "/api/", "ws_path": path}
+    html = (
+        PRESENTER + f'<script id="qna-config" type="application/json">{json.dumps(config)}</script>'
+    )
+
+    def snapshot(route: Route) -> None:
+        reads.append(route.request.url)
+        route.fulfill(
+            json={
+                "state": "open",
+                "items": [{"question_id": "one", "text": f"Snapshot {len(reads)}", "score": 1}],
+                "etag": f'"version-{len(reads)}"',
+            }
+        )
+
+    page.clock.install()
+    page.route(ORIGIN + "/", lambda route: route.fulfill(content_type="text/html", body=html))
+    page.route(ORIGIN + "/api/questions/**", snapshot)
+    page.route_web_socket("**/*", lambda socket: sockets.append(socket))
+    page.goto(ORIGIN + "/")
+    for script in ("qna.js", "present.js"):
+        page.add_script_tag(path=STATIC / script)
+    expect(page.locator(".qna-question-text")).to_have_text("Snapshot 1")
+    return reads, sockets
+
+
+def test_present_updates_on_notifications_and_recovers_after_disconnect(browser: Browser) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH)
+        assert len(sockets) == 1
+        assert sockets[0].url == ORIGIN.replace("https:", "wss:") + SOCKET_PATH
+        question = page.locator(".qna-question-text")
+        sockets[0].send('{"type":"ready"}')
+        expect(question).to_have_text("Snapshot 2")
+        assert "known_etag=" in reads[-1]
+        page.clock.run_for(30_000)
+        assert len(reads) == 2
+        sockets[0].send('{"type":"changed"}')
+        sockets[0].send('{"type":"changed"}')
+        page.clock.run_for(500)
+        expect(question).to_have_text("Snapshot 3")
+        assert len(reads) == 3
+        sockets[0].close()
+        expect(question).to_have_text("Snapshot 4")
+        page.clock.fast_forward(3100)
+        expect(question).to_have_text("Snapshot 5")
+        assert len(sockets) == 2
+        sockets[1].send('{"type":"ready"}')
+        expect(question).to_have_text("Snapshot 6")
+        before = len(reads)
+        page.clock.run_for(30_000)
+        assert len(reads) == before
+        page.clock.fast_forward(31_000)
+        expect(question).to_have_text("Snapshot 7")
+
+
+@pytest.mark.parametrize("path", [None, "//other.invalid/ws/qna/", "https://other.invalid/socket"])
+def test_missing_or_untrusted_socket_uses_http_only(browser: Browser, path: str | None) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, path)
+        page.clock.fast_forward(3100)
+        expect(page.locator(".qna-question-text")).to_have_text("Snapshot 2")
+        assert len(reads) == 2
+        assert not sockets
+
+
+def test_unready_socket_keeps_polling_and_limits_retries(browser: Browser) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH)
+        # TCP open alone does not mean the room subscription succeeded.
+        page.clock.fast_forward(3100)
+        expect(page.locator(".qna-question-text")).to_have_text("Snapshot 2")
+        for attempt in range(6):
+            assert len(sockets) == attempt + 1
+            sockets[-1].close()
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
+            page.clock.fast_forward(32_000)
+            page.wait_for_function(
+                "n => document.querySelector('.qna-question-text').textContent === 'Snapshot ' + n",
+                arg=attempt + 3,
+                timeout=3000,
+            )
+        assert len(sockets) == 6
+        assert len(reads) == 8
+
+
+def test_hidden_presenter_catches_up_on_return_without_per_change_reads(browser: Browser) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH)
+        sockets[0].send('{"type":"ready"}')
+        question = page.locator(".qna-question-text")
+        expect(question).to_have_text("Snapshot 2")
+        page.evaluate(
+            "Object.defineProperty(document, 'hidden', {value: true, configurable: true})"
+        )
+        sockets[0].send('{"type":"changed"}')
+        page.clock.run_for(1000)
+        assert len(reads) == 2
+        page.evaluate(
+            "delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))"
+        )
+        expect(question).to_have_text("Snapshot 3")
+
+
+def test_burst_reconciles_once_after_a_stale_conditional_read(browser: Browser) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH)
+        sockets[0].send('{"type":"ready"}')
+        question = page.locator(".qna-question-text")
+        expect(question).to_have_text("Snapshot 2")
+        page.route(ORIGIN + "/api/questions/**", lambda route: route.fulfill(status=304), times=1)
+        with page.expect_response(lambda response: response.status == 304):
+            sockets[0].send('{"type":"changed"}')
+            sockets[0].send('{"type":"changed"}')
+            page.clock.run_for(500)
+        expect(question).to_have_text("Snapshot 2")
+        page.clock.run_for(7000)
+        expect(question).to_have_text("Snapshot 3")
+        page.clock.run_for(30_000)
+        assert len(reads) == 3
