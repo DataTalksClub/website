@@ -1126,11 +1126,15 @@ def commit_series_register_batch(batch: SeriesRegisterBatch, user: Any) -> None:
     if capped:
         # Only capped sessions need fresh counts, under their row locks so a
         # concurrent single-session seater queues behind this batch instead
-        # of racing its inserts.
+        # of racing its inserts.  The lock query projects the primary key
+        # only: the rows are discarded, so reading the sessions' wide
+        # description columns back from the primary would be wire and decode
+        # time for nothing (the row locks are the same either way).
         list(
             Event.objects.select_for_update(of=("self",))
             .filter(pk__in=[event.id for event in capped])
             .order_by("pk")
+            .values_list("pk", flat=True)
         )
         for row in (
             EventRegistration.objects.filter(

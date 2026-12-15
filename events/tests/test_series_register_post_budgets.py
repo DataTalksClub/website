@@ -332,6 +332,75 @@ class SeriesRegisterPostBudgetTests(TestCase):
         self.assertNotIn(gated.pk, seated)
         self.assertNotIn(full.pk, seated)
 
+    def test_capped_seat_lock_reads_only_the_primary_key(self) -> None:
+        """The capped-session lock query projects the pk, not the wide row.
+
+        ``commit_series_register_batch`` locks the capped sessions only to
+        serialize the recount that follows and discards the rows, so reading
+        each session's description columns back from the primary would be
+        wire and decode time for nothing; the row locks are the same either
+        way (intake series-register-post-deep).
+        """
+
+        capped = Event.objects.create(
+            title="Pinned capped session",
+            slug="budget-pinned-capped",
+            description="A capped series session.",
+            start_datetime=timezone.now() + timedelta(days=9),
+            end_datetime=timezone.now() + timedelta(days=9, hours=1),
+            status="upcoming",
+            tags=encode_event_tags(event_type="webinar", season=None, episode=None),
+            event_series=self.series,
+            series_position=5,
+            public_id=9112,
+            max_participants=10,
+        )
+        EventHost.objects.create(event=capped, host=self.speaker, role="speaker")
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.member)
+        csrf = client.get(self.page).cookies["csrftoken"].value
+        with CaptureQueriesContext(connection) as ctx:
+            response = client.post(self.url, {"csrfmiddlewaretoken": csrf})
+        self.assertRedirects(response, self.page, fetch_redirect_response=False)
+        statements = _data_statements(ctx)
+        locks = [sql for sql in statements if sql.startswith('SELECT "events_event"."id"')]
+        self.assertEqual(len(locks), 1, msg=statements)
+        select_list, tail = locks[0].split(" FROM ", 1)
+        # One column only: the primary key the lock query discards the row
+        # after taking.  (Django aliases the values_list projection ``pk``.)
+        self.assertEqual(
+            [column.replace(' AS "pk"', "") for column in select_list.split(" ", 1)[1].split(", ")],
+            ['"events_event"."id"'],
+        )
+        self.assertIn("ORDER BY", tail)
+        # Same lock semantics on every engine: compare against a plain
+        # ``select_for_update`` reference compiled on this backend. Both
+        # queries must agree on the FOR UPDATE token — either the engine
+        # takes the row lock in both (PostgreSQL) or in neither (SQLite
+        # serializes at database level); a divergence fails here instead of
+        # branching on backend features.
+        reference_sql = str(
+            Event.objects.select_for_update(of=("self",))
+            .filter(pk=capped.pk)
+            .values_list("pk", flat=True)
+            .query
+        )
+        self.assertEqual(
+            "FOR UPDATE" in tail,
+            "FOR UPDATE" in reference_sql,
+            msg=f"{tail} vs {reference_sql}",
+        )
+        # The full-row lock fetch read every events_event column; none of
+        # them may come back during the POST any more.
+        self.assertFalse(any('"description_html"' in sql for sql in statements), msg=statements)
+        # Behavior is unchanged: the recount under the locks still seats the
+        # member on every unfilled session, including the capped one.
+        seated = set(
+            EventRegistration.objects.filter(user=self.member).values_list("event_id", flat=True)
+        )
+        self.assertEqual(len(seated), 5)
+        self.assertIn(capped.pk, seated)
+
     def test_standing_insert_leaves_the_identity_id_to_the_database(self) -> None:
         """PostgreSQL rejects ``id = NULL``; SQLite hid it, so pin the column list."""
 
