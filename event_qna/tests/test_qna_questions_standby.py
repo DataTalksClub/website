@@ -14,7 +14,6 @@ from community_base.events.models import EventSeries
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connections, router
-from django.db.backends.sqlite3.base import DatabaseWrapper as SQLiteDatabaseWrapper
 from django.test import Client, RequestFactory, TestCase
 from django.utils import timezone
 
@@ -48,7 +47,7 @@ def standby_routing() -> Iterator[tuple[list[str], list[str]]]:
     default_conn.ensure_connection()
     outer_atomic_depth = len(default_conn.atomic_blocks)
 
-    replica_conn = SQLiteDatabaseWrapper(dict(default_conn.settings_dict), alias="replica")
+    replica_conn = type(default_conn)(dict(default_conn.settings_dict), alias="replica")
     replica_conn.connection = default_conn.connection
 
     class TestStandbyRouter(PrimaryReplicaRouter):

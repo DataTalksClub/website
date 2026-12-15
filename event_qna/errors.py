@@ -21,3 +21,9 @@ class QnaNotFound(QnaError):
 class QnaArchived(QnaError):
     def __init__(self) -> None:
         super().__init__(410, "archived", "This Q&A session has been archived.")
+
+
+class QnaRateLimited(QnaError):
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(429, "rate_limited", "Too many requests. Wait a moment and try again.")
+        self.retry_after = retry_after

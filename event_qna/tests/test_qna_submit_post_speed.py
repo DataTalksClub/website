@@ -227,6 +227,90 @@ class QnaSubmitPostSpeedTests(TestCase):
         fast_scope = f"question:{session.id}:{first_raw}"
         self.assertIsNone(services.admit_rate(fast_scope, window_seconds=10, limit=2))
 
+    def test_rejected_inputs_charge_the_same_attempt_budget(self) -> None:
+        self._freeze_now()
+        for bad_body in ("{", '{"text":"  "}'):
+            with self.subTest(body=bad_body):
+                client, csrf = self._client_with_csrf()
+                _, signed = security.new_participant()
+                client.cookies[security.PARTICIPANT_COOKIE] = signed
+                for body, expected in ((bad_body, 400), ('{"text":"Retry"}', 429), (bad_body, 429)):
+                    response = client.post(
+                        self.api_url,
+                        data=body,
+                        content_type="application/json",
+                        HTTP_X_CSRFTOKEN=csrf,
+                    )
+                    self.assertEqual(response.status_code, expected)
+        self.assertEqual(EventQnaQuestion.objects.count(), 1)
+
+    def test_denial_at_last_budget_never_writes_or_notifies(self) -> None:
+        self._freeze_now()
+        client, csrf = self._client_with_csrf()
+        session = EventQnaSession.objects.get(event=self.event)
+        revision = session.revision
+        source_ip = "203.0.113.8"
+        services.admit_rate(f"question-ip:{source_ip}", window_seconds=3600, limit=300)
+        self.assertEqual(
+            services.EventQnaRateLimit.objects.filter(window_seconds=3600).update(hits=300), 1
+        )
+        with patch.object(services, "notify_after_commit") as notify:
+            denied = client.post(
+                self.api_url,
+                data='{"text":"No quota"}',
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+                REMOTE_ADDR=source_ip,
+            )
+        self.assertEqual(denied.status_code, 429)
+        self.assertTrue(1 <= int(denied["Retry-After"]) <= 3600)
+        notify.assert_not_called()
+        session.refresh_from_db()
+        self.assertEqual(session.revision, revision)
+        self.assertEqual(EventQnaQuestion.objects.count(), 1)
+        self.assertEqual(services.EventQnaVote.objects.count(), 1)
+        self.assertEqual(
+            services.EventQnaRateLimit.objects.filter(window_seconds=10, hits=1).count(), 1
+        )
+        self.assertEqual(
+            services.EventQnaRateLimit.objects.filter(window_seconds=3600, hits=1).count(), 1
+        )
+
+    def test_stale_open_room_cannot_write_after_primary_close(self) -> None:
+        if connection.vendor != "postgresql":
+            self.skipTest("The PostgreSQL submit statement rechecks room state on the primary")
+        self._freeze_now()
+        stale = EventQnaSession.objects.get(event=self.event)
+        participant, _ = security.new_participant()
+        services.transition_session(self.event.content_id, EventQnaSession.State.CLOSED)
+        for expected in (409, 429):
+            with self.assertRaises(services.QnaError) as caught:
+                services.submit_question(
+                    self.event.pk,
+                    session=stale,
+                    participant=participant,
+                    source_ip="203.0.113.9",
+                    text="After close",
+                )
+            self.assertEqual(caught.exception.status, expected)
+        self.assertEqual(EventQnaQuestion.objects.count(), 1)
+
+    def test_closed_room_still_charges_before_rejecting(self) -> None:
+        self._freeze_now()
+        client, csrf = self._client_with_csrf()
+        _, signed = security.new_participant()
+        client.cookies[security.PARTICIPANT_COOKIE] = signed
+        services.transition_session(self.event.content_id, EventQnaSession.State.CLOSED)
+        for expected in (409, 429):
+            response = client.post(
+                self.api_url,
+                data='{"text":"Closed"}',
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(response.status_code, expected)
+        self.assertEqual(EventQnaQuestion.objects.count(), 1)
+
     def test_admit_rates_is_one_statement_on_postgres(self) -> None:
         self._freeze_now()
         if connection.vendor != "postgresql":
@@ -253,7 +337,7 @@ class QnaSubmitPostSpeedTests(TestCase):
         page = client.get(self.page_url)
         return client, page.cookies["csrftoken"].value
 
-    def test_post_json_submit_is_four_statements_on_postgres(self) -> None:
+    def test_post_json_submit_is_three_statements_on_postgres(self) -> None:
         if connection.vendor != "postgresql":
             self.skipTest("PostgreSQL collapses the submit write to one CTE")
         client, csrf = self._measured_postgres_client()
@@ -265,10 +349,10 @@ class QnaSubmitPostSpeedTests(TestCase):
                 HTTP_X_CSRFTOKEN=csrf,
             )
         self.assertEqual(response.status_code, 201)
-        # public-rate UPSERT + event read + admission chain + submit CTE.
-        self.assertEqual(len(_app_sql(ctx.captured_queries)), 4, ctx.captured_queries)
+        # public-rate UPSERT + event read + combined admission and submit CTE.
+        self.assertEqual(len(_app_sql(ctx.captured_queries)), 3, ctx.captured_queries)
 
-    def test_post_html_submit_is_four_statements_on_postgres(self) -> None:
+    def test_post_html_submit_is_three_statements_on_postgres(self) -> None:
         if connection.vendor != "postgresql":
             self.skipTest("PostgreSQL collapses the submit write to one CTE")
         client, csrf = self._measured_postgres_client()
@@ -279,6 +363,6 @@ class QnaSubmitPostSpeedTests(TestCase):
                 HTTP_X_CSRFTOKEN=csrf,
             )
         self.assertEqual(response.status_code, 303)
-        # public-rate UPSERT + event read + admission chain + submit CTE; the
+        # public-rate UPSERT + event read + combined admission and submit CTE; the
         # HTML fallback used to pay three extra session re-resolution reads.
-        self.assertEqual(len(_app_sql(ctx.captured_queries)), 4, ctx.captured_queries)
+        self.assertEqual(len(_app_sql(ctx.captured_queries)), 3, ctx.captured_queries)

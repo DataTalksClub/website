@@ -34,7 +34,7 @@ from events.cohorts import can_attend_qna, resolve_qna_room, series_qna_path
 from events.lifecycle import has_ended, is_published
 
 from .backend import BackendSession, get_qna_backend
-from .errors import QnaArchived, QnaError, QnaNotFound
+from .errors import QnaArchived, QnaError, QnaNotFound, QnaRateLimited
 from .ids import normalize_cohost_name, normalize_passcode, opaque_id
 from .models import (
     EventQnaCohostInvite,
@@ -728,6 +728,22 @@ def _vote_cte_tables() -> tuple[str, str, str, str]:
     )
 
 
+def _question_budgets(
+    session_id: object, participant: str, source_ip: str
+) -> list[tuple[str, int, int]]:
+    return [
+        (f"question:{session_id}:{participant}", 10, 1),
+        (f"question-hour:{session_id}:{participant}", 3600, 20),
+        (f"question-ip:{source_ip}", 3600, 300),
+    ]
+
+
+def charge_question_attempt(session_id: object, participant: str, source_ip: str) -> None:
+    retry = admit_rates(_question_budgets(session_id, participant, source_ip))
+    if retry is not None:
+        raise QnaRateLimited(retry)
+
+
 def submit_question(
     event_id: uuid.UUID | str | int,
     *,
@@ -737,7 +753,10 @@ def submit_question(
     expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
     session: EventQnaSession | None = None,
+    source_ip: str | None = None,
 ) -> EventQnaQuestion:
+    if source_ip is not None and session is None:
+        raise ValueError("A public submission requires the resolved session")
     if not participant:
         raise QnaError(400, "participant_required", "A participant identity is required.")
     # Reuse the view's already-resolved session: the pre-write event/room
@@ -757,16 +776,36 @@ def submit_question(
             clean_name = _validate_name(author_name, resolved)
             digest = participant_digest(participant)
             return _submit_question_write(resolved, clean_text, clean_name, digest, using=using)
-    _check_session_identity(session, expected_session)
-    _refresh_expiry(session)
-    if session.state != EventQnaSession.State.OPEN:
-        raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
-    clean_text = _validate_text(text)
-    clean_name = _validate_name(author_name, session)
+    # Only a valid, open PostgreSQL submission can combine the ordered
+    # participant and IP budgets with the write. Charge rejected attempts
+    # too, before returning a validation error or changing an expired room.
+    admissions = []
+    if source_ip is not None:
+        if (
+            _is_postgres(DEFAULT_DB_ALIAS)
+            and session.state == EventQnaSession.State.OPEN
+            and (session.expires_at is None or session.expires_at > timezone.now())
+        ):
+            admissions = _question_budgets(session.pk, participant, source_ip)
+        else:
+            charge_question_attempt(session.pk, participant, source_ip)
+    try:
+        _check_session_identity(session, expected_session)
+        _refresh_expiry(session)
+        if session.state != EventQnaSession.State.OPEN:
+            raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
+        clean_text = _validate_text(text)
+        clean_name = _validate_name(author_name, session)
+    except QnaError:
+        if admissions and source_ip is not None:
+            charge_question_attempt(session.pk, participant, source_ip)
+        raise
     digest = participant_digest(participant)
     # Writes always go to the primary even when the reused session object
     # itself was read from the standby.
-    return _submit_question_write(session, clean_text, clean_name, digest, using=DEFAULT_DB_ALIAS)
+    return _submit_question_write(
+        session, clean_text, clean_name, digest, using=DEFAULT_DB_ALIAS, admissions=admissions
+    )
 
 
 def _submit_question_write(
@@ -776,9 +815,12 @@ def _submit_question_write(
     digest: str,
     *,
     using: str,
+    admissions: list[tuple[str, int, int]] | None = None,
 ) -> EventQnaQuestion:
     if _is_postgres(using):
-        return _submit_question_cte(session, clean_text, clean_name, digest, using=using)
+        return _submit_question_cte(
+            session, clean_text, clean_name, digest, using=using, admissions=admissions
+        )
     # SQLite/test fallback: no savepoint nesting, no refresh, no extra
     # exists. Question INSERT + self-vote INSERT + session bump = 3 writes
     # plus the reused session (0 reads here).
@@ -828,6 +870,7 @@ def _submit_question_cte(
     digest: str,
     *,
     using: str,
+    admissions: list[tuple[str, int, int]] | None = None,
 ) -> EventQnaQuestion:
     """Single-statement question submit on PostgreSQL (1 primary round trip)."""
 
@@ -847,10 +890,18 @@ def _submit_question_cte(
         f"WHERE ec.event_id = s.event_id AND ec.hosts_cohort_qna) "
         f"THEN TRUE ELSE s.is_event_override END "
     )
+    # Gate the write on the primary row's current state. UPDATE rechecks
+    # its predicate after waiting for a concurrent close, even if admission
+    # first had to wait for another request's quota bucket.
+    budget_sql, budget_params = _admission_sql(admissions or [], using=using)
     with _connections[using].cursor() as cursor:
         cursor.execute(
-            f"WITH sess AS ("
-            f"SELECT id FROM {st} WHERE id = %s AND state = 'open'"
+            f"WITH {budget_sql}, upd_s AS ("
+            f"UPDATE {st} s SET q_total = s.q_total + 1, "
+            f"revision = s.revision + 1, updated_at = NOW(), "
+            f"{override_case}"
+            "WHERE s.id = %s AND s.state = 'open' AND (SELECT retry FROM budget) IS NULL "
+            "RETURNING revision, q_total"
             f"), new_q AS ("
             f"INSERT INTO {qt} "
             f"(question_id, session_id, text, author_name, "
@@ -858,7 +909,7 @@ def _submit_question_cte(
             f"created_at, answered_at) "
             f"SELECT %s, %s, %s, %s, %s, 'visible', 1, FALSE, "
             f"NOW(), NULL "
-            f"WHERE EXISTS (SELECT 1 FROM sess) "
+            f"WHERE EXISTS (SELECT 1 FROM upd_s) "
             f"RETURNING question_id, text, author_name, "
             f"participant_digest, status, score, pinned, "
             f"created_at, answered_at, session_id"
@@ -870,18 +921,13 @@ def _submit_question_cte(
             f"ON CONFLICT (question_id, participant_digest) "
             f"DO NOTHING "
             f"RETURNING question_id"
-            f"), upd_s AS ("
-            f"UPDATE {st} s SET q_total = s.q_total + 1, "
-            f"revision = s.revision + 1, updated_at = NOW(), "
-            + override_case
-            + "WHERE s.id = %s AND EXISTS (SELECT 1 FROM new_q) "
-            "RETURNING revision, q_total, is_event_override"
             ") SELECT nq.question_id, nq.text, nq.author_name, "
             "nq.participant_digest, "
             "nq.status, nq.score, nq.pinned, nq.created_at, "
-            "nq.answered_at, us.revision, us.q_total "
-            "FROM new_q nq, upd_s us",
+            "nq.answered_at, us.revision, us.q_total, budget.retry "
+            "FROM budget LEFT JOIN new_q nq ON TRUE LEFT JOIN upd_s us ON TRUE",
             [
+                *budget_params,
                 str(session.pk),
                 new_qid,
                 str(session.pk),
@@ -889,11 +935,13 @@ def _submit_question_cte(
                 clean_name,
                 digest,
                 digest,
-                str(session.pk),
             ],
         )
         row = cursor.fetchone()
-    if row is None:
+    assert row is not None
+    if row[-1] is not None:
+        raise QnaRateLimited(row[-1])
+    if row[0] is None:
         raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
     (
         qid,
@@ -907,7 +955,7 @@ def _submit_question_cte(
         qanswered,
         new_revision,
         new_total,
-    ) = row
+    ) = row[:-1]
     session.revision = int(new_revision)
     session.q_total = int(new_total)
     _invalidate_poll_state_for_session(session.pk)
@@ -1767,7 +1815,14 @@ def admit_rates(
             raise ValueError("duplicate Q&A rate-limit scope and window seconds")
         seen_pairs.add(pair)
     if _is_postgres(using):
-        return _admit_rates_cte(admissions, using=using)
+        from django.db import connections
+
+        sql, params = _admission_sql(admissions, using=using)
+        with connections[using].cursor() as cursor:
+            cursor.execute(f"WITH {sql} SELECT retry FROM budget", params)
+            row = cursor.fetchone()
+        assert row is not None
+        return row[0]
     for scope, window_seconds, limit in admissions:
         denied = admit_rate(scope, window_seconds=window_seconds, limit=limit, using=using)
         if denied is not None:
@@ -1775,7 +1830,7 @@ def admit_rates(
     return None
 
 
-def _admit_rates_cte(admissions: list[tuple[str, int, int]], *, using: str) -> int | None:
+def _admission_sql(admissions: list[tuple[str, int, int]], *, using: str) -> tuple[str, list[Any]]:
     """One-statement ordered admission chain on PostgreSQL.
 
     Every budget is the same single-row UPSERT ``admit_rate`` runs; each
@@ -1788,6 +1843,8 @@ def _admit_rates_cte(admissions: list[tuple[str, int, int]], *, using: str) -> i
 
     from django.db import connections as _connections
 
+    if not admissions:
+        return "budget AS (SELECT NULL::integer AS retry)", []
     table = EventQnaRateLimit._meta.db_table
     quoted = _connections[using].ops.quote_name(table)
     conflict = (
@@ -1811,15 +1868,14 @@ def _admit_rates_cte(admissions: list[tuple[str, int, int]], *, using: str) -> i
             f"{values} {conflict})"
         )
         params.extend([scope_digest, window_seconds, bucket, limit])
-    counts = ", ".join(f"(SELECT count(*) FROM adm{index})" for index in range(len(admissions)))
-    with _connections[using].cursor() as cursor:
-        cursor.execute(f"WITH {', '.join(ctes)} SELECT {counts}", params)
-        row = cursor.fetchone()
-    assert row is not None
-    for index, (_scope, window_seconds, _limit) in enumerate(admissions):
-        if not row[index]:
-            return max(1, window_seconds - (epoch % window_seconds))
-    return None
+    # The first exhausted budget determines Retry-After. A single output
+    # row also distinguishes denial from a room that closed before the write.
+    conditions = []
+    for index, (_, window_seconds, _) in enumerate(admissions):
+        conditions.append(f"WHEN NOT EXISTS (SELECT 1 FROM adm{index}) THEN %s::integer")
+        params.append(max(1, window_seconds - (epoch % window_seconds)))
+    ctes.append(f"budget AS (SELECT CASE {' '.join(conditions)} END AS retry)")
+    return ", ".join(ctes), params
 
 
 def prune_expired_rate_buckets(

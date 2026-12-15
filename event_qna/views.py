@@ -46,7 +46,7 @@ from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial
 
 from . import qr, realtime, security, services
-from .errors import QnaError
+from .errors import QnaError, QnaRateLimited
 
 _PUBLIC_RATE_LIMIT = 2000
 _PUBLIC_RATE_WINDOW = 300
@@ -368,9 +368,9 @@ def _submit_question_html(
     text = request.POST.get("text", "")
     name = request.POST.get("author_name", "")
     try:
-        _admit_question_budgets(request, session.id, participant)
         services.submit_question(
             event.id,
+            source_ip=_client_ip(request),
             text=text,
             author_name=name,
             participant=participant,
@@ -519,12 +519,6 @@ def _api_context(
     return event, session, actor
 
 
-def _refuse(retry_after: int) -> QnaError:
-    error = QnaError(429, "rate_limited", "Too many requests. Wait a moment and try again.")
-    error.retry_after = retry_after  # type: ignore[attr-defined]
-    return error
-
-
 def _rate_identity(scope: str, identity: str, *, window: int, limit: int) -> None:
     """Admit one action against a named identity's budget -- no IP attached.
 
@@ -536,7 +530,7 @@ def _rate_identity(scope: str, identity: str, *, window: int, limit: int) -> Non
 
     result = services.admit_rate(f"{scope}:{identity}", window_seconds=window, limit=limit)
     if result is not None:
-        raise _refuse(result)
+        raise QnaRateLimited(result)
 
 
 def _client_ip(request: HttpRequest) -> str:
@@ -553,27 +547,7 @@ def _rate_ip(request: HttpRequest, scope: str, *, window: int, limit: int) -> No
     identity = f"{scope}:{_client_ip(request)}"
     result = services.admit_rate(identity, window_seconds=window, limit=limit)
     if result is not None:
-        raise _refuse(result)
-
-
-def _admit_question_budgets(request: HttpRequest, session_id: str, participant: str) -> None:
-    """Charge one question submission against the reviewed budget chain.
-
-    question 10s/1 -> question-hour 20/h -> source-IP 300/h
-    (event-qna-integration.md "Rate limits and errors"): the same ordered
-    chain the JSON and HTML POST branches always enforced, one primary
-    round trip on PostgreSQL (event-qna-submit-post-speed).
-    """
-
-    retry = services.admit_rates(
-        [
-            (f"question:{session_id}:{participant}", 10, 1),
-            (f"question-hour:{session_id}:{participant}", 3600, 20),
-            (f"question-ip:{_client_ip(request)}", 3600, 300),
-        ]
-    )
-    if retry is not None:
-        raise _refuse(retry)
+        raise QnaRateLimited(result)
 
 
 def _rate_public(request: HttpRequest) -> None:
@@ -589,7 +563,7 @@ def _rate_public(request: HttpRequest) -> None:
     except ValueError:
         hits = 0  # Cache entry missing, e.g. evicted between add and incr.
     if hits > limit:
-        raise _refuse(remaining)
+        raise QnaRateLimited(remaining)
     # Keep the durable backstop for write requests, including during a cache outage.
     if request.method not in {"GET", "HEAD"}:
         _rate_ip(request, "public", window=window, limit=limit)
@@ -857,10 +831,15 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             return _with_participant(_private(response), token)
         if request.method == "POST":
             participant, token = _participant(request)
-            _admit_question_budgets(request, session.id, participant)
-            payload = _body(request)
+            try:
+                payload = _body(request)
+            except QnaError:
+                # A malformed attempt still spends its ordered budgets.
+                services.charge_question_attempt(session.pk, participant, _client_ip(request))
+                raise
             question = services.submit_question(
                 event.id,
+                source_ip=_client_ip(request),
                 text=payload.get("text"),
                 author_name=payload.get("author_name"),
                 participant=participant,
