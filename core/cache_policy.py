@@ -214,6 +214,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "academy.api.confirm": PRIVATE_DYNAMIC,
     "academy.api.pageview": PRIVATE_DYNAMIC,
     "academy.api.syllabus": PRIVATE_DYNAMIC,
+    "event_livestream.host_views.host_stream": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_read": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_write": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_send": PRIVATE_DYNAMIC,
