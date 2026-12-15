@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 import requests
+from community_base.events.models import Event
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -211,15 +212,20 @@ class AnnouncementTests(TestCase):
 
     def test_blocks_without_a_value_are_left_out_and_markup_is_escaped(self) -> None:
         event = make_event("R&D <Talk>")
-        event.description = ""
-        event.event_host_links.all().delete()
         text = announce.announcement_text(event, WATCH)
         self.assertIn('Join us for the "R&amp;D &lt;Talk&gt;" Event!', text)
+        # A stored event always has a speaker or a description (the database
+        # enforces it), so the empty case is an unsaved row.
+        bare = Event(title="Bare", slug="bare", start_datetime=self.start, description="")
+        register = "https://datatalks.club/events/1/bare"
+        with (
+            patch.object(announce, "speaker_names", return_value=[]),
+            patch.object(announce, "event_page_url", return_value=register),
+        ):
+            text = announce.announcement_text(bare, WATCH)
         self.assertNotIn("Speaker:", text)
         self.assertNotIn("This event focuses on", text)
-        self.assertTrue(
-            text.endswith(f"Register here: {announce.event_page_url(event)}\n\nWatch live: {WATCH}")
-        )
+        self.assertTrue(text.endswith(f"Register here: {register}\n\nWatch live: {WATCH}"))
 
     def test_summary_keeps_the_first_sentence_and_truncates_long_copy(self) -> None:
         self.assertEqual(announce.summary("**Bold** _it_ `code` text. Next."), "Bold it code text.")
