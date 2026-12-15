@@ -186,11 +186,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",
     "courses/services/registration_contacts.py",
-    # Newsletter sync: daily reconciliation and ops alert (intake 9a9fa2e2).
-    "accounts/services/newsletter_reconcile.py",
+    # Newsletter sync: job-failure ops alert (reconciliation retired).
     "accounts/services/newsletter_sync_health.py",
-    "accounts/tests/test_newsletter_reconcile.py",
-    "accounts/management/commands/newsletter_reconcile.py",
+    "accounts/tests/test_newsletter_sync_health.py",
     "accounts/management/commands/newsletter_sync_health.py",
     "accounts/management/commands/transactional_dead_deliveries.py",
     "courses/tests/test_registration_contacts.py",

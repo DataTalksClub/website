@@ -15,8 +15,8 @@ from accounts.services.newsletter_sync_health import (
 
 class Command(BaseCommand):
     help = (
-        "Check the newsletter sync (stuck push jobs, unsynced opted-in addresses, reconciliation "
-        "freshness) and transactional mail/submit health, and alert the ops mailbox. --test-alert "
+        "Check for stuck newsletter push jobs and "
+        "transactional mail failures, and alert the ops mailbox. --test-alert "
         "sends one marked test alert to the ops mailbox only. --transactional-test-alert sends one "
         "labelled transactional drill alert to ops only."
     )

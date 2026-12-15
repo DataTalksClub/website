@@ -1,18 +1,14 @@
-"""Alert the ops channel when the newsletter sync to Relay stops.
+"""Alert the ops channel when newsletter job failures pile up.
 
-The sync has stopped when
-
-* a newsletter push job (account consent/opt-out, course or event
-  registration consent, reconciliation) has been failed or pending for more
-  than 30 minutes, or
-* the latest reconciliation found opted-in addresses older than 24 hours that
-  are still not on the Weekly list (``dtc``/``dtc-newsletter``), or
-* no reconciliation finished in the last 26 hours.
+The alert fires when a newsletter push job (account consent/opt-out,
+course or event registration consent) has been failed or pending for more
+than 30 minutes.  Reconciliation gap/staleness checks were retired with the
+reconciliation itself; only job failures are monitored now.
 
 Alerts go only to ``settings.OPS_ALERT_EMAIL`` -- the shared ops bot mailbox
 -- through the ``ops-alert`` mail purpose, never to the owner or another
 person, and carry counts only.  Repeats are paced by the mail idempotency key:
-stuck jobs at most hourly, gap and staleness alerts at most daily.
+stuck-job alerts at most hourly.
 """
 
 from __future__ import annotations
@@ -37,9 +33,7 @@ PURPOSE_OPS_ALERT = "ops-alert"
 ALERT_KIND = "newsletter_sync_stopped"
 TEST_KIND = "newsletter_sync_test"
 STUCK_AFTER = timedelta(minutes=30)
-RECONCILE_MAX_AGE = timedelta(hours=26)
 DEAD_LOOKBACK = timedelta(days=7)
-RECONCILE_HANDLER = "accounts.newsletter_reconcile"
 HEALTH_HANDLER = "accounts.newsletter_sync_health"
 PUSH_HANDLERS = (
     CONSENT_HANDLER,
@@ -47,7 +41,6 @@ PUSH_HANDLERS = (
     OPT_OUT_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",
-    RECONCILE_HANDLER,
 )
 
 # -- Transactional mail / durable submit health (7 Dec 2026 Relay recovery) --
@@ -96,7 +89,6 @@ TRANSACTIONAL_JOB_HANDLERS = (
     OPT_OUT_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",
-    RECONCILE_HANDLER,
 )
 
 
@@ -146,31 +138,11 @@ def stuck_push_jobs(now, *, using: str | None = None) -> int:
 
 
 def sync_problems(now=None) -> dict[str, int]:
-    """Nonzero counts for every way the sync has stopped; empty when healthy."""
-
-    from accounts.models import NewsletterReconcileRun
+    """Nonzero counts for stuck/failing push jobs; empty when healthy."""
 
     now = now or timezone.now()
     db = _precheck_db()
     problems = {"stuck_push_jobs": stuck_push_jobs(now, using=db)}
-    latest = (
-        NewsletterReconcileRun.objects.using(db)
-        .filter(status=NewsletterReconcileRun.Status.FINISHED)
-        .order_by("-started_at", "-id")
-        .first()
-    )
-    if latest is None or latest.started_at < now - RECONCILE_MAX_AGE:
-        problems["reconcile_missing"] = 1
-    else:
-        problems["unsynced_opted_in_older_than_24h"] = int(latest.counts.get("remaining_stale", 0))
-    failed = (
-        NewsletterReconcileRun.objects.using(db)
-        .filter(
-            status=NewsletterReconcileRun.Status.FAILED, started_at__gte=now - RECONCILE_MAX_AGE
-        )
-        .count()
-    )
-    problems["reconcile_failed_runs"] = failed
     return {key: value for key, value in problems.items() if value}
 
 
@@ -208,12 +180,8 @@ def check_and_alert(now=None) -> dict[str, int]:
 
     now = now or timezone.now()
     problems = sync_problems(now)
-    hourly = {k: v for k, v in problems.items() if k == "stuck_push_jobs"}
-    daily = {k: v for k, v in problems.items() if k != "stuck_push_jobs"}
-    if hourly:
-        send_ops_alert(ALERT_KIND, hourly, period=now.strftime("jobs-%Y%m%d%H"))
-    if daily:
-        send_ops_alert(ALERT_KIND, daily, period=now.strftime("gaps-%Y%m%d"))
+    if problems:
+        send_ops_alert(ALERT_KIND, problems, period=now.strftime("jobs-%Y%m%d%H"))
     logger.info("newsletter_sync_health", extra={"problems": len(problems), **problems})
     return problems
 

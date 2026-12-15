@@ -47,7 +47,9 @@ PUSH_TAGS = [
     "course-llm-zoomcamp",
     "course-cohort-llm-zoomcamp-2026",
 ]
+COURSE_TAGS = ["course-llm-zoomcamp", "course-cohort-llm-zoomcamp-2026"]
 PREFERENCES_URL = "https://relay.example.invalid/api/contacts/preferences"
+STATUS_URL = "https://relay.example.invalid/api/contacts/status"
 RELAY_SETTINGS = {
     **settings.COMMUNITY_BASE,
     "SITE_KEY": "dtc",
@@ -397,6 +399,55 @@ def _relay(preferences=None):
     return reply
 
 
+def _status_contact(*, exists=True, audience="subscribed", client="subscribed", **flags):
+    """A ``GET /api/contacts/status`` body Relay would return for the member."""
+
+    body = {
+        "contact_id": 19 if exists else None,
+        "exists": exists,
+        "verified": True,
+        "verified_at": None,
+        "email_validation": {"status": "externally_validated"},
+        "global_unsubscribed": False,
+        "hard_bounced": False,
+        "complained": False,
+        "audience": {"status": audience},
+        "client": {"status": client},
+        "can_send_marketing": True,
+        "can_send_transactional": True,
+    }
+    body.update(flags)
+    return body
+
+
+def _status_relay(preferences=None, **contact):
+    """Answer the status read with ``contact`` and preferences with ``preferences``.
+
+    Used for the no-new-tick member path, which reads the contact status
+    before it may add tags.
+    """
+
+    def reply(method, url, **kwargs):
+        response = Mock(status_code=200)
+        if method == "GET" and url == STATUS_URL:
+            response.json.return_value = _status_contact(**contact)
+        elif method == "GET" and url == PREFERENCES_URL:
+            response.json.return_value = {
+                "global_unsubscribed": False,
+                "suppressed": False,
+                "suppression_reasons": [],
+                "audience_unsubscribed": False,
+                "client_unsubscribed": False,
+                "categories": [],
+                **(preferences or {}),
+            }
+        else:
+            response.json.return_value = CONTACT
+        return response
+
+    return reply
+
+
 def _posts(request):
     return [call for call in request.call_args_list if call.args[0] == "POST"]
 
@@ -473,6 +524,9 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
             "client_unsubscribe": {"client_unsubscribed": True},
             "hard_bounce": {"suppressed": True, "suppression_reasons": ["hard_bounce"]},
             "complaint": {"suppressed": True, "suppression_reasons": ["complaint"]},
+            "newsletter_category_opt_out": {
+                "categories": [{"tag": "newsletter", "label": "Newsletter", "enabled": False}]
+            },
         }
         registration = self.registration()
         for reason, preferences in cases.items():
@@ -483,6 +537,71 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
                 ) as request:
                     self.assertEqual(sync_registration_to_relay(registration.pk), reason)
                 self.assertEqual(_posts(request), [])
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_member_without_a_new_tick_never_recreates_a_missing_contact(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        # Already active on the site, so the registration form did not ask
+        # again (no tick): the local flag is not consent, and Relay holds no
+        # contact.  The job must leave Relay as it is -- the missing contact
+        # is a reconciliation gap, not something a course visit resurrects.
+        request.side_effect = _status_relay(exists=False)
+        registration = self.registration(ticked=False)
+        self.assertTrue(registration.user.newsletter_subscribed)
+        self.assertEqual(sync_registration_to_relay(registration.pk), "missing")
+        self.assertEqual(_posts(request), [])
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_member_without_a_new_tick_gets_course_tags_only(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        # Relay still holds the member subscribed: the registration adds its
+        # course tags and changes nothing else -- no consent tags, no state.
+        request.side_effect = _status_relay()
+        registration = self.registration(ticked=False)
+        self.assertEqual(sync_registration_to_relay(registration.pk), "synced")
+        self.assertEqual(
+            [call.args[1] for call in _posts(request)],
+            [f"https://relay.example.invalid/api/contacts/19/tags/{tag}" for tag in COURSE_TAGS],
+        )
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_member_tags_respect_what_relay_holds(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        registration = self.registration(ticked=False)
+        held: dict[str, dict[str, object]] = {
+            "global_unsubscribe": {"global_unsubscribed": True},
+            "audience_unsubscribe": {"audience": "unsubscribed"},
+            "client_unsubscribe": {"client": "unsubscribed"},
+            "hard_bounce": {"hard_bounced": True},
+            "complaint": {"complained": True},
+            # A double opt-in Relay is still waiting for is not a yes.
+            "other": {"audience": "pending"},
+        }
+        for expected, contact in held.items():
+            with self.subTest(expected=expected):
+                request.side_effect = _status_relay(**contact)
+                self.assertEqual(sync_registration_to_relay(registration.pk), expected)
+                self.assertEqual(_posts(request), [])
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_a_new_tick_still_creates_a_missing_contact(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        # The double opt-in confirmed this fresh tick: consent pushes even
+        # though Relay holds no contact yet -- and the consented path reads
+        # the opt-out preferences, never the contact status.
+        request.side_effect = _status_relay(exists=False)
+        registration = self.registration(subscribed=True)
+        self.assertEqual(sync_registration_to_relay(registration.pk), "synced")
+        (post,) = _posts(request)
+        self.assertEqual(post.kwargs["json"]["tags"], PUSH_TAGS)
+        self.assertEqual(
+            [call.args[1] for call in request.call_args_list if call.args[0] == "GET"],
+            [PREFERENCES_URL],
+        )
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_relay_without_opt_out_flags_is_unknown_not_a_yes(self, request):

@@ -6,7 +6,7 @@ opt-out is pushed as an unsubscribe, never an unticked box.
 """
 
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -28,11 +28,14 @@ from accounts.services.newsletter_relay import (
     MAX_ATTEMPTS,
     OPT_OUT_HANDLER,
     queue_account_consent,
+    sync_account_consent,
     sync_account_opt_out,
 )
 from accounts.tests.relay_fixtures import (
     CONTACTS_URL,
     NEWSLETTER_KEY,
+    NO_OPT_OUT,
+    PREFERENCES_URL,
     RELAY_SETTINGS,
     TRANSPORT,
     UNSUBSCRIBE_URL,
@@ -47,6 +50,19 @@ PROFILE = {
     "country": "Germany",
     "registration_role": CourseRegistration.Role.DATA_ANALYST,
 }
+
+
+def _pref_reply(preferences):
+    """Answer the opt-out preferences read with ``preferences``; writes succeed."""
+
+    def reply(method, url, **kwargs):
+        if url == PREFERENCES_URL:
+            response = Mock(status_code=200)
+            response.json.return_value = {**NO_OPT_OUT, **preferences}
+            return response
+        return relay_reply(method, url, **kwargs)
+
+    return reply
 
 
 @override_settings(
@@ -218,6 +234,51 @@ class NewsletterRelaySyncTests(TestCase):
         self.assertEqual(
             JobIntent.objects.get(handler=CONSENT_HANDLER).status, JobIntent.Status.SUCCEEDED
         )
+
+    def test_a_delayed_consent_respects_a_relay_unsubscribe(self, request):
+        """A late consent job keeps the ``dtc-newsletter`` opt-out it finds.
+
+        The job can run long after its click (retries, a submission the
+        sweeper revives); its push must not flip the subscription back.
+        """
+
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        request.side_effect = _pref_reply({"client_unsubscribed": True})
+
+        self.assertEqual(sync_account_consent(user.pk), "client_unsubscribe")
+
+        self.assertEqual(relay_calls(request), [])
+
+    def test_a_delayed_consent_respects_the_newsletter_category(self, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        request.side_effect = _pref_reply(
+            {"categories": [{"tag": "newsletter", "label": "Newsletter", "enabled": False}]}
+        )
+
+        self.assertEqual(sync_account_consent(user.pk), "newsletter_category_opt_out")
+
+        self.assertEqual(relay_calls(request), [])
+        # The single opt-out read asks Relay for the newsletter category too.
+        (read,) = [call for call in request.call_args_list if call.args == ("GET", PREFERENCES_URL)]
+        self.assertEqual(read.kwargs["params"]["category_tags"], "newsletter")
+
+    def test_a_newly_confirmed_opt_in_still_pushes_after_the_checks(self, request):
+        """The checks only gate opt-outs; a real consent is pushed as before."""
+
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+
+        self.assertEqual(sync_account_consent(user.pk), "synced")
+
+        ((url, payload),) = relay_calls(request)
+        self.assertEqual(url, CONTACTS_URL)
+        self.assertEqual(payload["status"], "subscribed")
+        self.assertEqual(payload["tags"], ["consent-site"])
 
     def test_rollback_pushes_nothing(self, request):
         user = self.email_user()

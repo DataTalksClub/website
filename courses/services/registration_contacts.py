@@ -14,6 +14,7 @@ from accounts.services.newsletter_relay import (
     consent_tags,
     opted_out_on_site_since,
     push_consent_unless_opted_out,
+    tag_subscribed_contact,
 )
 from core.operator_alerts import notify_operator_alert, safe_error_fields
 from course_management.mail_payloads import registration_email
@@ -118,7 +119,9 @@ def sync_registration_to_relay(registration_id: int) -> str:
     if registration is None or registration.campaign.slug.startswith(HISTORICAL_CAMPAIGN_PREFIX):
         return "skipped"
     # A member already subscribed on the site was not asked again
-    # (``has_newsletter_decision``) and still gets the course tags.
+    # (``has_newsletter_decision``), so a registration without a fresh tick
+    # carries no new consent: their local flag may only add the course tags
+    # to a contact Relay still holds subscribed.
     consented = registration_newsletter_consent(registration)
     member = registration.user is not None and registration.user.newsletter_subscribed
     if not consented and not member:
@@ -129,9 +132,14 @@ def sync_registration_to_relay(registration_id: int) -> str:
             f"course-{registration.course.course.slug}",
             f"course-cohort-{registration.course.slug}",
         ]
-    # Never overrides a global, audience or client unsubscribe, a bounce or a
-    # complaint held in Relay.
-    outcome = push_consent_unless_opted_out(registration_email(registration), tags)
+    email = registration_email(registration)
+    if consented:
+        # A fresh, confirmed tick is consent; the push still never overrides
+        # a global, audience or client unsubscribe, a bounce, a complaint or
+        # a disabled newsletter category held in Relay.
+        outcome = push_consent_unless_opted_out(email, tags)
+    else:
+        outcome = tag_subscribed_contact(email, tags)
     logger.info(
         "registration_contacts_synced",
         extra={"registration_id": registration_id, "outcome": outcome},

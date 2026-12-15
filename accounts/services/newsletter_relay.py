@@ -23,6 +23,12 @@ from an unconfirmed address is not consent (rule 4).  A "no" that is not an
 explicit account-page opt-out -- an unticked onboarding box, an event
 registration without consent -- is never pushed as an unsubscribe (rule 6).
 
+Every push reads what Relay holds first -- unsubscribes, bounces, complaints
+and the ``newsletter`` category -- and keeps any of them.  A member who is
+already active on the site and registers without a fresh tick was not asked
+again, so their push may only add course tags to a contact Relay still holds
+``subscribed``; a contact Relay is missing is never recreated.
+
 Every job re-reads the current state before calling Relay, so a retried or
 late job never undoes a newer decision.  Failures are logged and alerted by
 id only, never by address.
@@ -99,16 +105,23 @@ def push_consent(email: str, tags: list[str]) -> None:
     )
 
 
+# The Relay category the newsletter is sent under.  A contact that disabled
+# it holds a category opt-out, and a consent push must respect it exactly
+# like an unsubscribe; both preference reads ask for the category by tag.
+NEWSLETTER_CATEGORY = "newsletter"
+CATEGORY_OPT_OUT_REASON = "newsletter_category_opt_out"
+
 # Opt-outs a consent push must never override, in report order.  Relay keeps
 # global unsubscribes, bounces, complaints and audience unsubscribes in force
 # at send time anyway, but an upsert *would* flip a ``dtc-newsletter``
-# unsubscribe back to subscribed, so every push reads all five first.
+# unsubscribe back to subscribed, so every push reads all six first.
 OPT_OUT_REASONS = (
     "global_unsubscribe",
     "audience_unsubscribe",
     "client_unsubscribe",
     "hard_bounce",
     "complaint",
+    CATEGORY_OPT_OUT_REASON,
 )
 
 
@@ -116,9 +129,10 @@ def relay_opt_out_reason(email: str) -> str | None:
     """The opt-out Relay holds for this address in ``dtc``, or ``None``.
 
     One read of ``GET /api/contacts/preferences`` as ``dtc-newsletter``: it
-    reports suppression and audience/client unsubscribes even for a contact
-    with no ``dtc-newsletter`` subscription yet.  A Relay that does not report
-    the unsubscribe flags is treated as unknown (retryable), never as "no".
+    reports suppression, audience/client unsubscribes and the ``newsletter``
+    category preference even for a contact with no ``dtc-newsletter``
+    subscription yet.  A Relay that does not report the unsubscribe flags is
+    treated as unknown (retryable), never as "no".
     """
 
     client = newsletter_contacts_client()
@@ -126,7 +140,12 @@ def relay_opt_out_reason(email: str) -> str | None:
         "GET",
         "/api/contacts/preferences",
         expected={200},
-        params={"email": email.strip().lower(), "audience": RELAY_AUDIENCE, "client": RELAY_CLIENT},
+        params={
+            "email": email.strip().lower(),
+            "audience": RELAY_AUDIENCE,
+            "client": RELAY_CLIENT,
+            "category_tags": NEWSLETTER_CATEGORY,
+        },
     )
     return _opt_out_reason(document)
 
@@ -150,7 +169,34 @@ def _opt_out_reason(document: dict) -> str | None:
         return "hard_bounce"
     if "complaint" in reasons:
         return "complaint"
+    if _newsletter_category_disabled(document.get("categories")):
+        return CATEGORY_OPT_OUT_REASON
     return None
+
+
+def _newsletter_category_disabled(categories) -> bool:
+    """A held ``newsletter`` category row that Relay reports as disabled.
+
+    A document without category rows (a brand-new contact, or an older read
+    that did not ask for the category) is not an opt-out; a row whose
+    ``enabled`` is not a bool is an unknown state, never a "no".
+    """
+
+    if categories is None:
+        return False
+    if not isinstance(categories, list):
+        raise RelayContactsError("relay_opt_out_state_unknown", retryable=True)
+    for row in categories:
+        if not isinstance(row, dict) or not isinstance(row.get("tag"), str):
+            raise RelayContactsError("relay_opt_out_state_unknown", retryable=True)
+        if row["tag"] != NEWSLETTER_CATEGORY:
+            continue
+        enabled = row.get("enabled")
+        if not isinstance(enabled, bool):
+            raise RelayContactsError("relay_opt_out_state_unknown", retryable=True)
+        if not enabled:
+            return True
+    return False
 
 
 class _BatchRateLimited(RelayContactsError):
@@ -175,7 +221,7 @@ def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
                 "audience": RELAY_AUDIENCE,
                 "client": RELAY_CLIENT,
                 "emails": emails,
-                "category_tags": ["newsletter"],
+                "category_tags": [NEWSLETTER_CATEGORY],
             },
             timeout=client.timeout_seconds,
             allow_redirects=False,
@@ -215,16 +261,14 @@ def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
             not isinstance(categories, list)
             or len(categories) != 1
             or not isinstance(categories[0], dict)
-            or categories[0].get("tag") != "newsletter"
+            or categories[0].get("tag") != NEWSLETTER_CATEGORY
             or not isinstance(categories[0].get("enabled"), bool)
         ):
             raise RelayContactsError("relay_batch_state_unknown")
         reason = _opt_out_reason(row)
         if reason is None and row.get("suppressed") is not False:
             raise RelayContactsError("relay_batch_state_unknown")
-        reasons.append(
-            reason or (None if categories[0]["enabled"] else "newsletter_category_opt_out")
-        )
+        reasons.append(reason or (None if categories[0]["enabled"] else CATEGORY_OPT_OUT_REASON))
     return reasons
 
 
@@ -238,6 +282,32 @@ def push_consent_unless_opted_out(email: str, tags: list[str]) -> str:
     if reason is not None:
         return reason
     push_consent(email, tags)
+    return "synced"
+
+
+def tag_subscribed_contact(email: str, tags: list[str]) -> str:
+    """Only tag an existing subscriber. A concurrent erasure must win."""
+    relay = newsletter_contacts_client()
+    contact = relay.contact_status(email.strip().lower(), RELAY_AUDIENCE)
+    if not contact.exists:
+        return "missing"
+    if contact.global_unsubscribed:
+        return "global_unsubscribe"
+    if contact.hard_bounced:
+        return "hard_bounce"
+    if contact.complained:
+        return "complaint"
+    audience = contact.audience_subscription.get("status")
+    client = contact.client_subscription.get("status")
+    if audience == "unsubscribed":
+        return "audience_unsubscribe"
+    if client == "unsubscribed":
+        return "client_unsubscribe"
+    if client != "subscribed" or audience == "pending" or contact.contact_id is None:
+        return "other"
+    # Address upserts could recreate a contact erased after the status read.
+    for tag in tags:
+        relay.add_tag(contact.contact_id, RELAY_AUDIENCE, tag)
     return "synced"
 
 
@@ -401,9 +471,15 @@ def sync_account_consent(user_id: int) -> str:
     # Re-read: a later opt-out, or a consent that is no longer active, wins.
     if user is None or not user.newsletter_subscribed or not (user.email or "").strip():
         return "skipped"
-    push_consent(user.email, consent_tags(user.newsletter_consent_source or ""))
-    logger.info("newsletter_consent_synced", extra={"user_id": user_id})
-    return "synced"
+    # A consent job can run long after its click (retries, a submission the
+    # sweeper revives).  The delay must not make it a direct resurrection:
+    # like every other push, it reads what Relay holds first -- unsubscribes,
+    # bounces, complaints and the newsletter category -- and keeps them.
+    outcome = push_consent_unless_opted_out(
+        user.email, consent_tags(user.newsletter_consent_source or "")
+    )
+    logger.info("newsletter_consent_synced", extra={"user_id": user_id, "outcome": outcome})
+    return outcome
 
 
 def sync_account_consent_checked(user_id: int) -> str:

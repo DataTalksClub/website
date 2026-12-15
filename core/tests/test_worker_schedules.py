@@ -13,7 +13,6 @@ from django.test.utils import CaptureQueriesContext
 import accounts.newsletter_jobs  # noqa: F401  (registers the newsletter schedules)
 from core.worker_schedules import cron_matches, dispatch_due_schedules, latest_fire
 
-RECONCILE = "accounts.newsletter-reconcile"
 HEALTH = "accounts.newsletter-sync-health"
 
 
@@ -38,11 +37,12 @@ class CronTests(SimpleTestCase):
 
     def test_registered_newsletter_schedules_parse(self):
         names = {item.name: item for item in registered_schedules()}
-        for name in (RECONCILE, HEALTH):
-            latest_fire(names[name].cron, at(12, 0), timedelta(days=1))
+        self.assertIn(HEALTH, names)
+        self.assertNotIn("accounts.newsletter-reconcile", names)
+        latest_fire(names[HEALTH].cron, at(12, 0), timedelta(days=1))
 
 
-@override_settings(RELAY_SYNC_SCHEDULES=False, WORKER_LOCAL_SCHEDULES=(RECONCILE, HEALTH))
+@override_settings(RELAY_SYNC_SCHEDULES=False, WORKER_LOCAL_SCHEDULES=(HEALTH,))
 class DispatchTests(TestCase):
     def _run(self, now):
         # Record the intents without running the handlers inline (sync backend).
@@ -50,23 +50,16 @@ class DispatchTests(TestCase):
             return dispatch_due_schedules(now)
 
     def test_each_fire_queues_one_job_once(self):
-        self.assertEqual(self._run(at(4, 31)), 2)  # reconcile 04:30 + health 04:30
+        self.assertEqual(self._run(at(4, 31)), 1)  # health 04:30
         self.assertEqual(self._run(at(4, 33)), 0)  # same fires: deduplicated
         self.assertEqual(self._run(at(4, 46)), 1)  # next health fire only
         handlers = sorted(JobIntent.objects.values_list("handler", flat=True))
         self.assertEqual(
-            handlers,
-            sorted(
-                [
-                    "accounts.newsletter_reconcile",
-                    "accounts.newsletter_sync_health",
-                    "accounts.newsletter_sync_health",
-                ]
-            ),
+            handlers, ["accounts.newsletter_sync_health", "accounts.newsletter_sync_health"]
         )
         self.assertTrue(
             JobIntent.objects.filter(
-                key_hash=hash_key(f"local-schedule:{RECONCILE}:20261207T0430Z")
+                key_hash=hash_key(f"local-schedule:{HEALTH}:20261207T0430Z")
             ).exists()
         )
 
@@ -84,7 +77,7 @@ class DispatchTests(TestCase):
         self.assertFalse(JobIntent.objects.exists())
 
 
-@override_settings(RELAY_SYNC_SCHEDULES=False, WORKER_LOCAL_SCHEDULES=(RECONCILE, HEALTH))
+@override_settings(RELAY_SYNC_SCHEDULES=False, WORKER_LOCAL_SCHEDULES=(HEALTH,))
 class CommittedFireTests(TransactionTestCase):
     def _run(self, now: datetime, committed_fires: dict[str, datetime]) -> int:
         with patch("community_base.jobs.dispatch._best_effort_submit"):
@@ -92,7 +85,7 @@ class CommittedFireTests(TransactionTestCase):
 
     def test_worker_skips_known_fires_but_checks_new_fires_against_the_database(self):
         committed_fires: dict[str, datetime] = {}
-        self.assertEqual(self._run(at(4, 31), committed_fires), 2)
+        self.assertEqual(self._run(at(4, 31), committed_fires), 1)
 
         with self.assertNumQueries(0):
             self.assertEqual(self._run(at(4, 33), committed_fires), 0)
@@ -105,17 +98,17 @@ class CommittedFireTests(TransactionTestCase):
             for query in queries
             if query["sql"].startswith("SELECT") and JobIntent._meta.db_table in query["sql"]
         ]
-        self.assertEqual(len(lookups), 2)
+        self.assertEqual(len(lookups), 1)
         self.assertEqual(new_worker_fires, committed_fires)
         self.assertEqual(self._run(at(4, 46), committed_fires), 1)
 
     def test_rolled_back_fires_remain_eligible(self):
         committed_fires: dict[str, datetime] = {}
         with transaction.atomic():
-            self.assertEqual(self._run(at(4, 31), committed_fires), 2)
+            self.assertEqual(self._run(at(4, 31), committed_fires), 1)
             self.assertEqual(committed_fires, {})
             transaction.set_rollback(True)
 
         self.assertEqual(committed_fires, {})
         self.assertFalse(JobIntent.objects.exists())
-        self.assertEqual(self._run(at(4, 32), committed_fires), 2)
+        self.assertEqual(self._run(at(4, 32), committed_fires), 1)

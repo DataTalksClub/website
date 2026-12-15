@@ -20,7 +20,7 @@ from accounts.services.newsletter_relay import (
     sync_account_consent_checked,
     sync_account_opt_out,
 )
-from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
+from accounts.services.newsletter_sync_health import HEALTH_HANDLER
 
 logger = logging.getLogger(__name__)
 
@@ -92,16 +92,6 @@ def dispatch_newsletter_opt_out(context: JobContext, payload: JobPayload) -> Non
         raise RetryableJobError("newsletter_contacts_failed") from None
 
 
-@register_handler(RECONCILE_HANDLER)
-def dispatch_newsletter_reconcile(context: JobContext, payload: JobPayload) -> None:
-    """Report gaps once, including when an old continuation is delivered."""
-
-    del context, payload
-    from accounts.services.newsletter_reconcile import reconcile
-
-    reconcile()
-
-
 @register_handler(HEALTH_HANDLER)
 def dispatch_newsletter_sync_health(context: JobContext, payload: JobPayload) -> None:
     """Every 15 minutes: alert the ops channel if the newsletter sync stopped."""
@@ -125,7 +115,7 @@ def dispatch_newsletter_sync_health(context: JobContext, payload: JobPayload) ->
     check_and_alert_transactional()
 
 
-# Cron runs in UTC.  The reconciliation runs once a day; the health check
-# every 15 minutes (alerts are paced inside it).
-schedule(RECONCILE_HANDLER, cron="30 4 * * *", payload={}, name="accounts.newsletter-reconcile")
+# Cron runs in UTC.  The health check runs every 15 minutes (alerts are
+# paced inside it).  The reconciliation schedule was retired; the
+# NewsletterReconcileRun audit model is kept for existing rows.
 schedule(HEALTH_HANDLER, cron="*/15 * * * *", payload={}, name="accounts.newsletter-sync-health")

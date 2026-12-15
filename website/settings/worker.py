@@ -42,7 +42,6 @@ WORKER_LOCAL_SCHEDULES = tuple(
     for name in os.getenv(
         "WORKER_LOCAL_SCHEDULES",
         (
-            "accounts.newsletter-reconcile,"
             "accounts.monitor-google-link-conflicts,"
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"

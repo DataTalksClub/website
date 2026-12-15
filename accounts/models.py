@@ -301,12 +301,7 @@ class MailchimpSubscriptionImportRun(models.Model):
 
 
 class NewsletterReconcileRun(models.Model):
-    """One run of the daily newsletter reconciliation (counts only, no addresses).
-
-    ``accounts.services.newsletter_reconcile`` compares every confirmed,
-    ticked newsletter consent on the site with Relay ``dtc``/``dtc-newsletter``
-    and records gaps for the health check. Earlier runs could also push gaps.
-    """
+    """Historical reconciliation counters retained for incident audits."""
 
     class Status(models.TextChoices):
         RUNNING = "running", "Running"

@@ -195,7 +195,6 @@ Mounted from `courses.urls`.
 | `import_mail_category_optouts` | `courses` | Apply Datamailer category opt-outs to the local user fields from a preferences JSON export. |
 | `learner_duplicate_preflight` | `courses` | Read-only preflight for the learner logical identities: reports duplicate groups and inconsistent references by record/user ID. Never prints learner payload. |
 | `migrate_shared_curriculum` | `courses` | Backfill the one current shared curriculum graph from cohort-owned rows. |
-| `newsletter_reconcile` | `accounts` | Compare newsletter consent with Relay and report counts only. Never subscribe contacts. |
 | `newsletter_sync_health` | `accounts` | Check the newsletter sync (stuck push jobs, unsynced opted-in addresses, reconciliation freshness) and alert the ops mailbox. --test-alert sends one marked test alert to the ops mailbox only. |
 | `preview_peer_review_email` | `courses` | Preview the peer-review-assignment email for a project. |
 | `seed_local_courses` | `courses` | Seed the local development database with the pinned public course catalog so / and /courses show the same real courses. |
