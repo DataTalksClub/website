@@ -174,5 +174,5 @@
       banner.setAttribute("data-state", value.state);
     }
     repaint();
-  }, 1000);
+  }, 1000, { presenter: true });
 }());

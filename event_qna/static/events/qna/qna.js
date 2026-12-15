@@ -226,7 +226,7 @@
     };
   }
 
-  function startPolling(sort, callback, visibleMs) {
+  function startPolling(sort, callback, visibleMs, options) {
     var timer, retry, handshake, change, reconcile;
     var socket = null;
     var subscribed = false;
@@ -294,8 +294,11 @@
           // Cover changes between the initial HTTP snapshot and subscription.
           run();
         } else if (message.type === "changed" && subscribed && !document.hidden) {
-          // Coalesce bursts and spread the room's reads across a short window.
-          if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
+          // Present has a single display to refresh. Start its read now;
+          // poll() coalesces changes during that read into one follow-up.
+          // Keep the jitter for the room so viewers don't all fetch at once.
+          if (options && options.presenter) run();
+          else if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
           // The immediate read can race replica replay or a four-second room
           // cache. Recheck once after the burst, including after a stale 304.
           window.clearTimeout(reconcile);

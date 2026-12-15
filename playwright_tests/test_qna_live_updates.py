@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,9 @@ PRESENTER = """
 """
 
 
-def _present(page: Page, path: str | None) -> tuple[list[str], list[WebSocketRoute]]:
+def _present(
+    page: Page, path: str | None, *, script_name: str = "present.js"
+) -> tuple[list[str], list[WebSocketRoute]]:
     reads: list[str] = []
     sockets: list[WebSocketRoute] = []
     config = {"api_base": "/api/", "ws_path": path}
@@ -49,7 +52,7 @@ def _present(page: Page, path: str | None) -> tuple[list[str], list[WebSocketRou
     page.route(ORIGIN + "/api/questions/**", snapshot)
     page.route_web_socket("**/*", lambda socket: sockets.append(socket))
     page.goto(ORIGIN + "/")
-    for script in ("qna.js", "present.js"):
+    for script in ("qna.js", script_name):
         page.add_script_tag(path=STATIC / script)
     expect(page.locator(".qna-question-text")).to_have_text("Snapshot 1")
     return reads, sockets
@@ -66,11 +69,12 @@ def test_present_updates_on_notifications_and_recovers_after_disconnect(browser:
         assert "known_etag=" in reads[-1]
         page.clock.run_for(30_000)
         assert len(reads) == 2
+        # Stop virtual time. A delayed fetch cannot complete until the clock advances.
+        page.clock.pause_at(datetime.fromtimestamp(page.evaluate("Date.now()") / 1000 + 1, UTC))
         sockets[0].send('{"type":"changed"}')
-        sockets[0].send('{"type":"changed"}')
-        page.clock.run_for(500)
         expect(question).to_have_text("Snapshot 3")
         assert len(reads) == 3
+        page.clock.resume()
         sockets[0].close()
         expect(question).to_have_text("Snapshot 4")
         page.clock.fast_forward(3100)
@@ -133,19 +137,51 @@ def test_hidden_presenter_catches_up_on_return_without_per_change_reads(browser:
         expect(question).to_have_text("Snapshot 3")
 
 
-def test_burst_reconciles_once_after_a_stale_conditional_read(browser: Browser) -> None:
+def test_audience_burst_reconciles_once_after_a_stale_conditional_read(browser: Browser) -> None:
     with browser.new_page() as page:
-        reads, sockets = _present(page, SOCKET_PATH)
+        reads, sockets = _present(page, SOCKET_PATH, script_name="room.js")
         sockets[0].send('{"type":"ready"}')
         question = page.locator(".qna-question-text")
         expect(question).to_have_text("Snapshot 2")
+        page.clock.pause_at(datetime.fromtimestamp(page.evaluate("Date.now()") / 1000 + 1, UTC))
+        requests: list[str] = []
+        page.on("request", lambda request: requests.append(request.url))
         page.route(ORIGIN + "/api/questions/**", lambda route: route.fulfill(status=304), times=1)
         with page.expect_response(lambda response: response.status == 304):
             sockets[0].send('{"type":"changed"}')
             sockets[0].send('{"type":"changed"}')
-            page.clock.run_for(500)
+            page.clock.run_for(99)
+            assert requests == []
+            page.clock.run_for(401)
         expect(question).to_have_text("Snapshot 2")
         page.clock.run_for(7000)
         expect(question).to_have_text("Snapshot 3")
         page.clock.run_for(30_000)
         assert len(reads) == 3
+
+
+def test_present_coalesces_changes_during_a_read_without_losing_the_last_one(
+    browser: Browser,
+) -> None:
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH)
+        socket = sockets[0]
+        socket.send('{"type":"ready"}')
+        question = page.locator(".qna-question-text")
+        expect(question).to_have_text("Snapshot 2")
+        page.clock.pause_at(datetime.fromtimestamp(page.evaluate("Date.now()") / 1000 + 1, UTC))
+        pending: list[Route] = []
+        page.route(ORIGIN + "/api/questions/**", lambda route: pending.append(route), times=1)
+        with page.expect_request("**/api/questions/**"):
+            socket.send('{"type":"changed"}')
+        for _ in range(5):
+            socket.send('{"type":"changed"}')
+        # Flush messages without advancing timers. The first request is still in flight.
+        page.evaluate("document.readyState")
+        assert len(reads) == 2
+        pending[0].fulfill(status=304)
+        expect(question).to_have_text("Snapshot 3")
+        assert len(reads) == 3
+        page.clock.run_for(7000)
+        expect(question).to_have_text("Snapshot 4")
+        assert len(reads) == 4
