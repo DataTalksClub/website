@@ -12,12 +12,14 @@ from typing import Any
 from community_base.kernel.access import LEVEL_LABELS, can_access
 from django.conf import settings
 from django.core.cache import cache
-from django.db import DEFAULT_DB_ALIAS, router
+from django.core.exceptions import RequestDataTooBig
+from django.db import DEFAULT_DB_ALIAS, connection, router
 from django.http import (
     HttpRequest,
     HttpResponse,
     HttpResponseRedirect,
     JsonResponse,
+    UnreadablePostError,
 )
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -550,7 +552,7 @@ def _rate_ip(request: HttpRequest, scope: str, *, window: int, limit: int) -> No
         raise QnaRateLimited(result)
 
 
-def _rate_public(request: HttpRequest) -> None:
+def _rate_public(request: HttpRequest, *, defer_write: bool = False) -> tuple[str, int, int] | None:
     """Share the general Q&A traffic budget without SQL on safe requests."""
 
     window, limit = _PUBLIC_RATE_WINDOW, _PUBLIC_RATE_LIMIT
@@ -570,7 +572,10 @@ def _rate_public(request: HttpRequest) -> None:
         raise QnaRateLimited(remaining)
     # Keep the durable backstop for write requests, including during a cache outage.
     if request.method not in {"GET", "HEAD"}:
+        if defer_write:
+            return f"public:{_client_ip(request)}", window, limit
         _rate_ip(request, "public", window=window, limit=limit)
+    return None
 
 
 def _poll_access_descriptor(event: Any) -> dict[str, Any]:
@@ -788,7 +793,21 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             cached = _poll_cached_response(request, event_id, slug)
             if cached is not None:
                 return cached
-        event, session, actor = _api_context(request, event_id, slug, using=using, skip_rate=safe)
+        # Redis still screens every request before room resolution. On a
+        # PostgreSQL submit the durable public charge leads the write CTE.
+        public_budget = None
+        if request.method == "POST" and connection.vendor == "postgresql":
+            public_budget = _rate_public(request, defer_write=True)
+        try:
+            event, session, actor = _api_context(
+                request, event_id, slug, using=using, skip_rate=safe or public_budget is not None
+            )
+        except (QnaError, RevisionConflict):
+            # Missing or inaccessible rooms consume only the public budget.
+            # An exhausted IP still receives 429 before any room error.
+            if public_budget is not None:
+                _rate_ip(request, "public", window=_PUBLIC_RATE_WINDOW, limit=_PUBLIC_RATE_LIMIT)
+            raise
         if safe:
             unknown = set(request.GET) - _POLL_QUERY_PARAMS
             if unknown:
@@ -838,13 +857,22 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             participant, token = _participant(request)
             try:
                 payload = _body(request)
+            except (RequestDataTooBig, UnreadablePostError):
+                if public_budget is not None:
+                    _rate_ip(
+                        request, "public", window=_PUBLIC_RATE_WINDOW, limit=_PUBLIC_RATE_LIMIT
+                    )
+                raise
             except QnaError:
                 # A malformed attempt still spends its ordered budgets.
-                services.charge_question_attempt(session.pk, participant, _client_ip(request))
+                services.charge_question_attempt(
+                    session.pk, participant, _client_ip(request), public_budget=public_budget
+                )
                 raise
             question = services.submit_question(
                 event.id,
                 source_ip=_client_ip(request),
+                public_budget=public_budget,
                 text=payload.get("text"),
                 author_name=payload.get("author_name"),
                 participant=participant,

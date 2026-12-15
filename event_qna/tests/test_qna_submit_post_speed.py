@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -244,6 +245,66 @@ class QnaSubmitPostSpeedTests(TestCase):
                     self.assertEqual(response.status_code, expected)
         self.assertEqual(EventQnaQuestion.objects.count(), 1)
 
+    def _post_attempt(self, *, body: str = '{"text":"Attempt"}', url: str | None = None):
+        return self.client.post(
+            url or self.api_url,
+            data=body,
+            content_type="application/json",
+            REMOTE_ADDR="203.0.113.12",
+        )
+
+    def _budget_hits(self) -> list[tuple[int, int]]:
+        return sorted(services.EventQnaRateLimit.objects.values_list("window_seconds", "hits"))
+
+    def test_public_charge_once_even_on_missing_room_or_invalid_submit(self) -> None:
+        self._freeze_now()
+        missing = self.api_url.replace(self.event.slug, "missing-room")
+        self.assertEqual(self._post_attempt(url=missing).status_code, 404)
+        self.assertEqual(self._budget_hits(), [(300, 1)])
+        for index, body in enumerate(("{", '{"text":""}', '{"text":"Good"}'), start=1):
+            self.client.cookies[security.PARTICIPANT_COOKIE] = security.new_participant()[1]
+            response = self._post_attempt(body=body)
+            self.assertEqual(response.status_code, 201 if index == 3 else 400)
+            self.assertEqual(
+                self._budget_hits(),
+                sorted([(300, index + 1), (3600, index)] + [(10, 1), (3600, 1)] * index),
+            )
+
+    def test_public_denial_precedes_room_errors_validation_and_expiry(self) -> None:
+        self._freeze_now()
+        services.admit_rate("public:203.0.113.12", window_seconds=300, limit=2000)
+        services.EventQnaRateLimit.objects.filter(window_seconds=300).update(hits=2000)
+        missing = self.api_url.replace(self.event.slug, "missing-room")
+        for url, body in (
+            (missing, "{"),
+            (self.api_url, "{"),
+            (self.api_url, "{}"),
+            (self.api_url, '{"text":"Good"}'),
+        ):
+            response = self._post_attempt(url=url, body=body)
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(
+                int(response["Retry-After"]), 300 - int(timezone.now().timestamp()) % 300
+            )
+        session = EventQnaSession.objects.get(event=self.event)
+        session.expires_at = timezone.now() - timedelta(seconds=1)
+        session.save(update_fields=("expires_at",))
+        self.assertEqual(self._post_attempt().status_code, 429)
+        session.refresh_from_db()
+        self.assertEqual(session.state, EventQnaSession.State.OPEN)
+        self.assertEqual(self._budget_hits(), [(300, 2000)])
+        self.assertEqual(EventQnaQuestion.objects.count(), 1)
+
+    def test_expired_room_charges_all_budgets_once_before_closing(self) -> None:
+        self._freeze_now()
+        session = EventQnaSession.objects.get(event=self.event)
+        session.expires_at = timezone.now() - timedelta(seconds=1)
+        session.save(update_fields=("expires_at",))
+        self.assertEqual(self._post_attempt().status_code, 409)
+        session.refresh_from_db()
+        self.assertEqual(session.state, EventQnaSession.State.CLOSED)
+        self.assertEqual(self._budget_hits(), [(10, 1), (300, 1), (3600, 1), (3600, 1)])
+
     def test_denial_at_last_budget_never_writes_or_notifies(self) -> None:
         self._freeze_now()
         client, csrf = self._client_with_csrf()
@@ -337,7 +398,7 @@ class QnaSubmitPostSpeedTests(TestCase):
         page = client.get(self.page_url)
         return client, page.cookies["csrftoken"].value
 
-    def test_post_json_submit_is_three_statements_on_postgres(self) -> None:
+    def test_post_json_submit_is_two_statements_on_postgres(self) -> None:
         if connection.vendor != "postgresql":
             self.skipTest("PostgreSQL collapses the submit write to one CTE")
         client, csrf = self._measured_postgres_client()
@@ -349,8 +410,8 @@ class QnaSubmitPostSpeedTests(TestCase):
                 HTTP_X_CSRFTOKEN=csrf,
             )
         self.assertEqual(response.status_code, 201)
-        # public-rate UPSERT + event read + combined admission and submit CTE.
-        self.assertEqual(len(_app_sql(ctx.captured_queries)), 3, ctx.captured_queries)
+        # Event read + one CTE for public IP, all question budgets and the write.
+        self.assertEqual(len(_app_sql(ctx.captured_queries)), 2, ctx.captured_queries)
 
     def test_post_html_submit_is_three_statements_on_postgres(self) -> None:
         if connection.vendor != "postgresql":

@@ -729,17 +729,24 @@ def _vote_cte_tables() -> tuple[str, str, str, str]:
 
 
 def _question_budgets(
-    session_id: object, participant: str, source_ip: str
+    session_id: object, participant: str, source_ip: str, public_budget: tuple[str, int, int] | None
 ) -> list[tuple[str, int, int]]:
     return [
+        *([public_budget] if public_budget is not None else []),
         (f"question:{session_id}:{participant}", 10, 1),
         (f"question-hour:{session_id}:{participant}", 3600, 20),
         (f"question-ip:{source_ip}", 3600, 300),
     ]
 
 
-def charge_question_attempt(session_id: object, participant: str, source_ip: str) -> None:
-    retry = admit_rates(_question_budgets(session_id, participant, source_ip))
+def charge_question_attempt(
+    session_id: object,
+    participant: str,
+    source_ip: str,
+    *,
+    public_budget: tuple[str, int, int] | None = None,
+) -> None:
+    retry = admit_rates(_question_budgets(session_id, participant, source_ip, public_budget))
     if retry is not None:
         raise QnaRateLimited(retry)
 
@@ -754,6 +761,7 @@ def submit_question(
     using: str = DEFAULT_DB_ALIAS,
     session: EventQnaSession | None = None,
     source_ip: str | None = None,
+    public_budget: tuple[str, int, int] | None = None,
     public_preview: bool = False,
 ) -> EventQnaQuestion:
     if source_ip is not None and session is None:
@@ -787,9 +795,9 @@ def submit_question(
             and session.state == EventQnaSession.State.OPEN
             and (session.expires_at is None or session.expires_at > timezone.now())
         ):
-            admissions = _question_budgets(session.pk, participant, source_ip)
+            admissions = _question_budgets(session.pk, participant, source_ip, public_budget)
         else:
-            charge_question_attempt(session.pk, participant, source_ip)
+            charge_question_attempt(session.pk, participant, source_ip, public_budget=public_budget)
     try:
         _check_session_identity(session, expected_session)
         _refresh_expiry(session)
@@ -799,7 +807,7 @@ def submit_question(
         clean_name = _validate_name(author_name, session)
     except QnaError:
         if admissions and source_ip is not None:
-            charge_question_attempt(session.pk, participant, source_ip)
+            charge_question_attempt(session.pk, participant, source_ip, public_budget=public_budget)
         raise
     digest = participant_digest(participant)
     # Writes always go to the primary even when the reused session object
