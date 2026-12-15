@@ -1158,6 +1158,20 @@ class CourseFamilyProjectGalleryTests(TestCase):
         response = response or self.client.get(self.url)
         return [row.id for row in response.context["family_gallery_submissions"]]
 
+    def test_global_showcase_read_is_shared_and_invalidates_on_eligibility_change(self):
+        from courses.views.course_page_context import _showcase_keys
+
+        self.add_submission()
+        enrichment = ProjectRepoEnrichment.objects.get()
+        with self.assertNumQueries(1) as reads:
+            self.assertIn(enrichment.repo_lower, _showcase_keys())
+        self.assertNotIn("ORDER BY", reads[0]["sql"].upper())
+        with self.assertNumQueries(0):
+            self.assertIn(enrichment.repo_lower, _showcase_keys())
+        enrichment.showcase_ok = False
+        enrichment.save(update_fields=["showcase_ok"])
+        self.assertNotIn(enrichment.repo_lower, _showcase_keys())
+
     def test_project_summary_is_its_own_chapter_after_who_its_for(self):
         self.add_submission()
         self.family.starting_point = "You are new to the field."

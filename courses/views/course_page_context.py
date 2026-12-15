@@ -1821,6 +1821,26 @@ _FAMILY_CURRICULUM_CACHE: SharedTTLCache[
         }
     ),
 )
+# Eligibility is global. Cold family previews otherwise each transfer the
+# same thousands of repository keys, sorted by a model default we never use.
+_SHOWCASE_KEYS: SharedTTLCache[tuple[str, ...], frozenset[str]] = SharedTTLCache(
+    "courses.showcase_keys",
+    ttl_seconds=60,
+    invalidated_by_labels=frozenset({"courses.projectrepoenrichment"}),
+)
+
+
+def _showcase_keys() -> frozenset[str]:
+    return _SHOWCASE_KEYS.get_or_compute(
+        _savepoint_scope(),
+        lambda: frozenset(
+            ProjectRepoEnrichment.objects.filter(showcase_ok=True)
+            .order_by()
+            .values_list("repo_lower", flat=True)
+        ),
+    )
+
+
 _GALLERY_PREVIEW_CACHE: SharedTTLCache[
     tuple[int, str, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
 ] = SharedTTLCache(
@@ -1911,11 +1931,7 @@ def _family_gallery_preview(
         if not submission_count:
             return (0, [])
 
-        showcase_repos = set(
-            ProjectRepoEnrichment.objects.filter(showcase_ok=True).values_list(
-                "repo_lower", flat=True
-            )
-        )
+        showcase_repos = _showcase_keys()
         if not showcase_repos:
             return (submission_count, [])
         candidates = (
