@@ -198,3 +198,23 @@ class QnaPollCacheTests(TestCase):
         with mock.patch.object(qna_views, "_PUBLIC_RATE_LIMIT", 1):
             limited = Client().get(self.api_url, HTTP_IF_NONE_MATCH=first["ETag"])
         self.assertEqual(limited.status_code, 429)
+
+    def test_poll_ttls_stay_within_intake_window(self) -> None:
+        self.assertGreaterEqual(services.QNA_POLL_STATE_TTL_SECONDS, 3)
+        self.assertLessEqual(services.QNA_POLL_STATE_TTL_SECONDS, 5)
+        self.assertGreaterEqual(services.QNA_POLL_FULL_TTL_SECONDS, 3)
+        self.assertLessEqual(services.QNA_POLL_FULL_TTL_SECONDS, 5)
+
+    def test_archived_event_invalidates_warm_public_snapshot(self) -> None:
+        first = Client().get(self.api_url)
+        self.assertEqual(first.status_code, 200)
+        stale_etag = first["ETag"]
+        self.assertIsNotNone(services.get_cached_poll_state(str(self.event.public_id)))
+        self.event.status = "archived"
+        self.event.save(update_fields=("status",))
+        # The Event save hook drops the warm snapshot, so no stale public
+        # 200/304 can be served from cache after the takedown.
+        self.assertIsNone(services.get_cached_poll_state(str(self.event.public_id)))
+        missed = Client().get(self.api_url, HTTP_IF_NONE_MATCH=stale_etag)
+        self.assertEqual(missed.status_code, 404)
+        self.assertEqual(Client().get(self.api_url).status_code, 404)

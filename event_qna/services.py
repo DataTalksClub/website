@@ -1249,8 +1249,8 @@ def _vote_question_cte(
     return int(score or 0), bool(add)
 
 
-QNA_POLL_STATE_TTL_SECONDS = 30.0
-QNA_POLL_FULL_TTL_SECONDS = 60.0
+QNA_POLL_STATE_TTL_SECONDS = 4.0
+QNA_POLL_FULL_TTL_SECONDS = 4.0
 QNA_POLL_SESSMAP_TTL_SECONDS = 300.0
 
 
@@ -1344,6 +1344,34 @@ def _invalidate_poll_state_for_session(session_pk: object) -> None:
             cache.delete(_poll_state_key(public_id))
     except Exception:
         pass
+
+
+def invalidate_poll_cache_for_event_public_id(public_id: object) -> None:
+    """Drop the cached poll room after an Event-level access change.
+
+    Archiving/unpublishing (``events/admin_services._unpublish_event``) or any
+    ``Event.save()`` that flips ``status``/``required_level`` must not leave a
+    warm public snapshot that still vouches the old ``is_published``/level
+    fields: the warm path re-checks those fields from the snapshot with no
+    SQL, so a stale snapshot would serve until its short TTL lapses.
+    Best-effort and fail-open; full-200 entries keyed by the old ETag expire
+    unseen within seconds once the state entry is gone.
+    """
+
+    if public_id is None:
+        return
+    try:
+        cache.delete(_poll_state_key(public_id))
+    except Exception:
+        pass
+
+
+def invalidate_poll_cache_for_event(event: Any) -> None:
+    """Drop the cached poll room for one event row, if it has a public id."""
+
+    public_id = getattr(event, "public_id", None)
+    if public_id is not None:
+        invalidate_poll_cache_for_event_public_id(public_id)
 
 
 def _rank_questions(

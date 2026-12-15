@@ -1,6 +1,7 @@
 """Maintain native room ownership on supported series writes."""
 
 from community_base.events.models import Event, EventSeries
+from django.core.cache import cache
 from django.db import DEFAULT_DB_ALIAS
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -27,6 +28,16 @@ def create_series_room(sender, instance, *, created, raw, using, **kwargs):
 def ensure_occurrence_room(sender, instance, *, raw, using, update_fields, **kwargs):
     if raw:
         return
+    # An Event-level access change (publish/unpublish, archive, required
+    # level, series move) must not leave a warm public QnA poll snapshot that
+    # still vouches the old published/access fields: the warm path re-checks
+    # those fields from the snapshot with no SQL, so drop it on any Event
+    # save with a public id. Best-effort and fail-open; one Redis DEL.
+    if instance.public_id is not None:
+        try:
+            cache.delete(f"qna:poll-state:v1:{instance.public_id}")
+        except Exception:
+            pass
     changing_series = update_fields is not None and bool(
         {"event_series", "event_series_id"} & update_fields
     )

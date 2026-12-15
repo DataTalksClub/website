@@ -1272,6 +1272,18 @@ def _unpublish_event(
     before = _audit_snapshot(event)
     event.status = ARCHIVED
     event.save(update_fields=("status", "updated_at"))
+    # Dropping the QnA poll snapshot keeps an archived event from serving a
+    # warm public 200/304 that still vouches the old published/access fields
+    # until its short TTL lapses. The Event post_save hook in
+    # event_qna.series_rooms covers this too; this is explicit and works even
+    # when signals are muted. Best-effort and fail-open.
+    try:
+        from django.core.cache import cache as _django_cache
+
+        if event.public_id is not None:
+            _django_cache.delete(f"qna:poll-state:v1:{event.public_id}")
+    except Exception:
+        pass
     _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
