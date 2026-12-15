@@ -1106,6 +1106,12 @@ def _activate_first_link_in_one_statement(
     inserted_pk = row[3]
     sociallogin.account.pk = inserted_pk
     sociallogin.account.id = inserted_pk
+    # Mirror the ORM insert; allauth do_connect checks _state.adding to
+    # avoid a second write.
+    sociallogin.account.date_joined = now
+    sociallogin.account.last_login = now
+    sociallogin.account._state.adding = False
+    sociallogin.account._state.db = using
     sociallogin._dtc_loaded_user_pk = current.pk  # type: ignore[attr-defined]
     social_account_added.send(sender=type(sociallogin), request=request, sociallogin=sociallogin)
     get_socialaccount_adapter().send_notification_mail(

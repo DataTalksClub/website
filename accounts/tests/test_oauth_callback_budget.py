@@ -162,9 +162,36 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
             self.assertEqual(len(second.cookies), 0)
             self.assertIsNone(second.auth)
 
-    def _callback_with_capture(self, *, provider: str, routes: dict[str, object]):
+    def test_signed_in_github_connect_preserves_first_link(self) -> None:
+        email = "connect@example.invalid"
+        user = self.imported_user(email=email)
+        uid = "github-connect"
+        client, response, captured = self._callback_with_capture(
+            provider="github",
+            routes=self.github_routes(uid=uid, profile_email=email, emails=((email, True, True),)),
+            connect_user=user,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        account = SocialAccount.objects.get(provider="github", uid=uid)
+        self.assertEqual(account.user_id, user.pk)
+        self.assertIsNotNone(account.date_joined)
+        self.assertFalse(
+            any(
+                query["sql"].lstrip().upper().startswith('UPDATE "SOCIALACCOUNT_SOCIALACCOUNT"')
+                for query in captured
+            )
+        )
+
+    def _callback_with_capture(
+        self, *, provider: str, routes: dict[str, object], connect_user: User | None = None
+    ):
         client: Client = Client()
-        start = client.post(f"/accounts/{provider}/login/")
+        url = f"/accounts/{provider}/login/"
+        if connect_user is not None:
+            client.force_login(connect_user)
+            url += "?process=connect"
+        start = client.post(url)
         self.assertEqual(start.status_code, 302)
         state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
 
