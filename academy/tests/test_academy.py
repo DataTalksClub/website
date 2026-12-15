@@ -18,6 +18,7 @@ from django.urls import resolve
 
 from academy.calendars import calendar_for
 from academy.tests import content as fixture
+from content import catalogue
 from content.models import SyncedDocument
 from content.sync_parsers.base import ContentParserError
 
@@ -172,6 +173,20 @@ class AcademyPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         head = response.content.decode().split("</head>", 1)[0]
         self.assertIn('<meta name="jam-challenge" content="jam-444e28b0f5">', head)
+
+    def test_page_fetches_the_pages_once(self) -> None:
+        """One GET /academy/ fetches the sorted pages once, not twice.
+
+        ``views.page`` used to call ``academy_pages()`` to find the record and
+        again to build the context; the second call re-sorted every page and
+        could pay another sync-stamp query.
+        """
+
+        real_pages = catalogue.academy_pages
+        with mock.patch.object(catalogue, "academy_pages", side_effect=real_pages) as fetched:
+            response = self.client.get("/academy/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(fetched.call_count, 1)
 
     def test_pages_carry_no_academy_bar_and_one_footer(self) -> None:
         # The Academy sub-nav bar was removed (owner, 2026-11-24): the site

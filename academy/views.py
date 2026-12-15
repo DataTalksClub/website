@@ -64,12 +64,13 @@ def _shared_or_404() -> dict:
 
 @require_safe
 def page(request: HttpRequest, path: str = "") -> HttpResponse:
-    record = catalogue.academy_page(f"{ACADEMY_ROOT}{path}")
+    pages = catalogue.academy_pages()
+    record = catalogue.academy_page(f"{ACADEMY_ROOT}{path}", pages)
     if record is None:
         raise Http404
     shared = _shared_or_404()
     try:
-        context = presentation.page_context(record, shared, catalogue.academy_pages())
+        context = presentation.page_context(record, shared, pages)
     except LookupError as error:
         raise Http404 from error
     layout = record["layout"]

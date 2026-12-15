@@ -1047,11 +1047,20 @@ def academy_pages() -> tuple[Record, ...]:
     )
 
 
-def academy_page(public_path: str) -> Record | None:
-    """The Academy page published at ``public_path``, or ``None``."""
+def academy_page(public_path: str, pages: tuple[Record, ...] | None = None) -> Record | None:
+    """The Academy page published at ``public_path``, or ``None``.
+
+    Pass ``pages`` to look the page up in a tuple ``academy_pages()`` already
+    returned, instead of fetching and sorting the pages again.
+    """
 
     return next(
-        (record for record in academy_pages() if record.get("public_path") == public_path), None
+        (
+            record
+            for record in (academy_pages() if pages is None else pages)
+            if record.get("public_path") == public_path
+        ),
+        None,
     )
 
 
