@@ -7,8 +7,10 @@ Ten minutes before the event, the Website queues one announcement for the
 verified watch link. Preparation and announcement stop at the scheduled start.
 
 Open the Zoom meeting and choose **Custom Live Streaming** when you are ready.
-YouTube AutoStart starts the broadcast when it receives the feed. End the
-YouTube broadcast yourself when the session is over. Newly prepared broadcasts
+YouTube AutoStart starts the broadcast when it receives the feed. When the
+session is over, open **End Stream** next to the Zoom link in the private host
+calendar copy, sign in with the host account, and select **Confirm End Stream**.
+YouTube keeps the recording at the same watch link. Newly prepared broadcasts
 leave YouTube AutoStop off so the host controls when the recording ends.
 
 If the feed drops, check the original YouTube watch link and your Zoom custom

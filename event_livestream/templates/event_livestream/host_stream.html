@@ -1,12 +1,27 @@
 {% extends "core/content_page.html" %}
-{% block document_title %}Livestream instructions | DataTalks.Club{% endblock %}
+{% block document_title %}End livestream | DataTalks.Club{% endblock %}
 {% block metadata %}
   <meta name="robots" content="noindex, nofollow">
 {% endblock %}
 {% block page_header %}
-  <h1>Livestream instructions</h1>
+  <h1>End livestream</h1>
   <p>{{ stream.event.title }}</p>
 {% endblock %}
 {% block page_content %}
-  <p>Start the prepared custom livestream in Zoom. End the broadcast in YouTube when you finish.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if stream.state == "finished" %}
+    <p>The YouTube broadcast has ended. The recording stays at the original watch link.</p>
+  {% else %}
+    <p>Start the prepared custom livestream in Zoom.</p>
+    {% if confirmation %}
+      <p>When you finish, confirm here to end the YouTube broadcast and keep the recording.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="confirm" value="{{ confirmation }}">
+        <button type="submit" class="pill-button interactive-lift">Confirm End Stream</button>
+      </form>
+    {% elif not error %}
+      <p>The broadcast will be available to end once it has been prepared.</p>
+    {% endif %}
+  {% endif %}
 {% endblock %}
