@@ -1,6 +1,16 @@
 <!-- markdownlint-disable MD013 -->
 
 # Event-linked Q&A integration
+## Transport update, 15 December 2026
+
+Alexey approved replacing periodic room and Present reads with same-origin WebSocket change notifications. This supersedes the initial polling decision recorded below for issue #215. The Lambda reference used conditional HTTP. Its specification §5.1 rejected an API Gateway connection registry and a separate delivery call for each viewer.
+
+The site publishes a keyed topic to Redis after the database commit and room cache invalidation. The ASGI relay subscribes once per process. It accepts the configured browser origin and host and sends only ready and changed signals. The browser reads the private HTTP endpoint for all question data, permissions, votes and moderation state. No question text, name or credentials travel in notifications.
+
+Present starts a conditional read immediately on a change. Audience tabs spread their reads across 100–350 ms. Changes during a read produce at most one queued follow-up. A delayed reconciliation covers replica lag, and connected clients revalidate every minute. On disconnect clients resume conditional polling with bounded reconnect attempts. Without Redis or with QNA_WEBSOCKETS_ENABLED=false, pages omit the socket path.
+
+### Original integration record
+
 
 Status: architecture/provenance slice for [issue #215](https://github.com/DataTalksClub/website/issues/215). This document records the integration boundary and the source contract for the later implementation slices. It does not add models, routes, templates, assets, jobs, or migrations.
 
