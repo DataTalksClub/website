@@ -476,7 +476,7 @@ body[data-qna-presenter] .qna-present-session .qna-title {
 
 /* The QR sits on a hard white ground so it stays scannable in any theme. */
 .qna-present-qr-card {
-  background: #fff;
+  background: var(--card);
   border: var(--border-soft);
   border-radius: var(--radius-card);
   color: var(--ink);
