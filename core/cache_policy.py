@@ -596,6 +596,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "management_api.event_views.event_picture_download": PRIVATE_DYNAMIC,
     "management_api.event_views.event_cancel": PRIVATE_DYNAMIC,
     "management_api.event_views.event_complete": PRIVATE_DYNAMIC,
+    "management_api.event_views.event_launch": PRIVATE_DYNAMIC,
     "management_api.event_views.event_message": PRIVATE_DYNAMIC,
     "management_api.event_views.event_publish": PRIVATE_DYNAMIC,
     "management_api.event_views.event_registrants": PRIVATE_DYNAMIC,

@@ -79,6 +79,7 @@ class EventLaunchCLITests(TestCase):
             headers=self.auth,
         )
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("no-store", response.headers["Cache-Control"])
         return response.json()["launch"]
 
     def _post(self, revision, payload=None, *, key=None, path=None):
@@ -140,6 +141,7 @@ class EventLaunchCLITests(TestCase):
         payload = {"confirmed": True, "youtube_url": "https://youtube.com/live/zbcDeFG1234"}
         first = self._post(current, payload, key="retry-a")
         self.assertEqual(first.status_code, 202, first.content)
+        self.assertIn("no-store", first.headers["Cache-Control"])
         self.assertEqual(first.json()["join_url"], FALLBACK)
         self.assertTrue(first.json()["enqueued"])
         self.assertEqual(self._post(current).status_code, 409)
