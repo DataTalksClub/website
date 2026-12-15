@@ -751,8 +751,8 @@ def _store_poll_cache(
     current: Any,
     *,
     etag: str,
-    items: list[dict[str, Any]],
-    counts: dict[str, int],
+    items: list[dict[str, Any]] | None = None,
+    counts: dict[str, int] | None = None,
 ) -> None:
     """Snapshot a database 200 for zero-SQL polls until the short TTL lapses.
 
@@ -780,9 +780,10 @@ def _store_poll_cache(
             str(event.public_id),
             state_payload,
         )
-        services.store_cached_poll_full(
-            etag, {"items": items, "counts": counts, "state": current.state}
-        )
+        if items is not None and counts is not None:
+            services.store_cached_poll_full(
+                etag, {"items": items, "counts": counts, "state": current.state}
+            )
     except Exception:
         pass
 
@@ -828,6 +829,8 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 if_none_match=if_none_match,
             )
             if if_none_match is not None and if_none_match == etag:
+                if actor is None:
+                    _store_poll_cache(event, current, etag=etag)
                 response = HttpResponse(status=304)
                 response["ETag"] = etag
                 return _with_participant(_private(response), token)

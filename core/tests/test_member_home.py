@@ -2240,6 +2240,15 @@ class HomeSessionAuthCacheTests(TestCase):
             for table in ("django_session", "accounts_user"):
                 self.assertFalse(any(table in sql for sql in warm_sql), warm_sql)
 
+            caches["default"].delete(services._poll_full_key(etag))
+
+            with CaptureQueriesContext(connection) as warm2:
+                cached2 = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(cached2.status_code, 304)
+            self.assertEqual(cached2["ETag"], etag)
+            warm2_sql = [q["sql"] for q in warm2.captured_queries]
+            self.assertEqual(len(warm2_sql), 0, warm2_sql)
+
     def test_qna_poll_snapshot_never_replays_a_disabled_account_or_dead_session(self):
         """Deactivation and logout block the poll snapshot like the settings page."""
 
