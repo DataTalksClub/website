@@ -279,3 +279,36 @@ def test_path_warm_request_count_is_bounded_and_reported(
     assert len(HUB_PATHS) <= real_bound <= 500
     warm_flow = workflow("sitemap-warm.yml")
     assert "skipped_by_bound" in warm_flow["jobs"]["warm"]["steps"][-1]["run"]
+
+
+def test_slow_origin_misses_yield_to_readers_without_starving_the_sitemap(monkeypatch):
+    now = 0.0
+    pauses = []
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def request(url):
+        seconds = 0.9 if url == "slow" else 0.2
+        advance(seconds)
+        return Fetch(
+            url, 200, "Hit from cloudfront" if url == "hit" else "Miss from cloudfront", seconds
+        )
+
+    def pause(seconds):
+        pauses.append(seconds)
+        advance(seconds)
+
+    monkeypatch.setattr(sitemap_warm.time, "monotonic", lambda: now)
+    urls = ["miss", "slow", "hit"]
+    warm(urls, rate=3, max_seconds=10, get=request, sleep=pause)
+    assert pauses == pytest.approx([0.4, 0.2, 1 / 3 - 0.2])
+    pauses.clear()
+    report = warm(["miss"] * 3, rate=3, max_seconds=1, get=request, sleep=pause)
+    assert report.fetched == 3 and not report.stopped
+    assert pauses == pytest.approx([1 / 3 - 0.2] * 3)
+    start = now
+    report = warm(urls * 807, rate=3, max_seconds=2400, get=request, sleep=pause)
+    assert report.fetched == 2421 and not report.stopped
+    assert now - start < 2400

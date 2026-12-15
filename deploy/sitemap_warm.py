@@ -204,17 +204,27 @@ def purged_urls(urls: Iterable[str], patterns: Iterable[str]) -> list[str]:
 
 
 def _paced(
-    urls: Iterable[str],
+    urls: list[str],
     rate: float,
     get: Callable[[str], Fetch],
     sleep: Callable[[float], None],
+    *,
+    deadline: float | None = None,
 ) -> Iterable[Fetch]:
     interval = 1.0 / rate if rate > 0 else 0.0
-    for url in urls:
+    for index, url in enumerate(urls):
         started = time.monotonic()
         result = get(url)
         yield result
-        remaining = interval - (time.monotonic() - started)
+        now = time.monotonic()
+        remaining = interval - (now - started)
+        # A miss keeps an origin worker busy. Give interactive requests a
+        # turn even when that fetch already took longer than the rate limit.
+        # Reserve the original cadence for every remaining URL near timeout.
+        if deadline is not None and not result.edge_hit and result.seconds >= 0.15:
+            spare = deadline - now - (len(urls) - index - 1) * interval
+            pause = max(0.20, 0.60 - (now - started))
+            remaining = max(remaining, min(pause, spare))
         if remaining > 0:
             sleep(remaining)
 
@@ -232,7 +242,8 @@ def warm(
     report = Report(urls=len(urls))
     started = time.monotonic()
     warmed: list[str] = []
-    for result in _paced(urls, rate, get, sleep):
+    deadline = started + max_seconds if max_seconds else None
+    for result in _paced(urls, rate, get, sleep, deadline=deadline):
         report.fetched += 1
         report.statuses[result.status] += 1
         report.first_pass_hits += int(result.edge_hit)
