@@ -8,16 +8,19 @@ crawler misses or content syncs those two queries reached 127-340 ms
 (``non_view`` 202-481 ms) even when ``member_home_cache`` hit.
 
 This module caches the verified ``(session_data, user, identity, profile)``
-snapshot for ``/``, ``/unified/`` and ``/accounts/settings/`` in
+snapshot for ``/``, ``/unified/``, ``/accounts/settings/`` and the signed Q&A
+room polls (``/events/<id>/<slug>/qna/api/questions/``, intake da007371) in
 ``CACHES["default"]`` behind a per-user
 generation token (``home-auth:v1:user-gen:<id>``), and coalesces its verification
 with ``cached_member_home_context`` into a single ``default.get_many`` round
 trip so a warm signed-in ``GET /`` executes zero SQL statements and one Redis
-``MGET`` (the settings page keeps only its four feature-section reads).
+``MGET`` (the settings page keeps only its four feature-section reads; a warm
+signed Q&A poll keeps its existing zero-SQL poll answer).
 
 Safety and invalidation:
 * Active only when ``settings.ANONYMOUS_PAGE_CACHE_ENABLED`` is enabled, on
-  ``GET``/``HEAD`` requests to ``/``, ``/unified/`` and ``/accounts/settings/``.
+  ``GET``/``HEAD`` requests to ``/``, ``/unified/``, ``/accounts/settings/``
+  and the Q&A room poll route.
 * Never caches inactive, quarantined, absorbed, or impersonated sessions, nor
   sessions holding unconsumed session-stored flash messages (``_messages``).
 * Re-verifies ``HASH_SESSION_KEY`` with ``constant_time_compare`` against
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 import time
 import uuid
@@ -82,6 +86,15 @@ _HOME_READ_PATHS = frozenset({"/", "/unified/"})
 #: member-home context, so only ``_HOME_READ_PATHS`` also prefetches those
 #: lookup keys into its batched cache read.
 _AUTH_SNAPSHOT_READ_PATHS = _HOME_READ_PATHS | {"/accounts/settings/"}
+#: Signed Q&A room polls reuse the same verified snapshot (intake da007371).
+#: A live room re-polls every few seconds per viewer, and every signed poll
+#: otherwise pays the ``django_session`` + ``accounts_user`` standby reads
+#: even when the poll itself answers 304 with zero view SQL.  The shape is
+#: pinned to route ``public-event-qna-questions`` (``content/public_urls.py``)
+#: by ``event_qna.tests.test_qna_poll_cache`` so a route change cannot
+#: silently orphan it; the participant cookie, not the session, carries the
+#: room identity, so the snapshot stays a pure auth read here.
+_QNA_POLL_PATH_RE = re.compile(r"/events/[1-9][0-9]*/[-a-zA-Z0-9_]+/qna/api/questions/")
 _SAFE_METHODS = frozenset({"GET", "HEAD"})
 _IMPERSONATION_KEYS = frozenset({"loginas_from_user", "_loginas_original_user"})
 _AUTH_SNAPSHOT_WRITE_TABLES = (
@@ -422,12 +435,39 @@ def _store_session_auth_snapshot(
         return False
 
 
+def _is_qna_poll_read(path: str) -> bool:
+    """Whether ``path`` is a signed Q&A room poll (safe methods only upstream)."""
+
+    return _QNA_POLL_PATH_RE.fullmatch(path) is not None
+
+
+def _is_auth_snapshot_read(path: str) -> bool:
+    """Whether a safe request to ``path`` may hydrate the verified snapshot."""
+
+    return path in _AUTH_SNAPSHOT_READ_PATHS or _is_qna_poll_read(path)
+
+
+def _seeds_auth_snapshot(path: str, status_code: int) -> bool:
+    """Whether a completed live read may store the verified snapshot.
+
+    Any snapshot path's 200 may seed.  A conditional Q&A poll resolves the
+    same session and user and then answers 304, so its 304 seeds the same
+    snapshot — otherwise every poller would pay the two auth reads again as
+    soon as the snapshot's rolling TTL lapsed.  Errors never seed.
+    """
+
+    if status_code == 200:
+        return True
+    return status_code == 304 and _is_qna_poll_read(path)
+
+
 class HomeSessionAuthCacheMiddleware:
     """Resolve warm signed-in snapshot-path sessions from Redis with zero SQL.
 
-    The snapshot paths (``/``, ``/unified/``, ``/accounts/settings/``) skip the
-    session and joined user reads on a verified cache hit; the account settings
-    page then pays only its own four feature-section reads.
+    The snapshot paths (``/``, ``/unified/``, ``/accounts/settings/`` and the
+    Q&A room polls) skip the session and joined user reads on a verified cache
+    hit; the account settings page then pays only its own four feature-section
+    reads and a warm signed Q&A poll stays a zero-SQL 304/200 end to end.
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
@@ -447,9 +487,7 @@ class HomeSessionAuthCacheMiddleware:
 
         path = request.path_info
         is_auth_read = (
-            bool(session_key)
-            and request.method in _SAFE_METHODS
-            and path in _AUTH_SNAPSHOT_READ_PATHS
+            bool(session_key) and request.method in _SAFE_METHODS and _is_auth_snapshot_read(path)
         )
         wrote_auth_table = False
 
@@ -490,7 +528,7 @@ class HomeSessionAuthCacheMiddleware:
                 and getattr(resolved_user, "pk", None) is not None
             ):
                 bump_home_auth_user(resolved_user.pk)
-        elif not served and response.status_code == 200:
+        elif not served and _seeds_auth_snapshot(path, response.status_code):
             self._maybe_store_after_live_read(
                 request,
                 session_key=session_key,

@@ -2128,3 +2128,212 @@ class HomeSessionAuthCacheTests(TestCase):
             active_member.save(update_fields=["is_active"])
             deactivated = self.client.get(settings_url)
             self.assertIn(reverse("login"), deactivated.headers["Location"])
+
+    def _open_qna_room(self, suffix: str):
+        """One published event with its own OPEN Q&A room, unique per call."""
+
+        import uuid
+
+        from event_qna import services
+        from event_qna.models import EventQnaSession
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            description=TEST_EVENT_DESCRIPTION,
+            event_type="webinar",
+            speakers=[("synthetic-speaker", "Synthetic Speaker")],
+            title="Auth cache Q&A poll event",
+            source_repository="DataTalksClub/events",
+            source_revision=uuid.uuid4().hex,
+            source_key=f"auth-cache-qna-{suffix}-{uuid.uuid4().hex[:8]}",
+        )
+        services.transition_session(event.content_id, EventQnaSession.State.OPEN)
+        return event
+
+    def _signed_poll_client(self, event, member, token):
+        from django.test import Client
+
+        from event_qna import security
+
+        client = Client()
+        client.force_login(member)
+        client.cookies[security.PARTICIPANT_COOKIE] = token
+        return client
+
+    def test_warm_signed_qna_poll_is_a_zero_sql_304(self):
+        """A signed room poll reuses the auth snapshot: the 304 costs zero SQL.
+
+        The room script re-polls every few seconds per viewer; the session and
+        user reads that every signed poll used to pay dominate that stream.
+        """
+
+        from django.core.cache import caches
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from core.home_auth_cache import _session_cache_key, clear_home_auth_local_state
+        from event_qna import security, services
+
+        with self._cache_settings("qna-poll-warm"):
+            event = self._open_qna_room("warm")
+            api_url = f"{services.event_qna_path(event)}/api/questions/"
+            participant, token = security.new_participant()
+            client = self._signed_poll_client(event, self.member, token)
+
+            # The first signed poll answers live and its 200 seeds the snapshot.
+            first = client.get(api_url)
+            self.assertEqual(first.status_code, 200)
+            etag = first["ETag"]
+            self.assertIsNotNone(
+                caches["default"].get(_session_cache_key(client.cookies["sessionid"].value))
+            )
+
+            # The warm conditional poll is then zero SQL end to end.
+            with CaptureQueriesContext(connection) as warm:
+                cached = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached["ETag"], etag)
+            self.assertEqual([q["sql"] for q in warm.captured_queries], [])
+
+            # A fresh worker with an empty process-local hint map still hydrates.
+            clear_home_auth_local_state()
+            with CaptureQueriesContext(connection) as unhinted:
+                again = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(again.status_code, 304)
+            self.assertEqual([q["sql"] for q in unhinted.captured_queries], [])
+
+    def test_cold_poll_snapshot_304_pays_only_the_room_read(self):
+        """With the poll room snapshot expired, the signed 304 costs one read.
+
+        The auth snapshot and the poll room snapshot are independent: a signed
+        poll whose 4s room snapshot lapsed re-reads the event row but never
+        re-pays django_session or accounts_user while the auth snapshot holds.
+        """
+
+        from django.core.cache import caches
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from event_qna import security, services
+
+        with self._cache_settings("qna-poll-cold-state"):
+            event = self._open_qna_room("cold-state")
+            api_url = f"{services.event_qna_path(event)}/api/questions/"
+            participant, token = security.new_participant()
+            client = self._signed_poll_client(event, self.member, token)
+            first = client.get(api_url)
+            self.assertEqual(first.status_code, 200)
+            etag = first["ETag"]
+
+            # Expire only the short-TTL poll room snapshot; the auth snapshot stays.
+            caches["default"].delete(services._poll_state_key(str(event.public_id)))
+
+            with CaptureQueriesContext(connection) as warm:
+                cached = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached["ETag"], etag)
+            warm_sql = [q["sql"] for q in warm.captured_queries]
+            self.assertEqual(len(warm_sql), 1, warm_sql)
+            self.assertIn("events_event", warm_sql[0])
+            for table in ("django_session", "accounts_user"):
+                self.assertFalse(any(table in sql for sql in warm_sql), warm_sql)
+
+    def test_qna_poll_snapshot_never_replays_a_disabled_account_or_dead_session(self):
+        """Deactivation and logout block the poll snapshot like the settings page."""
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from event_qna import security, services
+
+        with self._cache_settings("qna-replay"):
+            event = self._open_qna_room("replay")
+            api_url = f"{services.event_qna_path(event)}/api/questions/"
+            participant, token = security.new_participant()
+            client = self._signed_poll_client(event, self.member, token)
+            first = client.get(api_url)
+            self.assertEqual(first.status_code, 200)
+            etag = first["ETag"]
+
+            def warm_cached_poll():
+                with CaptureQueriesContext(connection) as warm:
+                    response = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+                warm_sql = [q["sql"] for q in warm.captured_queries]
+                self.assertFalse(any("django_session" in sql for sql in warm_sql), warm_sql)
+                return response
+
+            self.assertEqual(warm_cached_poll().status_code, 304)
+
+            # Deactivation blocks the stored snapshot immediately: the poll
+            # answers the same 304, but through the live anonymous path.
+            self.member.is_active = False
+            self.member.save(update_fields=["is_active"])
+            with CaptureQueriesContext(connection) as live:
+                after = client.get(api_url, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(after.status_code, 304)
+            live_sql = [q["sql"] for q in live.captured_queries]
+            self.assertTrue(any("django_session" in sql for sql in live_sql), live_sql)
+
+            # A logged-out cookie replay can never hydrate either.
+            old_cookie = client.cookies["sessionid"].value
+            client.logout()
+            client.cookies["sessionid"] = old_cookie
+            with CaptureQueriesContext(connection) as replay:
+                replayed = client.get(api_url)
+            self.assertEqual(replayed.status_code, 200)
+            replay_sql = [q["sql"] for q in replay.captured_queries]
+            self.assertTrue(any("django_session" in sql for sql in replay_sql), replay_sql)
+
+    def test_revoked_staff_rechecks_authority_on_a_warm_snapshot(self):
+        import uuid
+
+        from django.db import connection
+        from django.test import Client, RequestFactory
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.studio_sessions import (
+            create_staff_session,
+            revoke_staff_session,
+            session_reference,
+        )
+        from accounts.studio_test_support import make_studio_user
+        from core.models import StaffSession
+        from event_qna import security, services
+
+        with self._cache_settings("qna-staff-revoke"):
+            event = self._open_qna_room("staff")
+            api_url = f"{services.event_qna_path(event)}/api/questions/"
+
+            staff = make_studio_user(username="auth-cache-mod", roles=("event_operator",))
+            client = Client()
+            client.force_login(staff)
+            store = client.session
+            request = RequestFactory().get("/")
+            request.session = store
+            create_staff_session(user=staff, request=request)
+            store.save()
+
+            _, token = security.new_participant()
+            client.cookies[security.PARTICIPANT_COOKIE] = token
+
+            response = client.get(api_url)
+            self.assertEqual(response.status_code, 200)
+            moderator_etag = response["ETag"]
+
+            revoked = revoke_staff_session(uuid.UUID(str(session_reference(request))), user=staff)
+            self.assertTrue(revoked)
+
+            with CaptureQueriesContext(connection) as ctx:
+                conditional = client.get(api_url, HTTP_IF_NONE_MATCH=moderator_etag)
+            self.assertEqual(conditional.status_code, 200)
+            self.assertNotEqual(conditional["ETag"], moderator_etag)
+            staff_table = StaffSession._meta.db_table
+            self.assertTrue(
+                any(staff_table in q["sql"] for q in ctx.captured_queries),
+                "revoked staff session must be rechecked against the live table",
+            )
+
+            poll = client.get(api_url, HTTP_IF_NONE_MATCH=conditional["ETag"])
+            self.assertEqual(poll.status_code, 304)

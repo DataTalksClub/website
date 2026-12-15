@@ -273,3 +273,35 @@ class QnaPollCacheTests(TestCase):
         missed = Client().get(self.api_url, HTTP_IF_NONE_MATCH=stale_etag)
         self.assertEqual(missed.status_code, 404)
         self.assertEqual(Client().get(self.api_url).status_code, 404)
+
+    def test_poll_route_shape_matches_the_auth_snapshot_predicate(self) -> None:
+        """The signed-poll path shape stays pinned to the actual route.
+
+        ``core.home_auth_cache`` hydrates the verified auth snapshot on this
+        path shape by regex; if the route ever moves or grows siblings (the
+        per-question and vote routes share the prefix), this test fails
+        before the snapshot silently stops serving (or covers a different
+        endpoint).
+        """
+
+        from django.urls import resolve
+
+        from core.home_auth_cache import _is_qna_poll_read, _seeds_auth_snapshot
+
+        match = resolve(self.api_url)
+        self.assertEqual(match.func, qna_views.qna_questions)
+        self.assertTrue(_is_qna_poll_read(self.api_url))
+        self.assertTrue(_seeds_auth_snapshot(self.api_url, 200))
+        self.assertTrue(_seeds_auth_snapshot(self.api_url, 304))
+        # Sibling routes around the same prefix are not poll reads.
+        for sibling in (
+            f"{services.event_qna_path(self.event)}/",
+            f"{services.event_qna_path(self.event)}/host/",
+            f"{services.event_qna_path(self.event)}/api/questions/{self.question.question_id}/",
+            f"{services.event_qna_path(self.event)}/api/questions/{self.question.question_id}/vote/",
+            f"{services.event_qna_path(self.event)}/api/questions/extra/",
+            f"{services.event_qna_path(self.event)}/api/questions",
+        ):
+            self.assertFalse(_is_qna_poll_read(sibling), sibling)
+        # A home/settings 304 never seeds: only a poll's 304 does.
+        self.assertFalse(_seeds_auth_snapshot("/unified/", 304))
