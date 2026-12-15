@@ -131,6 +131,8 @@ class LivestreamRehearsal(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     live_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    original_finished_at = models.DateTimeField(null=True, blank=True)
+    retry_until = models.DateTimeField(null=True, blank=True)
     thumbnail_broadcast_id = models.CharField(max_length=64, blank=True, default="")
     thumbnail_sha256 = models.CharField(max_length=64, blank=True, default="")
     thumbnail_set_at = models.DateTimeField(null=True, blank=True)

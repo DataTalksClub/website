@@ -14,7 +14,19 @@ from typing import Any
 import requests
 from django.conf import settings
 
-OPERATIONS = frozenset({"status", "prepare", "start", "check", "delete", "thumbnail", "playlist"})
+OPERATIONS = frozenset(
+    {
+        "status",
+        "prepare",
+        "start",
+        "check",
+        "delete",
+        "thumbnail",
+        "playlist",
+        "retry-check",
+        "retry-start",
+    }
+)
 #: Error codes that mean "not yet" rather than "broken".
 WAITING_CODES = frozenset({"meeting_not_started"})
 PERMANENT_CODES = frozenset(
@@ -26,6 +38,9 @@ PERMANENT_CODES = frozenset(
         "not_configured",
         "missing_scopes",
         "unauthorized",
+        "retry_ineligible",
+        "retry_expired",
+        "privacy_mismatch",
     }
 )
 

@@ -32,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import dapier
@@ -40,6 +41,7 @@ from .models import LivestreamRehearsal
 
 PREPARE_LEAD = timedelta(minutes=60)
 REHEARSAL_DURATION = timedelta(hours=1)
+RETRY_WINDOW = timedelta(minutes=15)
 MAX_ATTEMPTS = 6
 THUMBNAIL_RETRY = timedelta(minutes=3)
 
@@ -140,6 +142,7 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
     )
     replay_verified = bool(
         row.state == State.FINISHED
+        and (not row.retry_until or row.live_at)
         and row.provider_privacy == "unlisted"
         and thumbnail_set
         and row.broadcast_id
@@ -172,6 +175,8 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
         "started_at": _iso(row.started_at),
         "live_at": _iso(row.live_at),
         "finished_at": _iso(row.finished_at),
+        "original_finished_at": _iso(row.original_finished_at),
+        "retry_until": _iso(row.retry_until),
         "attempts": row.attempts,
         "last_error": error,
         "created_at": _iso(row.created_at),
@@ -500,21 +505,29 @@ def _reset_unconfirmed_links(row: LivestreamRehearsal) -> None:
     row.provider_privacy = ""
 
 
+def _provider_ids(row: LivestreamRehearsal) -> dict[str, str]:
+    return {
+        "zoom_meeting_id": row.zoom_meeting_id,
+        "broadcast_id": row.broadcast_id,
+        "stream_id": row.stream_id,
+    }
+
+
 def _start(row: LivestreamRehearsal, now: datetime) -> bool:
+    payload = _provider_ids(row)
+    if row.retry_until:
+        payload.update(event_ref=rehearsal_ref(row), start_before=row.retry_until.isoformat())
+    operation = "retry-start" if row.retry_until else "start"
     try:
-        dapier.call(
-            "start",
-            {
-                "zoom_meeting_id": row.zoom_meeting_id,
-                "broadcast_id": row.broadcast_id,
-                "stream_id": row.stream_id,
-            },
-        )
+        result = dapier.call(operation, payload)
+        if row.retry_until and result.get("started") is not True:
+            raise DapierError("retry_ineligible", "Dapier did not confirm the retry start.")
     except DapierError as error:
-        try:
-            _check(row, now)
-        except DapierError:
-            pass
+        if not row.retry_until or (error.retryable and error.code not in dapier.WAITING_CODES):
+            try:
+                _check(row, now)
+            except DapierError:
+                pass
         if row.state in {State.LIVE, State.FINISHED}:
             return True
         if error.code in dapier.WAITING_CODES:
@@ -584,23 +597,43 @@ def _snapshot(row: LivestreamRehearsal) -> tuple[Any, ...]:
     )
 
 
-def advance(row: LivestreamRehearsal, now: datetime) -> None:
+def _finish_at_deadline(row: LivestreamRehearsal, now: datetime) -> None:
+    if row.broadcast_id:
+        try:
+            _check(row, now)
+        except DapierError:
+            pass
+        row.state = State.FINISHED
+        row.finished_at = row.finished_at or now
+
+
+def _advance_retry(row: LivestreamRehearsal, now: datetime, deadline: datetime) -> None:
+    if now >= deadline:
+        _finish_at_deadline(row, now)
+        return
     if row.next_attempt_at and now < row.next_attempt_at:
+        return
+    if row.state == State.PREPARED and _start(row, now):
+        row.save()
+    if row.state == State.STARTING:
+        _check(row, now)
+    if row.state in {State.STARTING, State.LIVE} and row.last_error_code == "meeting_not_started":
+        _clear_error(row)
+
+
+def advance(row: LivestreamRehearsal, now: datetime) -> None:
+    if row.state in {State.FINISHED, State.FAILED}:
         return
     before = _snapshot(row)
     try:
-        if row.state in {State.FINISHED, State.FAILED}:
+        if row.retry_until:
+            _advance_retry(row, now, row.retry_until)
+            return
+        if row.next_attempt_at and now < row.next_attempt_at:
             return
         if now >= row.scheduled_start + REHEARSAL_DURATION:
             # Normal end: keep every provider id/URL; never call delete.
-            if row.broadcast_id:
-                try:
-                    _check(row, now)
-                except DapierError:
-                    pass
-                if row.state != State.FINISHED:
-                    row.state = State.FINISHED
-                    row.finished_at = row.finished_at or now
+            _finish_at_deadline(row, now)
             return
         if now < row.scheduled_start - PREPARE_LEAD:
             if row.state not in {State.STARTING, State.LIVE}:
@@ -656,6 +689,8 @@ def advance(row: LivestreamRehearsal, now: datetime) -> None:
             if row.provider_ready and row.zoom_livestream_configured:
                 pass
     except DapierError as error:
+        if row.retry_until and error.code in {"privacy_mismatch", "retry_ineligible"}:
+            row.provider_ready = False
         _record_error(row, error, now)
     finally:
         if _snapshot(row) != before:
@@ -665,11 +700,14 @@ def advance(row: LivestreamRehearsal, now: datetime) -> None:
 def due_rows(now: datetime):
     return (
         LivestreamRehearsal.objects.filter(
-            scheduled_start__gte=now - timedelta(hours=6),
-            scheduled_start__lte=now + timedelta(days=30),
+            Q(
+                scheduled_start__gte=now - timedelta(hours=6),
+                scheduled_start__lte=now + timedelta(days=30),
+            )
+            | Q(retry_until__isnull=False)
         )
-        .exclude(state__in=(State.FINISHED,))
-        .exclude(next_attempt_at__gt=now)
+        .exclude(state__in=(State.FINISHED, State.FAILED))
+        .exclude(Q(next_attempt_at__gt=now) & ~Q(retry_until__lte=now))
         .order_by("scheduled_start")
     )
 
