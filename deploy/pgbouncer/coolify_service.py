@@ -53,6 +53,7 @@ def render_compose(name: str) -> str:
     if "${" in script:
         raise SystemExit("start.sh must not use braced variables: Coolify may interpolate them")
     content = "\n".join(("          " + line).rstrip() for line in script.splitlines())
+    interval = "20s" if name == "website-pgbouncer-dev" else "10s"
     return f"""services:
   {name}:
     image: {IMAGE}
@@ -98,7 +99,7 @@ def render_compose(name: str) -> str:
         - pgbouncer
         - -Atc
         - SHOW VERSION
-      interval: 10s
+      interval: {interval}
       timeout: 5s
       retries: 3
       start_period: 10s

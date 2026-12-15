@@ -25,6 +25,16 @@ def test_compose_embeds_start_script_with_health_check_and_limits() -> None:
     assert compose["networks"]["coolify"]["external"] is True
 
 
+@pytest.mark.parametrize(
+    ("name", "interval"),
+    [("website-pgbouncer-dev", "20s"), ("website-pgbouncer-prod", "10s")],
+)
+def test_only_dev_gets_the_slower_healthcheck_interval(name: str, interval: str) -> None:
+    compose = yaml.safe_load(render_compose(name))
+
+    assert compose["services"][name]["healthcheck"]["interval"] == interval
+
+
 def test_start_script_is_posix_sh_without_braced_variables() -> None:
     script = START_SCRIPT.read_text()
 
