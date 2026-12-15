@@ -12,8 +12,11 @@ Rules enforced here (acceptance criteria):
 * title must look like a test (contains ``test``, case-insensitive);
 * before scheduled_start - 60 min there is no broadcast/watch link;
 * preparation sends ``privacy="unlisted"`` as the very first Dapier write,
-  confirms authoritative provider privacy via readback (``check``), and fails
-  closed otherwise;
+  confirms authoritative provider privacy via ``check`` readback only (the
+  prepare response is never trusted for privacy), and fails closed otherwise;
+* a caller-supplied Zoom meeting is marked untrusted and must be confirmed
+  an isolated fixture by the provider before anything is bound or shared;
+  automated meetings are created isolated by the provider itself;
 * the 1280x720 poster is drawn and uploaded in the same prepare pass and
   ``prepared`` requires provider-confirmed thumbnail + authoritative Unlisted;
 * finishing preserves the broadcast/watch URL; ``delete`` is never called.
@@ -28,7 +31,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from . import dapier
@@ -116,12 +119,30 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
         and row.thumbnail_sha256
         and not row.thumbnail_error
     )
+    # Links are only shared while the provider has authoritatively confirmed
+    # Unlisted privacy on a broadcast whose custom cover is in place. A stored
+    # watch URL from a failed prepare (privacy mismatch/unconfirmed) or a
+    # pending cover is never exposed, so no public or cover-less link can leak.
+    links_visible = bool(
+        row.provider_ready
+        and row.provider_privacy == "unlisted"
+        and thumbnail_set
+        and row.broadcast_id
+        and row.watch_url
+    )
     ready = bool(
         row.state == State.PREPARED
         and row.provider_ready
         and row.zoom_livestream_configured
         and thumbnail_set
         and row.provider_privacy == "unlisted"
+        and row.watch_url
+    )
+    replay_verified = bool(
+        row.state == State.FINISHED
+        and row.provider_privacy == "unlisted"
+        and thumbnail_set
+        and row.broadcast_id
         and row.watch_url
     )
     return {
@@ -136,9 +157,10 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
         "state": row.state,
         "provider_ready": bool(row.provider_ready),
         "ready": ready,
+        "replay_verified": replay_verified,
         "zoom_livestream_configured": bool(row.zoom_livestream_configured),
-        "watch_url": row.watch_url or None,
-        "studio_url": row.studio_url or None,
+        "watch_url": row.watch_url if links_visible else None,
+        "studio_url": row.studio_url if links_visible else None,
         "thumbnail_set": thumbnail_set,
         "thumbnail": {
             "set": thumbnail_set,
@@ -164,8 +186,9 @@ def _record_error(row: LivestreamRehearsal, error: DapierError, now: datetime) -
     row.last_error_at = now
     if error.code == "missing_scopes":
         row.provider_ready = False
-    # Privacy violations fail closed at once: never share a public link as ready.
-    if error.code in {"privacy_mismatch", "privacy_unconfirmed"}:
+    # Privacy and isolation violations fail closed at once: never share a
+    # public or unverified link as ready, and never retry what retry cannot fix.
+    if error.code in {"privacy_mismatch", "privacy_unconfirmed", "untrusted_meeting"}:
         row.state = State.FAILED
         row.next_attempt_at = None
         return
@@ -204,14 +227,27 @@ def create_rehearsal(
         raise RehearsalError("scheduled_start must be in the future.", status=409)
     title = _clean_title(data.get("title"))
     zoom_meeting_id = _clean_zoom(data.get("zoom_meeting_id"))
-    row = LivestreamRehearsal.objects.create(
-        idempotency_key=key,
-        title=title,
-        scheduled_start=scheduled_start,
-        zoom_meeting_id=zoom_meeting_id,
-        state=State.WAITING,
-        privacy="unlisted",
-    )
+    try:
+        # Inner savepoint: two simultaneous creates for the same key race
+        # here; the loser reuses the winner instead of 500ing.
+        with transaction.atomic():
+            row = LivestreamRehearsal.objects.create(
+                idempotency_key=key,
+                title=title,
+                scheduled_start=scheduled_start,
+                zoom_meeting_id=zoom_meeting_id,
+                state=State.WAITING,
+                privacy="unlisted",
+            )
+    except IntegrityError:
+        winner = LivestreamRehearsal.objects.filter(idempotency_key=key).first()
+        if winner is None:
+            raise RehearsalError(
+                "Rehearsal is being created; retry with the same key.",
+                status=409,
+                code="conflict",
+            ) from None
+        return {"rehearsal": serialize(winner), "replayed": True}
     return {"rehearsal": serialize(row), "replayed": False}
 
 
@@ -248,6 +284,11 @@ def _prepare_payload(row: LivestreamRehearsal) -> dict[str, Any]:
             "duration_minutes": max(15, min(480, minutes)),
             "timezone": "Europe/Berlin",
         }
+    else:
+        # A caller-supplied meeting is never trusted: the payload marks it so
+        # the provider must confirm it is an isolated fixture before the
+        # website binds or shares anything (fail closed below).
+        payload["zoom_meeting_untrusted"] = True
     return payload
 
 
@@ -286,27 +327,66 @@ def _authoritative_privacy(*results: dict[str, Any]) -> str:
 
 
 def _poster_bytes(row: LivestreamRehearsal) -> tuple[bytes, str]:
-    """Draw the rehearsal's own 1280x720 PNG poster and its sha256."""
+    """Draw the rehearsal's own 1280x720 PNG poster and its sha256.
+
+    The poster goes through the same per-event design path as real events
+    (``content.speaker_pictures`` ``poster`` canvas of the
+    ``dtc-event-speaker`` template): a synthetic spec built from the
+    rehearsal's own test title, since an isolated rehearsal has no Event and
+    must never borrow a real one. A wrong-sized or missing render fails
+    closed (visible thumbnail error, retried on the same broadcast id), so a
+    rehearsal is never reported ready with the channel-default cover.
+    """
     try:
-        from PIL import Image, ImageDraw
+        image = _render_poster_png(
+            title=(row.title or "rehearsal")[:100],
+            date_label=row.scheduled_start.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        )
+    except DapierError:
+        raise
+    except Exception as error:
+        raise DapierError(
+            "thumbnail_unavailable", f"Poster renderer failed: {type(error).__name__}."
+        ) from None
+    if not image.startswith(b"\x89PNG"):
+        raise DapierError("thumbnail_unavailable", "The poster renderer returned no PNG.")
+    try:
+        from PIL import Image
     except ImportError as error:
         raise DapierError("thumbnail_unavailable", "Poster renderer is unavailable.") from error
-    width, height = 1280, 720
-    image = Image.new("RGB", (width, height), (17, 24, 39))
-    draw = ImageDraw.Draw(image)
-    draw.rectangle([0, 0, width, 160], fill=(30, 58, 138))
-    draw.rectangle([0, height - 120, width, height], fill=(30, 58, 138))
-    title = (row.title or "rehearsal")[:60]
-    draw.text((60, 60), "DataTalks.Club rehearsal", fill=(191, 219, 254))
-    draw.text((60, 110), title, fill=(255, 255, 255))
-    draw.text((60, height - 80), row.scheduled_start.isoformat()[:32], fill=(191, 219, 254))
-    draw.text((60, 320), "UNLISTED · TEST ONLY", fill=(253, 224, 71))
     import io
 
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    raw = buffer.getvalue()
-    return raw, hashlib.sha256(raw).hexdigest()
+    try:
+        with Image.open(io.BytesIO(image)) as poster:
+            size = poster.size
+    except Exception as error:
+        raise DapierError(
+            "thumbnail_unavailable", f"Poster renderer failed: {type(error).__name__}."
+        ) from None
+    if size != (1280, 720):
+        raise DapierError(
+            "thumbnail_unavailable",
+            f"The rehearsal poster is {size[0]}x{size[1]}, expected 1280x720.",
+        )
+    return image, hashlib.sha256(image).hexdigest()
+
+
+def _render_poster_png(*, title: str, date_label: str) -> bytes:
+    """Render one 1280x720 poster through the per-event picture pipeline."""
+    from content.speaker_pictures import PictureSpec, render
+
+    spec = PictureSpec(
+        kind="webinar",
+        title=title or "rehearsal",
+        speakers=(),
+        landscape_date=date_label,
+        landscape_time="Isolated rehearsal · test only",
+    )
+    rendered = render(spec, ["poster"])
+    image = rendered.get("poster")
+    if not image:
+        raise DapierError("thumbnail_unavailable", "The poster renderer returned no poster.")
+    return image
 
 
 def ensure_rehearsal_thumbnail(
@@ -342,8 +422,15 @@ def ensure_rehearsal_thumbnail(
         row.thumbnail_set_at = now
         row.thumbnail_error = ""
         return True
-    except DapierError as error:
-        row.thumbnail_error = _safe_error_text(f"{error.code}: {error.message}")
+    except Exception as error:
+        # Render and upload failures (including non-Dapier renderer errors)
+        # stay visible and are retried on the same broadcast id; the row is
+        # never reported ready with a missing or stale cover.
+        if isinstance(error, DapierError):
+            detail = f"{error.code}: {error.message}"
+        else:
+            detail = f"thumbnail_error: {type(error).__name__}."
+        row.thumbnail_error = _safe_error_text(detail)
         return False
 
 
@@ -358,36 +445,59 @@ def _prepare(row: LivestreamRehearsal, now: datetime) -> None:
             raise DapierError("dapier_error", "Dapier prepared no Zoom meeting.")
         row.zoom_meeting_id = meeting
         row.zoom_meeting_created = bool(result.get("zoom_meeting_created", True))
+    elif payload.get("zoom_meeting_untrusted"):
+        # A caller-supplied meeting is never trusted on syntax alone: the
+        # provider must confirm it is an isolated fixture before the website
+        # binds the stream, configures Zoom, or shares any link.
+        if result.get("zoom_meeting_isolated") is not True:
+            raise DapierError(
+                "untrusted_meeting",
+                "The supplied Zoom meeting is not a verified isolated fixture.",
+            )
     row.broadcast_id = str(result.get("broadcast_id") or "")[:64]
     row.stream_id = str(result.get("stream_id") or "")[:128]
-    row.watch_url = str(result.get("watch_url") or "")[:300]
-    row.studio_url = str(result.get("studio_url") or "")[:300]
-    if not row.broadcast_id or not row.watch_url:
+    if not row.broadcast_id:
         raise DapierError("dapier_error", "Dapier prepared no broadcast.")
     if result.get("zoom_livestream_configured") is not True:
         raise DapierError("dapier_error", "Zoom did not confirm the custom streaming setup.")
-    # Authoritative privacy: prepare response alone is not proof; read back via check.
-    authoritative = _authoritative_privacy(result)
-    check_result: dict[str, Any] = {}
+    # Authoritative privacy comes ONLY from the check readback, never from the
+    # prepare response: a readback failure fails closed, and no watch URL,
+    # Zoom-configured flag or ready state is stored before confirmation.
     try:
         check_result = dapier.call(
             "check", {"broadcast_id": row.broadcast_id, "stream_id": row.stream_id}
         )
-    except DapierError as error:
-        # A readback failure fails closed: no link is shared as ready.
-        raise DapierError("privacy_unconfirmed", f"Privacy readback failed: {error.code}") from None
-    authoritative = _authoritative_privacy(check_result, result)
+    except DapierError:
+        _reset_unconfirmed_links(row)
+        raise DapierError("privacy_unconfirmed", "Privacy readback failed.") from None
+    authoritative = _authoritative_privacy(check_result)
     if not authoritative:
+        _reset_unconfirmed_links(row)
         raise DapierError("privacy_unconfirmed", "Provider did not confirm broadcast privacy.")
     row.provider_privacy = authoritative
     if authoritative != "unlisted":
+        _reset_unconfirmed_links(row)
         raise DapierError(
             "privacy_mismatch", f"Provider privacy is {authoritative}, expected unlisted."
         )
+    row.watch_url = str(result.get("watch_url") or "")[:300]
+    row.studio_url = str(result.get("studio_url") or "")[:300]
+    if not row.watch_url:
+        _reset_unconfirmed_links(row)
+        raise DapierError("dapier_error", "Dapier prepared no watch URL.")
     row.zoom_livestream_configured = True
     row.provider_ready = True
     row.prepared_for_start = row.scheduled_start
     row.prepared_at = now
+
+
+def _reset_unconfirmed_links(row: LivestreamRehearsal) -> None:
+    """Drop anything shareable while provider privacy is unconfirmed."""
+    row.watch_url = ""
+    row.studio_url = ""
+    row.zoom_livestream_configured = False
+    row.provider_ready = False
+    row.provider_privacy = ""
 
 
 def _start(row: LivestreamRehearsal, now: datetime) -> bool:
@@ -505,11 +615,9 @@ def advance(row: LivestreamRehearsal, now: datetime) -> None:
             just_prepared = True
         else:
             just_prepared = False
-        if row.state == State.WAITING and row.broadcast_id:
-            # Reused broadcast still needs its poster + authoritative privacy.
-            if row.provider_privacy != "unlisted" or not row.broadcast_id:
-                pass
         if row.broadcast_id and row.state == State.WAITING:
+            # A reused broadcast still goes through the poster + authoritative
+            # privacy gate below before it can become prepared.
             ensure_rehearsal_thumbnail(row, now, force=just_prepared)
             thumbnail_ok = bool(
                 row.thumbnail_broadcast_id == row.broadcast_id and row.thumbnail_sha256
@@ -591,13 +699,45 @@ def finish_rehearsal(*, rehearsal_id: str | uuid.UUID) -> dict[str, Any]:
     """Normal end: preserve the broadcast/replay under the same ID.
 
     Never calls provider ``delete``: the YouTube replay stays Unlisted.
+    When a broadcast exists, the finish re-reads authoritative provider
+    privacy first: a non-Unlisted replay fails closed instead of being
+    reported as preserved, and an unreachable readback stays visible as
+    ``replay_unconfirmed`` while the local row still finishes.
     """
     row = LivestreamRehearsal.objects.select_for_update().filter(pk=rehearsal_id).first()
     if row is None:
         raise RehearsalError("Unknown rehearsal.", status=404, code="not_found")
     if row.state != State.FINISHED:
+        now = timezone.now()
+        if row.broadcast_id:
+            try:
+                verify = dapier.call(
+                    "check",
+                    {"broadcast_id": row.broadcast_id, "stream_id": row.stream_id},
+                )
+            except DapierError as error:
+                row.last_error_code = "replay_unconfirmed"
+                row.last_error_message = _safe_error_text(f"{error.code}: {error.message}")
+                row.last_error_at = now
+            else:
+                authoritative = _authoritative_privacy(verify)
+                if authoritative:
+                    row.provider_privacy = authoritative
+                    if authoritative != "unlisted":
+                        raise RehearsalError(
+                            f"Replay privacy is {authoritative}, expected unlisted.",
+                            status=409,
+                            code="privacy_mismatch",
+                        )
+                else:
+                    row.last_error_code = "replay_unconfirmed"
+                    row.last_error_message = _safe_error_text(
+                        "replay_unconfirmed: Provider did not confirm replay privacy."
+                    )
+                    row.last_error_at = now
         row.state = State.FINISHED
-        row.finished_at = timezone.now()
+        row.finished_at = now
+        row.next_attempt_at = None
         row.save()
     return {"rehearsal": serialize(row)}
 

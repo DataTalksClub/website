@@ -20,6 +20,9 @@ from event_livestream import rehearsals as rehearsal_services
 from event_livestream.dapier import DapierError
 from event_livestream.models import LivestreamRehearsal
 from event_livestream.rehearsals import (
+    _render_poster_png as _real_render_poster_png,
+)
+from event_livestream.rehearsals import (
     advance,
     create_rehearsal,
 )
@@ -41,7 +44,7 @@ SETTINGS = {
 
 
 class FakeRehearsalDapier:
-    """Records every operation; authoritative privacy comes from readback."""
+    """Records every operation; authoritative privacy comes from readback only."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -50,6 +53,10 @@ class FakeRehearsalDapier:
         self.fail: dict[str, DapierError] = {}
         self.thumbnails: list[dict[str, Any]] = []
         self.authoritative_privacy = "unlisted"
+        # The prepare response carries no privacy at all by default, proving
+        # the website never trusts it: only the check readback counts.
+        self.prepare_privacy: str | None = None
+        self.zoom_meeting_isolated = True
 
     def __call__(self, op: str, payload: dict[str, Any], **_: Any) -> dict[str, Any]:
         if op == "thumbnail":
@@ -64,15 +71,19 @@ class FakeRehearsalDapier:
             created = {}
             if payload.get("zoom_create"):
                 created = {"zoom_meeting_id": "89788580407", "zoom_meeting_created": True}
-            return {
+            response: dict[str, Any] = {
                 "broadcast_id": payload.get("broadcast_id") or "Rehearsal123",
                 "stream_id": payload.get("stream_id") or "rehearsal-stream-1",
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
                 "zoom_livestream_configured": True,
-                "privacy_status": self.authoritative_privacy,
                 **created,
             }
+            if payload.get("zoom_meeting_untrusted"):
+                response["zoom_meeting_isolated"] = self.zoom_meeting_isolated
+            if self.prepare_privacy is not None:
+                response["privacy_status"] = self.prepare_privacy
+            return response
         if op == "delete":
             raise AssertionError("rehearsal must never call provider delete")
         if op == "start":
@@ -87,6 +98,18 @@ class FakeRehearsalDapier:
         return {}
 
 
+def _poster_png_bytes(title: str = "Synthetic rehearsal test") -> bytes:
+    """A real 1280x720 PNG standing in for the banner-generator render."""
+    import io
+
+    from PIL import Image
+
+    image = Image.new("RGB", (1280, 720), (17, 24, 39))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 @override_settings(**SETTINGS)
 class RehearsalIsolationTests(TestCase):
     def setUp(self) -> None:
@@ -94,6 +117,13 @@ class RehearsalIsolationTests(TestCase):
         patcher = patch.object(dapier, "call", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The per-event design path needs the banner renderer; stand in with
+        # a real 1280x720 PNG (the design-path wiring has its own test).
+        renderer = patch.object(
+            rehearsal_services, "_render_poster_png", return_value=_poster_png_bytes()
+        )
+        renderer.start()
+        self.addCleanup(renderer.stop)
         self.start = timezone.now() + timedelta(hours=2)
         self.row = self._create()
 
@@ -166,6 +196,11 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual(first_write["privacy"], "unlisted")
         for _, payload in self.fake.calls:
             self.assertNotEqual(payload.get("privacy"), "public")
+        # The prepare response carries no privacy at all: readiness comes
+        # only from the check readback, never from a prepare fallback.
+        self.assertNotIn("privacy_status", first_write)
+        self.assertNotIn("privacyStatus", first_write)
+        self.assertNotIn("privacy", {k for k in first_write if k != "privacy"})
         # Authoritative privacy comes from readback, not the request.
         self.assertEqual(row.provider_privacy, "unlisted")
         checks = [op for op, _ in self.fake.calls if op == "check"]
@@ -177,6 +212,25 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual(body["provider_privacy"], "unlisted")
         self.assertEqual(body["watch_url"], WATCH)
 
+    def test_prepare_privacy_alone_never_makes_ready(self) -> None:
+        # Even a prepare response claiming Unlisted is ignored: without the
+        # check readback the rehearsal fails closed and shares no link.
+        self.fake.prepare_privacy = "unlisted"
+        original = FakeRehearsalDapier.__call__
+
+        def no_check_privacy(fake, op, payload, **kwargs):
+            if op == "check":
+                return {"life_cycle_status": "ready"}
+            return original(fake, op, payload, **kwargs)
+
+        with patch.object(FakeRehearsalDapier, "__call__", no_check_privacy):
+            row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        self.assertEqual(row.state, "failed")
+        self.assertEqual(row.last_error_code, "privacy_unconfirmed")
+        body = rehearsal_services.serialize(row)
+        self.assertFalse(body["ready"])
+        self.assertIsNone(body["watch_url"])
+
     def test_privacy_mismatch_fails_closed_and_never_shares_link_as_ready(self) -> None:
         self.fake.authoritative_privacy = "public"
         row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
@@ -184,6 +238,9 @@ class RehearsalIsolationTests(TestCase):
         self.assertIn(row.last_error_code, {"privacy_mismatch", "privacy_unconfirmed"})
         body = rehearsal_services.serialize(row)
         self.assertFalse(body["ready"])
+        # A stored watch URL from a failed prepare is never exposed.
+        self.assertIsNone(body["watch_url"])
+        self.assertIsNone(body["studio_url"])
 
     def test_missing_readback_fails_closed(self) -> None:
         original = FakeRehearsalDapier.__call__
@@ -197,6 +254,107 @@ class RehearsalIsolationTests(TestCase):
             row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
         self.assertIn(row.state, {"waiting", "failed"})
         self.assertFalse(rehearsal_services.serialize(row)["ready"])
+
+    def test_poster_uses_the_per_event_design_path(self) -> None:
+        import io
+
+        from PIL import Image
+
+        seen: dict[str, Any] = {}
+        real_png = _poster_png_bytes()
+
+        def fake_render(spec, variants):
+            seen["title"] = spec.title
+            seen["variants"] = list(variants)
+            seen["canvas"] = (spec.variants["poster"].width, spec.variants["poster"].height)
+            return {"poster": real_png}
+
+        with (
+            patch("content.speaker_pictures.render", fake_render),
+            patch.object(rehearsal_services, "_render_poster_png", wraps=_real_render_poster_png),
+        ):
+            row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        self.assertEqual(row.state, "prepared")
+        # The rehearsal's own test title goes through the per-event poster
+        # canvas (1280x720), not a bespoke drawing.
+        self.assertIn("rehearsal", seen["title"].lower())
+        self.assertIn("test", seen["title"].lower())
+        self.assertEqual(seen["variants"], ["poster"])
+        self.assertEqual(seen["canvas"], (1280, 720))
+        upload = self.fake.thumbnails[0]
+        image = Image.open(io.BytesIO(base64.b64decode(upload["image_b64"])))
+        self.assertEqual(image.size, (1280, 720))
+
+    def test_render_exception_is_visible_and_never_fatal(self) -> None:
+        with patch.object(
+            rehearsal_services, "_render_poster_png", side_effect=RuntimeError("boom")
+        ):
+            row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        # No exception escapes the worker; the failure is visible on the row.
+        self.assertNotEqual(row.state, "prepared")
+        self.assertTrue(row.thumbnail_error)
+        self.assertTrue(row.broadcast_id)
+        body = rehearsal_services.serialize(row)
+        self.assertFalse(body["ready"])
+        self.assertFalse(body["thumbnail_set"])
+        # The stored watch URL stays hidden while the cover is pending.
+        self.assertIsNone(body["watch_url"])
+
+    def test_untrusted_meeting_requires_isolation_confirmation(self) -> None:
+        self.fake.zoom_meeting_isolated = False
+        row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        self.assertEqual(row.state, "failed")
+        self.assertEqual(row.last_error_code, "untrusted_meeting")
+        prepares = [p for op, p in self.fake.calls if op == "prepare"]
+        self.assertTrue(prepares[0].get("zoom_meeting_untrusted"))
+        body = rehearsal_services.serialize(row)
+        self.assertFalse(body["ready"])
+        self.assertIsNone(body["watch_url"])
+
+    def test_simultaneous_create_reuses_the_winner(self) -> None:
+        from django.db import IntegrityError
+
+        from event_livestream.rehearsals import create_rehearsal
+
+        key = f"race-{uuid.uuid4().hex[:8]}"
+        start = (timezone.now() + timedelta(hours=3)).isoformat()
+        first = create_rehearsal(
+            {
+                "idempotency_key": key,
+                "scheduled_start": start,
+                "title": "Synthetic race rehearsal test",
+            }
+        )
+        # The second request misses the lookup, loses the insert race, and
+        # must reuse the winner instead of 500ing.
+        real_filter = LivestreamRehearsal.objects.filter
+        seen = {"lookups": 0}
+
+        class _Empty:
+            def first(self):
+                return None
+
+        def flaky_filter(*args: Any, **kwargs: Any):
+            seen["lookups"] += 1
+            if seen["lookups"] == 1:
+                return _Empty()
+            return real_filter(*args, **kwargs)
+
+        with (
+            patch.object(LivestreamRehearsal.objects, "filter", side_effect=flaky_filter),
+            patch.object(
+                LivestreamRehearsal.objects, "create", side_effect=IntegrityError("unique")
+            ),
+        ):
+            second = create_rehearsal(
+                {
+                    "idempotency_key": key,
+                    "scheduled_start": (timezone.now() + timedelta(hours=4)).isoformat(),
+                    "title": "Synthetic race rehearsal test",
+                }
+            )
+        self.assertEqual(first["rehearsal"]["id"], second["rehearsal"]["id"])
+        self.assertTrue(second["replayed"])
 
     def test_poster_is_real_1280x720_and_uploaded_in_same_prepare(self) -> None:
         row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
@@ -271,6 +429,38 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual(row.watch_url, watch)
         self.assertEqual(row.provider_privacy, "unlisted")
         self.assertEqual([op for op, _ in self.fake.calls if op == "delete"], [])
+
+    def test_finish_verifies_replay_and_preserves_same_watch_url(self) -> None:
+        from event_livestream.rehearsals import finish_rehearsal
+
+        row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        self.assertEqual(row.state, "prepared")
+        watch = row.watch_url
+        broadcast = row.broadcast_id
+        finished = finish_rehearsal(rehearsal_id=row.pk)
+        body = finished["rehearsal"]
+        self.assertEqual(body["state"], "finished")
+        row.refresh_from_db()
+        # The same broadcast/replay is preserved under the same ID with an
+        # authoritative Unlisted readback; provider delete is never called.
+        self.assertEqual(row.broadcast_id, broadcast)
+        self.assertEqual(row.watch_url, watch)
+        self.assertEqual(row.provider_privacy, "unlisted")
+        body = rehearsal_services.serialize(row)
+        self.assertTrue(body["replay_verified"])
+        self.assertEqual(body["watch_url"], watch)
+        self.assertEqual([op for op, _ in self.fake.calls if op == "delete"], [])
+
+    def test_finish_fails_closed_on_public_replay(self) -> None:
+        from event_livestream.rehearsals import RehearsalError, finish_rehearsal
+
+        row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
+        self.assertEqual(row.state, "prepared")
+        self.fake.authoritative_privacy = "public"
+        with self.assertRaises(RehearsalError):
+            finish_rehearsal(rehearsal_id=row.pk)
+        row.refresh_from_db()
+        self.assertNotEqual(row.state, "finished")
 
     def test_serialized_row_never_leaks_secrets(self) -> None:
         row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
@@ -421,3 +611,68 @@ class RehearsalApiTests(TestCase):
             )
             self.assertEqual(finished.status_code, 200, finished.content)
             self.assertEqual(finished.json()["rehearsal"]["state"], "finished")
+
+    def test_cleanup_deletes_only_the_local_row(self) -> None:
+        headers = self._headers(
+            [
+                "events.livestream.rehearsals.create",
+                "events.livestream.rehearsals.read",
+                "events.livestream.rehearsals.cleanup",
+            ]
+        )
+        fake = FakeRehearsalDapier()
+        with patch.object(dapier, "call", fake):
+            created = self.client.post(
+                "/api/v1/admin/livestream-rehearsals",
+                data=json.dumps(
+                    {
+                        "idempotency_key": f"cleanup-{uuid.uuid4().hex[:8]}",
+                        "scheduled_start": (timezone.now() + timedelta(hours=5)).isoformat(),
+                        "title": "Synthetic cleanup rehearsal test",
+                    }
+                ),
+                content_type="application/json",
+                headers=headers,
+            )
+            rehearsal_id = created.json()["rehearsal"]["id"]
+            cleaned = self.client.post(
+                f"/api/v1/admin/livestream-rehearsals/{rehearsal_id}/cleanup",
+                content_type="application/json",
+                headers=headers,
+            )
+            self.assertEqual(cleaned.status_code, 200, cleaned.content)
+            self.assertTrue(cleaned.json()["deleted"])
+            self.assertFalse(LivestreamRehearsal.objects.filter(pk=rehearsal_id).exists())
+            self.assertEqual([op for op, _ in fake.calls if op == "delete"], [])
+            gone = self.client.get(
+                f"/api/v1/admin/livestream-rehearsals/{rehearsal_id}", headers=headers
+            )
+            self.assertEqual(gone.status_code, 404)
+
+    def test_cleanup_requires_its_own_scope(self) -> None:
+        headers = self._headers(
+            [
+                "events.livestream.rehearsals.create",
+                "events.livestream.rehearsals.read",
+                "events.livestream.rehearsals.finish",
+            ]
+        )
+        created = self.client.post(
+            "/api/v1/admin/livestream-rehearsals",
+            data=json.dumps(
+                {
+                    "idempotency_key": f"cleanup-scope-{uuid.uuid4().hex[:8]}",
+                    "scheduled_start": (timezone.now() + timedelta(hours=5)).isoformat(),
+                    "title": "Synthetic cleanup scope rehearsal test",
+                }
+            ),
+            content_type="application/json",
+            headers=headers,
+        )
+        rehearsal_id = created.json()["rehearsal"]["id"]
+        refused = self.client.post(
+            f"/api/v1/admin/livestream-rehearsals/{rehearsal_id}/cleanup",
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(refused.status_code, 403)

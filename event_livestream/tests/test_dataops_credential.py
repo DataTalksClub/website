@@ -63,11 +63,20 @@ class DataOpsLivestreamCredentialTests(TestCase):
             ).status_code,
             200,
         )
+        # The same credential also reaches the supported local-only cleanup.
+        cleaned = client.post(
+            f"/api/v1/admin/livestream-rehearsals/{rehearsal_id}/cleanup",
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.content)
+        self.assertTrue(cleaned.json()["deleted"])
         credential = APICredential.objects.get()
         self.assertEqual(
             sorted(credential.scopes),
             [
                 "events.livestream.read",
+                "events.livestream.rehearsals.cleanup",
                 "events.livestream.rehearsals.create",
                 "events.livestream.rehearsals.finish",
                 "events.livestream.rehearsals.read",

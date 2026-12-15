@@ -116,6 +116,7 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "events.livestream.rehearsals.create",
         "events.livestream.rehearsals.read",
         "events.livestream.rehearsals.finish",
+        "events.livestream.rehearsals.cleanup",
         "events.series.detail",
         "site.sponsors.detail",
         "courses.certificate_template.read",

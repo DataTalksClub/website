@@ -96,6 +96,11 @@ def rehearsal_finish(request: Any, rehearsal_id: str) -> JsonResponse:
     return _invoke_rehearsal(request, "events.livestream.rehearsals.finish", {}, rehearsal_id)
 
 
+@admin_capability("events.livestream.rehearsals.cleanup")
+def rehearsal_cleanup(request: Any, rehearsal_id: str) -> JsonResponse:
+    return _invoke_rehearsal(request, "events.livestream.rehearsals.cleanup", {}, rehearsal_id)
+
+
 @csrf_exempt
 def rehearsal_collection(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
     return rehearsal_create(request, *args, **kwargs)
@@ -132,4 +137,17 @@ rehearsal_finish_view.management_capability_keys = (  # type: ignore[attr-define
 )
 rehearsal_finish_view.management_capability_views = {  # type: ignore[attr-defined]
     "POST": rehearsal_finish,
+}
+
+
+@csrf_exempt
+def rehearsal_cleanup_view(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
+    return rehearsal_cleanup(request, *args, **kwargs)
+
+
+rehearsal_cleanup_view.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.livestream.rehearsals.cleanup",
+)
+rehearsal_cleanup_view.management_capability_views = {  # type: ignore[attr-defined]
+    "POST": rehearsal_cleanup,
 }

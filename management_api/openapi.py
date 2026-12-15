@@ -2138,6 +2138,15 @@ def generate_document() -> dict[str, Any]:
                         "replayed": {"type": "boolean"},
                     },
                 },
+                "LivestreamRehearsalCleanupResponse": {
+                    "type": "object",
+                    "required": ["deleted", "broadcast_id"],
+                    "properties": {
+                        "deleted": {"type": "boolean"},
+                        "broadcast_id": {"type": "string"},
+                        "watch_url": {"type": ["string", "null"]},
+                    },
+                },
                 "APIError": _error_schema(),
             },
         },

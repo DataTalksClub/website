@@ -724,6 +724,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "event_livestream.api_views.rehearsal_collection": PRIVATE_DYNAMIC,
     "event_livestream.api_views.rehearsal_item": PRIVATE_DYNAMIC,
     "event_livestream.api_views.rehearsal_finish_view": PRIVATE_DYNAMIC,
+    "event_livestream.api_views.rehearsal_cleanup_view": PRIVATE_DYNAMIC,
     "studio.views.event_launch": PRIVATE_DYNAMIC,
     "studio.views.event_livestream": PRIVATE_DYNAMIC,
     "studio.views.event_livestream_read": PRIVATE_DYNAMIC,

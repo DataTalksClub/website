@@ -111,6 +111,18 @@ def _rehearsal_finish_service(
     return finish_rehearsal(rehearsal_id=rehearsal_id)
 
 
+def _rehearsal_cleanup_service(
+    payload: dict[str, Any] | None = None,
+    *,
+    rehearsal_id: uuid.UUID | str,
+    context: Any | None = None,
+) -> dict[str, Any]:
+    from .rehearsals import delete_rehearsal_local
+
+    del payload, context
+    return delete_rehearsal_local(rehearsal_id=rehearsal_id)
+
+
 def _cap(
     *,
     key: str,
@@ -283,6 +295,33 @@ LIVESTREAM_REHEARSAL_CAPABILITIES = (
         idempotency=IdempotencyPolicy.OPTIONAL,
         concurrency=ConcurrencyPolicy.NONE,
         audit_action="events.livestream.rehearsal.finished",
+        redacted_fields=_REDACTED,
+        test_factory=_rehearsal_factory,
+        function_policy=staff_or_active_principal,
+    ),
+    Capability(
+        key="events.livestream.rehearsals.cleanup",
+        description="Delete a rehearsal's local row only; the provider replay is kept",
+        service_kind=ServiceKind.COMMAND,
+        service=_rehearsal_cleanup_service,
+        django_permission="event_registrants.manage_events",
+        studio=AdapterMetadata(
+            route="studio:event-livestream-rehearsal-cleanup",
+            method="POST",
+            operation_id="events.livestream.rehearsals.cleanup.html",
+        ),
+        admin_api=AdapterMetadata(
+            route=f"{REHEARSAL_ROUTE}/{{rehearsal_id}}/cleanup",
+            method="POST",
+            operation_id="events.livestream.rehearsals.cleanup",
+            scopes=("events.livestream.rehearsals.cleanup",),
+            result_schema="LivestreamRehearsalCleanupResponse",
+            rate_class="write",
+            rate_cost=1,
+        ),
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        concurrency=ConcurrencyPolicy.NONE,
+        audit_action="events.livestream.rehearsal.cleaned_up",
         redacted_fields=_REDACTED,
         test_factory=_rehearsal_factory,
         function_policy=staff_or_active_principal,

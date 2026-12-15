@@ -3,7 +3,7 @@
 Creates (or reuses) the service principal ``service:dataops-event-livestream``
 holding only the two event permissions the livestream capabilities check, and
 issues one credential with ``events.livestream.read``, ``.write``, ``.retry``
-plus the isolated rehearsal scopes (create/read/finish). The raw token is
+plus the isolated rehearsal scopes (create/read/finish/cleanup). The raw token is
 written to stdout and nowhere else (only its digest is stored); metadata goes
 to stderr. Pipe stdout straight into the DataOps team store, for example::
 
@@ -42,6 +42,7 @@ SCOPES = (
     "events.livestream.rehearsals.create",
     "events.livestream.rehearsals.read",
     "events.livestream.rehearsals.finish",
+    "events.livestream.rehearsals.cleanup",
 )
 
 

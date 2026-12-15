@@ -530,6 +530,11 @@ urlpatterns = [
         livestream_api.rehearsal_finish_view,
         name="admin-livestream-rehearsal-finish",
     ),
+    path(
+        "livestream-rehearsals/<uuid:rehearsal_id>/cleanup",
+        livestream_api.rehearsal_cleanup_view,
+        name="admin-livestream-rehearsal-cleanup",
+    ),
     path("events/<str:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
     path("events/<str:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
     path("events/<str:event_id>/complete", event_views.event_complete, name="admin-event-complete"),
