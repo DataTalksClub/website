@@ -44,6 +44,33 @@ def _app_sql(queries: list[dict]) -> list[str]:
 
 
 class QnaVotePostGetSpeedTests(TestCase):
+    def test_closed_primary_rejects_stale_unvote_without_mutating(self) -> None:
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL revalidates the reused session in the vote CTE")
+        session = self._session()
+        services.vote_question(
+            self.event.content_id,
+            self.question.question_id,
+            participant=self.voter,
+            add=True,
+            session=session,
+        )
+        EventQnaSession.objects.filter(pk=session.pk).update(state=EventQnaSession.State.CLOSED)
+        revision = self._session().revision
+        with self.assertRaises(services.QnaError) as error:
+            services.vote_question(
+                self.event.content_id,
+                self.question.question_id,
+                participant=self.voter,
+                add=False,
+                session=session,
+            )
+        self.assertEqual(error.exception.code, "voting_closed")
+        self.question.refresh_from_db()
+        self.assertEqual(self.question.score, 2)
+        self.assertEqual(self._session().revision, revision)
+        self.assertEqual(self.question.votes.count(), 2)
+
     def setUp(self) -> None:
         cache.clear()
         self.event = create_event_identity(
@@ -140,6 +167,9 @@ class QnaVotePostGetSpeedTests(TestCase):
         # SQLite delete collects then deletes (SELECT + DELETE) plus the two
         # bumps; PostgreSQL is still a single CTE.
         self.assertLessEqual(len(_app_sql(ctx_del.captured_queries)), 5)
+        if connection.vendor == "postgresql":
+            for capture in (ctx, ctx_noop, ctx_del):
+                self.assertEqual(len(_app_sql(capture.captured_queries)), 1)
 
     def test_submit_reuses_session_and_budgets_queries(self) -> None:
         session = self._session()
