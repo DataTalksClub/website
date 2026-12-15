@@ -66,6 +66,8 @@ class WorkerSettingsTests(SimpleTestCase):
             stack.enter_context(patch("django.urls.get_resolver"))
             stack.enter_context(patch("accounts.services.timezones.build_timezone_options"))
             stack.enter_context(patch("django.template.loader.get_template"))
+            # Isolate the 404 renderer, which also builds navigation on a cold cache.
+            warm_not_found = stack.enter_context(patch("core.views.warm_not_found"))
             warm_nav = stack.enter_context(patch("core.navigation.public_primary_navigation"))
             stack.enter_context(patch("content.catalogue.collection_counts"))
             stack.enter_context(patch("content.catalogue.wiki_graph"))
@@ -98,6 +100,7 @@ class WorkerSettingsTests(SimpleTestCase):
 
         warm_families.assert_called_once_with()
 
+        warm_not_found.assert_called_once_with()
         warm_nav.assert_called_once_with()
         warm_people.assert_called_once_with()
         warm_articles.assert_called_once_with()
