@@ -2001,3 +2001,130 @@ class HomeSessionAuthCacheTests(TestCase):
                 [getattr(r, "member_home_cache", None) for r in retired_logs.records],
                 ["miss"],
             )
+
+    def test_warm_signed_in_settings_page_skips_the_session_and_user_reads(self):
+        """GET /accounts/settings/ reuses the auth snapshot and pays only its section reads."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        settings_url = reverse("account_settings")
+        with self._cache_settings("settings-page"):
+            self.client.force_login(self.member)
+            # The cold read renders the page and stores the snapshot afterwards.
+            first = self.client.get(settings_url)
+            self.assertEqual(first.status_code, 200)
+            self.assertIn("Auth Cache Zoomcamp 2026", first.content.decode())
+
+            # The warm read runs only the page's four feature-section reads:
+            # enrollments, sign-in methods, registrations and downloads.  No
+            # django_session or accounts_user statement anywhere.
+            with CaptureQueriesContext(connection) as warm:
+                second = self.client.get(settings_url)
+            self.assertEqual(second.status_code, 200)
+            self.assertIn("Auth Cache Zoomcamp 2026", second.content.decode())
+            warm_sql = [q["sql"] for q in warm.captured_queries]
+            self.assertEqual(len(warm_sql), 4, warm_sql)
+            for table in ("django_session", "accounts_user", "courses_learnerprofile"):
+                self.assertFalse(any(table in sql for sql in warm_sql), warm_sql)
+
+            # Another worker with no process-local hint map still hydrates.
+            from core.home_auth_cache import clear_home_auth_local_state
+
+            clear_home_auth_local_state()
+            with CaptureQueriesContext(connection) as unhinted:
+                third = self.client.get(settings_url)
+            self.assertEqual(third.status_code, 200)
+            self.assertEqual(len(unhinted.captured_queries), 4, unhinted.captured_queries)
+
+    def test_settings_profile_post_invalidates_the_cached_auth_snapshot(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        settings_url = reverse("account_settings")
+        with self._cache_settings("settings-post"):
+            self.client.force_login(self.member)
+            self.client.get(settings_url)
+            with CaptureQueriesContext(connection) as warm:
+                self.assertEqual(self.client.get(settings_url).status_code, 200)
+            self.assertEqual(len(warm.captured_queries), 4, warm.captured_queries)
+
+            # The profile POST writes the user and learner-profile rows; the
+            # write watcher bumps the user generation, so the redirected read
+            # resolves auth live and shows the saved values, never the stale
+            # snapshot's.
+            post = self.client.post(
+                settings_url,
+                {
+                    "certificate_name": "Grace Hopper",
+                    "preferred_timezone": "Europe/Berlin",
+                },
+            )
+            self.assertEqual(post.status_code, 302)
+            self.assertEqual(post.headers["Location"], settings_url)
+            self.member.refresh_from_db()
+            self.assertEqual(self.member.preferred_timezone, "Europe/Berlin")
+            followed = self.client.get(settings_url)
+            self.assertEqual(followed.status_code, 200)
+            self.assertContains(followed, "Grace Hopper")
+            self.assertContains(
+                followed,
+                '<option value="Europe/Berlin" selected>',
+            )
+
+            # The re-stored snapshot serves the saved state from then on.
+            with CaptureQueriesContext(connection) as rewarmed:
+                again = self.client.get(settings_url)
+            self.assertEqual(again.status_code, 200)
+            self.assertContains(again, "Grace Hopper")
+            self.assertEqual(len(rewarmed.captured_queries), 4, rewarmed.captured_queries)
+
+    def test_settings_logout_replay_and_deactivation_block_cached_auth(self):
+        """A deleted or deactivated session can never replay the settings snapshot."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        settings_url = reverse("account_settings")
+
+        def warm_settings_from_cache():
+            # The warm read hydrates auth from the snapshot: no django_session
+            # statement anywhere, proving the cached path was actually serving.
+            with CaptureQueriesContext(connection) as warm:
+                response = self.client.get(settings_url)
+            warm_sql = [q["sql"] for q in warm.captured_queries]
+            self.assertFalse(any("django_session" in sql for sql in warm_sql), warm_sql)
+            return response
+
+        with self._cache_settings("settings-replay"):
+            # 1. Deleted session replay after logout: the cookie value survives
+            # on the attacker's side, but its session row is flushed on logout,
+            # so replaying it against /accounts/settings/ must redirect to
+            # login instead of rehydrating the stored snapshot.
+            self.client.force_login(self.member)
+            first = self.client.get(settings_url)
+            self.assertEqual(first.status_code, 200)
+            self.assertIn("Auth Cache Zoomcamp 2026", first.content.decode())
+            self.assertIn(
+                "Auth Cache Zoomcamp 2026",
+                warm_settings_from_cache().content.decode(),
+            )
+            old_cookie = self.client.cookies["sessionid"].value
+            self.client.logout()
+            self.client.cookies["sessionid"] = old_cookie
+            replay = self.client.get(settings_url)
+            self.assertIn(reverse("login"), replay.headers["Location"])
+
+            # 2. Account deactivation: is_active=False blocks the stored
+            # snapshot immediately (before its 300s TTL), so the settings page
+            # redirects to login even though a warm snapshot was just serving.
+            active_member = _member("settings-auth-active@example.invalid")
+            Enrollment.objects.create(student=active_member, course=self.cohort)
+            self.client.force_login(active_member)
+            self.client.get(settings_url)
+            self.assertIn(
+                "Auth Cache Zoomcamp 2026",
+                warm_settings_from_cache().content.decode(),
+            )
+            active_member.is_active = False
+            active_member.save(update_fields=["is_active"])
+            deactivated = self.client.get(settings_url)
+            self.assertIn(reverse("login"), deactivated.headers["Location"])

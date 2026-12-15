@@ -8,15 +8,16 @@ crawler misses or content syncs those two queries reached 127-340 ms
 (``non_view`` 202-481 ms) even when ``member_home_cache`` hit.
 
 This module caches the verified ``(session_data, user, identity, profile)``
-snapshot for ``/`` and ``/unified/`` in ``CACHES["default"]`` behind a per-user
+snapshot for ``/``, ``/unified/`` and ``/accounts/settings/`` in
+``CACHES["default"]`` behind a per-user
 generation token (``home-auth:v1:user-gen:<id>``), and coalesces its verification
 with ``cached_member_home_context`` into a single ``default.get_many`` round
 trip so a warm signed-in ``GET /`` executes zero SQL statements and one Redis
-``MGET``.
+``MGET`` (the settings page keeps only its four feature-section reads).
 
 Safety and invalidation:
 * Active only when ``settings.ANONYMOUS_PAGE_CACHE_ENABLED`` is enabled, on
-  ``GET``/``HEAD`` requests to ``/`` and ``/unified/``.
+  ``GET``/``HEAD`` requests to ``/``, ``/unified/`` and ``/accounts/settings/``.
 * Never caches inactive, quarantined, absorbed, or impersonated sessions, nor
   sessions holding unconsumed session-stored flash messages (``_messages``).
 * Re-verifies ``HASH_SESSION_KEY`` with ``constant_time_compare`` against
@@ -75,6 +76,12 @@ HOME_AUTH_CACHE_VERSION = 1
 HOME_AUTH_SESSION_TTL = 300
 _USER_GEN_TTL_SECONDS = 7 * 24 * 3600
 _HOME_READ_PATHS = frozenset({"/", "/unified/"})
+#: Reads that may hydrate the verified session+auth snapshot: the member home
+#: paths plus the account settings page.  The settings page consumes the same
+#: verified ``(session, user, identity, profile)`` snapshot but never the
+#: member-home context, so only ``_HOME_READ_PATHS`` also prefetches those
+#: lookup keys into its batched cache read.
+_AUTH_SNAPSHOT_READ_PATHS = _HOME_READ_PATHS | {"/accounts/settings/"}
 _SAFE_METHODS = frozenset({"GET", "HEAD"})
 _IMPERSONATION_KEYS = frozenset({"loginas_from_user", "_loginas_original_user"})
 _AUTH_SNAPSHOT_WRITE_TABLES = (
@@ -416,7 +423,12 @@ def _store_session_auth_snapshot(
 
 
 class HomeSessionAuthCacheMiddleware:
-    """Resolve warm signed-in ``GET /`` sessions from Redis with zero SQL."""
+    """Resolve warm signed-in snapshot-path sessions from Redis with zero SQL.
+
+    The snapshot paths (``/``, ``/unified/``, ``/accounts/settings/``) skip the
+    session and joined user reads on a verified cache hit; the account settings
+    page then pays only its own four feature-section reads.
+    """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
@@ -433,10 +445,11 @@ class HomeSessionAuthCacheMiddleware:
         if memo is not None and session_key:
             memo[_INCOMING_SESSION_MEMO_KEY] = session_key
 
-        is_home_read = (
+        path = request.path_info
+        is_auth_read = (
             bool(session_key)
             and request.method in _SAFE_METHODS
-            and request.path_info in _HOME_READ_PATHS
+            and path in _AUTH_SNAPSHOT_READ_PATHS
         )
         wrote_auth_table = False
 
@@ -448,7 +461,7 @@ class HomeSessionAuthCacheMiddleware:
                     wrote_auth_table = True
             return execute(sql, params, many, context)
 
-        if not is_home_read:
+        if not is_auth_read:
             with connections["default"].execute_wrapper(_watch_writes):
                 response = self.get_response(request)
             if wrote_auth_table:
@@ -461,7 +474,12 @@ class HomeSessionAuthCacheMiddleware:
                     bump_home_auth_user(resolved_user.pk)
             return response
 
-        served = self._try_hydrate_from_cache(request, session_key=session_key, memo=memo)
+        served = self._try_hydrate_from_cache(
+            request,
+            session_key=session_key,
+            memo=memo,
+            prefetch_home=path in _HOME_READ_PATHS,
+        )
         with connections["default"].execute_wrapper(_watch_writes):
             response = self.get_response(request)
         if wrote_auth_table:
@@ -473,7 +491,7 @@ class HomeSessionAuthCacheMiddleware:
             ):
                 bump_home_auth_user(resolved_user.pk)
         elif not served and response.status_code == 200:
-            self._maybe_store_after_live_home_read(
+            self._maybe_store_after_live_read(
                 request,
                 session_key=session_key,
                 memo=memo,
@@ -486,6 +504,7 @@ class HomeSessionAuthCacheMiddleware:
         *,
         session_key: str,
         memo: dict[Any, Any] | None,
+        prefetch_home: bool,
     ) -> bool:
         from courses.services.member_home_cache import (
             collect_member_home_lookup_for_user_id,
@@ -505,14 +524,17 @@ class HomeSessionAuthCacheMiddleware:
         if hint is not None:
             hint_uid, hint_email = hint
             gen_key = user_auth_gen_key(hint_uid)
-            mh_plan = collect_member_home_lookup_for_user_id(
-                memo, now, hint_uid, email_normalized=hint_email
-            )
-            found = fetch_batched_home_keys(
-                backend,
-                [sess_cache_key, gen_key, *mh_plan.lookup_keys],
-                deferred_keys=mh_plan.deferred_keys,
-            )
+            if prefetch_home:
+                mh_plan = collect_member_home_lookup_for_user_id(
+                    memo, now, hint_uid, email_normalized=hint_email
+                )
+                lookup_keys = [sess_cache_key, gen_key, *mh_plan.lookup_keys]
+                deferred_keys = mh_plan.deferred_keys
+            else:
+                mh_plan = None
+                lookup_keys = [sess_cache_key, gen_key]
+                deferred_keys = frozenset()
+            found = fetch_batched_home_keys(backend, lookup_keys, deferred_keys=deferred_keys)
             entry = _validate_entry_envelope(
                 found.get(sess_cache_key),
                 now_ts=now_ts,
@@ -534,7 +556,7 @@ class HomeSessionAuthCacheMiddleware:
                 _drop_user_hint(sess_cache_key)
                 return False
             _apply_cached_auth_to_request(request, entry=entry, user=user, memo=memo)
-            if memo is not None:
+            if prefetch_home and memo is not None:
                 memo[PREFETCHED_HOME_LOOKUP_MEMO_KEY] = (hint_uid, now, found, mh_plan)
             return True
 
@@ -556,14 +578,17 @@ class HomeSessionAuthCacheMiddleware:
         raw_email = raw_user_attrs.get("email", "") if isinstance(raw_user_attrs, dict) else ""
         email_norm = str(raw_email or "").strip().lower()
         gen_key = user_auth_gen_key(uid)
-        mh_plan = collect_member_home_lookup_for_user_id(
-            memo, now, uid, email_normalized=email_norm
-        )
-        found = fetch_batched_home_keys(
-            backend,
-            [gen_key, *mh_plan.lookup_keys],
-            deferred_keys=mh_plan.deferred_keys,
-        )
+        if prefetch_home:
+            mh_plan = collect_member_home_lookup_for_user_id(
+                memo, now, uid, email_normalized=email_norm
+            )
+            lookup_keys = [gen_key, *mh_plan.lookup_keys]
+            deferred_keys = mh_plan.deferred_keys
+        else:
+            mh_plan = None
+            lookup_keys = [gen_key]
+            deferred_keys = frozenset()
+        found = fetch_batched_home_keys(backend, lookup_keys, deferred_keys=deferred_keys)
         live_gen = found.get(gen_key) or ""
         if entry.get("user_gen", "") != live_gen:
             return False
@@ -572,11 +597,11 @@ class HomeSessionAuthCacheMiddleware:
             return False
         _set_user_hint(sess_cache_key, uid, email_norm)
         _apply_cached_auth_to_request(request, entry=entry, user=user, memo=memo)
-        if memo is not None:
+        if prefetch_home and memo is not None:
             memo[PREFETCHED_HOME_LOOKUP_MEMO_KEY] = (uid, now, found, mh_plan)
         return True
 
-    def _maybe_store_after_live_home_read(
+    def _maybe_store_after_live_read(
         self,
         request: HttpRequest,
         *,
