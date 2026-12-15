@@ -15,9 +15,11 @@ Application or builds the questionnaire form.
 
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.db import connection
 from django.db.models.signals import post_save
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -62,6 +64,10 @@ def _writes(ctx):
 
 
 JOIN = "/slack?join=1"
+VOUCH = reverse("slack-access:join-vouch")
+CHOOSER = "/community/slack/join/"
+RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
+CONSENT = {**RULES, "public_profile_consent": "on"}
 #: Measured when the request moved to the Join Slack form (AC revisions 4-5;
 #: the old request-page POST was 12): session, user, rate counter, the
 #: existing-request check, saved answers, the newsletter question's course and
@@ -90,29 +96,17 @@ class SlackPostRoundTripTests(TestCase):
         MonitorState.objects.get_or_create(key="graph")
 
     def test_join_post_creates_the_request_within_budget(self):
-        # The request is made on the Join Slack form of /slack (AC revisions
-        # 4-5), through the onboarding engine; the request page no longer
-        # takes a questionnaire.
+        # The request is opened on the vouch method's page (#670), through the
+        # onboarding engine; no page takes a questionnaire any more.
         self.client.force_login(self.applicant)
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.post(
-                JOIN,
-                {
-                    "about_me": "c",
-                    "public_profile_consent": "on",
-                    "rules_guidelines": "on",
-                    "rules_asking": "on",
-                    "rules_promotion": "on",
-                },
-            )
-        self.assertRedirects(
-            response, reverse("slack-access:application"), fetch_redirect_response=False
-        )
+            response = self.client.post(VOUCH, CONSENT)
+        self.assertEqual(response["Location"], VOUCH)
         self.assertLessEqual(len(ctx), JOIN_POST_BUDGET, msg=_describe(ctx))
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(LearnerProfile.objects.get(user=self.applicant).about_me, "c")
+        self.assertIsNotNone(application.vouch_profile_consented_at)
         self.assertEqual(
             list(Decision.objects.filter(application=application).values_list("action", flat=True)),
             ["apply"],
@@ -282,39 +276,26 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertTrue(Application.objects.get(user=self.applicant).redirect_digest)
 
-    def test_without_a_request_the_page_and_its_post_lead_to_the_join_form(self):
+    def test_without_a_request_the_page_and_its_post_lead_to_the_chooser(self):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        # A member with no request starts on the Join Slack section of /slack.
+        # A member with no request starts on the method chooser (#670).
         entry = self.client.get(url)
-        self.assertEqual(entry["Location"], "/slack?join=1#join")
+        self.assertEqual(entry["Location"], CHOOSER)
         stray = self.client.post(url, {"about_me": "c"})
-        self.assertEqual(stray["Location"], "/slack?join=1#join")
+        self.assertEqual(stray["Location"], CHOOSER)
         self.assertFalse(Application.objects.filter(user=self.applicant).exists())
-        page = self.client.get(JOIN)
-        if page.status_code == 404:
-            # The landing's own record is seeded only in some test databases.
-            self.skipTest("The Slack landing record is not seeded in this database.")
-        self.assertContains(page, 'data-slack-join="form"')
-        self.assertContains(page, "Request access")
-        invalid = self.client.post(JOIN, {"about_me": ""})
+        page = self.client.get(CHOOSER)
+        self.assertContains(page, "Ask a member to vouch")
+        invalid = self.client.post(VOUCH, {})
         self.assertEqual(invalid.status_code, 200)
-        self.assertContains(invalid, "Request access")
+        self.assertContains(invalid, "Get my vouch link")
         self.assertContains(invalid, "a11y-error-summary")
         self.assertFalse(Application.objects.filter(user=self.applicant).exists())
-        applied = self.client.post(
-            JOIN,
-            {
-                "about_me": "c",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-            },
-        )
+        applied = self.client.post(VOUCH, CONSENT)
         self.assertEqual(applied.status_code, 302)
         pending = self.client.get(url)
-        self.assertContains(pending, "Option 1: ask a member to vouch for you")
+        self.assertContains(pending, "Ask a member to vouch")
         self.assertNotContains(pending, "Request access")
 
     def test_questionnaire_post_with_an_application_keeps_it(self):
@@ -323,20 +304,13 @@ class SlackPostRoundTripTests(TestCase):
         url = reverse("slack-access:application")
         response = self.client.post(url, {"about_me": "z"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Option 1: ask a member to vouch for you")
-        self.assertNotContains(response, "Request access")
-        # The join form refuses too: it sends the person back to the panel.
-        again = self.client.post(
-            JOIN,
-            {
-                "about_me": "z",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-            },
-        )
-        self.assertEqual(again["Location"], "/slack?join=1#join")
+        self.assertContains(response, "Ask a member to vouch")
+        self.assertNotContains(response, "Get my vouch link")
+        # The method pages refuse too: they send the person back to their page.
+        again = self.client.post(JOIN, CONSENT)
+        self.assertEqual(again["Location"], CHOOSER)
+        vouch_again = self.client.post(VOUCH, CONSENT)
+        self.assertEqual(unquote(vouch_again["Location"]), f"{VOUCH}#vouch-link")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.PENDING)
@@ -354,17 +328,8 @@ class SlackPostRoundTripTests(TestCase):
         unverified = self.person("unverified", verified=False)
         self.client.force_login(unverified)
         url = reverse("slack-access:application")
-        self.assertEqual(self.client.post(url, {"about_me": "z"})["Location"], "/slack?join=1#join")
-        response = self.client.post(
-            JOIN,
-            {
-                "about_me": "z",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-            },
-        )
+        self.assertEqual(self.client.post(url, {"about_me": "z"})["Location"], CHOOSER)
+        response = self.client.post(VOUCH, CONSENT)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/onboarding/sent/"))
         self.assertFalse(Application.objects.filter(user=unverified).exists())
@@ -516,27 +481,35 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
         self.assertEqual(application.redirect_digest, "")
         self.assertEqual(self._decisions()[-1], ("request_vouch_renewal", self.applicant.pk))
 
-    def test_shared_links_save_is_three_primary_statements(self):
+    def _consent_post(self):
+        """The consent is posted on the vouch method's page (#670)."""
+
+        application_url = self.url
+        self.url = VOUCH
+        try:
+            return self._post({"public_profile_consent": "on"})
+        finally:
+            self.url = application_url
+
+    def test_consent_records_the_profile_as_it_is_now(self):
+        from slack_access import request_details, shared_links
         from slack_access.models import SharedLink
 
-        # A historical kind the editor no longer shows survives every save.
+        # A historical kind the consent record does not manage survives it.
         SharedLink.objects.create(
             application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
         )
-        answers = {
-            "action": "shared_links",
-            "public_profile_consent": "on",
-            "rules_guidelines": "on",
-            "rules_asking": "on",
-            "rules_promotion": "on",
-            "display_name": "Ada L",
-            "about_me": "Data engineer",
-            "github_url": "https://github.com/ada",
-            "x_url": "@ada",
-        }
-        response, primary, routed = self._post(answers)
+        request_details.save_profile(
+            self.applicant,
+            {
+                "about_me": "Data engineer",
+                "github_url": "https://github.com/ada",
+                "x_url": "@ada",
+            },
+        )
+        response, primary, routed = self._consent_post()
         self.assertEqual(response.status_code, 302)
-        # Off PostgreSQL: the profile insert, request update and link insert.
+        # Off PostgreSQL: the request update and the link inserts.
         self.assertLessEqual(len(primary), _button_budget(2), routed.describe())
         self.assertEqual(
             sorted(
@@ -549,130 +522,42 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
             ],
         )
         application = Application.objects.get(pk=self.application.pk)
-        self.assertEqual(
-            (application.vouch_display_name, application.vouch_bio), ("Ada L", "Data engineer")
-        )
+        self.assertEqual(application.vouch_bio, "Data engineer")
         self.assertIsNotNone(application.vouch_profile_consented_at)
-        profile = LearnerProfile.objects.get(user=self.applicant)
-        self.assertEqual(profile.about_me, "Data engineer")
-        self.assertEqual(profile.github_url, "https://github.com/ada")
-        self.assertIn(("LearnerProfile", True), self.saved)
-        # Replacing the links: an emptied slot leaves the request (the
-        # profile keeps it), and the existing profile is updated in place.
-        response, primary, routed = self._post(
-            {
-                "action": "shared_links",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-                "display_name": "Ada L",
-                "about_me": "Analytics engineer",
-                "linkedin_url": "https://www.linkedin.com/in/ada/",
-            }
-        )
+        # The consent record is written in place: the profile row is not
+        # saved again, because the consent never edits it.
+        self.assertEqual(self.saved, [])
+
+        # A later private edit is not shared until the applicant confirms again,
+        # and confirming replaces the record in place.
+        request_details.save_profile(self.applicant, {"about_me": "Private later bio"})
+        self.assertTrue(shared_links.changed(self.applicant, application))
+        response, _primary, _routed = self._consent_post()
         self.assertEqual(response.status_code, 302)
-        # Off PostgreSQL: the profile update, request update, delete and insert.
-        self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
+        application.refresh_from_db()
+        self.assertEqual(application.vouch_bio, "Private later bio")
+        self.assertFalse(shared_links.changed(self.applicant, application))
         self.assertEqual(
             sorted(
                 SharedLink.objects.filter(application=self.application).values_list("kind", "url")
             ),
-            [("linkedin", "https://www.linkedin.com/in/ada/"), ("slack", "https://slack.example/")],
-        )
-        profile = LearnerProfile.objects.get(user=self.applicant)
-        self.assertEqual(profile.about_me, "Analytics engineer")
-        self.assertEqual(profile.linkedin_url, "https://www.linkedin.com/in/ada/")
-        self.assertEqual(profile.github_url, "https://github.com/ada")
-        self.assertIn(("LearnerProfile", False), self.saved)
-
-    def _links(self):
-        from slack_access.models import SharedLink
-
-        return sorted(
-            SharedLink.objects.filter(application=self.application).values_list("kind", "url")
-        )
-
-    def _answers(self, **links):
-        return {
-            "action": "shared_links",
-            "public_profile_consent": "on",
-            "rules_guidelines": "on",
-            "rules_asking": "on",
-            "rules_promotion": "on",
-            "display_name": "Ada L",
-            "about_me": "Data engineer",
-            **links,
-        }
-
-    def test_resaving_unchanged_shared_links_succeeds(self):
-        """Re-posting stored links must not hit the unique constraint (PostgreSQL 500)."""
-        from slack_access.models import SharedLink
-
-        SharedLink.objects.create(
-            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
-        )
-        answers = self._answers(github_url="https://github.com/ada", x_url="@ada")
-        for _ in range(3):
-            response, primary, routed = self._post(answers)
-            self.assertEqual(response.status_code, 302)
-            self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
-            self.assertEqual(
-                self._links(),
-                [
-                    ("github", "https://github.com/ada"),
-                    ("slack", "https://slack.example/"),
-                    ("x", "https://x.com/ada"),
-                ],
-            )
-
-    def test_changing_one_shared_link_keeps_the_unchanged_ones(self):
-        from slack_access.models import SharedLink
-
-        SharedLink.objects.create(
-            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
-        )
-        self._post(self._answers(github_url="https://github.com/ada", x_url="@ada"))
-        response, primary, routed = self._post(
-            self._answers(github_url="https://github.com/ada-new", x_url="@ada")
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
-        self.assertEqual(
-            self._links(),
             [
-                ("github", "https://github.com/ada-new"),
+                ("github", "https://github.com/ada"),
                 ("slack", "https://slack.example/"),
                 ("x", "https://x.com/ada"),
             ],
         )
+        # Repeated consent never hits the unique constraint (PostgreSQL 500).
+        for _ in range(2):
+            response, _primary, _routed = self._consent_post()
+            self.assertEqual(response.status_code, 302)
 
-    def test_clearing_shared_links_keeps_historical_kinds(self):
-        from slack_access.models import SharedLink
+    def test_consent_refuses_when_the_request_no_longer_waits(self):
+        from slack_access import shared_links
 
-        SharedLink.objects.create(
-            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
-        )
-        self._post(self._answers(github_url="https://github.com/ada"))
-        response, primary, routed = self._post(self._answers())
+        self._approved(source=Application.VOUCH_APPROVAL)
+        response, primary, _routed = self._consent_post()
         self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(primary), _button_budget(2), routed.describe())
-        self.assertEqual(self._links(), [("slack", "https://slack.example/")])
-
-    def test_shared_links_refusals_keep_their_errors(self):
-        Application.objects.filter(pk=self.application.pk).update(state=Application.State.REJECTED)
-        response, primary, _routed = self._post(
-            {
-                "action": "shared_links",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-                "display_name": "Ada",
-                "about_me": "Bio",
-            }
-        )
-        self.assertEqual(response.status_code, 403)
         self.assertFalse([sql for sql in primary if not sql.startswith("SELECT")])
-        with self.assertRaisesMessage(Exception, "Confirm which profile information"):
-            services.save_shared_links(self.applicant, {"about_me": "Bio"})
+        with self.assertRaisesMessage(PermissionDenied, "This request no longer shows"):
+            shared_links.consent(self.applicant)

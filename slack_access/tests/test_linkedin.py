@@ -70,8 +70,9 @@ class Base(TestCase):
         return application
 
     def page(self, user=None):
+        # The LinkedIn route lives on the method's own page (#670).
         self.client.force_login(user or self.applicant)
-        return self.client.get(reverse("slack-access:application"))
+        return self.client.get(reverse("slack-access:join-linkedin"))
 
 
 class CodeTests(Base):
@@ -343,9 +344,9 @@ class SubmitAndReviewTests(Base):
             "Or ask a Slack member to vouch for you.",
         ):
             self.assertIn(sentence, body)
-        # The vouch route and the resubmission form stay on the same page.
-        self.assertIn("Option 1: ask a member to vouch for you", body)
-        self.assertIn(str(application.vouch_key), body)
+        # The vouch method stays one navigation away, and the resubmission
+        # form is on the same page.
+        self.assertIn("Ask a member to vouch", body)
         self.assertContains(self.page(), "Submit again")
 
     def test_approval_needs_a_vouch_or_verified_evidence(self):

@@ -10,7 +10,9 @@ Effect of a reconciliation, per request: ``state`` becomes ``joined`` and one
 the actual ``joined_at``, ``approval_source``, ``approved_by``/``approved_at``,
 the sponsor and every earlier ``Decision`` stay as they were. It sends no mail
 and no invite, records no vouch or invitation edge, creates no approval, and
-touches neither the roster nor any ban.
+touches neither the roster nor any ban. The one exception is a request that a
+join code approved (the callback's fallback): its seat is deducted as a
+confirmed join, atomically with the flip.
 
 Eligibility is re-derived from the database on every call, so a preview and a
 confirmation can never disagree about the rules, only about the data (which the
@@ -33,7 +35,7 @@ from django.db.models import Q
 from accounts.identity_resolution import identity_state_eligible
 from accounts.identity_values import normalize_account_email
 
-from . import services
+from . import join_codes, services
 from .management_services import (
     SlackManagementError,
     _actor,
@@ -301,6 +303,12 @@ def apply(payload, *, context: ServiceContext):
                 fields.append("joined_at")
             application.save(update_fields=fields)
             Decision.objects.create(application=application, actor=user, action=DECISION_ACTION)
+            # A genuine roster reconciliation is the join callback's fallback:
+            # when the flip finalizes a join-code approval, its seat is
+            # deducted here, atomically with the flip (idempotent). Every
+            # other route leaves the request with no code and skips this.
+            if application.join_code_id is not None:
+                join_codes.confirm_code_join(application=application)
             reconciled.append(str(application.public_id))
         # Read back inside the same transaction: nothing eligible is left, and every
         # reconciled request now reads as joined.

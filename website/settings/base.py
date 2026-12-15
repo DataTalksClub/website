@@ -289,6 +289,13 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         "homework_step",
         "shared_module_homework",
         "shared_module_homework_step",
+        # The Slack join method pages read the member state and the request
+        # row before their first write (the intent, the consent record, the
+        # join-code redemption); each mutation re-reads under the graph lock
+        # on the primary.
+        "slack-access:join-vouch",
+        "slack-access:join-linkedin",
+        "slack-access:join-code",
         # The embedded homework autosave reads the session, user, placement,
         # submission and draft before its one revision-checked UPDATE on the
         # primary; a lagging draft read loses on that UPDATE and answers 409.

@@ -4,7 +4,9 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Count, F, Q
 from django.utils import timezone
 
 #: How long one site-owned DTC invite stays redeemable, in the email and on the
@@ -46,6 +48,9 @@ class Application(models.Model):
 
     VOUCH_APPROVAL = "vouch"
     VOUCH_RENEWAL = "vouch_renewal"
+    #: Approved on the spot through a time-boxed join code (``SlackJoinCode``):
+    #: no sponsor, no profile step and no review, the same DTC invite.
+    JOIN_CODE = "join_code"
 
     class State(models.TextChoices):
         PENDING = "pending", "Awaiting approval"
@@ -79,6 +84,11 @@ class Application(models.Model):
     vouch_profile_consented_at = models.DateTimeField(null=True, blank=True)
     vouch_display_name = models.CharField(max_length=150, blank=True, default="")
     vouch_bio = models.TextField(blank=True, default="")
+    #: The join code of the current approval; ``None`` for every other route.
+    #: A code that approved a request cannot be deleted (disable it instead).
+    join_code = models.ForeignKey(
+        "SlackJoinCode", null=True, blank=True, on_delete=models.PROTECT, related_name="approvals"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -555,3 +565,141 @@ class RulesAcknowledgement(models.Model):
 
     def __str__(self):
         return f"slack-rules-acknowledgement:{self.pk}"
+
+
+class SlackJoinCodeQuerySet(models.QuerySet):
+    """Counts for list pages: one query annotates every code's seats."""
+
+    def with_counts(self):
+        """Annotate ``_joined_count``/``_reserved_count`` so the code properties cost no query."""
+        from .join_codes import live_seat_q
+
+        now = timezone.now()
+        return self.annotate(
+            _joined_count=Count(
+                "uses", filter=Q(uses__state=SlackJoinCodeUse.State.JOINED), distinct=True
+            ),
+            _reserved_count=Count(
+                "uses",
+                filter=live_seat_q(now, prefix="uses__", code_ref=F("pk")),
+                distinct=True,
+            ),
+        )
+
+
+class SlackJoinCode(models.Model):
+    """A short secret the owner shares for a while (a stream, a course session).
+
+    The third way into Slack, after a member vouch and LinkedIn evidence: it
+    admits whoever types it while it is enabled, without a sponsor, a profile
+    step or a review. Unlike a member invitation it admits many people, and
+    unlike a partner code it grants access instead of attributing a signup.
+    Only the SHA-256 digest of the normalized code is stored (``join_codes``);
+    the code itself is never persisted, rendered back or logged.
+
+    ``max_joins`` caps the people it admits (``None``: unlimited). Capacity is
+    counted in seats (``SlackJoinCodeUse``): reserved when an invitation is
+    issued, released when that invitation lapses, and deducted only when the
+    Slack join is confirmed (``join_codes.confirm_code_join``).
+    """
+
+    label = models.CharField(max_length=120)
+    digest = models.CharField(max_length=64, unique=True)
+    starts_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    max_joins = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1)]
+    )
+    enabled = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    objects = SlackJoinCodeQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("starts_at")),
+                name="slack_join_code_window_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(max_joins__isnull=True) | models.Q(max_joins__gte=1),
+                name="slack_join_code_max_joins_positive",
+            ),
+        ]
+
+    def __str__(self):
+        # Never the label: a label may name the code. Identity only.
+        return f"slack-join-code:{self.pk}"
+
+    def usable_at(self, now=None):
+        """Whether a request made at ``now`` may use it: enabled and inside its window."""
+        current = now or timezone.now()
+        return self.enabled and self.starts_at <= current < self.expires_at
+
+    @property
+    def joined_count(self) -> int:
+        """People whose Slack membership was confirmed through this code."""
+        if hasattr(self, "_joined_count"):
+            return self._joined_count
+        return self.uses.filter(state=SlackJoinCodeUse.State.JOINED).count()
+
+    @property
+    def reserved_count(self) -> int:
+        """Seats held by invitations that can still lead to a Slack join."""
+        from .join_codes import live_seat_q
+
+        if hasattr(self, "_reserved_count"):
+            return self._reserved_count
+        return self.uses.filter(live_seat_q(timezone.now(), code_ref=F("code_id"))).count()
+
+    @property
+    def remaining(self):
+        """Seats still free, or ``None`` when the code is unlimited."""
+        if self.max_joins is None:
+            return None
+        return max(0, self.max_joins - self.joined_count - self.reserved_count)
+
+
+class SlackJoinCodeUse(models.Model):
+    """One request's use of one join code: a seat, reserved at approval.
+
+    The row is created when the code's approval issues its DTC invite and is
+    unique per (code, request), so one account counts once per code however
+    often it submits or the join is reported again. It carries no identity of
+    its own: the account is the request's (``application``), which account
+    erasure and merges handle. Whether a ``reserved`` seat is still held is
+    derived from the invitation it belongs to (``join_codes.live_seat_q``): it
+    lapses with the invite and ends with a ban, a renewal or a decline, without
+    a write of its own. Only a confirmed Slack membership turns it into
+    ``joined``; that is the one moment the code is deducted.
+    """
+
+    class State(models.TextChoices):
+        RESERVED = "reserved", "Invitation issued, seat held"
+        JOINED = "joined", "Joined Slack"
+        RELEASED = "released", "Invitation lapsed, seat released"
+
+    code = models.ForeignKey(SlackJoinCode, on_delete=models.PROTECT, related_name="uses")
+    application = models.ForeignKey(
+        Application, null=True, on_delete=models.SET_NULL, related_name="join_code_uses"
+    )
+    state = models.CharField(max_length=8, choices=State.choices, default=State.RESERVED)
+    reserved_at = models.DateTimeField(default=timezone.now)
+    joined_at = models.DateTimeField(null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["code", "application"], name="slack_join_code_once")
+        ]
+        indexes = [models.Index(fields=["code", "state"], name="slack_join_code_use_state")]
+
+    def __str__(self):
+        return f"slack-join-code-use:{self.pk}"

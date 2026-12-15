@@ -226,11 +226,9 @@
     <div>
       <h1>{{ slack.title }}</h1>
       <p class="slack-lede landing-lede">{{ slack.lead }}</p>
-      {% if not join_panel %}
-        <div class="slack-hero-actions landing-hero-actions">
-          {% include "slack_access/_join_cta.html" %}
-        </div>
-      {% endif %}
+      <div class="slack-hero-actions landing-hero-actions">
+        {% include "slack_access/_join_cta.html" %}
+      </div>
       <p class="cta-hint slack-proof">{{ slack.proof }}</p>
     </div>
     <div class="slack-hero-art landing-hero-art">
@@ -240,12 +238,6 @@
 {% endblock %}
 
 {% block page_content %}
-  {% if join_panel %}
-    <section class="slack-chapter page-chapter slack-join" id="join" aria-labelledby="slack-join-heading">
-      {% include "slack_access/_join_panel.html" with panel=join_panel %}
-    </section>
-  {% endif %}
-
   <section class="slack-chapter page-chapter" aria-labelledby="slack-benefits-heading">
     <div class="band-head">
       <div>

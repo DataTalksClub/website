@@ -90,7 +90,7 @@ class SlackHandler(HandlerBase):
             intent._slack_sponsor = _sponsor(invite, intent.user)  # type: ignore[attr-defined]
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
-        from slack_access import request_details
+        from slack_access import request_details, shared_links
         from slack_access import services as slack_services
         from slack_access.existing_member import current_member
         from slack_access.models import Application
@@ -127,9 +127,20 @@ class SlackHandler(HandlerBase):
                     and (intent.pk is None or not getattr(intent, "_ob_has_slack_app", True)),
                 )
             else:
+                # Opened from a dedicated join page (/community/slack/join/...):
+                # the request opens without a profile step, and the vouch
+                # page's consent travels with it (``slack_access.shared_links``).
                 if current_member(user) is not None:
                     return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)
-                return CompletionResult(url=url, message=MESSAGES["closed"])
+                signed_in = intent.user_id is not None
+                application = request_details.open_request(
+                    user,
+                    sponsor=sponsor,
+                    new_only=signed_in
+                    and (intent.pk is None or not getattr(intent, "_ob_has_slack_app", True)),
+                    consent=signed_in
+                    and (intent.answers or {}).get(shared_links.CONSENT_FIELD) is True,
+                )
         except slack_services.AlreadyInSlack:
             # Workspace access, not a request: nothing is written or sent.
             return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)

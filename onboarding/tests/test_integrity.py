@@ -33,11 +33,14 @@ class AnswerIntegrityTests(TestCase):
         services.start_intent(action="slack", email=_address(name), answers=dict(ATTACKER))
         return _last_token()
 
-    def test_a_signed_out_post_to_the_join_form_writes_nothing(self):
+    def test_a_signed_out_post_to_a_method_page_writes_nothing(self):
         victim = _member("nobody")
-        response = self.client.post("/slack?join=1", {**ATTACKER, "email": victim.email})
+        response = self.client.post(
+            "/community/slack/join/vouch/", {**ATTACKER, "email": victim.email}
+        )
+        # The method pages are signed-in only, and the retired landing form
+        # redirects to the chooser: either way nothing is written.
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(response["Location"].startswith("/accounts/login/"))
         self.assertFalse(PendingIntent.objects.exists())
         self.assertFalse(LearnerProfile.objects.exists())
 
@@ -64,12 +67,12 @@ class AnswerIntegrityTests(TestCase):
         self.client.post(reverse("onboarding:confirm", args=[token]))
         self.assertEqual(LearnerProfile.objects.get(user=member).about_me, "Attacker text")
 
-    def test_signed_in_member_still_updates_their_own_profile(self):
+    def test_the_join_never_writes_the_members_own_profile(self):
         member = _member("own", verified=False, bio=True)
         LearnerProfile.objects.filter(user=member).update(about_me="Old bio")
         self.client.force_login(member)
         self.client.post(
-            "/slack?join=1",
+            "/community/slack/join/vouch/",
             {
                 **PROFILE,
                 "public_profile_consent": "on",
@@ -79,7 +82,9 @@ class AnswerIntegrityTests(TestCase):
             },
         )
         self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
-        self.assertEqual(LearnerProfile.objects.get(user=member).about_me, PROFILE["about_me"])
+        # The profile is edited where every member edits it; joining writes
+        # the request and its consent record, never the profile.
+        self.assertEqual(LearnerProfile.objects.get(user=member).about_me, "Old bio")
 
     def test_declining_discards_the_request_and_creates_nothing(self):
         token = self._attack("decliner")

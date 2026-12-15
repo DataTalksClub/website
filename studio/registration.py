@@ -117,6 +117,28 @@ def register_dtc_studio_destinations() -> None:
     )
     register(
         Section(
+            slug="slack",
+            title="Slack",
+            order=25,
+            icon="message-circle",
+            destinations=(
+                Destination(
+                    key="slack_join_codes",
+                    title="Join codes",
+                    url_name="studio:slack-join-codes",
+                    route_names=(
+                        "slack-join-codes",
+                        "slack-join-code-disable",
+                        "slack-join-code-enable",
+                    ),
+                    order=10,
+                    icon="ticket",
+                ),
+            ),
+        )
+    )
+    register(
+        Section(
             slug="audit",
             title="Audit",
             order=30,

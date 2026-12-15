@@ -152,6 +152,39 @@ def submit(
     return application
 
 
+def open_request(
+    user: Any,
+    *,
+    sponsor: Any = None,
+    consent: bool = False,
+    new_only: bool = False,
+) -> Any:
+    """Open (or resume) the Slack request without a profile step.
+
+    The dedicated join pages (``slack_access.join_methods``) open the request
+    first and complete the profile where every member does; a method that
+    needs no profile (a LinkedIn post, a course code) never asks for one.
+    ``consent`` is the vouch page's sharing consent: the request's record is
+    written from the community profile as it is at that moment, values
+    included, so the first approval needs no second step.
+    """
+
+    from . import services, shared_links
+
+    if not transaction.get_connection().in_atomic_block:
+        with transaction.atomic():
+            return open_request(user, sponsor=sponsor, consent=consent, new_only=new_only)
+    profile_fields = shared_links.creation_consent(user) if consent else {}
+    application, created = services.apply_in_transaction(
+        user, sponsor=sponsor, vouch_profile_fields=profile_fields, new_only=new_only
+    )
+    if consent and profile_fields:
+        shared_links.save_submitted_profile(
+            application, shared_links.canonical_values(user), profile_fields, created=created
+        )
+    return application
+
+
 def submit_appeal(user: Any, values: Mapping[str, Any]) -> Any:
     """Start a join-flow appeal that has no request yet, from the same profile step.
 
@@ -175,6 +208,7 @@ def submit_appeal(user: Any, values: Mapping[str, Any]) -> Any:
 #: The profile links a reviewer sees, with their labels.
 LINK_LABELS = (
     ("linkedin_url", "LinkedIn"),
+    ("github_url", "GitHub"),
     ("x_url", "X"),
     ("personal_website_url", "Website"),
 )

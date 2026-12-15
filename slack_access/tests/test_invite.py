@@ -429,9 +429,25 @@ class ApplicationPageStateTests(Base):
     def test_pending_without_vouch_asks_for_one(self):
         self.apply(sponsor=False)
         page = self.page()
-        self.assertContains(page, "Option 1: ask a member to vouch for you")
-        self.assertContains(page, "/community/slack/vouch/")
+        # The request page names the methods; the link is on the vouch page (#670).
+        self.assertContains(page, "Ask a member to vouch")
+        self.assertNotContains(page, "/community/slack/vouch/")
         self.assertNotContains(page, "A member has vouched for you")
+        # The vouch method's page: the consent form, then the link itself.
+        from slack_access import request_details
+
+        request_details.save_profile(self.applicant, {"about_me": "Studies data"})
+        vouch_page = self.client.get(reverse("slack-access:join-vouch"))
+        self.assertContains(vouch_page, 'name="public_profile_consent"')
+        self.assertEqual(
+            self.client.post(
+                reverse("slack-access:join-vouch"), {"public_profile_consent": "on"}
+            ).status_code,
+            302,
+        )
+        self.assertContains(
+            self.client.get(reverse("slack-access:join-vouch")), "/community/slack/vouch/"
+        )
 
     def test_pending_with_vouch_shows_only_the_vouch_message(self):
         self.apply()

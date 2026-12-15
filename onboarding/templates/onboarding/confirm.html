@@ -57,7 +57,7 @@
   <p><a href="{% url 'slack' %}?join=1#join">Join DataTalks.Club Slack</a></p>
 {% else %}
   <p>{{ error_message }}</p>
-  {% if handler %}<p><a href="{% if handler.kind == 'slack' %}/slack?join=1#join{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>{% endif %}
+  {% if handler %}<p><a href="{% if handler.kind == 'slack' %}{% url 'slack-access:join' %}{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>{% endif %}
 {% endif %}
 </div>
 {% endblock %}

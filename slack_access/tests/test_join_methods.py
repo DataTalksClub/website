@@ -1,0 +1,324 @@
+"""The join pages under /community/slack/join/ (#670): a chooser, then one page per method.
+
+Each page carries one action and one form at most, a visitor comes back from
+sign-in to the method they picked, the older Join Slack links keep working,
+and changing method never opens a second request.
+"""
+
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from allauth.account.models import EmailAddress
+from django.contrib.auth import get_user_model
+from django.core import signing
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from courses.models.learner_profile import LearnerProfile
+from slack_access.models import (
+    Application,
+    LinkedInEvidence,
+    Membership,
+    RosterMember,
+    RulesAcknowledgement,
+)
+
+CHOOSER = "/community/slack/join/"
+VOUCH_PAGE = "/community/slack/join/vouch/"
+LINKEDIN_PAGE = "/community/slack/join/linkedin/"
+REQUEST = "/community/slack/"
+RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
+CONSENT = {"public_profile_consent": "on"}
+
+
+WORKSPACE = "TSYNTHJOIN1"
+
+
+def _roster_member(user, slack_id, *, state="active", baseline=True, **extra):
+    """A roster-backed membership: what ``current_member`` recognises."""
+
+    membership = Membership.objects.create(user=user, slack_user_id=slack_id, **extra)
+    RosterMember.objects.create(
+        workspace_id=WORKSPACE,
+        slack_user_id=slack_id,
+        membership=membership,
+        slack_state=state,
+        baseline_validated=baseline,
+        state_source="roster",
+        state_recorded_at=timezone.now(),
+    )
+    return membership
+
+
+class JoinPagesTests(TestCase):
+    client: Client
+
+    def person(self, name, *, verified=True):
+        user = get_user_model().objects.create_user(
+            username=f"join-method-{name}", email=f"dev+join-method-{name}@dtcdev.click"
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=verified, primary=True)
+        return user
+
+    def setUp(self):
+        self.applicant = self.person("applicant")
+        self.member = self.person("member")
+        self.membership = Membership.objects.create(
+            user=self.member, slack_user_id="UJOIN001", present=True
+        )
+        LearnerProfile.objects.update_or_create(
+            user=self.applicant,
+            defaults={"about_me": "A synthetic applicant builds data pipelines."},
+        )
+
+    def applications(self):
+        return Application.objects.filter(user=self.applicant).count()
+
+
+@override_settings(SLACK_WORKSPACE_ID=WORKSPACE)
+class ChooserTests(JoinPagesTests):
+    def test_the_chooser_is_public_with_three_methods_and_no_form(self):
+        response = self.client.get(CHOOSER)
+        self.assertEqual(response.status_code, 200)
+        for text in (
+            "Ask a member to vouch",
+            "Share your vouch link with a DataTalks.Club Slack member.",
+            "Verify with LinkedIn",
+            "Publish a short public post from your verified LinkedIn profile.",
+            "Enter a code",
+            "Use a code from a course or live stream.",
+        ):
+            self.assertContains(response, text)
+        self.assertNotContains(response, "who knows you")
+        self.assertContains(
+            response, "Choose how to join. If you’re signed out, we’ll ask you to sign in"
+        )
+        self.assertNotContains(response, "<form")
+        # The cards are their own links: no method carries a second button.
+        self.assertNotContains(response, "slack-join-method-title</button")
+        for path in (VOUCH_PAGE, LINKEDIN_PAGE, "/community/slack/join/code/"):
+            self.assertContains(response, f'href="{path}"')
+        methods = response.context["methods"]
+        self.assertEqual([m["key"] for m in methods], ["vouch", "linkedin", "code"])
+
+    def test_each_method_keeps_the_link_context(self):
+        query = "?invite=abc&partner=COURSE10"
+        response = self.client.get(CHOOSER + query)
+        for method in response.context["methods"]:
+            with self.subTest(method=method["key"]):
+                url = urlsplit(method["url"])
+                self.assertEqual(parse_qs(url.query), {"invite": ["abc"], "partner": ["COURSE10"]})
+
+    def test_slashless_links_redirect_with_their_query(self):
+        for path in (
+            "/community/slack/join",
+            VOUCH_PAGE[:-1],
+            LINKEDIN_PAGE[:-1],
+            "/community/slack/join/code",
+        ):
+            with self.subTest(path=path):
+                response = self.client.get(f"{path}?partner=COURSE10")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], f"{path}/?partner=COURSE10")
+
+    def test_the_old_join_links_land_on_the_chooser_with_their_context(self):
+        response = self.client.get("/slack?join=1&invite=abc&partner=COURSE10")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"{CHOOSER}?invite=abc&partner=COURSE10")
+        self.assertIn("no-store", response["Cache-Control"])
+        # A stray POST of the retired form writes nothing and lands there too.
+        response = self.client.post("/slack?join=1", {"about_me": "x"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], CHOOSER)
+
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                self.client.logout()
+                if signed_in:
+                    self.client.force_login(self.applicant)
+                response = self.client.get(REQUEST + "?code=COURSE10")
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(
+                    unquote(response["Location"]), "/community/slack/join/?code=COURSE10"
+                )
+
+    def test_a_visitor_is_sent_to_sign_in_and_back_to_the_method(self):
+        for path in (VOUCH_PAGE, LINKEDIN_PAGE):
+            with self.subTest(path=path):
+                response = self.client.get(f"{path}?invite=abc")
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(
+                    response["Location"],
+                    f"{reverse('account_login')}?next={path}%3Finvite%3Dabc",
+                )
+
+    def test_a_member_with_a_request_sees_it_above_the_same_chooser(self):
+        from slack_access import services
+
+        application = services.apply(self.applicant, sponsor=None)
+        self.client.force_login(self.applicant)
+        response = self.client.get(CHOOSER + "?partner=COURSE10")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(unquote(response["Location"]), "/community/slack/?partner=COURSE10")
+        page = self.client.get(REQUEST + "?partner=COURSE10")
+        self.assertContains(page, "Status: Awaiting approval")
+        self.assertTrue(page.context["show_methods"])
+        self.assertNotContains(page, "Edit your vouch profile")
+        self.assertNotContains(page, "Copy vouch link")
+        self.assertNotContains(page, "Get my verification code")
+        for method in page.context["methods"]:
+            self.assertIn("partner=COURSE10", method["url"])
+        # The vouch link itself is no longer drawn on the request page.
+        self.assertNotContains(page, str(application.vouch_key))
+
+
+@override_settings(SLACK_WORKSPACE_ID=WORKSPACE)
+class VouchMethodTests(JoinPagesTests):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.applicant)
+
+    def test_one_form_opens_one_request_and_issues_the_link(self):
+        page = self.client.get(VOUCH_PAGE)
+        self.assertEqual(page.context["state"], "form")
+        self.assertContains(page, "Get my vouch link")
+        self.assertNotContains(page, "One more step")
+        self.assertNotContains(page, "data-vouch-copy")
+        self.assertNotContains(page, "<textarea")
+        self.assertNotContains(page, 'name="linkedin"')
+        self.assertEqual(
+            set(page.context["form"].fields),
+            {"rules_guidelines", "rules_asking", "rules_promotion", "public_profile_consent"},
+        )
+
+        refused = self.client.post(VOUCH_PAGE, {})
+        self.assertEqual(refused.status_code, 200)
+        self.assertEqual(self.applications(), 0)
+
+        response = self.client.post(VOUCH_PAGE, {**RULES, **CONSENT})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], VOUCH_PAGE)
+        self.assertEqual(self.applications(), 1)
+        self.assertTrue(RulesAcknowledgement.objects.filter(user=self.applicant).exists())
+        application = Application.objects.get(user=self.applicant)
+        self.assertIsNotNone(application.vouch_key)
+        self.assertIsNotNone(application.vouch_profile_consented_at)
+        self.assertEqual(application.vouch_bio, "A synthetic applicant builds data pipelines.")
+
+        page = self.client.get(VOUCH_PAGE)
+        self.assertEqual(page.context["state"], "ready")
+        self.assertContains(page, "data-vouch-copy")
+        self.assertContains(page, 'id="vouch-share-url"')
+        self.assertContains(
+            page, f"http://testserver/community/slack/vouch/{application.vouch_key}/"
+        )
+        self.assertNotContains(page, 'name="public_profile_consent"')
+        self.assertNotContains(page, 'name="rules_guidelines"')
+        self.assertContains(page, reverse("slack-access:join"))
+
+        # A repeat POST, or the other method's page, never opens a second one.
+        self.assertEqual(self.client.post(VOUCH_PAGE, CONSENT).status_code, 302)
+        self.assertEqual(self.client.post(LINKEDIN_PAGE, RULES).status_code, 302)
+        self.assertEqual(self.applications(), 1)
+
+    def test_the_linkedin_method_switches_without_a_new_request_or_the_rules_again(self):
+        self.assertEqual(self.client.post(VOUCH_PAGE, {**RULES, **CONSENT}).status_code, 302)
+        page = self.client.get(LINKEDIN_PAGE)
+        self.assertEqual(page.context["state"], "route")
+        # The request came with its evidence code: the route continues there.
+        self.assertContains(page, 'value="linkedin"')
+        self.assertNotContains(page, 'value="linkedin_code"')
+        self.assertNotContains(page, 'name="rules_guidelines"')
+        self.assertNotContains(page, 'name="public_profile_consent"')
+        self.assertNotContains(page, "One more step")
+        self.assertEqual(
+            self.client.post(LINKEDIN_PAGE, {"action": "linkedin_code"}).status_code, 302
+        )
+        evidence = LinkedInEvidence.objects.get(application__user=self.applicant)
+        page = self.client.get(LINKEDIN_PAGE)
+        self.assertContains(page, evidence.code)
+        self.assertContains(page, 'value="linkedin"')
+        self.assertEqual(self.applications(), 1)
+
+    def test_the_linkedin_method_opens_the_request_and_asks_no_consent(self):
+        page = self.client.get(LINKEDIN_PAGE)
+        self.assertEqual(page.context["state"], "form")
+        self.assertEqual(set(page.context["form"].fields), set(RULES))
+        response = self.client.post(LINKEDIN_PAGE, RULES)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], LINKEDIN_PAGE)
+        self.assertEqual(self.applications(), 1)
+        application = Application.objects.get(user=self.applicant)
+        self.assertIsNone(application.vouch_profile_consented_at)
+        evidence = LinkedInEvidence.objects.get(application=application)
+        # The route continues where it stopped: the post template and its form.
+        page = self.client.get(LINKEDIN_PAGE)
+        self.assertContains(page, evidence.code)
+        self.assertContains(page, 'value="linkedin"')
+
+        # Switching to the vouch method: the consent is its own step, no rules again.
+        page = self.client.get(VOUCH_PAGE)
+        self.assertEqual(page.context["state"], "form")
+        self.assertEqual(set(page.context["form"].fields), {"public_profile_consent"})
+        self.assertEqual(self.client.post(VOUCH_PAGE, CONSENT).status_code, 302)
+        self.assertContains(self.client.get(VOUCH_PAGE), "data-vouch-copy")
+        self.assertEqual(self.applications(), 1)
+
+    def test_an_incomplete_profile_shows_only_one_more_step(self):
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        page = self.client.get(VOUCH_PAGE)
+        self.assertEqual(page.context["state"], "step")
+        self.assertContains(page, "One more step")
+        self.assertContains(page, "Complete community profile")
+        self.assertContains(page, "Add a short bio so members can see who you are")
+        self.assertNotContains(page, "Share your vouch link with a DataTalks.Club Slack member")
+        self.assertNotContains(page, "data-vouch-copy")
+        self.assertNotContains(page, "<textarea")
+        self.assertNotContains(page, "Sample post")
+        self.assertNotContains(page, 'name="public_profile_consent"')
+        self.assertEqual(page.context["vouch_url"], "")
+        self.assertContains(page, reverse("slack-access:join"))
+        # The LinkedIn method needs no profile step.
+        self.assertNotContains(self.client.get(LINKEDIN_PAGE), "One more step")
+
+    def test_a_consented_request_without_a_bio_shows_the_step_above_its_link(self):
+        # A consent recorded on an empty profile shows what it approved
+        # (nothing yet): the step sits above the working link, never instead
+        # of it.
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        self.assertEqual(self.client.post(VOUCH_PAGE, {**RULES, **CONSENT}).status_code, 302)
+        page = self.client.get(VOUCH_PAGE)
+        self.assertEqual(page.context["state"], "ready")
+        self.assertContains(page, "One more step")
+        self.assertContains(page, "data-vouch-copy")
+        self.assertNotContains(page, 'name="public_profile_consent"')
+
+    def test_a_member_invitation_is_carried_into_the_request(self):
+        token = signing.dumps(self.membership.pk, salt="slack-member-invite")
+        page = self.client.get(f"{VOUCH_PAGE}?invite={token}")
+        self.assertContains(page, f'name="invite" value="{token}"')
+        # The browser posts the hidden input back with the form.
+        response = self.client.post(
+            f"{VOUCH_PAGE}?invite={token}", {**RULES, **CONSENT, "invite": token}
+        )
+        self.assertEqual(response.status_code, 302)
+        application = Application.objects.get(user=self.applicant)
+        self.assertEqual(application.sponsor_id, self.membership.pk)
+        self.assertEqual(self.applications(), 1)
+
+    def test_an_unverified_address_gets_the_engine_link_first(self):
+        EmailAddress.objects.filter(user=self.applicant).update(verified=False)
+        response = self.client.post(VOUCH_PAGE, {**RULES, **CONSENT})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/onboarding/sent/"))
+        self.assertEqual(self.applications(), 0)
+
+    def test_a_current_member_sees_workspace_access_on_both_pages(self):
+        member = self.person("in-slack")
+        _roster_member(member, "UJOIN002", present=True)
+        self.client.force_login(member)
+        for path in (VOUCH_PAGE, LINKEDIN_PAGE):
+            with self.subTest(path=path):
+                page = self.client.get(path)
+                self.assertEqual(page.context["state"], "member")
+                self.assertContains(page, "already in Slack")

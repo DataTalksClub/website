@@ -1,0 +1,12 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The Slack join method chooser (/community/slack/join/, #670): one goal,
+  pick how to join. Each card is one action (its heading is the link) and one
+  sentence. Public and the same for every visitor, so it can be shared.
+{% endcomment %}
+{% block document_title %}<title>Join DataTalks.Club Slack · DataTalks.Club</title>{% endblock %}
+{% block title %}Join DataTalks.Club Slack{% endblock %}
+{% block content %}
+<p>Choose how to join. If you’re signed out, we’ll ask you to sign in or create a free account.</p>
+{% include "slack_access/_join_methods.html" %}
+{% endblock %}

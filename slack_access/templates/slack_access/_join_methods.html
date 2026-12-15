@@ -1,0 +1,13 @@
+{% comment %}
+  The join methods as a list of links (#670). The heading is the action, so
+  no second button repeats it; each method keeps the link's own invitation
+  or partner code (``method.url``).
+{% endcomment %}
+<div class="row-list slack-join-methods">
+  {% for method in methods %}
+    <div class="list-row slack-join-method" style="--row-cols: minmax(0, 1fr)">
+      <h2 class="slack-join-method-title"><a href="{{ method.url }}">{{ method.title }}</a></h2>
+      <p>{{ method.text }}</p>
+    </div>
+  {% endfor %}
+</div>

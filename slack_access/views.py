@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -25,7 +25,6 @@ from .forms import (
     LinkedInEvidenceForm,
     SlackProfileForm,
     VouchForm,
-    VouchLinksForm,
     linkedin_post_lines,
 )
 from .models import (
@@ -73,6 +72,9 @@ STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES = frozenset(
         "slack-access:redeem",
         "slack-access:application",
         "slack-access:invite",
+        "slack-access:join-vouch",
+        "slack-access:join-linkedin",
+        "slack-access:join-code",
     }
 )
 
@@ -82,19 +84,15 @@ STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES = frozenset(
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def application(request):
-    # The button posts branch first: neither needs the questionnaire form, and
-    # each service call reads the Application under its own lock, so the
-    # request reads it once on success (intake 7e1c92f6).
+    # The buttons post branch first: none needs a form, and each service call
+    # reads the Application under its own lock, so the request reads it once
+    # on success (intake 7e1c92f6).
     action = request.POST.get("action") if request.method == "POST" else None
-    if action == "shared_links":
-        current = _own_application(request.user)
-        if not shared_links.awaiting(current):
-            raise PermissionDenied("This request no longer shows a profile to members.")
-        links_form = _links_form(request, current, data=request.POST)
-        if links_form.is_valid():
-            services.save_shared_links(request.user, links_form.profile_answers())
-            return _links_saved("slack-access:application")
-        return _application_page(request, current, links_form=links_form)
+    if action in {"linkedin_code", "linkedin"}:
+        outcome = _linkedin_action(request, action)
+        if isinstance(outcome, HttpResponse):
+            return outcome
+        return _application_page(request, linkedin_form=outcome)
     if action == "redeem":
         # The same single-use invite the approval email carries; the signed-in
         # session is the account binding, so no token is needed.
@@ -111,23 +109,30 @@ def application(request):
     if action == "manual_renewal":
         services.request_manual_renewal(request.user)
         return redirect("slack-access:application")
-    if action == "linkedin_code":
-        services.linkedin_code(request.user)
-        return redirect("slack-access:application")
-    if action == "linkedin":
-        linkedin_form = LinkedInEvidenceForm(request.POST)
-        if linkedin_form.is_valid():
-            services.submit_linkedin(request.user, **linkedin_form.cleaned_data)
-            return redirect("slack-access:application")
-        # Like the questionnaire, an invalid form re-renders with its errors.
-        return _application_page(request, linkedin_form=linkedin_form)
-    # The page itself (a GET, or a stray questionnaire POST). Every read,
-    # the request row included, sits inside the caught-up block: a request
-    # that already wrote re-reads from the standby once it has replayed the
-    # write, instead of pinning these reads to the remote primary. A request
-    # that never wrote reads the standby anyway, so the block is inert.
+    # The page itself (a GET, or a stray POST). Every read, the request row
+    # included, sits inside the caught-up block: a request that already wrote
+    # re-reads from the standby once it has replayed the write, instead of
+    # pinning these reads to the remote primary. A request that never wrote
+    # reads the standby anyway, so the block is inert.
     with caught_up_replica_reads():
         return _application_view(request)
+
+
+def _linkedin_action(request, action, *, back="slack-access:application"):
+    """The LinkedIn route's two POSTs: a redirect, or the bound form to show again.
+
+    ``back`` is the page the applicant stays on: the request page, or the
+    LinkedIn method's own page (``slack_access.join_methods``).
+    """
+
+    if action == "linkedin_code":
+        services.linkedin_code(request.user)
+        return redirect(back)
+    linkedin_form = LinkedInEvidenceForm(request.POST)
+    if linkedin_form.is_valid():
+        services.submit_linkedin(request.user, **linkedin_form.cleaned_data)
+        return redirect(back)
+    return linkedin_form
 
 
 def _entry_member_state(request):
@@ -165,10 +170,9 @@ def _application_view(request):
             ).exists()
         )
         if not completed_signup:
-            # The Slack form lives only on /slack (intake 2955fb98, ac_revision
-            # 4): without a request, this page (and a stray questionnaire POST)
-            # sends the person to the Join Slack section with the link's own
-            # context.
+            # Without a request, the method chooser (/community/slack/join/)
+            # sends the person to the method's own page, carrying the link's
+            # own context.
             from onboarding.slack_join import redirect_to_join
 
             return redirect_to_join(request.GET)
@@ -182,7 +186,7 @@ def _own_application(user):
     render would otherwise re-read it by application id), the website-ban
     check rides an ``EXISTS`` subquery, ``_has_present_membership`` lets the
     render skip ``current_member()`` for non-members, and ``_has_shared_links``
-    lets ``shared_links.initial()`` skip reading ``SharedLink`` when the
+    lets ``shared_links.listed()`` skip reading ``SharedLink`` when the
     request has none. Callers that only mutate (redeem, reissue) re-read under
     the graph lock anyway, so the wider row costs them nothing extra.
     """
@@ -217,40 +221,71 @@ def _profile_step_form(request, data=None):
     )
 
 
-def _links_form(request, current, *, data=None):
-    return VouchLinksForm(
-        data,
-        initial=None if data is not None else shared_links.initial(current, request.user),
-        auto_id="vouch_links_%s",
-    )
+def _request_status_context(
+    request, current, *, linkedin_form=None, error="", route_action=""
+) -> dict:
+    """What the request's status needs, shared by the request page and the method pages.
 
-
-def _links_context(request, current, links_form=None):
-    """What the request and appeal pages draw the links fold with (intake 7e1fa8d3).
-
-    Only a request still waiting for a vouch has the fold, and only its
-    applicant reaches these pages.
+    ``methods`` is whether the request still waits for a vouch or a post: then
+    the method chooser (``slack_access/join_methods.py``) follows the status.
     """
-    if links_form is None and not shared_links.awaiting(current):
-        return {"links_form": None, "links_saved": False}
+
+    evidence = None
+    if current is not None and current.state == Application.State.PENDING:
+        try:
+            # Joined by ``_own_application``: no statement here in the common
+            # case (a legacy request without evidence raises without one too).
+            evidence = current.linkedin_evidence
+        except LinkedInEvidence.DoesNotExist:
+            evidence = None
+    if linkedin_form is None and evidence is not None:
+        # A resubmission starts from what the applicant sent before.
+        linkedin_form = LinkedInEvidenceForm(
+            initial={"post_url": evidence.post_url, "profile_url": evidence.profile_url}
+        )
+    if current is None:
+        suspended = Membership.objects.filter(user=request.user, banned_at__isnull=False).exists()
+    else:
+        # Annotated by ``_own_application``: no statement here.
+        suspended = current.state == Application.State.BANNED or current._banned_member
+    from onboarding.slack_join import carried_query
+
+    from .join_methods import methods
+
+    pending = current is not None and current.state == Application.State.PENDING
+    methods_shown = bool(
+        pending
+        and current.sponsor_id is None
+        and not current.awaiting_manual_renewal
+        and (evidence is None or evidence.status != "verified")
+    )
     return {
-        "links_form": links_form if links_form is not None else _links_form(request, current),
-        "links_saved": request.GET.get("links") == "saved",
+        "application": current,
+        "invite_status": current.invite_status() if current else "",
+        # A suspended person (join-flow or abuse) cannot invite anyone.
+        "suspended": suspended,
+        # A join-flow suspension links to its appeal; an abuse ban does not.
+        "join_flow_suspended": current is not None
+        and current.state == Application.State.BANNED
+        and current.suspension == Suspension.JOIN_FLOW,
+        # The site's published contact address (also on the legal pages).
+        "contact_email": settings.SITE_CONTACT_EMAIL,
+        "error": error,
+        "evidence": evidence,
+        "linkedin_form": linkedin_form,
+        "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),
+        "route_action": route_action,
+        "join_code_url": reverse("slack-access:join-code"),
+        "show_methods": methods_shown,
+        "methods": methods(request, carried_query(request.GET)) if methods_shown else [],
     }
-
-
-def _links_saved(page):
-    """Back from a save: the page again, with the fold open to confirm what it holds."""
-    return redirect(f"{reverse(page)}?links=saved#vouch-links")
 
 
 #: ``_application_page`` reads the caller's request inside its caught-up block.
 _LOAD = object()
 
 
-def _application_page(
-    request, current=_LOAD, *, linkedin_form=None, error="", status=200, links_form=None
-):
+def _application_page(request, current=_LOAD, *, linkedin_form=None, error="", status=200):
     # After a refused POST (a rolled-back write) the rest of the request reads
     # the primary; the page, its request row included, re-reads from the
     # standby once it has replayed the write. A plain GET never wrote, so this
@@ -264,13 +299,10 @@ def _application_page(
             linkedin_form=linkedin_form,
             error=error,
             status=status,
-            links_form=links_form,
         )
 
 
-def _application_render(
-    request, current, *, linkedin_form=None, error="", status=200, links_form=None
-):
+def _application_render(request, current, *, linkedin_form=None, error="", status=200):
     # A current Slack member with no request (or one still pending) sees
     # workspace access instead of a questionnaire or the approval routes. A
     # declined, revoked, approved or joined request keeps its own page. Read
@@ -286,49 +318,10 @@ def _application_render(
             {"workspace_url": WORKSPACE_URL},
             status=status,
         )
-    evidence = None
-    if current is not None and current.state == Application.State.PENDING:
-        try:
-            # Joined by ``_own_application``: no statement here in the common
-            # case (a legacy request without evidence raises without one too).
-            evidence = current.linkedin_evidence
-        except LinkedInEvidence.DoesNotExist:
-            evidence = None
-    if current is None:
-        suspended = Membership.objects.filter(user=request.user, banned_at__isnull=False).exists()
-    else:
-        # Annotated by ``_own_application``: no statement here.
-        suspended = current.state == Application.State.BANNED or current._banned_member
-    if linkedin_form is None and evidence is not None:
-        # A resubmission starts from what the applicant sent before.
-        linkedin_form = LinkedInEvidenceForm(
-            initial={"post_url": evidence.post_url, "profile_url": evidence.profile_url}
-        )
     return render(
         request,
         "slack_access/application.html",
-        {
-            "application": current,
-            "invite_status": current.invite_status() if current else "",
-            # A suspended person (join-flow or abuse) cannot invite anyone.
-            "suspended": suspended,
-            # A join-flow suspension links to its appeal; an abuse ban does not.
-            "join_flow_suspended": current is not None
-            and current.state == Application.State.BANNED
-            and current.suspension == Suspension.JOIN_FLOW,
-            # The site's published contact address (also on the legal pages).
-            "contact_email": settings.SITE_CONTACT_EMAIL,
-            "error": error,
-            "evidence": evidence,
-            "linkedin_form": linkedin_form,
-            "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),
-            "vouch_url": request.build_absolute_uri(
-                reverse("slack-access:vouch", args=[current.vouch_key])
-            )
-            if current is not None and current.vouch_key is not None
-            else "",
-            **_links_context(request, current, links_form),
-        },
+        _request_status_context(request, current, linkedin_form=linkedin_form, error=error),
         status=status,
     )
 
@@ -347,21 +340,12 @@ def appeal(request):
     """
 
     action = request.POST.get("action") if request.method == "POST" else None
-    form = linkedin_form = links_form = None
+    form = linkedin_form = None
     if action == "appeal_start":
         form = _profile_step_form(request, request.POST)
         if form.is_valid():
             request_details.submit_appeal(request.user, form.cleaned_data)
             return redirect("slack-access:appeal")
-    elif action == "shared_links":
-        # The fold under the appeal's vouch link (intake 7e1fa8d3).
-        application = appeals.status(request.user).application
-        if not shared_links.awaiting(application):
-            raise PermissionDenied("Unsupported appeal action.")
-        links_form = _links_form(request, application, data=request.POST)
-        if links_form.is_valid():
-            services.save_shared_links(request.user, links_form.profile_answers())
-            return _links_saved("slack-access:appeal")
     elif action == "linkedin_code":
         services.linkedin_code(request.user)
         return redirect("slack-access:appeal")
@@ -387,6 +371,8 @@ def appeal(request):
         current.appeal is not None
         and current.appeal.join.suspension == MemberJoinEvent.Suspension.REINSTATED
     )
+    from .join_methods import appeal_vouch_context
+
     return render(
         request,
         "slack_access/appeal.html",
@@ -406,13 +392,8 @@ def appeal(request):
             "evidence": evidence,
             "linkedin_form": linkedin_form,
             "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),
-            "vouch_url": request.build_absolute_uri(
-                reverse("slack-access:vouch", args=[application.vouch_key])
-            )
-            if application is not None and application.vouch_key is not None
-            else "",
             "route_subject": "appeal",
-            **_links_context(request, application, links_form),
+            **appeal_vouch_context(request, application),
         },
     )
 
@@ -478,6 +459,31 @@ def _invalid_vouch_response(request):
     )
 
 
+def _vouch_profile(request, current, *, own_view: bool) -> dict:
+    """What the vouch page shows of the applicant: only what they approved.
+
+    The community profile is never read onto a member's page by itself. With
+    the request's consent the page shows the approved values (name, bio and
+    links); without it, an older request's explicitly shared LinkedIn profile
+    at most. The applicant's own view adds where to complete or share again.
+    """
+
+    shared = current.vouch_profile_consented_at is not None
+    approved = shared_links.approved_values(current) if shared else {}
+    own: dict = {}
+    if own_view:
+        from .join_methods import own_vouch_actions
+
+        own = own_vouch_actions(request, current)
+    return {
+        "profile_shared": shared,
+        "applicant_name": approved.get("display_name", ""),
+        "applicant_bio": approved.get("about_me", ""),
+        "applicant_links": shared_links.listed(current),
+        **own,
+    }
+
+
 def _vouch_response(request, current, form, *, confirmed, is_appeal):
     # After a POST the rate-counter write pins the rest of the request to the
     # primary; the render only re-reads once the standby has replayed it.
@@ -505,7 +511,7 @@ def _vouch_response(request, current, form, *, confirmed, is_appeal):
             if block_reason == "email"
             else ""
         )
-        profile_shared = can_view_profile and current.vouch_profile_consented_at is not None
+        profile = _vouch_profile(request, current, own_view=own_view) if can_view_profile else {}
         return render(
             request,
             "slack_access/vouch.html",
@@ -524,16 +530,7 @@ def _vouch_response(request, current, form, *, confirmed, is_appeal):
                 "requested_at": current.created_at,
                 "own_view": own_view,
                 "can_view_profile": can_view_profile,
-                "profile_shared": profile_shared,
-                "applicant_name": current.vouch_display_name if profile_shared else "",
-                "applicant_bio": current.vouch_bio if profile_shared else "",
-                "applicant_links": shared_links.listed(current) if can_view_profile else [],
-                "links_edit_url": (
-                    reverse("slack-access:appeal" if is_appeal else "slack-access:application")
-                    + "?edit_profile=1#vouch-links"
-                    if own_view and can_view_profile
-                    else ""
-                ),
+                **profile,
             },
         )
 
@@ -548,11 +545,11 @@ def member_invite(request):
     invite_url = ""
     if request.method == "POST" and form.is_valid():
         token = signing.dumps(member.pk, salt="slack-member-invite")
-        # The invitation opens the Join Slack section of /slack, which keeps
-        # the signed token through sign-in (intake 2955fb98).
-        from onboarding.slack_join import join_url
+        # The invitation opens the vouch method's page, which keeps the signed
+        # token through sign-in (#670).
+        from onboarding.slack_join import join_vouch_url
 
-        invite_url = request.build_absolute_uri(join_url({"invite": token}))
+        invite_url = request.build_absolute_uri(join_vouch_url({"invite": token}))
     return render(
         request,
         "slack_access/invite.html",
@@ -582,8 +579,17 @@ def redeem(request, token):
         except ValueError:
             error = "Slack invitation is temporarily unavailable. Please try again later."
             status = 503
-    # A refused POST already wrote the rate-counter row, which pins the rest
-    # of the request to the primary; the confirm page re-reads from the
-    # standby once it has replayed it. A plain GET never wrote, so this is inert.
+    # A refused POST already wrote the rate-counter row, which pins the rest of
+    # the request to the primary; the confirm page re-reads from the standby
+    # once it has replayed it. A plain GET never wrote, so this is inert.
     with caught_up_replica_reads():
         return render(request, "slack_access/redeem.html", {"error": error}, status=status)
+
+
+def slash_redirect(request, name):
+    """A join page's slashless twin: the same page with its trailing slash."""
+
+    target = reverse(name)
+    if request.META.get("QUERY_STRING"):
+        target = f"{target}?{request.META['QUERY_STRING']}"
+    return HttpResponseRedirect(target, status=301)

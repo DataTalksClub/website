@@ -178,14 +178,18 @@ class AlreadyMemberEntryPointTests(TestCase):
 
     def test_join_section_shows_workspace_access_and_refuses_a_post(self):
         before = _snapshot()
+        # The retired Join Slack state sends a current member to the chooser,
+        # which hands straight to workspace access; a POST writes nothing.
         response = self.client.get("/slack?join=1")
         if response.status_code == 404:
             self.skipTest("The Slack landing record is not seeded in this database.")
-        self.assert_already_member_page(response)
-        self.assertContains(response, 'data-slack-join="member"')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/community/slack/join/")
+        # The chooser hands a current member straight to workspace access.
+        self.assert_already_member_page(self.client.get("/slack?join=1", follow=True))
         response = self.client.post("/slack?join=1", {"about_me": "Synthetic bio"})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/slack?join=1#join")
+        self.assertEqual(response["Location"], "/community/slack/join/")
         self.assertEqual(_snapshot(), before)
 
     def test_direct_request_post_creates_nothing(self):

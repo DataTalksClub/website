@@ -58,6 +58,8 @@
       Check these details and update anything that changed. Every course
       registration uses them.
     </p>
+  {% elif slack_return %}
+    <p class="entrance-lede">You come back to your vouch link after you save.</p>
   {% endif %}
 {% endblock %}
 
@@ -76,29 +78,13 @@
       <input type="hidden" name="onboarding" value="1">
     {% endif %}
     {% accessibility_error_summary form %}
-    {% include "account/_welcome_field.html" with field=form.certificate_name %}
-    {% include "account/_welcome_field.html" with field=form.country %}
-    {% include "account/_welcome_field.html" with field=form.registration_role %}
-    {% include "account/_welcome_field.html" with field=form.company_name %}
-    {% include "account/_welcome_field.html" with field=form.years_experience %}
-    <details
-      class="row-fold welcome-fold"
-      {% if form.github_url.errors or form.linkedin_url.errors or form.personal_website_url.errors or form.about_me.errors %}
-        open
-      {% endif %}
-    >
-      <summary class="row-fold-summary">
-        <span class="row-fold-open">Add links and a bio (optional)</span>
-        <span class="row-fold-close">Hide links and bio</span>
-        <span class="row-fold-marker" aria-hidden="true"></span>
-      </summary>
-      <div class="welcome-fold-fields">
-        {% include "account/_welcome_field.html" with field=form.github_url %}
-        {% include "account/_welcome_field.html" with field=form.linkedin_url %}
-        {% include "account/_welcome_field.html" with field=form.personal_website_url %}
-        {% include "account/_welcome_field.html" with field=form.about_me %}
-      </div>
-    </details>
+    {% if slack_return %}
+      {% include "account/_welcome_bio.html" %}
+      {% include "account/_welcome_registration_fields.html" %}
+    {% else %}
+      {% include "account/_welcome_registration_fields.html" %}
+      {% include "account/_welcome_bio.html" %}
+    {% endif %}
     {% if form.newsletter %}
       <div class="welcome-consent" data-signup-newsletter>
         <label class="welcome-consent-label" for="{{ form.newsletter.id_for_label }}">

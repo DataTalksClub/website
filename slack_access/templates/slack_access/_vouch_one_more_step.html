@@ -1,0 +1,10 @@
+{% comment %}
+  "One more step" (#670): the applicant's community profile has no bio. One
+  action, the community profile editor every member uses; it returns to the
+  vouch link after saving (``profile_form_url``).
+{% endcomment %}
+<section class="callout callout-info slack-one-more-step" aria-labelledby="slack-one-more-step-heading">
+  <h2 id="slack-one-more-step-heading">One more step</h2>
+  <p>Add a short bio so members can see who you are and feel confident vouching for you.</p>
+  {% include "core/_button.html" with href=profile_form_url label="Complete community profile" variant="primary" only %}
+</section>

@@ -4,7 +4,7 @@ from django.core.validators import URLValidator
 from django.urls import reverse
 from django.utils.html import format_html
 
-from . import linkedin_short_links, services, shared_links
+from . import linkedin_short_links, services
 
 VOUCH_WARNING = (
     "If you know this person, vouch only if you trust them to join. "
@@ -186,86 +186,37 @@ class SlackProfileForm(forms.Form):
         return value
 
 
-class VouchLinksForm(SlackProfileForm):
-    """The profile the applicant chooses to share with Slack members."""
+#: The consent a vouch link asks for (owner wording: the community profile is
+#: the one profile, shared per request, never edited on the request page).
+VOUCH_PROFILE_CONSENT_LABEL = (
+    "Show my name, bio and profile links from my community profile on my vouch page, "
+    "so Slack members can recognize me."
+)
+VOUCH_PROFILE_CONSENT_ERROR = (
+    "Confirm that Slack members can see your community profile on your vouch page."
+)
 
-    display_name = forms.CharField(
-        label="Display name",
-        required=False,
-        max_length=shared_links.DISPLAY_NAME_MAX,
-        widget=forms.TextInput(attrs={"class": "field-input", "autocomplete": "name"}),
-    )
-    linkedin_url = forms.CharField(
-        label="LinkedIn profile URL",
-        required=False,
-        max_length=services.LINKEDIN_URL_MAX,
-        help_text="Copy the link from View profile, such as https://www.linkedin.com/in/your-name/.",
-        widget=forms.TextInput(
-            attrs={"class": "field-input", "inputmode": "url", "autocomplete": "url"}
-        ),
-    )
-    github_url = forms.CharField(
-        label="GitHub profile URL",
-        required=False,
-        max_length=shared_links.URL_MAX,
-        help_text="Example: https://github.com/your-name",
-        widget=forms.URLInput(attrs={"class": "field-input", "inputmode": "url"}),
-    )
-    x_url = forms.CharField(
-        label="X profile",
-        required=False,
-        max_length=shared_links.URL_MAX,
-        help_text="Paste https://x.com/your_handle or enter @your_handle.",
-        widget=forms.TextInput(attrs={"class": "field-input"}),
-    )
-    public_profile_consent = forms.BooleanField(
-        label="My display name, bio and profile links will be public on my vouch page so Slack "
-        "members can recognize me.",
-        error_messages={"required": "Confirm that Slack members can see your vouch profile."},
-        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
-    )
-    field_order = (
-        "display_name",
-        "about_me",
-        "linkedin_url",
-        "github_url",
-        "x_url",
-        "personal_website_url",
-        "public_profile_consent",
-    )
 
-    def __init__(self, *args, **kwargs):
+class JoinRulesForm(forms.Form):
+    """The method pages' one form: the community rules, and (for a vouch link) the sharing consent.
+
+    Each dedicated join page (/community/slack/join/vouch/, /join/linkedin/)
+    asks only what its method needs: the three rules boxes the first time the
+    person opens a Slack request, and the consent to show the community
+    profile on the vouch page. No profile fields: the profile is completed
+    where every member edits it.
+    """
+
+    def __init__(self, *args, ask_rules: bool = True, ask_consent: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["personal_website_url"].help_text = ""
-
-    def _clean_link(self, field, cleaner):
-        value = self.cleaned_data[field]
-        if not value:
-            return ""
-        try:
-            return cleaner(value)
-        except ValueError as error:
-            raise forms.ValidationError(str(error)) from None
-
-    def clean_linkedin_url(self):
-        return self._clean_link("linkedin_url", shared_links.clean_linkedin_profile)
-
-    def clean_github_url(self):
-        return self._clean_link("github_url", shared_links.clean_github_profile)
-
-    def clean_x_url(self):
-        return self._clean_link("x_url", shared_links.clean_x_profile)
-
-    def clean_personal_website_url(self):
-        return self._clean_link("personal_website_url", shared_links.clean_website)
-
-    def profile_answers(self):
-        """Keep only posted profile values, including the explicit consent."""
-        return {
-            name: self.cleaned_data[name]
-            for name in self.field_order
-            if self.add_prefix(name) in self.data
-        }
+        if ask_rules:
+            self.fields.update(rules_acknowledgement_fields())
+        if ask_consent:
+            self.fields["public_profile_consent"] = forms.BooleanField(
+                label=VOUCH_PROFILE_CONSENT_LABEL,
+                error_messages={"required": VOUCH_PROFILE_CONSENT_ERROR},
+                widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+            )
 
 
 #: The existing community docs the join form's three rules boxes link to (the

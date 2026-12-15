@@ -23,5 +23,5 @@
     {% include "core/_button.html" with tag="button" type="submit" label="Send the link again" variant="secondary" %}
   </div>
 </form>
-<p>Wrong address? <a href="{% if handler.kind == 'slack' %}/slack?join=1#join{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>
+<p>Wrong address? <a href="{% if handler.kind == 'slack' %}{% url 'slack-access:join' %}{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>
 {% endblock %}

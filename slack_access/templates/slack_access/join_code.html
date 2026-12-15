@@ -1,0 +1,49 @@
+{% extends "public/text_page.html" %}
+{% load design_system slack_access_forms %}
+{% comment %}
+  The join-code page (slack-access:join-code): the third way into Slack, for
+  someone who received a code during a stream or a course session. One primary
+  action per state. Private (no-store): it may carry a code, a CSRF token and
+  the viewer's own account state. The code is typed, never echoed by the server.
+{% endcomment %}
+{% block document_title %}<title>Join Slack with a code · DataTalks.Club</title>{% endblock %}
+{% block document_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block title %}Join DataTalks.Club Slack with a code{% endblock %}
+{% block lede %}
+  {% if user.is_authenticated %}
+    Enter the code shared during the event. We'll email you a personal Slack invitation, valid for 24 hours.
+  {% else %}
+    Joining starts from your free DataTalks.Club account: the invitation is bound to it. After you create your account or sign in, you come straight back here to enter your code.
+  {% endif %}
+{% endblock %}
+{% block content %}
+{% if error %}
+  <section class="a11y-error-summary" role="alert" aria-labelledby="slack-join-code-error-title" tabindex="-1" data-focus-error-summary>
+    <h2 id="slack-join-code-error-title">This code could not be used</h2>
+    <p>{{ error }}</p>
+  </section>
+{% endif %}
+{% if verify_url %}
+  <div class="callout callout-attention" role="note">
+    <p><a href="{{ verify_url }}">Confirm your email address</a>, then enter the code again.</p>
+  </div>
+{% endif %}
+{% if user.is_authenticated %}
+  <form method="post" class="cmp-form" novalidate data-join-code>
+    {% csrf_token %}
+    {% include "accessibility/error_summary.html" with form=form error_only_field="code" only %}
+    <div class="cmp-form-fields">
+      {% render_slack_fields form %}
+    </div>
+    <div class="cmp-form-actions">
+      {% include "core/_button.html" with tag="button" type="submit" label="Send my Slack invitation" variant="primary" %}
+    </div>
+  </form>
+{% else %}
+  <div class="cmp-form-actions">
+    {% button "Create a free account" variant="primary" href=signup_url data_join_code_signup=True %}
+    <p>Already have an account? <a href="{{ login_url }}" data-join-code-signin>Sign in</a></p>
+  </div>
+{% endif %}
+<p class="fineprint">No code? <a href="{% url 'slack-access:join' %}">Choose another way to join</a>.</p>
+{% endblock %}

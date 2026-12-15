@@ -1,4 +1,22 @@
-"""Consent and public profile snapshots for Slack vouch requests."""
+"""Per-request consent to show the community profile on a Slack vouch page.
+
+The community profile (``LearnerProfile`` and the account's name) is the one
+editable source (Account settings, the welcome form). A vouch page never reads
+it directly: it shows only the values the applicant approved for that request,
+stored as a consent record on the request (``Application.vouch_*`` and its
+``SharedLink`` rows) when the applicant confirmed them. The record has no
+editor: it is written from the profile by ``consent`` alone, so a later private
+edit to the profile is not shared until the applicant confirms again
+(``changed`` tells the request page the record is behind).
+
+Legacy records keep what their applicant approved at the time: a request with
+``vouch_profile_consented_at`` shows its approved values, and an older request
+that only shared a LinkedIn profile keeps showing that one link.
+
+Only public profile fields travel: the display name, the bio and the four
+profile links. The address, company, country and every other profile field
+never reach a vouch page.
+"""
 
 from __future__ import annotations
 
@@ -22,6 +40,15 @@ CONSENT_FIELD = "public_profile_consent"
 URL_MAX = 200
 BIO_MAX = 2000
 DISPLAY_NAME_MAX = 150
+#: The profile values a vouch page may show, in form order.
+APPROVED_FIELDS = (
+    "display_name",
+    "about_me",
+    "linkedin_url",
+    "github_url",
+    "x_url",
+    "personal_website_url",
+)
 _UNSAFE = re.compile(r"[\s\x00-\x1f\x7f\\]")
 _GITHUB_USER = re.compile(r"/([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/?")
 _GITHUB_RESERVED = frozenset(
@@ -164,45 +191,42 @@ def shared_rows_for_outer_ref():
     return SharedLink.objects.filter(application_id=OuterRef("pk"), kind__in=_LINK_FIELDS.values())
 
 
-def listed(application: Application) -> list[dict[str, str]]:
-    if application.shared_links_saved_at is None or not getattr(
-        application, "_has_shared_links", True
-    ):
-        return []
-    rows = _shared_rows(application)
-    if application.vouch_profile_consented_at is None:
-        # Older requests could explicitly share a LinkedIn profile on its own.
-        rows = rows.filter(kind=SharedLink.Kind.LINKEDIN)
-    urls = dict(rows.values_list("kind", "url"))
-    return [
-        {"kind": kind, "label": kind.label, "url": url, "text": re.sub(r"^https?://", "", url)}
-        for kind in _LINK_FIELDS.values()
-        if (url := urls.get(kind))
-    ]
+def canonical_values(user: Any) -> dict[str, str]:
+    """The community profile's shareable values, cleaned: name, bio and links.
 
+    A link the profile stored before it was validated, or that fails its
+    profile cleaner now, is left out rather than shown.
+    """
 
-def account_initial(user: Any) -> dict[str, str]:
-    """Prefill the owner's editor so they can review what they want to share."""
     profile = request_details.profile_initial(user, include_github=True)
-    values = {
-        "display_name": user.get_full_name().strip()[:DISPLAY_NAME_MAX],
-        "about_me": profile["about_me"],
+    values: dict[str, str] = {
+        "display_name": (user.get_full_name() or "").strip()[:DISPLAY_NAME_MAX],
+        "about_me": str(profile.get("about_me", "") or "").strip()[:BIO_MAX],
     }
     for field, cleaner in _CLEANERS.items():
-        if profile[field]:
-            try:
-                values[field] = cleaner(profile[field])
-            except ValueError:
-                continue
+        value = str(profile.get(field, "") or "").strip()
+        try:
+            values[field] = cleaner(value) if value else ""
+        except ValueError:
+            values[field] = ""
     return values
 
 
-def initial(application: Application, user: Any) -> dict[str, str]:
+def profile_is_complete(user: Any) -> bool:
+    """Whether the community profile has its bio: the site's own "profile step done" rule."""
+
+    return bool(request_details.profile_initial(user)["about_me"].strip())
+
+
+def approved_values(application: Application) -> dict[str, str]:
+    """What the applicant approved for this request; empty without consent.
+
+    A legacy consented record is what it is: the values approved when the
+    applicant confirmed, which stay visible until a new confirmation.
+    """
+
     if application.vouch_profile_consented_at is None:
-        values = account_initial(user)
-        if links := listed(application):
-            values["linkedin_url"] = links[0]["url"]
-        return values
+        return {}
     if application.shared_links_saved_at is None or not getattr(
         application, "_has_shared_links", True
     ):
@@ -214,6 +238,49 @@ def initial(application: Application, user: Any) -> dict[str, str]:
         "about_me": application.vouch_bio,
         **{field: urls.get(kind, "") for field, kind in _LINK_FIELDS.items()},
     }
+
+
+def changed(user: Any, application: Application) -> bool:
+    """Whether the community profile differs from what the applicant approved.
+
+    Only a consented request can be behind; the comparison covers every
+    approved field, so any later edit (a new link, a changed bio) waits for a
+    new confirmation before members see it.
+    """
+
+    approved = approved_values(application)
+    if not approved:
+        return False
+    canonical = canonical_values(user)
+    return any(approved[name] != canonical[name] for name in APPROVED_FIELDS)
+
+
+def listed(application: Application) -> list[dict[str, str]]:
+    """The approved links a vouch page shows, in form order.
+
+    Without the profile consent only an older request's explicitly shared
+    LinkedIn profile counts, never a link from the community profile.
+    """
+
+    if application.vouch_profile_consented_at is None:
+        if application.shared_links_saved_at is None or not getattr(
+            application, "_has_shared_links", True
+        ):
+            return []
+        approved = {"linkedin_url": ""}
+        urls = dict(
+            _shared_rows(application)
+            .filter(kind=SharedLink.Kind.LINKEDIN)
+            .values_list("kind", "url")
+        )
+        approved["linkedin_url"] = urls.get(SharedLink.Kind.LINKEDIN, "")
+    else:
+        approved = approved_values(application)
+    return [
+        {"kind": kind, "label": kind.label, "url": url, "text": re.sub(r"^https?://", "", url)}
+        for field, kind in _LINK_FIELDS.items()
+        if (url := approved.get(field))
+    ]
 
 
 def submitted_links(values: Mapping[str, Any]) -> list[tuple[SharedLink.Kind, str]]:
@@ -267,11 +334,26 @@ def submitted_profile_fields(values: Mapping[str, Any]) -> dict[str, Any]:
     return _profile_fields(bio.strip(), values)
 
 
-def save(user: Any, values: Mapping[str, Any]) -> int:
-    """Save the owner's submitted profile and vouch snapshot under the decision locks."""
-    bio = values.get("about_me")
-    if values.get(CONSENT_FIELD) is not True or not isinstance(bio, str) or not bio.strip():
-        raise PermissionDenied("Confirm which profile information members can see.")
+def creation_consent(user: Any) -> dict[str, Any]:
+    """The full consent record for a request opened with the vouch page's consent.
+
+    The first approval is a real approval: the community profile as it is at
+    that moment, values included, so a sponsor sees the name and bio at once
+    and no "share again" step follows. A request that already existed keeps
+    its own record (``consent`` below writes it under the decision locks).
+    """
+
+    canonical = canonical_values(user)
+    return _profile_fields(canonical["about_me"], canonical)
+
+
+def consent(user: Any) -> None:
+    """Record the applicant's consent: the community profile as it is now.
+
+    The only writer of the request's consent record. Runs under the same
+    decision locks as a vouch, for a request that still waits for one.
+    """
+
     with transaction.atomic():
         services._lock()
         application = services._locked_application_with_standing(
@@ -282,13 +364,11 @@ def save(user: Any, values: Mapping[str, Any]) -> int:
         services._check_annotated_standing(
             user, application, allow_banned=application.state != Application.State.PENDING
         )
-        # An empty slot in the sharing editor removes it from the request.
-        # A previously private link can also have an empty slot here.
-        request_details.save_profile(
-            user, {field: value for field, value in values.items() if value}
+        values = canonical_values(user)
+        Application.objects.filter(pk=application.pk).update(
+            **_profile_fields(values["about_me"], values)
         )
-        Application.objects.filter(pk=application.pk).update(**_profile_fields(bio, values))
-        return _write_links(application, values, replace_existing=True)
+        _write_links(application, values, replace_existing=True)
 
 
 def save_submitted_profile(

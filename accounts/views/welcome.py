@@ -86,6 +86,10 @@ def _social_prefill_initial(user, profile) -> dict:
 
 @login_required
 def welcome(request):
+    from urllib.parse import urlsplit
+
+    from slack_access.join_methods import join_paths
+
     next_url = safe_next_url(request, request.POST.get("next") or request.GET.get("next"), "")
     onboarding = (request.POST.get("onboarding") or request.GET.get("onboarding")) == "1"
     # The signup step requires opting in to course and community emails
@@ -129,12 +133,20 @@ def welcome(request):
             ask_newsletter=ask_newsletter,
         )
 
+    # The Slack join pages send the person here to add their bio ("One more
+    # step", #670): the same canonical editor, led by the bio, focused, and
+    # returning to the vouch link on save. Every field stays optional, so the
+    # course-only registration fields never block a Slack join.
+    slack_return = bool(next_url) and urlsplit(next_url).path in join_paths()
+    if slack_return:
+        form.fields["about_me"].widget.attrs["autofocus"] = ""
     context = {
         "form": form,
         "country_options": about_you_country_options(),
         "next_url": next_url,
         "onboarding": onboarding,
         "profile_complete": not missing_required_fields(profile),
+        "slack_return": slack_return,
     }
     return render(request, "account/welcome.html", context)
 

@@ -1,0 +1,208 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+
+{% block title %}
+  Slack join codes · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <p class="mono-label mono-label-indigo">
+      Studio · Slack
+    </p>
+    <h1>
+      Slack join codes
+    </h1>
+    <p class="admin-lede">
+      Share a code during a course or live stream so people can join without a vouch or
+      LinkedIn review.
+    </p>
+    <p><a href="{% url 'studio:slack-review' %}">Slack applications</a> · <a href="{% url 'studio:slack-member-joins' %}">Slack join checks</a> · <a href="{% url 'studio:slack-destination' %}">Upstream Slack invite</a></p>
+  </div>
+{% endblock %}
+
+{% block extra_styles %}
+  /* Seven columns do not fit a phone. Below the design system's narrow
+     breakpoint each code stacks, as the partner-code table does: the row is a
+     block led by its label, and every other cell prints its column heading
+     above its value. The heading row stays in the page for a screen reader. */
+  @media (max-width: 35.99rem) {
+    .join-code-table,
+    .join-code-table :is(tbody, tr, th, td) {
+      display: block;
+      min-width: 0;
+    }
+
+    .join-code-table thead {
+      clip-path: inset(50%);
+      height: 1px;
+      overflow: hidden;
+      position: absolute;
+      white-space: nowrap;
+      width: 1px;
+    }
+
+    .join-code-table tbody tr {
+      border-bottom: var(--rule);
+      padding-block: var(--space-3);
+    }
+
+    .join-code-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+
+    .join-code-table th,
+    .join-code-table td {
+      border-bottom: 0;
+      padding: 0;
+    }
+
+    .join-code-table td {
+      margin-top: var(--space-2);
+    }
+
+    .join-code-table td[data-label]::before {
+      color: var(--muted);
+      content: attr(data-label);
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+  }
+{% endblock %}
+
+{% block content %}
+  {% if field_errors %}
+    <section class="a11y-error-summary" role="alert" aria-labelledby="join-code-error-title" tabindex="-1" data-focus-error-summary>
+      <h2 id="join-code-error-title">The code was not created</h2>
+      <ul class="admin-list">
+        {% for field, error in field_errors.items %}
+          <li><a href="#join-code-{{ field }}">{{ error }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if saved == 'created' %}
+    <p role="status">The code was created. It is never displayed again: share it yourself, and it works during the window you chose.</p>
+  {% elif saved == 'disabled' %}
+    <p role="status">The code is disabled and no longer works.</p>
+  {% elif saved == 'enabled' %}
+    <p role="status">The code is enabled again.</p>
+  {% endif %}
+
+  <section class="admin-section" aria-labelledby="join-code-list-heading">
+    <div class="admin-section-head">
+      <h2 id="join-code-list-heading">Codes</h2>
+      <p class="mono-note">{{ codes|length }} record{{ codes|length|pluralize }} · <a href="#create-join-code">Create a code</a></p>
+    </div>
+    {% if codes %}
+      <div class="admin-scroll" tabindex="0" role="region" aria-label="Slack join codes">
+        <table class="admin-table join-code-table">
+          <thead>
+            <tr>
+              <th scope="col">Label</th>
+              <th scope="col">Status</th>
+              <th scope="col">Window ({{ page_timezone }})</th>
+              <th scope="col">Joins</th>
+              <th scope="col">Reserved</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in codes %}
+              <tr>
+                <th scope="row">{{ row.code.label }}</th>
+                <td data-label="Status">
+                  <span class="status-pill{% if row.status == 'active' %} status-pill-live{% endif %}">{{ row.status_label }}</span>
+                </td>
+                <td data-label="Window ({{ page_timezone }})">
+                  {{ row.code.starts_at|date:"j M Y, H:i" }} –<br>
+                  {{ row.code.expires_at|date:"j M Y, H:i" }}
+                </td>
+                <td data-label="Joins">
+                  {% if row.unlimited %}
+                    {{ row.code.joined_count }} <span class="mono-note">(unlimited)</span>
+                  {% else %}
+                    {{ row.code.joined_count }} of {{ row.code.max_joins }}
+                  {% endif %}
+                </td>
+                <td data-label="Reserved">{{ row.code.reserved_count }}</td>
+                <td data-label="Actions">
+                  {% if row.status == 'expired' %}
+                    <span class="mono-note">None</span>
+                  {% elif row.code.enabled %}
+                    <form method="post" action="{% url 'studio:slack-join-code-disable' row.code.id %}">
+                      {% csrf_token %}
+                      {% include "core/_button.html" with tag="button" type="submit" label="Disable early" variant="secondary" %}
+                    </form>
+                  {% else %}
+                    <form method="post" action="{% url 'studio:slack-join-code-enable' row.code.id %}">
+                      {% csrf_token %}
+                      {% include "core/_button.html" with tag="button" type="submit" label="Enable" variant="secondary" %}
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="admin-empty">
+        No join codes yet. <a href="#create-join-code">Create the first code</a>.
+      </p>
+    {% endif %}
+  </section>
+
+  <section class="admin-section" id="create-join-code" aria-labelledby="create-join-code-heading">
+    <div class="admin-section-head">
+      <h2 id="create-join-code-heading">Create a code</h2>
+    </div>
+    <p class="admin-lede">Save your chosen code before you submit: this page never displays it again. Share it yourself, and it admits people during the window you set.</p>
+    <form class="admin-form" method="post" action="{% url 'studio:slack-join-codes' %}" autocomplete="off">
+      {% csrf_token %}
+      <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+      <div class="cmp-form-fields">
+        <div class="field">
+          <label class="field-label" for="join-code-code">Code <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
+          <input class="field-input" id="join-code-code" name="code" type="text" required autocomplete="off" spellcheck="false" maxlength="100" aria-describedby="join-code-code-help">
+          <p class="a11y-help" id="join-code-code-help">What people type on the join page, for example <code>stream-dec-15</code>. It is never displayed again after creation.</p>
+          {% if field_errors.code %}<p class="a11y-error">{{ field_errors.code }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label class="field-label" for="join-code-label">Label <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
+          <input class="field-input" id="join-code-label" name="label" type="text" required maxlength="120" value="{{ form.label.value|default:'' }}" aria-describedby="join-code-label-help">
+          <p class="a11y-help" id="join-code-label-help">For staff eyes only, for example “ML Zoomcamp week 12 stream”.</p>
+          {% if field_errors.label %}<p class="a11y-error">{{ field_errors.label }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label class="field-label" for="join-code-starts-at">Starts <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
+          <input class="field-input" id="join-code-starts-at" name="starts_at" type="datetime-local" required step="60" value="{{ form.starts_at.value|default:'' }}" aria-describedby="join-code-starts-at-help">
+          <p class="a11y-help" id="join-code-starts-at-help">In {{ page_timezone }}, the same clock the table above uses.</p>
+          {% if field_errors.starts_at %}<p class="a11y-error">{{ field_errors.starts_at }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label class="field-label" for="join-code-expires-at">Ends <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
+          <input class="field-input" id="join-code-expires-at" name="expires_at" type="datetime-local" required step="60" value="{{ form.expires_at.value|default:'' }}" aria-describedby="join-code-expires-at-help">
+          <p class="a11y-help" id="join-code-expires-at-help">In {{ page_timezone }}. After this moment the code stops working.</p>
+          {% if field_errors.expires_at %}<p class="a11y-error">{{ field_errors.expires_at }}</p>{% endif %}
+        </div>
+        <div class="field">
+          <label class="field-label" for="join-code-max-joins">Join limit</label>
+          <input class="field-input" id="join-code-max-joins" name="max_joins" type="number" min="1" step="1" inputmode="numeric" value="{{ form.max_joins.value|default:'' }}" aria-describedby="join-code-max-joins-help">
+          <p class="a11y-help" id="join-code-max-joins-help">Leave empty for unlimited uses. A use is consumed only when a person actually joins Slack; reserved spots that never join are released.</p>
+          {% if field_errors.max_joins %}<p class="a11y-error">{{ field_errors.max_joins }}</p>{% endif %}
+        </div>
+      </div>
+      <div class="admin-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label="Create code" variant="primary" %}
+      </div>
+    </form>
+  </section>
+{% endblock %}

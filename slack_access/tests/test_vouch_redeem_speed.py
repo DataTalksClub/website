@@ -229,7 +229,7 @@ class VouchRedeemSpeedTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        self.assertContains(response, "Ask a member to vouch")
         # Non-member pending GET skips current_member() and SharedLink reads via
         # _own_application() EXISTS annotations.
         self.assertFalse(
@@ -363,6 +363,9 @@ class VouchRedeemSpeedTests(TestCase):
                     "slack-access:redeem",
                     "slack-access:application",
                     "slack-access:invite",
+                    "slack-access:join-vouch",
+                    "slack-access:join-linkedin",
+                    "slack-access:join-code",
                 }
             ),
         )
@@ -566,7 +569,7 @@ class RequestPageStandbyTests(TransactionTestCase):
     def test_pending_request_reads_two_standby_statements(self):
         services.apply(self.applicant)
         response, routed = self._get(self.applicant)
-        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        self.assertContains(response, "Ask a member to vouch")
         statements = _after_auth(routed)
         # The entry's member state and the request row (evidence joined, ban,
         # membership and shared-link flags annotated).
@@ -611,7 +614,7 @@ class RequestPageStandbyTests(TransactionTestCase):
     def test_without_a_request_or_signup_the_page_still_leads_to_the_join_form(self):
         response, _routed = self._get(_person("rp-stranger"))
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/slack?join=1#join")
+        self.assertEqual(response["Location"], "/community/slack/join/")
 
     def test_request_row_rides_the_caught_up_standby_after_a_write(self):
         """A GET that already wrote reads its request row from the caught-up standby."""
@@ -636,7 +639,7 @@ class RequestPageStandbyTests(TransactionTestCase):
             around=lambda: patch.object(onboarding_services, "member_state", write_then_read),
         )
         self.assertEqual(wrote, [True])
-        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        self.assertContains(response, "Ask a member to vouch")
         primary = [sql for alias, sql in _after_auth(routed) if alias == "primary"]
         reads = [sql for alias, sql in _after_auth(routed) if alias == "standby"]
         self.assertTrue(

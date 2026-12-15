@@ -1,16 +1,15 @@
 {% load static %}
 {% comment %}
-  The first way a pending Slack request gets approved (#670): the applicant's
-  own vouch link, and a sample post that carries it.
-
-  The vouch link opens the applicant's shared profile and the vouch action.
-  The optional sample post uses the same link.
+  The applicant's ready-to-copy vouch link (#670), with the sample post that
+  carries it. "One more step" sits above it while the community profile has
+  no bio; the profile itself is never edited here (one source of truth).
 
   The copy buttons are added by JavaScript. The link is selectable without
   JavaScript or when clipboard access fails.
 {% endcomment %}
-<h2>Option 1: ask a member to vouch for you</h2>
-<p>Share your vouch link with a DataTalks.Club Slack member. They can look at your vouch profile before deciding.</p>
+<h2 id="vouch-link">Your vouch link</h2>
+{% if not profile_complete %}{% include "slack_access/_vouch_one_more_step.html" %}{% endif %}
+<p>Share it with a DataTalks.Club Slack member. They see your community profile before they decide, so a short bio helps.</p>
 <div class="prose" data-vouch-copy>
   <template>{% include "core/_button.html" with tag="button" type="button" label="Copy vouch link" variant="secondary" only %}</template>
   <div data-vouch-url-fallback>
@@ -21,24 +20,21 @@
   </div>
   <span class="sr-only" role="status"></span>
 </div>
-<div class="faq-panel panel panel-outlined">
-  {% include "slack_access/_shared_links_fold.html" %}
-  <details class="faq-fold" data-vouch-copy>
-    <summary class="faq-fold-summary">
-      <h3 class="faq-question-title">Sample post to ask for a vouch</h3>
-      <span class="faq-fold-marker" aria-hidden="true"></span>
-    </summary>
-    <div class="prose faq-answer">
-      {# One paragraph per copied line, written tight: the script copies each line's own text. #}
-      <blockquote data-copy-value>
-        <p>Hey everyone! I'm [name], and I [say a little about what you do].</p>
-        <p>I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].</p>
-        <p>If you're already a member and feel comfortable vouching for me, could you use the link below?</p>
-        <p>{{ vouch_url }}</p>
-      </blockquote>
-      <template>{% include "core/_button.html" with tag="button" type="button" label="Copy sample post" variant="secondary" compact=True %}</template>
-      <span class="sr-only" role="status"></span>
-    </div>
-  </details>
-</div>
+<details class="faq-fold" data-vouch-copy>
+  <summary class="faq-fold-summary">
+    <h3 class="faq-question-title">Sample post to ask for a vouch</h3>
+    <span class="faq-fold-marker" aria-hidden="true"></span>
+  </summary>
+  <div class="prose faq-answer">
+    {# One paragraph per copied line, written tight: the script copies each line's own text. #}
+    <blockquote data-copy-value>
+      <p>Hey everyone! I'm [name], and I [say a little about what you do].</p>
+      <p>I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].</p>
+      <p>If you're already a member and feel comfortable vouching for me, could you use the link below?</p>
+      <p>{{ vouch_url }}</p>
+    </blockquote>
+    <template>{% include "core/_button.html" with tag="button" type="button" label="Copy sample post" variant="secondary" compact=True %}</template>
+    <span class="sr-only" role="status"></span>
+  </div>
+</details>
 <script src="{% static 'slack_access/vouch_sharing.js' %}" defer></script>

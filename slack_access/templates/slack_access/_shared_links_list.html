@@ -1,9 +1,14 @@
-{% if own_view %}
-  <h2 id="slack-vouch-profile-heading">Your vouch profile</h2>
-  {% if name %}<p><strong>{{ name }}</strong></p>{% endif %}
-{% else %}
-  <h2 id="slack-vouch-profile-heading">{{ name|default:"About the applicant" }}</h2>
+{% comment %}
+  What a vouch page shows of the applicant (#670): only the community profile
+  values the applicant approved for this request (name, bio, links), never the
+  profile's other fields. The applicant's own view adds one action: complete
+  the profile, or share it again.
+{% endcomment %}
+<h2 id="slack-vouch-profile-heading">{% if own_view %}Your community profile as members see it{% elif name %}{{ name }}{% else %}About the applicant{% endif %}</h2>
+{% if own_view and profile_stale %}
+  <p role="status">Your community profile changed since you approved it. Members see the version you approved until you share it again.</p>
 {% endif %}
+{% if name %}<p><strong>{{ name }}</strong></p>{% endif %}
 {% if bio %}
   <p>{{ bio|linebreaksbr }}</p>
 {% endif %}
@@ -25,17 +30,13 @@
 {% endif %}
 {% if not profile_shared %}
   {% if own_view %}
-    <p>Review and share your profile so Slack members can see it here.</p>
+    <p>Members do not see your community profile yet. Share it when you get your vouch link.</p>
   {% elif links %}
-    <p>The applicant has shared a profile link. Ask them to complete their vouch profile for more context.</p>
+    <p>The applicant has shared one profile link. Ask them to share their community profile for more context.</p>
   {% else %}
-    <p>The applicant hasn’t shared a vouch profile yet. Ask them to complete it before you decide.</p>
+    <p>The applicant hasn't shared a community profile yet. Ask them to complete it before you decide.</p>
   {% endif %}
 {% endif %}
-{% if edit_url %}
-  {% if profile_shared %}
-    {% include "core/_button.html" with href=edit_url label="Edit your vouch profile" variant="primary" only %}
-  {% else %}
-    {% include "core/_button.html" with href=edit_url label="Complete your vouch profile" variant="primary" only %}
-  {% endif %}
+{% if own_view and own_action_url %}
+  {% include "core/_button.html" with href=own_action_url label=own_action_label variant="primary" only %}
 {% endif %}

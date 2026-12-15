@@ -30,6 +30,10 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("slack_access.MemberJoinEvent", "matched_user", "reparent"),
     AccountRelationSpec("slack_access.MemberJoinEvent", "outcome_recorded_by", "provenance_alias"),
     AccountRelationSpec("slack_access.JoinFlowAppeal", "decided_by", "provenance_alias"),
+    # A Slack join code's creator is staff provenance, like a partner code's.
+    # The seats kept per request (SlackJoinCodeUse) carry no account of their
+    # own: they follow the reparented Application they belong to.
+    AccountRelationSpec("slack_access.SlackJoinCode", "created_by", "provenance_alias"),
     AccountRelationSpec(
         "accounts.User_groups",
         "user",

@@ -1,0 +1,44 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The LinkedIn method's page (/community/slack/join/linkedin/, #670). One
+  state, one form: the community rules once, then the post's code and the
+  review form. No profile step: the post is the evidence.
+{% endcomment %}
+{% load slack_access_forms design_system %}
+{% block document_title %}<title>Verify with LinkedIn · Join DataTalks.Club Slack · DataTalks.Club</title>{% endblock %}
+{% block document_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block title %}Verify with LinkedIn{% endblock %}
+{% block content %}
+<p class="fineprint"><a href="{% url 'slack-access:join' %}">Back to all ways to join</a></p>
+{% if state == "member" %}
+  <h2>You're already in Slack</h2>
+  {% include "slack_access/_member_actions.html" with workspace_url=workspace_url only %}
+{% elif state == "status" %}
+  {% include "slack_access/_request_status.html" %}
+  {% include "slack_access/_join_methods.html" %}
+{% elif state == "form" %}
+  <p>To open your Slack request, read the three community documents every member follows, then confirm. The community team reviews your post.</p>
+  <form method="post" class="cmp-form" novalidate>
+    {% csrf_token %}
+    {% for name, value in hidden.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    {% if form.is_bound %}
+      {% include "accessibility/error_summary.html" with form=form only %}
+    {% endif %}
+    {% if partner_code %}
+      <p class="fineprint">Partner code: <strong>{{ partner_code.code }}</strong></p>
+    {% endif %}
+    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+    <div class="cmp-form-fields">
+      {% render_slack_fields form %}
+    </div>
+    <div class="cmp-form-actions">
+      {% include "core/_button.html" with tag="button" type="submit" label="Get my verification code" variant="primary" %}
+    </div>
+  </form>
+  <p class="fineprint">Know a member? <a href="{% url 'slack-access:join-vouch' %}">Ask a member to vouch</a>.</p>
+{% else %}
+  <p>When the community team verifies your post, we'll email you a single-use invitation valid for 24 hours.</p>
+  {% include "slack_access/_linkedin_route.html" %}
+  <p class="fineprint">Know a member? <a href="{% url 'slack-access:join-vouch' %}">Ask a member to vouch</a>.</p>
+{% endif %}
+{% endblock %}

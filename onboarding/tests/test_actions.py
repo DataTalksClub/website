@@ -92,10 +92,10 @@ def _ready_member(email: str, *, bio: bool = True, confirmed: bool = True) -> Us
 
 
 def _slack_join(client: Client, email: str, **extra: str) -> Any:
-    """Start a Slack request the only way there is now (AC revisions 4-5).
+    """Start a Slack request the only way there is now (#670).
 
     Signed in on an account whose address is not verified yet, posting the
-    Join Slack form on ``/slack?join=1``: the confirmation link goes to it.
+    vouch method's one form: the confirmation link completes it.
     """
 
     user = User.objects.filter(email=email).first()
@@ -104,9 +104,8 @@ def _slack_join(client: Client, email: str, **extra: str) -> Any:
         EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     client.force_login(user)
     return client.post(
-        "/slack?join=1",
+        "/community/slack/join/vouch/",
         {
-            **PROFILE,
             "public_profile_consent": "on",
             "rules_guidelines": "on",
             "rules_asking": "on",

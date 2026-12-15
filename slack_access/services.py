@@ -24,7 +24,7 @@ from accounts_ext.models import IdentityState
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
-from . import graph, moderator_decisions
+from . import graph, join_codes, moderator_decisions
 from .invitation_delivery import invite_digest, issue_invite
 from .models import (
     Application,
@@ -135,42 +135,6 @@ def _save_with_decision(instance, update_fields, *, application, actor, action):
         raw=False,
         using=alias,
     )
-
-
-def save_shared_links(user, values):
-    """``shared_links.save``: the owner's vouch profile, with fewer primary round trips.
-
-    Same checks, order and errors. On PostgreSQL the profile write, the
-    request's snapshot update and the link rewrite are one data-modifying
-    ``WITH`` (the profile half is ``application_writes``' upsert), so the POST
-    spends the graph lock, the locked read and that statement instead of up to
-    six. The link ``DELETE`` and ``INSERT`` share one snapshot, so the delete
-    never sees the rows the same statement inserts: it spares the submitted
-    pairs and the insert is ``ON CONFLICT DO NOTHING``, so re-saving a stored
-    link does not trip the unique constraint. Elsewhere it is
-    ``shared_links.save`` itself.
-    """
-
-    from . import shared_links
-
-    if not combined_writes():
-        return shared_links.save(user, values)
-    bio = values.get("about_me")
-    if (
-        values.get(shared_links.CONSENT_FIELD) is not True
-        or not isinstance(bio, str)
-        or not bio.strip()
-    ):
-        raise PermissionDenied("Confirm which profile information members can see.")
-    with transaction.atomic():
-        _lock()
-        application = _locked_application_with_standing(user)
-        if application is None or not shared_links.awaiting(application):
-            raise PermissionDenied("This request no longer shows a profile to members.")
-        _check_annotated_standing(
-            user, application, allow_banned=application.state != Application.State.PENDING
-        )
-        return _write_shared_profile(user, application, bio, values)
 
 
 def _write_shared_profile(user, application, bio, values):
@@ -1105,6 +1069,11 @@ def reissue(user):
     application = _approved_application(user)
     if application.approval_source in {Application.VOUCH_APPROVAL, Application.VOUCH_RENEWAL}:
         raise PermissionDenied("This invitation cannot be reissued from the request page.")
+    if application.approval_source == Application.JOIN_CODE:
+        # A join code's invitations are time-boxed and capped (join_codes): the
+        # applicant re-enters the code on its page, which rechecks both, so a
+        # lapsed seat or a revoked code cannot be refreshed from here.
+        raise PermissionDenied("Enter your join code again to get a new invitation.")
     status = application.invite_status()
     if status == "used":
         raise PermissionDenied("This invitation was already used.")
@@ -1345,6 +1314,20 @@ def observe_join(slack_user_id, email="", inviter_slack_id="", joined_at=None, h
         if application.state == Application.State.APPROVED:
             application.state = Application.State.JOINED
         application.save(update_fields=["joined_at", "redirect_digest", "state", "vouch_key"])
+    if (
+        not historical
+        and application is not None
+        and application.join_code_id is not None
+        and application.state == Application.State.JOINED
+    ):
+        # A genuine join finalizes the application's join-code seat in this
+        # same transaction: the deduction commits and rolls back with the
+        # join, and a redelivered event cannot deduct twice (``joins``
+        # returns the stored row before ``observe_join`` runs). Requests
+        # approved on another route carry no code and skip this; so do a
+        # historical baseline import, an ambiguous identity (``application``
+        # is ``None``) and an unapproved request (state is not ``joined``).
+        join_codes.confirm_code_join(application=application)
     if existing:
         if application and existing.application_id is None:
             existing.application = application

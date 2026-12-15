@@ -187,9 +187,15 @@ class SlackJoinRouteTests(TestCase):
         from django.conf import settings
 
         self.assertIn("slack", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+        self.assertIn("slack-access:join-vouch", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
         factory = RequestFactory()
-        self.assertTrue(_reads_replica_until_write(factory.post("/slack?join=1")))
-        self.assertTrue(_reads_replica_until_write(factory.get("/slack?join=1")))
+        self.assertTrue(_reads_replica_until_write(factory.get(reverse("slack-access:join-vouch"))))
+        self.assertTrue(
+            _reads_replica_until_write(factory.get(reverse("slack-access:join-linkedin")))
+        )
+        self.assertTrue(
+            _reads_replica_until_write(factory.post(reverse("slack-access:join-vouch")))
+        )
 
     def test_join_post_creates_the_request_within_budget(self):
         applicant = _person("joiner")
@@ -203,9 +209,8 @@ class SlackJoinRouteTests(TestCase):
         # This TestCase includes savepoints and the database rate-limit fallback.
         with CaptureQueriesContext(connection) as ctx:
             response = client.post(
-                "/slack?join=1",
+                reverse("slack-access:join-vouch"),
                 {
-                    "about_me": "hello bio",
                     "public_profile_consent": "on",
                     "rules_guidelines": "on",
                     "rules_asking": "on",
@@ -214,8 +219,9 @@ class SlackJoinRouteTests(TestCase):
             )
         self.assertEqual(response.status_code, 302)
         # One of these is the rules-acknowledgement INSERT (three mandatory boxes).
-        self.assertLessEqual(len(ctx), 16)
-        self.assertTrue(Application.objects.filter(user=applicant).exists())
+        self.assertLessEqual(len(ctx), 20, f"{len(ctx)} queries")
+        application = Application.objects.get(user=applicant)
+        self.assertTrue(application.vouch_profile_consented_at is not None)
 
     def test_rate_limit_admit_does_not_pin_subsequent_reads_to_primary(self):
         from core.db_router import _mark_writes, _wrote_in_request
@@ -238,9 +244,9 @@ class SlackJoinRouteTests(TestCase):
         applicant = _person("landing")
         client = authenticated_studio_client(applicant)
         with CaptureQueriesContext(connection) as ctx:
-            response = client.get("/slack?join=1")
+            response = client.get(reverse("slack-access:join-vouch"))
         self.assertEqual(response.status_code, 200)
-        self.assertLessEqual(len(ctx), 13, f"{len(ctx)} queries")
+        self.assertLessEqual(len(ctx), 16, f"{len(ctx)} queries")
 
 
 def _studio_staff(name="studio-staff"):

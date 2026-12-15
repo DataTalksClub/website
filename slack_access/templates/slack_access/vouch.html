@@ -10,7 +10,7 @@
 {% endif %}
 {% if can_view_profile %}
 <section class="prose slack-vouch-profile" aria-labelledby="slack-vouch-profile-heading">
-  {% include "slack_access/_shared_links_list.html" with name=applicant_name bio=applicant_bio links=applicant_links own_view=own_view edit_url=links_edit_url profile_shared=profile_shared only %}
+  {% include "slack_access/_shared_links_list.html" with name=applicant_name bio=applicant_bio links=applicant_links own_view=own_view own_action_url=own_action_url own_action_label=own_action_label profile_complete=profile_complete profile_stale=profile_stale profile_shared=profile_shared only %}
 </section>
 {% endif %}
 {% if not own_view %}

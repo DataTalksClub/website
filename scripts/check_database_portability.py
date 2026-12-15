@@ -94,6 +94,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # locks the row; SQLite serializes the transaction at database level.
     Path("events/registration.py"): frozenset({"select_for_update"}),
     Path("slack_access/services.py"): frozenset({"select_for_update"}),
+    # The join-code redemption locks the code row and the applicant's request
+    # row under the same decision locks as a vouch; PostgreSQL locks the rows,
+    # SQLite serializes the transaction at database level.
+    Path("slack_access/join_codes.py"): frozenset({"select_for_update"}),
+    Path("slack_access/join_code_approval.py"): frozenset({"select_for_update"}),
     # Onboarding completion and resend serialize on the one PendingIntent row
     # so a repeated confirmation completes once; SQLite serializes the
     # transaction at database level.

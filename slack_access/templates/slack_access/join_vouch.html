@@ -1,0 +1,68 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The vouch method's page (/community/slack/join/vouch/, #670). One state, one
+  action: the "One more step" to the community profile editor, the single
+  form (rules once, then the consent to show the profile) that issues the
+  vouch link, or the ready-to-copy link itself.
+{% endcomment %}
+{% load slack_access_forms design_system %}
+{% block document_title %}<title>Ask a member to vouch · Join DataTalks.Club Slack · DataTalks.Club</title>{% endblock %}
+{% block document_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block title %}Ask a member to vouch{% endblock %}
+{% block content %}
+<p class="fineprint"><a href="{% url 'slack-access:join' %}">Back to all ways to join</a></p>
+{% if state == "member" %}
+  <h2>You're already in Slack</h2>
+  {% include "slack_access/_member_actions.html" with workspace_url=workspace_url only %}
+{% elif state == "status" %}
+  {% include "slack_access/_request_status.html" %}
+  {% include "slack_access/_join_methods.html" %}
+{% elif state == "form" %}
+  {% if ask_rules %}
+    <p>To open your Slack request, read the three community documents every member follows, then confirm.</p>
+  {% else %}
+    <p>Your vouch link is almost ready. Members who open it see your community profile before they decide, so confirm what it shows.</p>
+  {% endif %}
+  <form method="post" class="cmp-form" novalidate>
+    {% csrf_token %}
+    {% for name, value in hidden.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    {% if form.is_bound %}
+      {% include "accessibility/error_summary.html" with form=form error_only_field="public_profile_consent" only %}
+    {% endif %}
+    {% if partner_code %}
+      <p class="fineprint">Partner code: <strong>{{ partner_code.code }}</strong></p>
+    {% endif %}
+    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+    <div class="cmp-form-fields">
+      {% render_slack_fields form %}
+    </div>
+    <div class="cmp-form-actions">
+      {% include "core/_button.html" with tag="button" type="submit" label="Get my vouch link" variant="primary" %}
+    </div>
+  </form>
+  {% if ask_rules %}<p class="fineprint">Prefer not to ask a member? <a href="{% url 'slack-access:join-linkedin' %}">Verify with LinkedIn</a>.</p>{% endif %}
+{% elif state == "step" %}
+  {% comment %}The profile has no bio and nothing can be shared yet: the one action, no link to copy.{% endcomment %}
+  {% include "slack_access/_vouch_one_more_step.html" %}
+{% else %}
+  {% if reconfirm %}
+    <div class="callout callout-info" role="status">
+      <p>Your community profile changed since you approved it. Members still see the version you approved until you share the new one.</p>
+    </div>
+    <form method="post" class="cmp-form" novalidate>
+      {% csrf_token %}
+      {% if form.is_bound %}
+        {% include "accessibility/error_summary.html" with form=form error_only_field="public_profile_consent" only %}
+      {% endif %}
+      <div class="cmp-form-fields">
+        {% render_slack_fields form %}
+      </div>
+      <div class="cmp-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label="Share my updated profile" variant="primary" %}
+      </div>
+    </form>
+  {% endif %}
+  {% include "slack_access/_vouch_sharing.html" %}
+  {% if not reconfirm %}<p class="fineprint">Prefer not to ask a member? <a href="{% url 'slack-access:join-linkedin' %}">Verify with LinkedIn</a>.</p>{% endif %}
+{% endif %}
+{% endblock %}

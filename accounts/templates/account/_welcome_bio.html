@@ -1,0 +1,22 @@
+{% comment %}
+  The About you form's links and bio. Open on the Slack join return (#670),
+  with the bio focused, so "One more step" lands on the field it asked for.
+{% endcomment %}
+<details
+  class="row-fold welcome-fold"
+  {% if slack_return or form.github_url.errors or form.linkedin_url.errors or form.personal_website_url.errors or form.about_me.errors %}
+    open
+  {% endif %}
+>
+  <summary class="row-fold-summary">
+    <span class="row-fold-open">Add links and a bio (optional)</span>
+    <span class="row-fold-close">Hide links and bio</span>
+    <span class="row-fold-marker" aria-hidden="true"></span>
+  </summary>
+  <div class="welcome-fold-fields">
+    {% include "account/_welcome_field.html" with field=form.github_url %}
+    {% include "account/_welcome_field.html" with field=form.linkedin_url %}
+    {% include "account/_welcome_field.html" with field=form.personal_website_url %}
+    {% include "account/_welcome_field.html" with field=form.about_me %}
+  </div>
+</details>

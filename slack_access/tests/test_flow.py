@@ -93,14 +93,18 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             self.apply(self.person("unverified", verified=False))
         self.client.force_login(self.applicant)
-        # The request is made on the Join Slack form of /slack (AC revisions 4-5).
-        response = self.client.post("/slack?join=1", self.profile)
+        # The profile lives where every member edits it; the vouch method's
+        # one form opens the request with the sharing consent (#670).
+        from slack_access import request_details
+
+        request_details.save_profile(self.applicant, dict(self.profile))
+        response = self.client.post(reverse("slack-access:join-vouch"), self.profile)
         self.assertEqual(response.status_code, 302)
         application = Application.objects.get(user=self.applicant)
         vouch_url = reverse("slack-access:vouch", args=[application.vouch_key])
         response = self.client.get(vouch_url)
         self.assertNotContains(response, escape(VOUCH_WARNING))
-        self.assertContains(response, "Your vouch profile")
+        self.assertContains(response, "Your community profile as members see it")
         self.assertContains(response, self.profile["about_me"])
         self.assertNotContains(Client().get(vouch_url), self.profile["about_me"])
         self.client.force_login(self.sponsor)
@@ -331,13 +335,26 @@ class FlowTests(TestCase):
         self.assertNotContains(page, "look at their public profile")
         response = self.client.post(url, {"acknowledge": "on"})
         invite_url = response.context["invite_url"]
-        self.assertTrue(invite_url.startswith("http://testserver/slack?join=1&invite="))
-        self.assertTrue(invite_url.endswith("#join"))
+        # The invitation opens the vouch method's page (#670).
+        self.assertTrue(
+            invite_url.startswith("http://testserver/community/slack/join/vouch/?invite=")
+        )
         query = urlsplit(invite_url).query
         token = parse_qs(query)["invite"][0]
         self.client.force_login(self.applicant)
-        self.assertContains(self.client.get(f"/slack?{query}"), f'name="invite" value="{token}"')
-        response = self.client.post(f"/slack?{query}", {**self.profile, "invite": token})
+        # The invitation rides the page through the "one more step": the
+        # applicant completes the profile, comes back, and the form carries
+        # the signed token (the query string keeps it either way).
+        from slack_access import request_details
+
+        request_details.save_profile(self.applicant, dict(self.profile))
+        self.assertContains(
+            self.client.get(f"/community/slack/join/vouch/?{query}"),
+            f'name="invite" value="{token}"',
+        )
+        response = self.client.post(
+            f"/community/slack/join/vouch/?{query}", {**self.profile, "invite": token}
+        )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Application.objects.get(user=self.applicant).sponsor, self.member)
         services.ban(self.staff, self.member.pk)
@@ -402,10 +419,18 @@ class FlowTests(TestCase):
         self.assertIn('id="slack-responsibility-warning" role="note"', page.content.decode())
         self.assertNotContains(page, escape(VOUCH_WARNING))
 
-    def test_pending_request_page_shares_the_vouch_link_and_the_sample_post(self):
+    def test_pending_request_shares_the_vouch_link_from_the_vouch_method_page(self):
         application = self.apply(sponsor=False)
         self.client.force_login(self.applicant)
-        page = self.client.get(reverse("slack-access:application"))
+        # The request page names the methods; the link itself lives on the
+        # vouch method's page (#670), behind its one consent form.
+        request_page = self.client.get(reverse("slack-access:application"))
+        self.assertContains(request_page, "Ask a member to vouch")
+        self.assertNotContains(request_page, str(application.vouch_key))
+        self.assertEqual(
+            self.client.post(reverse("slack-access:join-vouch"), self.profile).status_code, 302
+        )
+        page = self.client.get(reverse("slack-access:join-vouch"))
         vouch_url = (
             f"http://testserver{reverse('slack-access:vouch', args=[application.vouch_key])}"
         )
@@ -419,9 +444,10 @@ class FlowTests(TestCase):
         ):
             self.assertContains(page, f"<p>{paragraph}</p>", html=False)
         self.assertContains(page, f"<p>{vouch_url}</p>")
-        # The pending editor prefills the owner's bio privately.
-        self.assertContains(page, self.profile["about_me"])
-        self.assertNotContains(self.client.get(vouch_url), self.profile["about_me"])
+        # No editor here: the bio stays on the community profile. The method
+        # page draws the link only; the profile shows to members on the vouch
+        # page, and never to a stranger.
+        self.assertNotContains(page, self.profile["about_me"])
         # Never a single-use invitation or another applicant's link.
         self.assertNotContains(page, "?invite=")
         self.assertNotContains(page, 'value="redeem"')

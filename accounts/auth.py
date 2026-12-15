@@ -1712,7 +1712,13 @@ class AccountAdapter(DefaultAccountAdapter):
             target = get_login_redirect_url(request, redirect_url, signup=True)
             destination = urlsplit(target)
             join_requested = parse_qs(destination.query).get("join") == ["1"]
-            slack_join = join_requested and destination.path == reverse("slack")
+            from slack_access.join_methods import join_paths
+
+            # A Slack join method page runs its own profile step (the vouch
+            # page's "one more step"), so a new account returns to it.
+            slack_join = (join_requested and destination.path == reverse("slack")) or (
+                destination.path in join_paths()
+            )
             # These flows collect profile details before or after their account step.
             survey_claim = respondents.certificate_claim_response(request, target, user=user)
             if (

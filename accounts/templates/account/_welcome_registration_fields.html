@@ -1,0 +1,9 @@
+{% comment %}
+  The course registration fields of the About you form. Optional, and drawn
+  after the bio on the Slack join return (#670), where the bio is the point.
+{% endcomment %}
+{% include "account/_welcome_field.html" with field=form.certificate_name %}
+{% include "account/_welcome_field.html" with field=form.country %}
+{% include "account/_welcome_field.html" with field=form.registration_role %}
+{% include "account/_welcome_field.html" with field=form.company_name %}
+{% include "account/_welcome_field.html" with field=form.years_experience %}

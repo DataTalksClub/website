@@ -5,6 +5,7 @@ from partners import studio_views as partner_views
 from slack_access import appeal_views as slack_appeal_views
 from slack_access import join_studio_views as slack_join_views
 from slack_access import reconciliation_views as slack_reconciliation_views
+from slack_access import studio_join_codes as slack_join_code_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
@@ -60,6 +61,17 @@ urlpatterns = [
         "slack/reconciliation/confirm/",
         slack_reconciliation_views.confirm,
         name="slack-reconciliation-action",
+    ),
+    path("slack/join-codes/", slack_join_code_views.code_list, name="slack-join-codes"),
+    path(
+        "slack/join-codes/<int:code_id>/disable/",
+        slack_join_code_views.code_disable,
+        name="slack-join-code-disable",
+    ),
+    path(
+        "slack/join-codes/<int:code_id>/enable/",
+        slack_join_code_views.code_enable,
+        name="slack-join-code-enable",
     ),
     path(
         "slack/destination/rotate/",

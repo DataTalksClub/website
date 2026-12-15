@@ -8,7 +8,7 @@ seat is taken with one click instead (t4430u): no bio, no links, no extra
 form. Name, work and study are never asked: the account's own form or profile
 already has them.
 
-Only the Slack request asks for consent to show profile details on its vouch page.
+The Slack request is opened on its own pages (``slack_access.join_methods``).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any
 
 from django import forms
 
-from slack_access.forms import SlackProfileForm, VouchLinksForm, rules_acknowledgement_fields
+from slack_access.forms import SlackProfileForm
 
 NEWSLETTER_LABEL = "Send me the weekly DataTalks.Club newsletter. I can unsubscribe at any time."
 NEWSLETTER_REQUIRED_ERROR = "Tick the box to subscribe to the newsletter."
@@ -59,25 +59,12 @@ class _ProfileStep(SlackProfileForm):
         )
 
 
-class SlackEntranceForm(VouchLinksForm):
-    """The Slack request's profile fields and vouch-page consent."""
-
-    def __init__(self, *args: Any, ask_email: bool, ask_newsletter: bool, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        consent = self.fields.pop("public_profile_consent")
-        self.fields = _with_contact_fields(
-            self.fields, ask_email=ask_email, ask_newsletter=ask_newsletter
-        )
-        self.fields.update(rules_acknowledgement_fields())
-        self.fields["public_profile_consent"] = consent
-
-
 class EntranceForm(_ProfileStep):
     """Every other signup's questionnaire: a course, a worksheet, the newsletter.
 
-    The same profile step as the Slack request (``SlackEntranceForm``): the
-    address (visitors only), the profile's bio and links and the separate
-    newsletter box, which a newsletter signup requires. Event seats are taken
+    The profile step (the profile's bio and links), the address (visitors
+    only) and the separate newsletter box, which a newsletter signup
+    requires. Event seats are taken
     with one click instead (t4430u) and never start this questionnaire. The
     entrance questions (who, what, work) are never asked.
     """
