@@ -25,6 +25,10 @@ OPERATIONS = frozenset(
         "playlist",
         "retry-check",
         "retry-start",
+        "recovery-check",
+        "recover",
+        "finish",
+        "enable-recovery",
     }
 )
 #: Error codes that mean "not yet" rather than "broken".
@@ -41,6 +45,8 @@ PERMANENT_CODES = frozenset(
         "retry_ineligible",
         "retry_expired",
         "privacy_mismatch",
+        "recovery_ineligible",
+        "restart_rejected",
     }
 )
 

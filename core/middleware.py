@@ -35,6 +35,7 @@ PRIVATE_PREFIXES = (
     "/api/",
     "/auth/logout/",
     "/cadmin/",
+    "/host/streams/",
     "/internal/jobs/",
     "/internal/mail/",
     "/studio/",

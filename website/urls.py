@@ -30,6 +30,7 @@ from courses.views.shared_course_assets import (
     shared_course_asset,
     shared_course_asset_variant,
 )
+from event_livestream.host_views import host_stream
 from events import series_registration_views
 from onboarding import views as onboarding_views
 from slack_access import join_views as slack_join_views
@@ -399,6 +400,7 @@ urlpatterns = [
         explicit_reauthentication,
         name="account_explicit_reauthentication",
     ),
+    path("host/streams/<uuid:card_id>/", host_stream, name="host-stream-control"),
     path("accounts/", include("accounts.urls")),
     path("accounts/", include("allauth.urls")),
     path("auth/logout/", auth_views.LogoutView.as_view(), name="logout"),

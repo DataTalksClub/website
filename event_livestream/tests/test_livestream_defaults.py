@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from event_livestream import dapier
@@ -70,6 +70,7 @@ class FakeDapier:
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
                 "zoom_livestream_configured": True,
+                "managed_recovery": payload.get("managed_recovery", False),
                 **created,
             }
         if op == "delete":
@@ -311,3 +312,19 @@ class PublishHookTests(TestCase):
         )
         event_id = result["event"]["id"]
         self.assertFalse(EventLivestream.objects.filter(event__content_id=event_id).exists())
+
+
+class LivestreamSettingsTests(SimpleTestCase):
+    def test_livestream_default_follows_configured_dapier_and_honors_explicit_override(self):
+        from website.settings.announcements import livestream_configuration
+
+        config = {
+            "EVENT_LIVESTREAM_DAPIER_URL": "https://dapier.example.org",
+            "EVENT_LIVESTREAM_DAPIER_TOKEN": "synthetic-token-for-tests-only",
+        }
+        assert livestream_configuration({})[5] is False
+        assert livestream_configuration(config)[5] is True
+        assert (
+            livestream_configuration({**config, "EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED": "0"})[5]
+            is False
+        )

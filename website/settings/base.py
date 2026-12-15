@@ -909,6 +909,10 @@ COMMUNITY_BASE: dict[str, Any] = {
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID,
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED,
 ) = livestream_configuration(os.environ)
+# Matches the existing private organizer calendar's verified staff sign-in.
+EVENT_LIVESTREAM_HOST_EMAIL = os.getenv(
+    "EVENT_LIVESTREAM_HOST_EMAIL", "alexey.s.grigoriev@gmail.com"
+).strip()
 
 # Provider secrets are resolved only at the Slack boundary, never persisted in content.
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")

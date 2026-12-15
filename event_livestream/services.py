@@ -39,13 +39,14 @@ from community_base.events.models import Event
 from community_base.kernel.services import ServiceContext
 from django.conf import settings
 from django.db import connections, transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
 from core.mail_context import site_url
 from events.lifecycle import PUBLISHED_STATUSES, has_ended, is_published
 
-from . import dapier
+from . import dapier, recovery
 from .dapier import DapierError
 from .models import EventLivestream
 
@@ -193,6 +194,7 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
         "started_at": _iso(row.started_at),
         "live_at": _iso(row.live_at),
         "sent_at": _iso(row.sent_at),
+        "recovery": recovery.status(row),
         "last_error": error,
         "thumbnail": {
             "set": bool(
@@ -305,6 +307,12 @@ def configure_livestream(
     resources_changed = (
         clean["zoom_meeting_id"] != row.zoom_meeting_id or clean["privacy"] != row.privacy
     )
+    if row.managed_recovery and (row.started_at or row.live_at) and resources_changed:
+        raise LivestreamError(
+            "Finish the managed broadcast before changing its Zoom or YouTube settings.", status=409
+        )
+    if (row.finish_requested_at or row.finish_confirmed_at) and clean["mode"] == Mode.AUTO:
+        raise LivestreamError("The original broadcast has a recorded finish request.", status=409)
     if clean["zoom_meeting_id"] != row.zoom_meeting_id:
         # A meeting the Card names is the Card's own, never ours to delete.
         row.zoom_meeting_created = False
@@ -363,7 +371,7 @@ def is_eligible_for_auto_default(event: Any, *, now: datetime | None = None) -> 
 def maybe_enable_auto_default(event: Any, *, now: datetime | None = None) -> bool:
     """Auto-opt one newly published eligible event into ``auto`` livestream.
 
-    Reversible via ``EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED`` (default off):
+    Reversible via ``EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED``:
     disabling the flag stops future opt-ins without touching existing rows.
     Never mails, never mutates provider state: it only creates the WAITING row
     so the reconcile tick prepares at T-60. Reuses the Card's private Zoom
@@ -500,7 +508,14 @@ def _prepare(row: EventLivestream, event: Event, now: datetime) -> None:
         # marker (also after a reschedule) or creates it, never a second one.
         payload["zoom_meeting_id"] = None
         payload["zoom_create"] = _zoom_create(event)
+    if not row.broadcast_id or row.managed_recovery:
+        payload["managed_recovery"] = True
     result = dapier.call("prepare", payload)
+    if payload.get("managed_recovery") and result.get("managed_recovery") is not True:
+        raise DapierError(
+            "recovery_ineligible", "Dapier did not confirm the managed stream settings."
+        )
+    row.managed_recovery = result.get("managed_recovery") is True
     if "zoom_create" in payload:
         meeting = re.sub(r"\D", "", str(result.get("zoom_meeting_id") or ""))
         if not _ZOOM_ID.fullmatch(meeting):
@@ -961,6 +976,7 @@ def _cleanup(row: EventLivestream) -> None:
         row.zoom_meeting_id = ""
         row.zoom_meeting_created = False
     row.broadcast_id = row.stream_id = row.watch_url = row.studio_url = ""
+    row.managed_recovery = False
     row.prepared_for_start = row.prepared_at = None
 
 
@@ -983,6 +999,7 @@ def _row_snapshot(row: EventLivestream) -> tuple[Any, ...]:
     return (
         row.state,
         row.mode,
+        row.managed_recovery,
         row.zoom_meeting_id,
         row.zoom_meeting_created,
         row.broadcast_id,
@@ -1020,6 +1037,20 @@ def advance(row: EventLivestream, now: datetime) -> None:
     """Move one row as far as the clock and the providers allow; persist ids each step."""
 
     event = row.event
+    ended = has_ended(event.start_datetime, event.end_datetime, now)
+    if row.finish_requested_at and row.state != State.FINISHED:
+        recovery.finish(row, event_ref(event), now)
+        return
+    if row.managed_recovery and row.live_at and row.mode == Mode.AUTO:
+        if row.state != State.FINISHED:
+            recovery.monitor(row, event_ref(event), now)
+            if (
+                row.state != State.LIVE
+                or ended
+                or not is_published(event)
+                or row.finish_requested_at
+            ):
+                return
     if row.next_attempt_at and now < row.next_attempt_at:
         return
     before = _row_snapshot(row)
@@ -1033,7 +1064,7 @@ def advance(row: EventLivestream, now: datetime) -> None:
             return
         if row.mode == Mode.MANUAL or row.state in {State.SENT, State.FAILED}:
             return
-        if has_ended(event.start_datetime, event.end_datetime, now):
+        if ended and not (row.managed_recovery and row.state == State.STARTING):
             if row.broadcast_id and not row.live_at and row.state != State.FINISHED:
                 try:
                     _check(row, now)
@@ -1112,12 +1143,21 @@ def due_rows(now: datetime, *, using: str | None = None):
     return (
         qs.select_related("event")
         .filter(
-            event__start_datetime__gte=now - HORIZON_PAST,
-            event__start_datetime__lte=now + HORIZON_FUTURE,
+            Q(
+                event__start_datetime__gte=now - HORIZON_PAST,
+                event__start_datetime__lte=now + HORIZON_FUTURE,
+            )
+            | Q(managed_recovery=True, live_at__isnull=False, mode=Mode.AUTO)
+            | Q(finish_requested_at__isnull=False)
         )
-        .exclude(state__in=(State.SENT, State.FINISHED))
+        .exclude(state=State.FINISHED)
+        .exclude(
+            Q(state=State.SENT)
+            & ~Q(managed_recovery=True, mode=Mode.AUTO)
+            & Q(finish_requested_at__isnull=True)
+        )
         .exclude(mode=Mode.OFF, broadcast_id="", stream_id="", state=State.OFF)
-        .exclude(mode=Mode.MANUAL, state=State.MANUAL)
+        .exclude(mode=Mode.MANUAL, state=State.MANUAL, finish_requested_at__isnull=True)
         .exclude(
             mode=Mode.AUTO,
             state=State.WAITING,
@@ -1125,7 +1165,11 @@ def due_rows(now: datetime, *, using: str | None = None):
             event__status__in=PUBLISHED_STATUSES,
             event__start_datetime__gt=now + PREPARE_LEAD,
         )
-        .exclude(next_attempt_at__gt=now)
+        .exclude(
+            Q(next_attempt_at__gt=now)
+            & Q(finish_requested_at__isnull=True)
+            & ~Q(managed_recovery=True, live_at__isnull=False, mode=Mode.AUTO)
+        )
         .order_by("event__start_datetime")
     )
 

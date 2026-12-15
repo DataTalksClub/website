@@ -77,6 +77,7 @@ class FakeRehearsalDapier:
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
                 "zoom_livestream_configured": True,
+                "managed_recovery": payload.get("managed_recovery", False),
                 **created,
             }
             if payload.get("zoom_meeting_untrusted"):
@@ -90,6 +91,18 @@ class FakeRehearsalDapier:
             if not self.meeting_started:
                 raise DapierError("meeting_not_started", "The host has not started the meeting.")
             return {"status": "started"}
+        if op == "recovery-check":
+            return {
+                "life_cycle_status": "live",
+                "stream_status": "active" if self.meeting_started else "inactive",
+                "meeting_status": "started" if self.meeting_started else "waiting",
+            }
+        if op == "finish":
+            if self.authoritative_privacy != "unlisted":
+                raise DapierError("privacy_mismatch", "The broadcast privacy changed.")
+            if self.youtube_live:
+                return {"finished": True, "life_cycle_status": "complete"}
+            return {"finished": False, "life_cycle_status": "ready"}
         if op == "check":
             return {
                 "life_cycle_status": "live" if self.youtube_live else "ready",
@@ -423,7 +436,16 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual(row.state, "live")
         self.assertEqual(row.watch_url, watch)
         # Normal end preserves the same Unlisted replay; delete is never called.
-        row = self._tick(self.row.scheduled_start + timedelta(hours=2))
+        self.fake.meeting_started = False
+        late = self.row.scheduled_start + timedelta(hours=2)
+        self._tick(late)
+        row = self._tick(late + timedelta(minutes=1))
+        self.assertEqual(row.state, "live")
+        self.assertEqual(row.recovery_stopped_reason, "meeting_inactive")
+        self.assertIsNone(row.finish_requested_at)
+        rehearsal_services.finish_rehearsal(rehearsal_id=row.pk)
+        row.refresh_from_db()
+        row = self._tick(late + timedelta(minutes=2))
         self.assertEqual(row.state, "finished")
         self.assertEqual(row.broadcast_id, broadcast)
         self.assertEqual(row.watch_url, watch)
@@ -437,10 +459,14 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual(row.state, "prepared")
         watch = row.watch_url
         broadcast = row.broadcast_id
-        finished = finish_rehearsal(rehearsal_id=row.pk)
-        body = finished["rehearsal"]
-        self.assertEqual(body["state"], "finished")
+        self.fake.meeting_started = self.fake.youtube_live = True
+        row = self._tick(self.row.scheduled_start + timedelta(minutes=1))
+        finished = finish_rehearsal(rehearsal_id=row.pk)["rehearsal"]
+        self.assertTrue(finished["recovery"]["finish_requested_at"])
+        self.assertFalse(finished["replay_verified"])
         row.refresh_from_db()
+        row = self._tick(self.row.scheduled_start + timedelta(minutes=2))
+        self.assertEqual(row.state, "finished")
         # The same broadcast/replay is preserved under the same ID with an
         # authoritative Unlisted readback; provider delete is never called.
         self.assertEqual(row.broadcast_id, broadcast)
@@ -452,15 +478,17 @@ class RehearsalIsolationTests(TestCase):
         self.assertEqual([op for op, _ in self.fake.calls if op == "delete"], [])
 
     def test_finish_fails_closed_on_public_replay(self) -> None:
-        from event_livestream.rehearsals import RehearsalError, finish_rehearsal
+        from event_livestream.rehearsals import finish_rehearsal
 
         row = self._tick(self.row.scheduled_start - timedelta(minutes=59))
         self.assertEqual(row.state, "prepared")
         self.fake.authoritative_privacy = "public"
-        with self.assertRaises(RehearsalError):
-            finish_rehearsal(rehearsal_id=row.pk)
+        finish_rehearsal(rehearsal_id=row.pk)
         row.refresh_from_db()
+        row = self._tick(self.row.scheduled_start - timedelta(minutes=58))
         self.assertNotEqual(row.state, "finished")
+        self.assertFalse(rehearsal_services.serialize(row)["replay_verified"])
+        self.assertFalse(row.provider_ready)
 
     def test_serialized_row_never_leaks_secrets(self) -> None:
         row = self._tick(self.row.scheduled_start - timedelta(minutes=59))

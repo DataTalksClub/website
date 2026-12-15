@@ -1,0 +1,25 @@
+{% extends "core/content_page.html" %}
+{% block document_title %}Livestream control | DataTalks.Club{% endblock %}
+{% block metadata %}
+  <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+{% block page_header %}
+  <h1>Livestream control</h1>
+  <p>{{ stream.event.title }}</p>
+{% endblock %}
+{% block page_content %}
+  {% if confirmation %}
+    <form method="post">
+      {% csrf_token %}
+      <p>End this YouTube livestream and keep the recording at the same link. Your Zoom meeting can stay open.</p>
+      <input type="hidden" name="confirm" value="{{ confirmation }}">
+      <button class="cta cta-primary" type="submit">Confirm End Stream</button>
+    </form>
+  {% elif stream.finish_confirmed_at %}
+    <p>The YouTube livestream has ended.</p>
+  {% elif stream.finish_requested_at %}
+    <p>End Stream requested. Refresh this page to see when YouTube confirms.</p>
+  {% else %}
+    <p>The managed YouTube livestream is not live.</p>
+  {% endif %}
+{% endblock %}

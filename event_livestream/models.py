@@ -14,7 +14,24 @@ from community_base.events.models import Event
 from django.db import models
 
 
-class EventLivestream(models.Model):
+class ManagedBroadcast(models.Model):
+    # Confirmed by the provider for the stored broadcast and stream binding.
+    managed_recovery = models.BooleanField(default=False)
+    feed_missing_since = models.DateTimeField(null=True, blank=True)
+    interruption_alerted_at = models.DateTimeField(null=True, blank=True)
+    recovery_attempts = models.PositiveSmallIntegerField(default=0)
+    recovery_retry_at = models.DateTimeField(null=True, blank=True)
+    recovery_stopped_reason = models.CharField(max_length=64, blank=True, default="")
+    recovery_escalated_at = models.DateTimeField(null=True, blank=True)
+    ingest_restored_at = models.DateTimeField(null=True, blank=True)
+    finish_requested_at = models.DateTimeField(null=True, blank=True)
+    finish_confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+class EventLivestream(ManagedBroadcast):
     class Mode(models.TextChoices):
         OFF = "off", "Off"
         AUTO = "auto", "Automatic"
@@ -93,7 +110,7 @@ class EventLivestream(models.Model):
         return f"livestream:{self.event_id}:{self.state}"
 
 
-class LivestreamRehearsal(models.Model):
+class LivestreamRehearsal(ManagedBroadcast):
     """Isolated DataOps rehearsal: no Event, no registrants, no public listing.
 
     One row per ``idempotency_key``. The website owns hard-coded Unlisted

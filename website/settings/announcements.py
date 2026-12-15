@@ -44,10 +44,9 @@ def announcement_configuration(environment):
 def livestream_configuration(environment):
     """Dapier endpoint, token, agent and connection ids for event livestreams.
 
-    Plus the reversible rollout gates for the durable DTC default and the
-    Academy playlist (both restart-free env toggles, no bulk mutation):
+    Plus the reversible configuration for the DTC default and Academy playlist:
 
-    * ``EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED`` (default False): when true,
+    * ``EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED`` (default True when Dapier is configured): when true,
       newly published eligible Zoom events auto-opt into ``auto`` livestream.
       Existing rows, in-person/custom, hidden-series, test-titled and
       already-started events are never touched.
@@ -72,7 +71,7 @@ def livestream_configuration(environment):
     auto_default_enabled = parse_bool(
         "EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED",
         environment.get("EVENT_LIVESTREAM_AUTO_DEFAULT_ENABLED"),
-        default=False,
+        default=bool(url and token),
     )
     playlist_id = str(
         environment.get("EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID", "PLNKHbOi5Bd1c") or ""

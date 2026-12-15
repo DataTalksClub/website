@@ -68,6 +68,7 @@ class FakeDapier:
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
                 "zoom_livestream_configured": True,
+                "managed_recovery": payload.get("managed_recovery", False),
             }
         if op == "delete":
             return {}

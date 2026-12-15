@@ -35,7 +35,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import dapier
+from . import dapier, recovery
 from .dapier import DapierError
 from .models import LivestreamRehearsal
 
@@ -134,6 +134,7 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
     )
     ready = bool(
         row.state == State.PREPARED
+        and not row.finish_requested_at
         and row.provider_ready
         and row.zoom_livestream_configured
         and thumbnail_set
@@ -142,6 +143,7 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
     )
     replay_verified = bool(
         row.state == State.FINISHED
+        and (not row.managed_recovery or row.finish_confirmed_at is not None)
         and (not row.retry_until or row.live_at)
         and row.provider_privacy == "unlisted"
         and thumbnail_set
@@ -150,6 +152,7 @@ def serialize(row: LivestreamRehearsal) -> dict[str, Any]:
     )
     return {
         "id": str(row.id),
+        "recovery": recovery.status(row),
         "idempotency_key": row.idempotency_key,
         "title": row.title,
         "scheduled_start": row.scheduled_start.isoformat(),
@@ -279,6 +282,8 @@ def _prepare_payload(row: LivestreamRehearsal) -> dict[str, Any]:
         "broadcast_id": row.broadcast_id or None,
         "stream_id": row.stream_id or None,
     }
+    if not row.broadcast_id or row.managed_recovery:
+        payload["managed_recovery"] = True
     if not row.zoom_meeting_id or row.zoom_meeting_created:
         payload["zoom_meeting_id"] = None
         end = row.scheduled_start + REHEARSAL_DURATION
@@ -444,6 +449,11 @@ def _prepare(row: LivestreamRehearsal, now: datetime) -> None:
     if payload.get("privacy") != "unlisted":
         raise DapierError("invalid_request", "Rehearsal prepare must stay unlisted.")
     result = dapier.call("prepare", payload)
+    if payload.get("managed_recovery") and result.get("managed_recovery") is not True:
+        raise DapierError(
+            "recovery_ineligible", "Dapier did not confirm the managed stream settings."
+        )
+    row.managed_recovery = result.get("managed_recovery") is True
     if "zoom_create" in payload:
         meeting = re.sub(r"\D", "", str(result.get("zoom_meeting_id") or ""))
         if not _ZOOM_ID.fullmatch(meeting):
@@ -622,7 +632,16 @@ def _advance_retry(row: LivestreamRehearsal, now: datetime, deadline: datetime) 
 
 
 def advance(row: LivestreamRehearsal, now: datetime) -> None:
-    if row.state in {State.FINISHED, State.FAILED}:
+    if row.state == State.FINISHED:
+        return
+    if row.finish_requested_at:
+        recovery.finish(row, rehearsal_ref(row), now)
+        return
+    if row.state == State.FAILED:
+        return
+    deadline = row.scheduled_start + REHEARSAL_DURATION
+    if row.managed_recovery and row.state == State.LIVE:
+        recovery.monitor(row, rehearsal_ref(row), now)
         return
     before = _snapshot(row)
     try:
@@ -631,7 +650,7 @@ def advance(row: LivestreamRehearsal, now: datetime) -> None:
             return
         if row.next_attempt_at and now < row.next_attempt_at:
             return
-        if now >= row.scheduled_start + REHEARSAL_DURATION:
+        if now >= deadline and not (row.managed_recovery and row.state == State.STARTING):
             # Normal end: keep every provider id/URL; never call delete.
             _finish_at_deadline(row, now)
             return
@@ -705,9 +724,16 @@ def due_rows(now: datetime):
                 scheduled_start__lte=now + timedelta(days=30),
             )
             | Q(retry_until__isnull=False)
+            | Q(managed_recovery=True, state=State.LIVE)
+            | Q(finish_requested_at__isnull=False)
         )
-        .exclude(state__in=(State.FINISHED, State.FAILED))
-        .exclude(Q(next_attempt_at__gt=now) & ~Q(retry_until__lte=now))
+        .exclude(state=State.FINISHED)
+        .exclude(state=State.FAILED, finish_requested_at__isnull=True)
+        .exclude(
+            Q(next_attempt_at__gt=now)
+            & ~Q(retry_until__lte=now)
+            & Q(finish_requested_at__isnull=True)
+        )
         .order_by("scheduled_start")
     )
 
@@ -745,6 +771,10 @@ def finish_rehearsal(*, rehearsal_id: str | uuid.UUID) -> dict[str, Any]:
     row = LivestreamRehearsal.objects.select_for_update().filter(pk=rehearsal_id).first()
     if row is None:
         raise RehearsalError("Unknown rehearsal.", status=404, code="not_found")
+    if row.managed_recovery and row.state != State.FINISHED:
+        now = timezone.now()
+        recovery.request_finish(row, now)
+        return {"rehearsal": serialize(row)}
     if row.state != State.FINISHED:
         now = timezone.now()
         if row.broadcast_id:
@@ -786,6 +816,8 @@ def delete_rehearsal_local(*, rehearsal_id: str | uuid.UUID) -> dict[str, Any]:
     row = LivestreamRehearsal.objects.select_for_update().filter(pk=rehearsal_id).first()
     if row is None:
         raise RehearsalError("Unknown rehearsal.", status=404, code="not_found")
+    if row.managed_recovery and row.state not in {State.FINISHED, State.WAITING}:
+        raise RehearsalError("Finish the managed broadcast before local cleanup.", status=409)
     watch_url = row.watch_url
     broadcast_id = row.broadcast_id
     row.delete()

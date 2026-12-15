@@ -79,6 +79,7 @@ class FakeDapier:
                 "watch_url": WATCH,
                 "studio_url": STUDIO,
                 "zoom_livestream_configured": True,
+                "managed_recovery": payload.get("managed_recovery", False),
                 **created,
             }
         if op == "delete":
@@ -229,10 +230,10 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(self.event.location, WATCH)
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
 
-        # Sent rows are never visited again.
+        # The managed broadcast is monitored without sending again.
         calls = len(self.fake.calls)
         self._tick(self.start + timedelta(minutes=3))
-        self.assertEqual(len(self.fake.calls), calls)
+        self.assertEqual(self.fake.ops()[calls:], ["recovery-check"])
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
 
     def test_prepared_broadcast_gets_the_event_poster_once(self) -> None:
