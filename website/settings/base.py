@@ -918,7 +918,7 @@ COMMUNITY_BASE: dict[str, Any] = {
 # The live-start announcement in DTC #announcements: on by default, one
 # channel, delivered through the Dapier ``slack`` connection named here,
 # observed through the livestream Dapier endpoint above, and only from the
-# site whose own URL is the public one (dev reports production too).
+# site whose own URL is the public one.
 (
     EVENT_LIVESTREAM_ANNOUNCE_ENABLED,
     EVENT_LIVESTREAM_ANNOUNCE_CHANNEL,

@@ -112,9 +112,7 @@ def livestream_announcement_configuration(environment):
     * ``EVENT_LIVESTREAM_SLACK_CONNECTION`` (default ``slack``): the Dapier
       connection whose bot posts (the Au-Tomator app).
     * ``EVENT_LIVESTREAM_ANNOUNCE_SITE_URL`` (default ``https://datatalks.club``):
-      the one site that may post. Development is a production-shaped deployment
-      that also reports ``ENVIRONMENT=production``, so the public origin is
-      what tells the real site from it.
+      the one site that may post, next to the production environment.
     """
 
     channel = str(environment.get("EVENT_LIVESTREAM_ANNOUNCE_CHANNEL", "C01BQC114P2") or "").strip()

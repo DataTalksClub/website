@@ -74,10 +74,12 @@ logger = logging.getLogger(__name__)
 def enabled() -> bool:
     """Whether the live-start announcement runs here at all.
 
-    It posts from the real public site only. Development is a production-shaped
-    deployment that reports ``ENVIRONMENT=production`` too, so the site's own
-    URL is what tells them apart: a development worker never posts a second
-    copy, whatever it shares with production.
+    It needs the production environment and a site whose own URL is the
+    public one. Development is a production-shaped deployment that reports
+    ``ENVIRONMENT=production`` too; today it is inert because it has no
+    livestream Dapier connection, the boundary the T-60 preparation and the
+    T-10 notice already rely on. Do not give it the live connection without
+    checking its site URL, or switch this off there.
     """
 
     return (
