@@ -113,6 +113,58 @@
     heading.focus();
   });
 
+  // Accessible fullscreen toggle. The button itself is rendered by the layout
+  // as #qna-fullscreen; this script only wires it up. When the button is
+  // missing, or the browser exposes no fullscreen API, the presenter view
+  // simply stays windowed instead of throwing.
+  var fullscreenButton = document.getElementById("qna-fullscreen");
+  var fullscreenSupported = !!(fullscreenButton &&
+    document.documentElement.requestFullscreen && document.fullscreenEnabled);
+
+  if (fullscreenSupported) {
+    var syncFullscreen = function (announce) {
+      var active = document.fullscreenElement !== null;
+      fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
+      fullscreenButton.setAttribute(
+        "aria-label", active ? "Exit fullscreen" : "Enter fullscreen"
+      );
+      if (announce) {
+        qna.announce(active
+          ? "Presenter view is fullscreen."
+          : "Presenter view left fullscreen.");
+      }
+    };
+    fullscreenButton.addEventListener("click", function () {
+      if (document.fullscreenElement !== null) {
+        document.exitFullscreen().catch(function (error) {
+          qna.announce("Leaving fullscreen failed: " +
+            (error && error.message ? error.message : "unknown error."));
+          syncFullscreen(false);
+        });
+        return;
+      }
+      document.documentElement.requestFullscreen().catch(function (error) {
+        qna.announce("Fullscreen is not available: " +
+          (error && error.message ? error.message : "not allowed here."));
+        syncFullscreen(false);
+      });
+    });
+    document.addEventListener("fullscreenchange", function () {
+      syncFullscreen(true);
+    });
+    document.addEventListener("fullscreenerror", function () {
+      qna.announce("Fullscreen could not be changed on this screen.");
+      syncFullscreen(false);
+    });
+    syncFullscreen(false);
+  } else if (fullscreenButton) {
+    fullscreenButton.disabled = true;
+    fullscreenButton.setAttribute("aria-disabled", "true");
+    fullscreenButton.setAttribute(
+      "aria-label", "Fullscreen is not supported in this browser"
+    );
+  }
+
   qna.startPolling(function () {
     return (qna.config.settings && qna.config.settings.default_sort) || "popular";
   }, function (value) {

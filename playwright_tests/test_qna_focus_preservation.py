@@ -367,18 +367,28 @@ def test_host_keyboard_moderation_keeps_focus(
 
 
 def test_presenter_question_flow(browser: Browser, live_server) -> None:
+    title = "Data Engineering Zoomcamp 2027 Pre-Course Q&A 1"
+    # Realistic pre-course questions, scoped to this test: two are seeded
+    # before the pages load and one arrives mid-flow from the participant.
+    prework = (
+        "How much SQL should I be comfortable with before the pre-course, "
+        "and which window functions come up most in the projects?"
+    )
+    first_project = "What does the first project of the 2027 cohort look like on dbt and BigQuery?"
+    workload = "How many hours per week did the 2026 cohort actually spend on the course?"
+
     event = create_event_identity(
         picture=TEST_EVENT_PICTURE,
         description=TEST_EVENT_DESCRIPTION,
         event_type="webinar",
         speakers=[("demo-speaker", "Demo Speaker")],
-        title="Data Engineering Q&A",
+        title=title,
         source_repository="DataTalksClub/events",
         source_revision="3" * 40,
         source_key="presenter-browser-flow",
     )
     services.transition_session(event.content_id, EventQnaSession.State.OPEN)
-    for question in (Q1, Q2):
+    for question in (prework, first_project):
         asker, _token = security.new_participant()
         services.submit_question(event.id, text=question, author_name="", participant=asker)
 
@@ -418,7 +428,7 @@ def test_presenter_question_flow(browser: Browser, live_server) -> None:
                 page.set_viewport_size(viewport)
                 if name == "present":
                     goto_with_retry(page, live_server.url + present_url)
-                    expect(page.get_by_text(Q1, exact=True)).to_be_visible(timeout=FIRST_LOAD)
+                    expect(page.get_by_text(prework, exact=True)).to_be_visible(timeout=FIRST_LOAD)
                     expect(page.get_by_test_id("analytics-preferences-dialog")).to_have_count(0)
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= window.innerWidth + 1"
@@ -426,10 +436,28 @@ def test_presenter_question_flow(browser: Browser, live_server) -> None:
                 page.screenshot(path=evidence / f"{name}-{width}.png", full_page=True)
         stop_polling(host)
 
+        # The join block on the presenter screen: the QR image must actually
+        # decode, and the join link must point at the configured share URL.
+        qr = presenter.locator("img#qna-present-qr")
+        expect(qr).to_be_visible(timeout=FIRST_LOAD)
+        presenter.wait_for_function(
+            "() => { const img = document.getElementById('qna-present-qr');"
+            " return !!img && img.complete && img.naturalWidth > 0; }",
+            timeout=FIRST_LOAD,
+        )
+        join = presenter.locator("a#qna-present-join")
+        share_url: str | None = presenter.evaluate(
+            "() => { const qna = window.EventQna || {}; const config = qna.config || {};"
+            " return config.share_url || (config.settings && config.settings.share_url)"
+            " || null; }"
+        )
+        assert isinstance(share_url, str) and share_url, "presenter config has no share_url"
+        expect(join).to_have_attribute("href", share_url)
+
         participant.bring_to_front()
-        submit_question_from(participant, Q3)
+        submit_question_from(participant, workload)
         presenter.bring_to_front()
-        arrived = presenter.locator(".qna-present-item").filter(has_text=Q3)
+        arrived = presenter.locator(".qna-present-item").filter(has_text=workload)
         expect(arrived).to_be_visible(timeout=FIRST_LOAD)
         arrived.get_by_role("button", name="Spotlight").click()
         expect(presenter.locator("#qna-present-heading")).to_have_text("Spotlight")
@@ -440,7 +468,7 @@ def test_presenter_question_flow(browser: Browser, live_server) -> None:
 
         arrived.get_by_role("button", name="Hide on this screen").click()
         expect(arrived).to_have_count(0)
-        expect(participant.get_by_text(Q3, exact=True)).to_be_visible()
+        expect(participant.get_by_text(workload, exact=True)).to_be_visible()
         presenter.get_by_role("button", name="Show hidden questions").click()
         expect(arrived).to_be_visible()
 
@@ -452,6 +480,28 @@ def test_presenter_question_flow(browser: Browser, live_server) -> None:
         assert capture.value.ok
         expect(arrived).to_have_count(0)
         poll_now(participant)
-        expect(participant.get_by_text(Q3, exact=True)).to_have_count(0, timeout=FIRST_LOAD)
+        expect(participant.get_by_text(workload, exact=True)).to_have_count(0, timeout=FIRST_LOAD)
+
+        # Fullscreen toggle: enter, confirm the pressed state, then leave
+        # again. Browsers without the fullscreen API keep the button disabled
+        # instead, so the test asserts whichever behaviour the page exposes.
+        fullscreen = presenter.locator("#qna-fullscreen")
+        expect(fullscreen).to_be_visible()
+        if presenter.evaluate(
+            "() => !!(document.documentElement.requestFullscreen && document.fullscreenEnabled)"
+        ):
+            fullscreen.click()
+            presenter.wait_for_function(
+                "() => document.fullscreenElement !== null", timeout=FIRST_LOAD
+            )
+            expect(fullscreen).to_have_attribute("aria-pressed", "true")
+            presenter.screenshot(path=evidence / "present-fullscreen-1920.png")
+            fullscreen.click()
+            presenter.wait_for_function(
+                "() => document.fullscreenElement === null", timeout=FIRST_LOAD
+            )
+            expect(fullscreen).to_have_attribute("aria-pressed", "false")
+        else:
+            expect(fullscreen).to_be_disabled()
         stop_polling(presenter)
         stop_polling(participant)

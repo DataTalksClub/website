@@ -6,15 +6,22 @@
 {% block qna_main_attributes %}data-qna-mode="presentation"{% endblock %}
 {% block qna_header %}
   {% breadcrumbs "Events" "/events" event.title event_url "Q&A" qna.share_url %}
-  <div class="qna-head-row">
+  <div class="qna-present-session">
     <h1 class="qna-title">{{ event.title }}</h1>
     <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
+  </div>
+  <div class="qna-present-qr-card">
+    <img id="qna-present-qr" class="qna-present-qr" src="{{ qna.qr_url }}" alt="QR code to join this Q&amp;A">
+    <a id="qna-present-join" class="qna-present-join" href="{{ qna.share_url }}">{{ qna.share_url }}</a>
+  </div>
+  <div class="qna-present-rail-actions">
+    {% include "core/_button.html" with tag="button" type="button" id="qna-fullscreen" label="Fullscreen" variant="secondary" compact=True %}
   </div>
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}
 {% block qna_content %}
   <div class="qna-present-toolbar">
-    <h2 id="qna-present-heading">Live queue</h2>
+    <h2 id="qna-present-heading" tabindex="-1">Live queue</h2>
     <div class="qna-item-actions">
       <span id="qna-present-back" hidden>{% include "core/_button.html" with tag="button" type="button" label="All questions" variant="secondary" compact=True %}</span>
       <span id="qna-present-restore" hidden>{% include "core/_button.html" with tag="button" type="button" label="Show hidden questions" variant="secondary" compact=True %}</span>
