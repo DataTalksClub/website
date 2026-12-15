@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -189,8 +190,11 @@ class SharedRouteTests(SharedWorldTestCase):
     def test_running_cohort_names_its_homework_deadline(self) -> None:
         from datetime import UTC, datetime
 
-        self.run_cohort()
         instant = datetime(2026, 12, 14, 23, 59, 59, tzinfo=UTC)
+        self.enterContext(
+            patch.object(timezone, "now", return_value=instant - timedelta(minutes=10))
+        )
+        self.run_cohort()
         self.homework.due_date = instant
         self.homework.state = "OP"
         self.homework.save(update_fields=["due_date", "state"])

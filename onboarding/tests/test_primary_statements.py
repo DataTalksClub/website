@@ -739,6 +739,62 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
         self.assert_course_confirmed(email)
 
+    def test_confirm_checks_existing_certificate_delivery_in_the_survey_query(self) -> None:
+        from course_management.package_mail import mail_idempotency_key
+        from surveys.models import Survey, SurveyResponse, SurveyVersion
+        from surveys.respondents import PURPOSE_TREE
+
+        CohortSignupEvents.objects.create(cohort=self.cohort)
+        email = _address("existing-certificate")
+        user = self.member(email, verified=False)
+        survey = Survey.objects.create(
+            slug="issued-onboarding-certificate", account_after_submit=True
+        )
+        version = SurveyVersion.objects.create(survey=survey, number=1, definition={})
+        survey_response = SurveyResponse.objects.create(
+            version=version,
+            user=user,
+            submission_token=uuid.uuid4(),
+            certificate_requested=True,
+            certificate_name="Synthetic Member",
+            certificate_name_confirmed_at=timezone.now(),
+        )
+        key = mail_idempotency_key(PURPOSE_TREE, str(survey_response.pk))
+        EmailDelivery.objects.create(
+            idempotency_key=key,
+            purpose=PURPOSE_TREE,
+            template_key=PURPOSE_TREE,
+            recipient_email=email,
+            recipient_user=user,
+            state=EmailDelivery.State.PENDING,
+        )
+        client = Client()
+        self.course_submit(client, email, member=False)
+
+        response, routed = self.click(client, email)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "confirmed")
+        survey_queries = [
+            sql
+            for sql in routed.primary
+            if sql.lstrip().startswith("SELECT") and 'FROM "surveys_surveyresponse"' in sql
+        ]
+        self.assertEqual(len(survey_queries), 1, routed.describe())
+        self.assertIn('FROM "cb_mail_emaildelivery"', survey_queries[0])
+        self.assertFalse(
+            [
+                sql
+                for sql in routed.primary
+                if sql.lstrip().startswith("SELECT")
+                and 'FROM "cb_mail_emaildelivery"' in sql
+                and sql not in survey_queries
+            ],
+            routed.describe(),
+        )
+        self.assert_course_confirmed(email)
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertEqual(EmailDelivery.objects.filter(idempotency_key=key).count(), 1)
+
     def test_confirm_new_campaign_for_returning_learner(self) -> None:
         email = _address("returning-learner")
         user = self.member(email, verified=False)

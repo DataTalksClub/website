@@ -16,6 +16,8 @@ from allauth.account.utils import get_next_redirect_url
 from community_base.mail.models import EmailDelivery
 from django.core import signing
 from django.db import transaction
+from django.db.models import CharField, Exists, OuterRef, Value
+from django.db.models.functions import Cast, Concat
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
@@ -406,6 +408,18 @@ def queue_pending_certificates(user_id, response_id=None) -> None:
     )
     if response_id is not None:
         responses = responses.filter(pk=response_id)
+    if transaction.get_connection().vendor == "postgresql":
+        # PostgreSQL renders the response UUID in the same form as the mail
+        # key. Skip responses with a durable delivery in the query snapshot.
+        # Keep the live check for the rest: waiting on a response lock can
+        # leave the snapshot older than a concurrent certificate delivery.
+        delivery_key = Concat(
+            Value(mail_idempotency_key(PURPOSE_TREE) + ":"),
+            Cast(OuterRef("pk"), output_field=CharField()),
+        )
+        responses = responses.filter(
+            ~Exists(EmailDelivery.objects.filter(idempotency_key=delivery_key))
+        )
     for response in responses:
         _queue_verified_certificate(response, response.user)
 
