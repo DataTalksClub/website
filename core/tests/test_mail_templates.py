@@ -520,6 +520,21 @@ class ButtonTests(SimpleTestCase):
         # An ordinary link is untouched.
         self.assertEqual(mail_templates.expand_buttons("[Open]({{ url }})"), "[Open]({{ url }})")
 
+    def test_button_is_the_approved_common_design_blue_with_dark_mode_hooks(self):
+        # Hub intake 30ddc8fa: the Relay layout draws the button blue (#315f8f,
+        # white text) and restyles the same classes for its dark preference.
+        expanded = mail_templates.expand_buttons(
+            "[Confirm registration]({{ confirmation_url }}){: .button}"
+        )
+        self.assertIn('class="btn-td" align="center" bgcolor="#315f8f"', expanded)
+        self.assertIn('class="btn-a" href="{{ confirmation_url }}"', expanded)
+        self.assertIn("background-color:#315f8f", expanded)
+        self.assertIn("color:#ffffff", expanded)
+        self.assertNotIn("#0a0a0a", expanded)
+        # 44px touch height: 14px padding top and bottom around a 16px/1.2 line.
+        self.assertIn("padding:14px 28px;font-size:16px;", expanded)
+        self.assertIn("line-height:1.2;", expanded)
+
     def test_catalog_and_package_renderer_send_the_same_button(self):
         survey = {t.key: t for t in mail_templates.load_templates()}["survey-tree"]
         self.assertIn('<table role="presentation"', survey.body)

@@ -30,19 +30,21 @@ PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\|[^}]*)?\}\}")
 #: pattern that survives Outlook and clients that strip <style>.  The same
 #: expanded body reaches the Relay catalog (``import_mail_templates``) and the
 #: package renderer (``override_loader``), so both send one markup.  Unexpanded
-#: it would still read as a plain link.  Colours are the mail layout's own
-#: palette (community_base/mail/email.html: header ink and white).
+#: it would still read as a plain link.  Colours are the approved common
+#: DataTalks.Club email design (Relay ``mailing/email_layouts/dtc_common.html``):
+#: blue with white text, light baseline.  The two classes let that layout's dark
+#: preference restyle the button; nothing else reads them.
 BUTTON_LINE = re.compile(
     r"^\[(?P<label>[^\]\n]+)\]\((?P<url>[^)\n]+)\)\{:\s*\.button\s*\}[ \t]*$", re.MULTILINE
 )
-BUTTON_BACKGROUND = "#0a0a0a"
+BUTTON_BACKGROUND = "#315f8f"
 BUTTON_TEXT = "#ffffff"
 BUTTON_HTML = (
     '<table role="presentation" border="0" cellpadding="0" cellspacing="0" '
     'style="margin:20px 0;border-collapse:separate">'
-    '<tr><td align="center" bgcolor="{background}" '
+    '<tr><td class="btn-td" align="center" bgcolor="{background}" '
     'style="border-radius:6px;background-color:{background}">'
-    '<a href="{url}" style="display:inline-block;padding:14px 28px;font-size:16px;'
+    '<a class="btn-a" href="{url}" style="display:inline-block;padding:14px 28px;font-size:16px;'
     'font-weight:600;line-height:1.2;color:{text};text-decoration:none;border-radius:6px">'
     "{label}</a></td></tr></table>"
 )
