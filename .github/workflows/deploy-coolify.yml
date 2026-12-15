@@ -29,10 +29,8 @@ jobs:
     name: Build & Deploy Dev (<=1m)
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, contabo]
-    # The dev convergence wait alone may take up to 600 s (measured ~6 min
-    # end to end on 2026-12-12: pull + Coolify recreate + boot on a loaded
-    # host), plus build/push overhead.
-    timeout-minutes: 15
+    # Allow 20 min for staging readiness, 5 min of queue grace and the build.
+    timeout-minutes: 30
     # One staging mutation at a time, and nothing that waits here is dropped.
     # This job and certify-release share the group; with GitHub's default single
     # pending slot every arrival cancelled the job already waiting for it

@@ -102,6 +102,30 @@ def test_certified_release_rejects_mismatched_short_sha_or_bad_digest() -> None:
         ).validate()
 
 
+def test_deploy_dev_survives_slow_rollout_within_expanded_timeout() -> None:
+    fake = _FakeCoolify()
+    clock = [0.0]
+
+    def slow_probe(_url: str) -> tuple[int, dict[str, Any] | None]:
+        if clock[0] < 900.0:
+            return 200, {"source_sha": SHA_A, "image_digest": DIGEST_A}
+        return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+
+    res = deploy_dev(
+        fake,  # type: ignore[arg-type]
+        version=VER_B,
+        source_sha=SHA_B,
+        image_digest=DIGEST_B,
+        allow_older=True,
+        probe=slow_probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert res["status"] == "deployed"
+    assert res["image_digest"] == DIGEST_B
+    assert clock[0] >= 900.0
+
+
 def test_deploy_dev_updates_staging_without_force_no_cache_and_verifies_digest() -> None:
     fake = _FakeCoolify()
     probes = [

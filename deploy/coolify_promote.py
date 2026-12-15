@@ -403,12 +403,9 @@ def deploy_dev(
     pin_version: str = "",
     allow_older: bool = False,
     health_url: str = DEV_HEALTH_URL,
-    # Measured 2026-12-12: a healthy staging deploy takes ~6 min end to end
-    # (Coolify deployment 4vgrzqftzropspprnflqvbi9: trigger 09:34:31 ->
-    # containers 09:37:41 -> gunicorn serving 09:40:43; deployment 2031 took
-    # 369 s trigger -> finished). Pull (~70 s over IPv4) + Coolify recreate
-    # on a loaded host + web_bootstrap + worker warmup no longer fit 240 s.
-    timeout_seconds: float = 600.0,
+    # On 2026-12-15 three staging releases reached the expected digest
+    # after the 600 s deadline. Allow for slow image pulls and web startup.
+    timeout_seconds: float = 1200.0,
     queue_grace_seconds: float = DEV_QUEUE_GRACE_SECONDS,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,

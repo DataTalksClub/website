@@ -191,8 +191,8 @@ deploys reached the exact SHA/digest a few seconds after a fixed 240s deadline
 and failed certification although every application gate was green.
 `wait_for_health_convergence` can keep its **execution** budget but not charge time in
 which every watched deployment is still `queued`, up to `DEV_QUEUE_GRACE_SECONDS`
-(300s). The hard deadline is therefore at most budget + 300s (with the 600s
-`deploy_dev` budget, at most 900s) after the
+(300s). The hard deadline is therefore at most budget + 300s (with the 1200s
+`deploy_dev` budget, at most 1500s) after the
 deploy request, and it never moves past that: a readiness answer that arrives
 after it (the probe blocks) is rejected too, and a Coolify status request
 that blocks past it stops the loop before any readiness probe starts. Unchanged: readiness still needs
