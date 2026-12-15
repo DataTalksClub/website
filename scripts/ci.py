@@ -651,6 +651,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # A lesson's links to repository files open the file on GitHub (owner, 2026-12-11).
     "courses/lesson_file_links.py",
     "courses/tests/test_lesson_file_links.py",
+    # Expired-Studio-session recovery: the sign-in-again handoff shared by the
+    # Studio capability gate and the Q&A host pages (owner-approved live fix).
+    "accounts/studio_recovery.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

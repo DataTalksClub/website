@@ -28,6 +28,7 @@ from accounts.studio_authorization import (
     StudioAuthorizationDenied,
     authorize_studio_request,
 )
+from accounts.studio_recovery import staff_session_renewal
 from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
@@ -999,6 +1000,30 @@ def _host_page(
             return redirect
         session = services.qna_session_for(event)
         actor = _moderation_actor(request, session, capability_key="events.qna.read")
+        if actor is None:
+            # A valid staff account whose Studio session just ended used to get
+            # this page's denial as raw JSON.  A safe navigational GET may carry
+            # the sign-in-again handoff instead: still a 403 denial, still no
+            # authorization, and co-host grants, attendees, and unsafe methods
+            # keep the existing behavior below.
+            renewal = staff_session_renewal(
+                request,
+                permission=CAPABILITY_REGISTRY.require("events.qna.read").django_permission,
+            )
+            if renewal is not None:
+                context = {
+                    **renewal,
+                    "event": event,
+                    "event_url": f"/events/{event.public_id}/{event.slug}",
+                }
+                return _private(
+                    render(
+                        request,
+                        "events/qna/session_renewal.html",
+                        context,
+                        status=403,
+                    )
+                )
         if (actor is None or actor.user_id is None) and not can_attend_qna(event, request.user):
             raise services.QnaNotFound()
         if actor is None:

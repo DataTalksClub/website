@@ -1,0 +1,16 @@
+{% comment %}
+  Sign-in-again action for a denied safe GET whose only missing piece is a
+  live Studio StaffSession (`accounts.staff_session_renewal`).  The form is
+  the Studio sign-out POST with a validated `next`: signing out clears the
+  dead session reference, the normal sign-in flow then recreates a live one,
+  and the sign-in page returns the person to the path they came from.  No
+  session is renewed without that real sign-in.  Context: `logout_url`,
+  `sign_in_again_url` (both from the helper); the owning page renders the
+  heading.
+{% endcomment %}
+<p>Sign in again to return to this page.</p>
+<form method="post" action="{{ logout_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ sign_in_again_url }}">
+  {% include "core/_button.html" with tag="button" type="submit" label="Sign in again" variant="primary" %}
+</form>

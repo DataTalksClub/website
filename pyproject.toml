@@ -222,6 +222,7 @@ module = [
     "accounts.identity_resolution",
     "accounts.middleware",
     "accounts.studio_authorization",
+    "accounts.studio_recovery",
     "accounts.auth",
     "accounts.views.impersonation",
     "accounts.tests.test_identity_quarantine_revocation",

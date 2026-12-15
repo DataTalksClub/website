@@ -1,0 +1,12 @@
+{% extends "events/qna/_base.html" %}
+{% load breadcrumbs %}
+{% block qna_title %}Sign in again · Studio{% endblock %}
+{% block qna_header %}
+  {% breadcrumbs "Events" "/events" event.title event_url %}
+  <h1 class="qna-title">Your Studio session ended</h1>
+{% endblock %}
+{% block qna_content %}
+  <section class="qna-card" aria-label="Studio sign-in refresh">
+    {% include "accounts/_staff_session_sign_in_again.html" %}
+  </section>
+{% endblock %}

@@ -13,7 +13,7 @@ from django.http import (
     HttpResponseNotAllowed,
     HttpResponseRedirect,
 )
-from django.shortcuts import resolve_url
+from django.shortcuts import render, resolve_url
 from django.utils.http import urlencode
 
 from accounts.studio_authorization import (
@@ -21,6 +21,7 @@ from accounts.studio_authorization import (
     StudioAuthorizationDenied,
     authorize_studio_request,
 )
+from accounts.studio_recovery import staff_session_renewal
 from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext, record_audit_event
 from core.idempotency import hash_idempotency_key
@@ -218,6 +219,10 @@ def capability_required(
                     return HttpResponseForbidden("Studio access denied")
                 return _safe_login_redirect(request)
             except StudioAuthorizationDenied:
+                # The denial audit runs exactly as it did before the expired-
+                # session recovery existed, so it stays first and untouched
+                # here.  For a dead StaffSession the denial-actor resolution
+                # fails closed and writes nothing, as always.
                 if capability.key in _AUDITED_COMMAND_CAPABILITIES:
                     actor = _current_studio_denial_actor(request)
                     if actor is not None:
@@ -227,6 +232,22 @@ def capability_required(
                             reason="permission_denied",
                             actor=actor,
                         )
+                # An otherwise valid staff account whose StaffSession ended is
+                # denied like anyone else, but a safe navigational GET may carry
+                # the sign-in-again handoff: still a 403, still no
+                # authorization, no privileged data, and never for unsafe
+                # methods or accounts without the capability's own grant.
+                renewal = staff_session_renewal(request, permission=capability.django_permission)
+                if renewal is not None:
+                    response = render(
+                        request,
+                        "studio/session_renewal.html",
+                        renewal,
+                        status=403,
+                    )
+                    response["Cache-Control"] = "private, no-store"
+                    response["X-Robots-Tag"] = "noindex, nofollow"
+                    return response
                 return HttpResponseForbidden("Studio access denied")
             allowed_methods = {capability.studio.method}
             if capability.studio.method == "GET":

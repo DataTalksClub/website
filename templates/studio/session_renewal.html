@@ -1,0 +1,30 @@
+{% extends "studio/base.html" %}
+
+{% comment %}
+  A safe GET reached the Studio capability gate with a valid account whose
+  StaffSession has ended (accounts.staff_session_renewal).  The page denies
+  with 403 and offers the sign-in-again handoff; it never authorizes anything
+  and loads no privileged data — only the Studio shell and the sign-in-again
+  form.
+{% endcomment %}
+
+{% block title %}
+  Studio session ended · {{ brand_name }}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <p class="mono-label mono-label-indigo">
+      Studio
+    </p>
+    <h1>
+      Your Studio session ended
+    </h1>
+  </div>
+{% endblock %}
+
+{% block content %}
+  <section class="admin-section" aria-label="Studio sign-in refresh">
+    {% include "accounts/_staff_session_sign_in_again.html" %}
+  </section>
+{% endblock %}
