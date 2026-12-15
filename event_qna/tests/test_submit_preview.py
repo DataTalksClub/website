@@ -93,3 +93,60 @@ class SubmitPreviewTests(TestCase):
         self.event.save(update_fields=["required_level"])
         response = self.client.get(self.root + "present/", secure=True)
         self.assertNotIn(key.encode(), response.content)
+
+
+@override_settings(
+    QNA_WEBSOCKETS_ENABLED=True,
+    QNA_REDIS_URL="redis://localhost/5",
+    CACHES={
+        "default": {
+            "BACKEND": "core.cache_backends.FailOpenRedisCache",
+            "LOCATION": "redis://localhost/5",
+            "KEY_PREFIX": "isolated",
+        }
+    },
+)
+class CombinedPublishTests(TestCase):
+    def send(self):
+        return realtime.publish_committed_preview(
+            "room", {"text": "secret sample"}, "mapping", "state:"
+        )
+
+    def test_explicit_transaction_defers_to_on_commit(self):
+        with patch.object(realtime, "_publisher") as pub:
+            self.assertFalse(self.send())
+            pub.assert_not_called()
+
+    @override_settings(QNA_REDIS_URL="redis://localhost/4")
+    def test_separate_redis_stores_cannot_share_invalidation(self):
+        with patch.object(realtime, "_publisher") as pub:
+            self.assertFalse(self.send())
+            pub.assert_not_called()
+
+    def test_committed_uses_namespaced_mapping_and_sealed_payload(self):
+        with (
+            patch.object(transaction, "get_autocommit", return_value=True),
+            patch.object(realtime, "_publisher") as pub,
+        ):
+            client = pub.return_value
+            client.eval.return_value = 1
+            self.assertTrue(self.send())
+            args = client.eval.call_args.args
+            self.assertEqual(
+                args[1:5], (1, "isolated:1:mapping", "isolated:1:state:", relay.PREVIEW_CHANNEL)
+            )
+            self.assertNotIn("secret sample", args[-1])
+            client.publish.assert_not_called()
+            client.eval.return_value = 0
+            self.assertTrue(self.send())
+            client.publish.assert_called_once_with(relay.CHANNEL, realtime._topic("room"))
+
+    def test_legacy_mapping_and_redis_failure_return_to_regular_path(self):
+        with (
+            patch.object(transaction, "get_autocommit", return_value=True),
+            patch.object(realtime, "_publisher") as pub,
+        ):
+            pub.return_value.eval.side_effect = [-1, ConnectionError()]
+            self.assertFalse(self.send())
+            self.assertFalse(self.send())
+            pub.return_value.publish.assert_not_called()

@@ -11,6 +11,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.utils.crypto import salted_hmac
 from redis import Redis
@@ -47,6 +48,59 @@ def _seal(session_pk: object, preview: dict[str, Any]) -> str:
     key = bytes.fromhex(presenter_key(session_pk))
     data = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).encode()
     return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, data, None)).decode("ascii")
+
+
+# Django's former string mapping is pickled. Fall back to Django to read
+# those keys during a rolling upgrade. Never decode a Redis value as code.
+_INVALIDATE_AND_PUBLISH = """
+local id = redis.call('GET', KEYS[1])
+if id then
+    if not string.match(id, '^[0-9]+$') then return -1 end
+    redis.call('DEL', ARGV[1] .. id)
+end
+return redis.call('PUBLISH', ARGV[2], ARGV[3])
+"""
+
+
+def publish_committed_preview(
+    session_pk: object, preview: dict[str, Any], mapping: str, state_prefix: str
+) -> bool:
+    """Invalidate the mapped snapshot before publishing in one Redis call.
+
+    Only combine operations for the same store and an already committed write.
+    """
+    default = settings.CACHES["default"]
+    if (
+        not settings.QNA_WEBSOCKETS_ENABLED
+        or not settings.QNA_REDIS_URL
+        or default["BACKEND"] != "core.cache_backends.FailOpenRedisCache"
+        or default.get("LOCATION") != settings.QNA_REDIS_URL
+        or default.get("KEY_FUNCTION")
+        or not transaction.get_autocommit()
+    ):
+        return False
+    try:
+        sealed = _seal(session_pk, preview)
+        if len(sealed) > 16384:
+            return False
+        topic = _topic(session_pk)
+        publisher = _publisher(settings.QNA_REDIS_URL)
+        subscribers = publisher.eval(
+            _INVALIDATE_AND_PUBLISH,
+            1,
+            cache.make_key(mapping),
+            cache.make_key(state_prefix),
+            PREVIEW_CHANNEL,
+            topic + ":" + sealed,
+        )
+        if subscribers == -1:
+            return False
+        if not subscribers:
+            publisher.publish(CHANNEL, topic)
+        return True
+    except Exception:
+        # Use the normal invalidation and hint path on a Redis error.
+        return False
 
 
 def notify_after_commit(

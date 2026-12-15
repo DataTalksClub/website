@@ -43,7 +43,7 @@ from .models import (
     EventQnaSession,
     EventQnaVote,
 )
-from .realtime import notify_after_commit
+from .realtime import notify_after_commit, publish_committed_preview
 from .security import (
     constant_time_equals,
     new_passcode,
@@ -1005,6 +1005,10 @@ def _submitted(session: EventQnaSession, question: EventQnaQuestion, public_prev
             "created_at": question.created_at.isoformat(),
             "revision": session.revision,
         }
+        if publish_committed_preview(
+            session.pk, preview, _poll_sessmap_key(session.pk), _poll_state_key("")
+        ):
+            return
     _invalidate_poll_state_for_session(session.pk, preview=preview)
 
 
@@ -1393,7 +1397,9 @@ def store_cached_poll_state(event_public_id: object, payload: dict[str, Any]) ->
         if session_pk is not None:
             cache.set(
                 _poll_sessmap_key(session_pk),
-                str(event_public_id),
+                # Redis serializes plain integers as decimal bytes. This lets the
+                # commit notification invalidate the mapped snapshot in Redis.
+                int(str(event_public_id)),
                 QNA_POLL_SESSMAP_TTL_SECONDS,
             )
     except Exception:
