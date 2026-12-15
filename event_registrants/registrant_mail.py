@@ -28,11 +28,9 @@ page and an "Add to calendar" link.  The Zoom join link -- private, the event's
 ``zoom_join_url`` -- is added only for a Zoom event and only to a confirmed
 seat.
 
-Imported seats are never mailed: a registration whose
-``acquisition_metadata["source"]`` names an import (:data:`IMPORTED_SOURCES`)
-gets no confirmation and no reminder.  The Academy session signups moved by
-``scripts/prod/import_academy_sessions.py`` are such seats; the Academy signup
-backend keeps reminding them itself.
+Imported Academy seats do not get a confirmation on import. The site owns
+their reminders from the Academy handoff onward. An interval whose scheduled
+time preceded the handoff is not replayed.
 """
 
 from __future__ import annotations
@@ -41,7 +39,7 @@ import contextlib
 import logging
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
@@ -66,6 +64,8 @@ MAIL_CATEGORY = "events"
 DEFAULT_TIMEZONE = "Europe/Berlin"
 #: ``acquisition_metadata["source"]`` values written by import scripts.
 IMPORTED_SOURCES = frozenset({"academy-sessions"})
+# The legacy Academy reminder worker was retired on 15 December 2026.
+ACADEMY_REMINDER_CUTOVER = datetime(2026, 12, 15, 9, tzinfo=UTC)
 #: The fallback when an event has no ``EventOperatorConfig`` row; the same
 #: default ``events.admin_services`` reports.
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
@@ -91,6 +91,10 @@ _UNITS = {"d": "days", "h": "hours", "m": "minutes"}
 
 def is_imported(registration: Any) -> bool:
     return (registration.acquisition_metadata or {}).get("source") in IMPORTED_SOURCES
+
+
+def _website_owns_reminder(registration: Any, scheduled_for: datetime) -> bool:
+    return not is_imported(registration) or scheduled_for >= ACADEMY_REMINDER_CUTOVER
 
 
 def parse_interval(value: str) -> timedelta | None:
@@ -642,7 +646,7 @@ class _DtcReminderAdapter:
         return confirmed
 
     def registration_eligible(self, registration: Any) -> bool:
-        return not is_imported(registration)
+        return True
 
 
 def _precheck_db() -> str:
@@ -731,9 +735,9 @@ def _missing_due_reminders(
         if seats is not None:
             qs = qs.filter(seats)
         for registration in qs:
-            if is_imported(registration):
-                continue
             moment = event_moments[registration.event_id]
+            if not _website_owns_reminder(registration, moment):
+                continue
             if moment < (registration.verified_at or registration.created_at):
                 continue
             to_create.append(
@@ -1004,8 +1008,8 @@ def send_reminder(reminder_id: str) -> str:
             or registration.status != EventRegistration.Status.CONFIRMED
         ):
             stale = "registration_inactive"
-        elif is_imported(registration):
-            stale = "imported_registration"
+        elif not _website_owns_reminder(registration, reminder.scheduled_for):
+            stale = "legacy_reminder_interval"
         elif event.start_datetime <= timezone.now():
             stale = "event_started"
         if stale:

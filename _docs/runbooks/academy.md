@@ -175,12 +175,10 @@ Run a dry run before each write and report counts only.
    owners unsubscribed in the final scan. Preserve seats independently
    confirmed on the website. Send from the website only.
 
-The Lambda keeps sending the 24h and 1h reminders of the 15 December session to
-the seats §24 moved (the site's reminders skip imported seats,
-`event_registrants.registrant_mail.IMPORTED_SOURCES`). Confirm those reminders
-were delivered or handed off to the website and the last emailed syllabus
-links have expired before stopping the EventBridge rule
-`academy-signup-api-session-reminders`. Before the scan, set the legacy
+The website owns Academy session reminders, including migrated registrations. The
+legacy EventBridge rule `academy-signup-api-session-reminders` stays disabled.
+Wait for the last emailed syllabus links to expire before decommissioning
+the old backend. Before the final scan, set the legacy
 function's reserved concurrency to zero and wait for any active invocation
 to reach its configured timeout. A consistent-read scan can otherwise
 include a mixture of states while the legacy public URL still accepts

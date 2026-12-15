@@ -345,8 +345,9 @@ the event picture), and no finished episode picture can carry a recording day.
   page, "Add to calendar"). A row exists once per seat, registration version and interval, so a
   reminder is never sent twice. The package's own `events.plan_reminders.every_15_minutes`
   schedule is removed from the registry, so the sync deletes it from Relay.
-- Imported seats (`acquisition_metadata.source` in `IMPORTED_SOURCES`, today the Academy
-  sessions move) get no reminder and no confirmation from the site.
+- Imported Academy registrations get normal site reminders for intervals due after the
+  15 December 2026 handoff. Importing a confirmed seat does not send a new
+  confirmation email. Intervals due before the handoff are skipped.
 - Run the planner by hand (local, jobs run inline):
   ```bash
   uv run python manage.py shell -c "from event_registrants.registrant_mail import plan_reminders_job; plan_reminders_job(None, {})"

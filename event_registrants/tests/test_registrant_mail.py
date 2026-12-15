@@ -533,15 +533,27 @@ class ReminderTests(RegistrantMailTestCase):
         registrant_mail.plan_due_reminders(now=self.starts_at - timedelta(minutes=59))
         self.assertFalse(EventReminder.objects.exists())
 
-    def test_imported_pending_and_late_seats_get_no_reminder(self) -> None:
-        self.seat("imported@example.invalid", acquisition_metadata={"source": "academy-sessions"})
+    def test_imported_seat_joins_reminders_after_cutover(self) -> None:
+        imported = self.seat(
+            "imported@example.invalid", acquisition_metadata={"source": "academy-sessions"}
+        )
         self.seat("pending@example.invalid", status=EventRegistration.Status.PENDING_VERIFICATION)
-        # Confirmed two hours before the start: the 24h moment had passed.
-        self.seat("late@example.invalid", verified_at=self.starts_at - timedelta(hours=2))
+        # This seat missed both the 24h and 20m cutoffs.
+        self.seat("late@example.invalid", verified_at=self.starts_at - timedelta(minutes=10))
 
-        registrant_mail.plan_due_reminders(now=self.starts_at - timedelta(hours=1))
+        cutover = self.starts_at - timedelta(hours=12)
+        with patch.object(registrant_mail, "ACADEMY_REMINDER_CUTOVER", cutover):
+            self.assertEqual(registrant_mail.plan_due_reminders(now=cutover), 0)
+            moment = self.starts_at - timedelta(minutes=19)
+            self.assertEqual(registrant_mail.plan_due_reminders(now=moment), 1)
+            self.assertEqual(registrant_mail.plan_due_reminders(now=moment), 0)
+            (claimed,) = claim_due_reminders(at=moment)
+            self.assertEqual(registrant_mail.send_reminder(claimed.reminder_id), "sent")
+            self.assertEqual(registrant_mail.send_reminder(claimed.reminder_id), "not_claimed")
 
-        self.assertFalse(EventReminder.objects.exists())
+        delivery = EmailDelivery.objects.get(purpose=registrant_mail.REMINDER_PURPOSE)
+        self.assertEqual(delivery.recipient_email, imported.normalized_email)
+        self.assertEqual(delivery.context_data["starts_in"], "in 20 minutes")
 
     def test_a_due_reminder_is_sent_with_the_join_link(self) -> None:
         registration = self.seat("seat@example.invalid")
