@@ -640,6 +640,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_signed_in_shared_cache_course_list.py",
     # Anonymous leaderboard page cache and its score-change drop (intake 633ca85c).
     "courses/tests/test_leaderboard_page_cache.py",
+    "courses/templatetags/leaderboard_rows.py",
+    "courses/tests/test_leaderboard_rows.py",
     "courses/services/project_description.py",
     "courses/tests/test_project_page_states.py",
     # Operator cohort package-mail preview and explicit test-send (intake 07d53653).
