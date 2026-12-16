@@ -404,13 +404,17 @@ def _cohort_application_status(
     return application_status(row, campaign=registration_campaign, cohort=course)
 
 
-def _point_share_step_at_invite(data: CoursePageData, setup_context: dict, invite_link) -> None:
-    """Refresh the share step's URL onto the invite link without re-reading Slack.
+def _point_share_step_at_invite(setup_context: dict, invite_link) -> None:
+    """Point the share step at the invite panel's own share intent.
 
     The setup steps are built with no invite link (so a finished or dismissed
     setup skips the invite reads entirely); when the list does show and the
-    reader does have a link, only the share step's action changes, and it is
-    pure string work from the same inputs ``cohort_setup_steps`` used.
+    reader does have a link, the share step reuses ``invite_link.x_share_url``
+    verbatim -- the exact intent the panel renders.  It does not regenerate a
+    draft from this page's edition: the panel's draft is built from the
+    family's promoted edition, which can carry a different start date than
+    the edition the page shows, and one post must not depend on which button
+    a reader picks.
     """
 
     setup = setup_context.get("cohort_setup")
@@ -418,21 +422,8 @@ def _point_share_step_at_invite(data: CoursePageData, setup_context: dict, invit
     if not steps:
         return
     for index, step in enumerate(steps):
-        if getattr(step, "key", "") != "share":
-            continue
-        from django.utils import timezone as tz
-
-        from courses.share_links import course_share_text, x_share_url
-
-        course = data.course
-        title = course.course.title if course.course_id else course.title
-        share_text = course_share_text(
-            course_title=title,
-            course_url=invite_link.url,
-            start_date=course.start_date,
-            today=tz.localdate(),
-        )
-        steps[index] = dataclasses.replace(step, action_url=x_share_url(share_text))
+        if getattr(step, "key", "") == "share":
+            steps[index] = dataclasses.replace(step, action_url=invite_link.x_share_url)
 
 
 def course_page_context(data: CoursePageData, *, request=None) -> dict:
@@ -634,7 +625,7 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
             campaigns=public.get("editions_campaigns"),
         )
         if invite_link is not None:
-            _point_share_step_at_invite(data, setup_context, invite_link)
+            _point_share_step_at_invite(setup_context, invite_link)
     context["invite_link"] = invite_link
     context.update(setup_context)
     # The submitted counts are this learner's own, so the bar is only drawn for the

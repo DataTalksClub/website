@@ -50,6 +50,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce, Lower, Trim
 from django.urls import reverse
+from django.utils import timezone
 
 from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.invite import InviteCode
@@ -58,7 +59,12 @@ from courses.services.registration_campaigns import (
     active_campaigns_for_cohorts,
     family_registration,
 )
-from courses.share_links import linkedin_share_url, x_share_url
+from courses.share_links import (
+    course_share_text,
+    course_share_topics,
+    linkedin_share_url,
+    x_share_url,
+)
 
 __all__ = [
     "ATTRIBUTION_WINDOW",
@@ -325,12 +331,15 @@ def invite_links_for_families(
     if campaigns is None:
         campaigns = active_campaigns_for_cohorts(all_editions)
     campaign_by_family = {}
+    cohort_by_family: dict[UUID, Cohort] = {}
     for family in families:
-        campaign = family_registration(
+        offer = family_registration(
             family, editions=editions_by_family[family.pk], campaigns=campaigns
-        ).campaign
-        if campaign is not None:
-            campaign_by_family[family.pk] = campaign
+        )
+        if offer.campaign is not None:
+            campaign_by_family[family.pk] = offer.campaign
+        if offer.cohort is not None:
+            cohort_by_family[family.pk] = offer.cohort
     if not campaign_by_family:
         return {}
 
@@ -375,13 +384,19 @@ def invite_links_for_families(
     query = urlencode({INVITE_QUERY_PARAM: code})
     links: dict[UUID, InviteLink] = {}
     for family in families:
-        campaign = campaign_by_family.get(family.pk)
-        inviter = inviter_by_campaign.get(campaign.pk) if campaign is not None else None
+        promo = campaign_by_family.get(family.pk)
+        inviter = inviter_by_campaign.get(promo.pk) if promo is not None else None
         if inviter is None:
             continue
         path = reverse("course_family", kwargs={"course_slug": family.slug})
         url = _absolute(f"{path}?{query}")
-        share_text = f"I'm taking {family.title}, a free course from @DataTalksClub. Join me:"
+        edition = cohort_by_family.get(family.pk)
+        share_text = course_share_text(
+            course_title=family.title,
+            start_date=edition.start_date if edition is not None else None,
+            today=timezone.localdate(),
+            topics=course_share_topics(family.slug),
+        )
         links[family.pk] = InviteLink(
             url=url,
             course_title=family.title,

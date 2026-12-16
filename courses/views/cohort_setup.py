@@ -27,7 +27,12 @@ from accounts.home_dismissals import (
     COURSE_SETUP_SHARE_DONE,
     COURSE_SETUP_YOUTUBE_DONE,
 )
-from courses.share_links import X_SHARE_LABEL, course_share_text, x_share_url
+from courses.share_links import (
+    X_SHARE_LABEL,
+    course_share_text,
+    course_share_topics,
+    x_share_url,
+)
 
 YOUTUBE_CHANNEL_URL = "https://www.youtube.com/c/DataTalksClub"
 
@@ -110,11 +115,12 @@ def cohort_setup_steps(user, cohort, *, share_url: str = "") -> list[SetupStep]:
 
     dismissals = user.home_dismissals or {}
     slack_done = bool(dismissals.get(CHECKLIST_SKIP_SLACK)) or has_joined_or_requested_slack(user)
+    share_url = share_url or cohort_course_url(cohort)
     share_text = course_share_text(
         course_title=cohort.course.title if cohort.course_id else cohort.title,
-        course_url=share_url or cohort_course_url(cohort),
         start_date=cohort.start_date,
         today=timezone.localdate(),
+        topics=course_share_topics(cohort.course.slug if cohort.course_id else ""),
     )
     return [
         SetupStep(
@@ -141,7 +147,7 @@ def cohort_setup_steps(user, cohort, *, share_url: str = "") -> list[SetupStep]:
             title="Tell people you're in",
             description="Learning in public keeps you going, and brings friends along.",
             action_label=X_SHARE_LABEL,
-            action_url=x_share_url(share_text),
+            action_url=x_share_url(share_text, share_url),
             complete=bool(dismissals.get(COURSE_SETUP_SHARE_DONE)),
             done_key=COURSE_SETUP_SHARE_DONE,
         ),

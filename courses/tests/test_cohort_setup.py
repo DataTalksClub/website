@@ -10,6 +10,7 @@ from django.utils.html import escape
 
 from courses.services.invite_links import InviteLink
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
+from courses.views.cohort_setup import cohort_course_url
 
 
 class CohortSetupTests(CourseDetailViewTestBase):
@@ -134,12 +135,13 @@ class CohortSetupTests(CourseDetailViewTestBase):
 
         hrefs = [part.split('"')[0] for part in card.split('href="')[1:]]
         share = next(href for href in hrefs if href.startswith("https://x.com/intent/post?"))
-        text = parse_qs(urlsplit(share.replace("&amp;", "&")).query)["text"][0]
+        query = parse_qs(urlsplit(share.replace("&amp;", "&")).query)
+        text = query["text"][0]
         self.assertIn("@DataTalksClub", text)
         self.assertIn(self.course.course.title, text)
-        self.assertIn(
-            reverse("cohort", args=[self.course.course.slug, self.course.identifier]), text
-        )
+        # The cohort page's URL rides in the intent's url parameter, never in the text.
+        self.assertNotIn("http", text)
+        self.assertEqual(query["url"], [cohort_course_url(self.course)])
         self.assertIn(">Share on X</a>", card)
         self.assertNotIn("twitter.com", card)
 

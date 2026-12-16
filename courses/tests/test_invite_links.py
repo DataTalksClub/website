@@ -8,12 +8,14 @@ visitor's later registration for that campaign records ``referred_by``.
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.sessions.backends.db import SessionStore
 from django.template.loader import render_to_string
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
 from courses.models import Cohort, CourseRegistration, InviteCode, RegistrationCampaign
@@ -26,6 +28,7 @@ from courses.services.invite_links import (
     invite_code_for,
     invite_link_for_family,
 )
+from courses.share_links import X_POST_LIMIT, x_post_length
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
 from onboarding.tests.helpers import answered_member
 
@@ -163,6 +166,83 @@ class WhoHasALinkTests(InviteLinkTestBase):
         query = parse_qs(parts.query)
         self.assertEqual(query["url"], [link.url])
         self.assertIn("@DataTalksClub", query["text"][0])
+
+    def test_the_invite_share_text_is_the_shared_course_draft(self):
+        """One draft with the checklist step: learner voice, no link in the text.
+
+        The link rides only in the intent's ``url`` parameter and the native
+        share sheet's ``url`` field, so it never appears twice.
+        """
+
+        self.course.start_date = timezone.now().date() + timedelta(days=30)
+        self.course.save(update_fields=["start_date"])
+        link = _link(self.inviter, self.family)
+
+        self.assertTrue(link.share_text.endswith("\n\nJoin me:"))
+        self.assertNotIn("http", link.share_text)
+        self.assertIn("@DataTalksClub", link.share_text)
+        self.assertIn(f"{self.course.start_date:%b} {self.course.start_date.day}", link.share_text)
+        query = parse_qs(urlsplit(link.x_share_url).query)
+        self.assertEqual(query["text"], [link.share_text])
+        self.assertEqual(query["url"], [link.url])
+
+    def test_both_share_buttons_on_the_cohort_page_share_one_intent(self):
+        """The checklist step and the invite panel decode to one post, one link.
+
+        The page shows the running 2026 edition while the family promotes a
+        newer edition that starts later; both rendered "Share on X" buttons
+        still carry the same text -- the panel's draft, named for the
+        promoted edition's start date -- and the member's single personal
+        link in the intent's ``url`` parameter.
+        """
+
+        viewed_start = timezone.localdate() - timedelta(days=60)
+        promoted_start = timezone.localdate() + timedelta(days=60)
+        self.course.start_date = viewed_start
+        self.course.save(update_fields=["start_date"])
+        newer = Cohort.objects.create(
+            slug="llm-zoomcamp-2027",
+            title="LLM Zoomcamp 2027",
+            year=2027,
+            course=self.family,
+            start_date=promoted_start,
+        )
+        newer_campaign = RegistrationCampaign.objects.create(
+            slug="llm-zoomcamp-2027",
+            title="LLM Zoomcamp 2027",
+            edition_label="2027 cohort",
+            current_course=newer,
+        )
+        _confirmed_registration(newer_campaign, self.inviter)
+
+        self.client.force_login(answered_member(self.inviter))
+        response = self.client.get(self.course_url())
+        link = response.context["invite_link"]
+        body = response.content.decode()
+        start = body.index('<section class="cohort-setup"')
+        card = body[start : body.index("</section>", start)]
+        intents = [
+            part.split('"')[0].replace("&amp;", "&")
+            for part in card.split('href="')[1:]
+            if part.startswith("https://x.com/intent/post?")
+        ]
+        self.assertEqual(len(intents), 2)
+        checklist_intent, panel_intent = intents
+        self.assertEqual(checklist_intent, panel_intent)
+
+        params = parse_qs(urlsplit(panel_intent).query)
+        self.assertEqual(params["url"], [link.url])
+        self.assertTrue(link.url.endswith(f"?ref={self.code}"))
+        text = params["text"][0]
+        self.assertIn("\n\nJoin me:", text)
+        self.assertNotIn("http", text)
+        self.assertIn("@DataTalksClub", text)
+        self.assertIn("building, evaluating and monitoring production LLM applications", text)
+        # One draft, built from the promoted edition: its start date, never
+        # the running edition's (which would put two posts on one page).
+        self.assertIn(f"{promoted_start:%b} {promoted_start.day}", text)
+        self.assertNotIn(f"{viewed_start:%b} {viewed_start.day}", text)
+        self.assertLessEqual(x_post_length(text, link.url), X_POST_LIMIT)
 
 
 class AttributionTests(InviteLinkTestBase):
