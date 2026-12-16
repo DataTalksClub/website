@@ -26,6 +26,14 @@ def _int_env(name: str, default: int, minimum: int) -> int:
 workers = _int_env("WEB_CONCURRENCY", 4, 2)
 threads = _int_env("WEB_THREADS", 2, 2)
 worker_class = "gthread"
+# Import Django once per release. Set GUNICORN_PRELOAD_APP=false and restart
+# the master to return to per-worker imports.
+preload_app = os.getenv("GUNICORN_PRELOAD_APP", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 timeout = 90
 graceful_timeout = 30
 bind = "0.0.0.0:8000"
@@ -185,11 +193,53 @@ def on_starting(server) -> None:  # noqa: ARG001
         )
 
 
+def _check_preload_resources() -> None:
+    """Refuse to share application connections across the fork boundary."""
+    from django.core.cache import caches
+    from django.db import connections
+
+    # Database wrappers may be created while importing models. An actual
+    # connection or a configured cache client must only exist in workers.
+    # RedisCache.close() does not guarantee its connection pool is closed.
+    if any(db.connection is not None for db in connections.all(initialized_only=True)):
+        raise RuntimeError("Gunicorn preload opened a database connection")
+    if caches.all(initialized_only=True):
+        raise RuntimeError("Gunicorn preload initialized a cache backend")
+
+
+def pre_fork(server, worker) -> None:  # noqa: ARG001
+    # Recheck on worker replacement as well as the first boot.
+    if server.cfg.preload_app:
+        _check_preload_resources()
+
+
+def post_fork(server, worker) -> None:  # noqa: ARG001
+    global _health_server
+    if server.cfg.preload_app and _health_server is not None:
+        # Only the master serves health. Its thread does not survive fork.
+        # shutdown()/stop() would wait for that missing thread indefinitely.
+        _health_server._httpd.socket.close()
+        _health_server = None
+
+
 def when_ready(server) -> None:
     """Start the dedicated health server off the worker request pool."""
     global _health_server
     from core.health_server import start_for_gunicorn
 
+    if server.cfg.preload_app:
+        # Gunicorn loads WSGI before this hook. Resolve the URL imports
+        # while still single threaded, before starting master-only services.
+        # DB-backed warmup, provider I/O and queue instrumentation remain in
+        # post_worker_init, after staging readiness, including on recycle.
+        from django.urls import get_resolver
+
+        _ = get_resolver().url_patterns
+        gc.collect()
+        _check_preload_resources()
+        if threading.active_count() != 1:
+            raise RuntimeError("Gunicorn preload started a background thread")
+        gc.freeze()
     _health_server = start_for_gunicorn(server)
     _start_indexnow_boot_ping()
     _start_page_cache_warm()
