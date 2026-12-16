@@ -1,4 +1,4 @@
-"""Onboarding on the primary: confirm 45 -> 24, submit 22 -> 9 (intake 3ce11420).
+"""PostgreSQL onboarding budgets. The historical baseline below predates batching.
 
 Production (10 Dec 2026, 04:25-08:25Z) logged a confirming
 ``/onboarding/confirm/<token>/`` POST at about 45 statements, all on the
@@ -855,6 +855,49 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             1,
             routed.describe(),
         )
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_member_confirmation_defers_redis_and_leaves_session_untouched(self) -> None:
+        from django.core.cache import caches
+
+        from core.home_auth_cache import user_auth_gen_key
+        from courses.views.registration_panel import FLASH_CONFIRMED, FLASH_COOKIE
+
+        email = _address("deferred-confirm")
+        client = Client()
+        user = self.member(email, verified=False)
+        client.force_login(user)
+        self.course_submit(client, email, member=True)
+        backend = caches["default"]
+        path = _confirm_path(email)
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        with (
+            patch("core.cache_backends.FailOpenRedisCache", type(backend)),
+            patch.object(backend, "set_many_pickled", create=True) as write,
+            patch("onboarding.services._submit_cache_flush") as submit,
+            count_cache_calls() as calls,
+        ):
+            response, routed = self.routed(client, path, {})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(calls.total, 0, repr(calls))
+            write.assert_not_called()
+            submit.assert_called_once()
+            submit.call_args.args[0]()
+            write.assert_called_once()
+            items = write.call_args.args[0]
+            self.assertIn(user_auth_gen_key(user.pk), items)
+            self.assertIn(f"learner-state:user:{user.pk}", items)
+        sql = _steady([q for _, q in routed.statements])
+        self.assertLessEqual(len(sql), 4, routed.describe())
+        self.assertEqual(
+            sum("courses_learnerprofile" in q for q in sql if q.strip().startswith("SELECT")), 1
+        )
+        self.assertFalse(any('UPDATE "django_session"' in q for q in sql))
+        self.assertIn(FLASH_COOKIE, response.cookies)
+        page = client.get(self.page)
+        self.assertEqual(page.context["registration_flash"], FLASH_CONFIRMED)
+        self.assertEqual(page.cookies[FLASH_COOKIE].value, "")
+        self.assertEqual(client.get(self.page).context["registration_flash"], "")
 
     def test_member_changed_after_standby_read_cannot_complete(self) -> None:
         email = _address("member-changed-before-lock")

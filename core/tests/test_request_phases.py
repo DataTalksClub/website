@@ -343,6 +343,8 @@ class AccessFormatTests(SimpleTestCase):
         self.assertEqual(
             _sql_step('UPDATE "django_session" SET session_data = %s'), "update-session"
         )
+        self.assertEqual(_sql_step("SELECT pg_current_wal_lsn()::text"), "select-wal")
+        self.assertEqual(_sql_step("SELECT 1 FROM surveys_surveyresponse"), "select-survey")
         self.assertEqual(_sql_step("private_identifier"), "other")
 
     def test_format_carries_every_phase_field(self) -> None:

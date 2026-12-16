@@ -107,7 +107,11 @@ def _session_user_authenticated(request: HttpRequest) -> bool:
         session = request.session
         if isinstance(session, SessionStore):
             token = session_member_candidate.set(
-                session.load_session_member(lean=match.view_name == "embedded_homework_answer")
+                # Confirmation reads the intent owner's profile with the token.
+                # The browser principal may be a different person.
+                session.load_session_member(
+                    lean=match.view_name in {"embedded_homework_answer", "onboarding:confirm"}
+                )
             )
             try:
                 return bool(request.user.is_authenticated)

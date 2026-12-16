@@ -79,6 +79,7 @@ FLASH_ACK_COOKIE = "_dtc_reg_flash_seen"
 FLASH_SESSION_MAX_AGE = 24 * 3600
 _FLASH_ACK_CAPABLE = "_dtc_registration_flash_ack_capable"
 _FLASH_ACK = "_dtc_registration_flash_ack"
+_FLASH_CONSUMED = "_consumed_registration_cookie"
 
 FLASH_REGISTERED = "registered"
 FLASH_CONFIRMED = "confirmed"
@@ -155,6 +156,8 @@ def enable_flash_ack(request: HttpRequest) -> None:
 def attach_flash_ack(request: HttpRequest, response: HttpResponse) -> HttpResponse:
     """Set the cookie that marks the flash this response showed as seen."""
 
+    if getattr(request, _FLASH_CONSUMED, False):
+        response.delete_cookie(FLASH_COOKIE, path="/")
     ack = getattr(request, _FLASH_ACK, "")
     if ack:
         response.set_cookie(
@@ -214,6 +217,9 @@ def _set_flash_cookie(response: HttpResponse, request: HttpRequest, campaign, va
 
 def _read_flash_cookie(request: HttpRequest, campaign) -> str:
     raw = request.COOKIES.get(FLASH_COOKIE, "")
+    if raw == f"{_key(campaign)}:{FLASH_CONFIRMED}":
+        setattr(request, _FLASH_CONSUMED, True)
+        return FLASH_CONFIRMED
     if raw == f"{_key(campaign)}:{FLASH_REGISTERED}":
         return FLASH_REGISTERED
     return ""

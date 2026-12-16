@@ -278,6 +278,21 @@ def forget_home_auth_session(session_key: str | None) -> None:
         logger.warning("home auth session cache delete failed", exc_info=True)
 
 
+def batch_profile_generation(user_id: int) -> tuple[str, int] | None:
+    """Include a committed profile change in the caller's Redis batch.
+
+    The raw-SQL write watcher would otherwise repeat this invalidation on
+    response. Authentication changes still use the synchronous signal path.
+    """
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if not _enabled() or memo is None:
+        return None
+    memo.setdefault("_home_auth_bumped_users", set()).add(user_id)
+    return user_auth_gen_key(user_id), _USER_GEN_TTL_SECONDS
+
+
 def bump_home_auth_user(user_id: Any) -> None:
     """Invalidate every cached ``GET /`` session snapshot belonging to ``user_id``."""
 

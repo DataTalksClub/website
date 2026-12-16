@@ -37,12 +37,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache, partial
+from threading import BoundedSemaphore
 from typing import TYPE_CHECKING, Any, Literal
 
 from allauth.account.models import EmailAddress
@@ -853,7 +855,26 @@ def _mark_new_user_skip(user_id: Any) -> None:
         memo.setdefault(_CACHE_SKIP_KEY, set()).add(user_id)
 
 
-def _flush_cache_batch() -> None:
+# As with relay submission, bound the backlog per process. Only disposable
+# cache invalidations go here. Jobs are durable in the confirmation transaction.
+_cache_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="confirm-cache")
+_cache_slots = BoundedSemaphore(32)
+
+
+def _submit_cache_flush(flush: Callable[[], None]) -> None:
+    if _cache_slots.acquire(blocking=False):
+        try:
+            future = _cache_pool.submit(flush)
+        except RuntimeError:
+            _cache_slots.release()
+        else:
+            future.add_done_callback(lambda _: _cache_slots.release())
+            return
+    # Preserve invalidation on shutdown or overload.
+    flush()
+
+
+def _flush_cache_batch(*, confirmed_user_id: int | None = None) -> None:
     """Flush all collected invalidations in one post-commit Redis call (Lua EVAL on prod)."""
 
     import pickle
@@ -883,7 +904,22 @@ def _flush_cache_batch() -> None:
     except Exception:
         in_atomic = False
 
-    if member_ids or learner_ids or learner_emails or version_keys or shared_gen_keys:
+    from django.core.cache import caches
+
+    from core.cache_backends import FailOpenRedisCache
+    from core.home_auth_cache import batch_profile_generation
+
+    background = (
+        confirmed_user_id is not None
+        and not in_atomic
+        and isinstance(caches["default"], FailOpenRedisCache)
+    )
+    generation = (
+        batch_profile_generation(confirmed_user_id)
+        if background and confirmed_user_id is not None
+        else None
+    )
+    if member_ids or learner_ids or learner_emails or version_keys or shared_gen_keys or generation:
         from core.ttl_cache import _SHARED_GENERATION_TIMEOUT
         from courses.services.learner_state import (
             _LEARNER_STAMP_TIMEOUT,
@@ -927,6 +963,9 @@ def _flush_cache_batch() -> None:
                             pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL),
                             gen_timeout,
                         )
+                    if generation:
+                        key, ttl = generation
+                        items[key] = (pickle.dumps(uuid.uuid4().hex, pickle.HIGHEST_PROTOCOL), ttl)
                     write_pickled(items)
                     return
 
@@ -944,7 +983,10 @@ def _flush_cache_batch() -> None:
             except Exception:
                 logger.warning("onboarding batched cache flush failed", exc_info=True)
 
-        _flush_default()
+        if background:
+            _submit_cache_flush(_flush_default)
+        else:
+            _flush_default()
         if in_atomic:
             try:
                 transaction.on_commit(_flush_default)
@@ -963,6 +1005,8 @@ def _flush_cache_batch() -> None:
                 transaction.on_commit(_flush_counts)
             except Exception:
                 logger.warning("onboarding batched public-counts on-commit failed", exc_info=True)
+        elif background:
+            _submit_cache_flush(_flush_counts)
         else:
             _flush_counts()
 
@@ -2081,7 +2125,11 @@ def complete_intent(
     except Exception:
         _discard_cache_batch()
         raise
-    _flush_cache_batch()
+    _flush_cache_batch(
+        confirmed_user_id=completion.intent.user_id
+        if proven and not completion.created_account and not completion.already_done
+        else None
+    )
     return completion
 
 

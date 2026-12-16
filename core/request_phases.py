@@ -193,6 +193,16 @@ def _sql_step(sql: Any) -> str:
         ("accounts_user", "user"),
         ("courses_enrollment", "enrollment"),
         ("courses_homework", "homework"),
+        ("pg_current_wal_lsn(", "wal"),
+        ("core_operationalsetting", "settings"),
+        ("cb_config_setting", "config"),
+        ("core_mailtemplatepublication", "mail-template"),
+        ("surveys_surveyresponse", "survey"),
+        ("socialaccount_socialaccount", "social"),
+        ("account_emailaddress", "address"),
+        ("courses_learnerprofile", "profile"),
+        ("events_event", "event"),
+        ("cb_jobs_jobintent", "job"),
         ("auth_user", "user"),
     ):
         if table in text:

@@ -530,6 +530,18 @@ def confirm(request: HttpRequest, token: str) -> HttpResponse:
         login(request, completion.user, backend=LOGIN_BACKEND)
     _remember(request, completion.intent)
     request.META[OUTCOME_ENVIRON_KEY] = "replayed" if completion.already_done else "confirmed"
+    if (
+        completion.intent.action == "course"
+        and not request.session.modified
+        and request.user.is_authenticated
+        and request.user.pk == completion.intent.user_id
+        and completion.intent.result_url.startswith("/")
+    ):
+        from onboarding.handlers.course import member_confirmation_redirect
+
+        response = member_confirmation_redirect(request, completion.intent)
+        if response is not None:
+            return response
     return _finish(request, completion.intent)
 
 

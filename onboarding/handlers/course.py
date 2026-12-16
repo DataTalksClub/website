@@ -169,6 +169,23 @@ def course_page_path(campaign: Any) -> str:
     return reverse("registration_campaign", args=[campaign.slug])
 
 
+def member_confirmation_redirect(request: Any, intent: PendingIntent) -> Any:
+    """The owner sees their registration by user id. Only anonymous readers
+    need the registration id saved in the session.
+    """
+    from django.shortcuts import redirect
+
+    from courses.views.registration_panel import FLASH_CONFIRMED, _set_flash_cookie
+
+    try:
+        campaign = _campaign(intent.context or {})
+    except ValidationError:
+        return None
+    response = redirect(intent.result_url)
+    _set_flash_cookie(response, request, campaign, FLASH_CONFIRMED)
+    return response
+
+
 class CourseHandler(HandlerBase):
     kind = "course"
     title = "register for a DataTalks.Club course"
