@@ -1086,6 +1086,10 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "content.podcastepisodepicture",
         "courses.cmphistoryclaim",
         "courses.cmphistoryimportbinding",
+        # A course's ownership record only controls which sets Studio can
+        # assign. The selected project and its criteria set invalidate public
+        # pages when they change.
+        "courses.coursereviewcriteriaset",
         "courses.homeworkstatistics",
         "courses.invitecode",
         "courses.learnerprofile",

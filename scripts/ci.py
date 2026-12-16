@@ -357,7 +357,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/attempt_flow.py",
     "courses/views/homework_states.py",
     "courses/views/project_criteria.py",
+    "courses/services/project_criteria_sets.py",
     "courses/tests/test_cohort_projects_import.py",
+    "courses/tests/test_course_review_criteria_sets.py",
+    "studio_courses/views/project_criteria.py",
+    "studio_courses/tests/test_project_criteria.py",
     "courses/tests/test_homework_learner_state.py",
     "courses/templatetags/attempt_rail.py",
     # The course rail and the module page's syllabus.

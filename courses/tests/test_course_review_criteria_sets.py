@@ -92,8 +92,10 @@ class CourseReviewCriteriaSetTests(TestCase):
         ):
             import_course_repository_curriculum(make_command(snapshot, commit_sha="f" * 40))
 
-        project.criteria_set.refresh_from_db()
-        self.assertEqual(project.criteria_set.criteria[0]["options"][1]["points"], 2)
+        criteria_set = project.criteria_set
+        assert criteria_set is not None
+        criteria_set.refresh_from_db()
+        self.assertEqual(criteria_set.criteria[0]["options"][1]["points"], 2)
 
     def test_backfill_splits_a_shared_legacy_set_without_changing_review_criteria(self):
         criteria_set = self.make_set(self.cohort)
@@ -115,6 +117,8 @@ class CourseReviewCriteriaSetTests(TestCase):
 
         for project in projects:
             project.refresh_from_db()
-            self.assertEqual(project.criteria_set.criteria, criteria_set.criteria)
-            self.assertEqual(project.criteria_set.dtc_owner.course_id, project.course.course_id)
+            owned = project.criteria_set
+            assert owned is not None
+            self.assertEqual(owned.criteria, criteria_set.criteria)
+            self.assertEqual(owned.dtc_owner.course_id, project.course.course_id)
         self.assertNotEqual(projects[0].criteria_set_id, projects[1].criteria_set_id)
