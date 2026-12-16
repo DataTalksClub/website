@@ -1998,7 +1998,7 @@ def complete_intent(
     try:
         with transaction.atomic():
             if proven and pg_writes.is_postgres():
-                prep: pg_writes.PgConfirmPrep | None = None
+                prep: pg_writes.PgConfirmPrep | pg_writes.PgMemberCompleted | None = None
                 if (
                     handler.kind == "course"
                     and intent.user_id is None
@@ -2039,7 +2039,10 @@ def complete_intent(
                             newsletter_source=NEWSLETTER_SOURCE,
                         )
                     assert prep is not None
-                    if prep.already_done:
+                    if isinstance(prep, pg_writes.PgMemberCompleted):
+                        _log_completed_on_commit(prep.intent, prep.user)
+                        completion = Completion(prep.intent, prep.user, False, False)
+                    elif prep.already_done:
                         completion = Completion(prep.intent, prep.intent.user, False, True)
                     elif prep.expired:
                         raise IntentError("expired")
@@ -2066,6 +2069,15 @@ def complete_intent(
                     completion = _complete(
                         intent, handler, proven=proven, now=now, will_login=will_login
                     )
+    except pg_writes.ConcurrentMemberConfirmation:
+        # The atomic block rolled back all effects. Retry once with a fresh
+        # primary read and the conventional path, which cannot raise this signal.
+        from copy import copy
+
+        _discard_cache_batch()
+        retry = copy(intent)
+        delattr(retry, "_ob_member_snapshot")
+        return complete_intent(retry, proven=proven, now=now, will_login=will_login)
     except Exception:
         _discard_cache_batch()
         raise

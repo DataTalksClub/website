@@ -33,6 +33,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import copy, deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -40,7 +41,7 @@ from typing import Any
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
-from django.db import DEFAULT_DB_ALIAS, connections, transaction
+from django.db import DEFAULT_DB_ALIAS, IntegrityError, connections, transaction
 from django.db.models.constants import OnConflict
 from django.db.models.sql import InsertQuery
 from django.utils import timezone
@@ -358,8 +359,10 @@ def pg_token_lookup(token_hash: str, *, using: str) -> PgTokenLookup:
     """Fetch the link and its target course, event or series context in one standby read."""
 
     from community_base.events.models import Event, EventSeries
+    from django.contrib.auth import get_user_model
 
     from courses.models.cohort import Cohort, Course, RegistrationCampaign
+    from courses.models.learner_profile import LearnerProfile
     from event_registrants.models import CohortSignupEvents, EventOperatorConfig
     from events.lifecycle import PUBLISHED_STATUSES
 
@@ -373,6 +376,7 @@ def pg_token_lookup(token_hash: str, *, using: str) -> PgTokenLookup:
     ev_table = quote(Event._meta.db_table)
     eoc_table = quote(EventOperatorConfig._meta.db_table)
     es_table = quote(EventSeries._meta.db_table)
+    User = get_user_model()
     models = (
         (PendingIntent, pi, None),
         (RegistrationCampaign, "campaign", None),
@@ -382,6 +386,8 @@ def pg_token_lookup(token_hash: str, *, using: str) -> PgTokenLookup:
         (Event, "ev", None),
         (EventOperatorConfig, "eoc", None),
         (EventSeries, "es", None),
+        (User, "member_row", None),
+        (LearnerProfile, "profile_row", None),
     )
     selections = [
         _model_select_columns(model, alias, using=using, selected=fields)
@@ -421,8 +427,15 @@ def pg_token_lookup(token_hash: str, *, using: str) -> PgTokenLookup:
                            )
                        )
                        ELSE FALSE
-                   END
+                   END,
+                   {pi}.xmin::text || ':' || {pi}.ctid::text,
+                   member_row.xmin::text || ':' || member_row.ctid::text,
+                   profile_row.xmin::text || ':' || profile_row.ctid::text
             FROM {pi}
+            LEFT JOIN {quote(User._meta.db_table)} member_row ON {pi}.action = 'course'
+                AND {pi}.completed_at IS NULL AND member_row.id = {pi}.user_id
+            LEFT JOIN {quote(LearnerProfile._meta.db_table)} profile_row
+                ON profile_row.user_id = member_row.id
             LEFT JOIN {campaign} campaign ON {pi}.action = 'course'
                 AND {pi}.completed_at IS NULL
                 AND campaign.slug = {pi}.context->>'campaign' AND campaign.is_active
@@ -458,7 +471,12 @@ def pg_token_lookup(token_hash: str, *, using: str) -> PgTokenLookup:
         )
         objects.append(obj)
         start = end
-    intent, offer, edition, promoted_host, url_host, ev_obj, eoc_obj, es_obj = objects
+    intent, offer, edition, promoted_host, url_host, ev_obj, eoc_obj, es_obj, member, profile = (
+        objects
+    )
+    if member is not None:
+        LearnerProfile.user.field.remote_field.set_cached_value(member, profile)
+        intent._ob_member_snapshot = (member, row[start + 3 : start + 6])
     has_events, competing_offer, series_available = (
         bool(row[start]),
         bool(row[start + 1]),
@@ -540,6 +558,16 @@ class PgConfirmPrep:
     has_event_registration: bool = False
 
 
+class ConcurrentMemberConfirmation(Exception):
+    """A competing transaction created a row absent from the statement snapshot."""
+
+
+@dataclass(frozen=True)
+class PgMemberCompleted:
+    intent: PendingIntent
+    user: Any
+
+
 def pg_lock_and_prepare_confirm(
     intent: PendingIntent,
     *,
@@ -547,7 +575,7 @@ def pg_lock_and_prepare_confirm(
     now: datetime,
     newsletter_source: str,
     using: str = DEFAULT_DB_ALIAS,
-) -> PgConfirmPrep | None:
+) -> PgConfirmPrep | PgMemberCompleted | None:
     """Lock ``intent``, confirm ``EmailVerification``, check cascades, and prep account in 1 SQL.
 
     Returns ``None`` on non-PostgreSQL backends. Raises ``IntentError('invalid')``
@@ -639,14 +667,7 @@ def pg_lock_and_prepare_confirm(
         """
 
     if intent.user_id is not None:
-        sql = f"""
-        WITH
-        locked_intent AS (
-            SELECT pi.*
-            FROM {pi_table} pi
-            WHERE pi.id = %s AND pi.token_hash = %s
-            FOR UPDATE
-        ),
+        verification = f"""
         confirmed_ev AS (
             INSERT INTO {ev_table} (
                 email_normalized, requested_at, confirmed_at, confirmed_by, created_at, updated_at
@@ -706,6 +727,120 @@ def pg_lock_and_prepare_confirm(
               AND NOT {user_table}.newsletter_subscribed
             RETURNING {user_table}.id
         )
+        """
+        verification_args = [
+            stamped,
+            ev_method,
+            stamped,
+            stamped,
+            stamped,
+            stamped,
+            nl_version,
+            stamped,
+            newsletter_source,
+            can_activate_nl,
+        ]
+        from .partners import PARTNER_CODE_KEY, clean_partner_code
+
+        snapshot = getattr(intent, "_ob_member_snapshot", None)
+        if (
+            snapshot is not None
+            and (snapshot[0].email or "").strip().lower() == intent.email_normalized
+            and handler.kind == "course"
+            and not clean_partner_code((intent.context or {}).get(PARTNER_CODE_KEY))
+        ):
+            # Compilation fills profile and consent fields in memory. Keep the
+            # standby snapshot pristine if the locked gate declines this attempt.
+            member = deepcopy(snapshot[0])
+            intent_version, member_version, profile_version = snapshot[1]
+            # The standby snapshot only prepares values. Check every source row on
+            # the primary and lock the current link before authorizing any write.
+            # A stale snapshot, cascade or duplicate leaves all CTEs empty and
+            # falls through to the ordinary locked path, including its replay rules.
+            gate = f"""
+            locked_member AS MATERIALIZED (
+                SELECT li.* FROM {pi_table} li
+                JOIN {user_table} u ON u.id = li.user_id
+                WHERE li.id = %s AND li.token_hash = %s AND li.user_id = %s
+                  AND li.xmin::text || ':' || li.ctid::text = %s
+                  AND u.xmin::text || ':' || u.ctid::text = %s
+                  AND li.completed_at IS NULL AND li.expires_at > %s
+                  AND LOWER(TRIM(COALESCE(u.email, ''))) = li.email_normalized
+                  AND NOT {campaign_registration("li.user_id")}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {cr_table} cr WHERE cr.email_normalized = li.email_normalized
+                      AND NOT cr.email_confirmed AND cr.email_confirmation_sent_at >= %s
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {pcr_table} pcr JOIN {camp_table} c ON c.id = pcr.campaign_id
+                      WHERE pcr.email_normalized = li.email_normalized AND pcr.completed_at IS NULL
+                      AND pcr.expires_at > %s AND c.is_active
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {er_table} er WHERE er.normalized_email = li.email_normalized
+                      AND er.status = %s AND er.verification_expires_at > %s
+                  )
+                FOR UPDATE OF li, u
+            ),
+            locked_profile AS MATERIALIZED (
+                SELECT lp.xmin::text || ':' || lp.ctid::text AS version
+                FROM {lp_table} lp JOIN locked_member m ON lp.user_id = m.user_id
+                FOR UPDATE OF lp
+            ),
+            locked_intent AS (
+                SELECT * FROM locked_member
+                WHERE (SELECT version FROM locked_profile) IS NOT DISTINCT FROM %s
+            ), {verification}"""
+            gate_args = [
+                intent.pk,
+                intent.token_hash,
+                member.pk,
+                intent_version,
+                member_version,
+                stamped,
+                reg_cutoff,
+                stamped,
+                pending_seat_status,
+                stamped,
+                profile_version,
+                *verification_args,
+            ]
+            candidate = copy(intent)
+            activate = (
+                can_activate_nl and intent.newsletter_consent and not member.newsletter_subscribed
+            )
+            if activate:
+                newsletter_consent._activate(member, now, newsletter_source)
+                member.newsletter_preference_changed_at = now
+                member._loaded_newsletter_subscribed = True
+            done = try_pg_complete_course_cte(
+                intent=candidate,
+                user=member,
+                create_user=False,
+                username="",
+                proven=True,
+                now=now,
+                will_login=False,
+                newsletter_source=newsletter_source,
+                activate_newsletter_in_cte=False,
+                queue_newsletter_job=activate,
+                lock_address_in_cte=False,
+                has_enrollments=False,
+                using=using,
+                member_confirmation=(gate, gate_args),
+            )
+            if done is not None:
+                return PgMemberCompleted(candidate, member)
+
+        sql = f"""
+        WITH
+        locked_intent AS (
+            SELECT pi.*
+            FROM {pi_table} pi
+            WHERE pi.id = %s AND pi.token_hash = %s
+            FOR UPDATE
+        ),
+        {verification}
         SELECT
             {pi_cols},
             {u_cols},
@@ -744,16 +879,7 @@ def pg_lock_and_prepare_confirm(
         params: list[Any] = [
             intent.pk,
             intent.token_hash,
-            stamped,
-            ev_method,
-            stamped,
-            stamped,
-            stamped,
-            stamped,
-            nl_version,
-            stamped,
-            newsletter_source,
-            can_activate_nl,
+            *verification_args,
             reg_cutoff,
             stamped,
             pending_seat_status,
@@ -1155,6 +1281,7 @@ def try_pg_complete_course_cte(
     lock_address_in_cte: bool,
     has_enrollments: bool,
     has_public_enrollments: bool = False,
+    member_confirmation: tuple[str, list[Any]] | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[Any, CompletionResult] | None:
     """Complete a clean first-time ``course`` registration + intent + jobs in 1 SQL CTE.
@@ -1248,6 +1375,15 @@ def try_pg_complete_course_cte(
 
     ctes: list[str] = []
     params: list[Any] = []
+
+    gate_source = None
+    gate_where = ""
+    if member_confirmation is not None:
+        prefix, prefix_args = member_confirmation
+        ctes.append(prefix)
+        params.extend(prefix_args)
+        gate_source = "confirmed_ev"
+        gate_where = " AND EXISTS (SELECT 1 FROM confirmed_ev)"
 
     # 1. Optional address lock (at_once path)
     if lock_address_in_cte:
@@ -1357,7 +1493,9 @@ def try_pg_complete_course_cte(
             )
         else:
             new_profile.user_id = user_obj.pk
-            lp_sql, lp_params = _compile_insert(new_profile, using=using, returning="id")
+            lp_sql, lp_params = _compile_insert(
+                new_profile, using=using, returning="id", source=gate_source
+            )
         ctes.append(f"lp_row AS ({lp_sql})")
         params.extend(lp_params)
         effective_profile: LearnerProfile = new_profile
@@ -1400,7 +1538,7 @@ def try_pg_complete_course_cte(
                 )
             ctes.append(
                 f"lp_row AS (UPDATE {lp_table} SET {', '.join(set_clauses)} "
-                f"WHERE id = %s RETURNING id)"
+                f"WHERE id = %s{gate_where} RETURNING id)"
             )
             params.extend(upd_params)
             params.append(existing_profile.pk)
@@ -1425,7 +1563,9 @@ def try_pg_complete_course_cte(
         )
     else:
         registration.user = user_obj
-        reg_sql, reg_params = _compile_insert(registration, using=using, returning="id")
+        reg_sql, reg_params = _compile_insert(
+            registration, using=using, returning="id", source=gate_source
+        )
     ctes.append(f"reg_row AS ({reg_sql})")
     params.extend(reg_params)
 
@@ -1469,7 +1609,7 @@ def try_pg_complete_course_cte(
                 f"user_id = %s, completed_at = %s, verified_at = %s, "
                 f"result_url = %s, result_message = %s, "
                 f"entrance = '{{}}'::jsonb, answers = '{{}}'::jsonb "
-                f"WHERE {pi_table}.id = %s RETURNING {pi_table}.id)"
+                f"WHERE {pi_table}.id = %s{gate_where} RETURNING {pi_table}.id)"
             )
             params.extend(
                 [
@@ -1603,7 +1743,7 @@ def try_pg_complete_course_cte(
                 key_expr=nl_key_expr,
                 payload_expr=f"jsonb_build_object('user_id', {uid_int}::bigint)",
                 payload_text_expr=nl_payload_text,
-                source_sql=None,
+                source_sql="activated_nl" if member_confirmation is not None else None,
             )
         job_selects.append(sel_sql)
         job_params.extend(sel_params)
@@ -1623,10 +1763,41 @@ def try_pg_complete_course_cte(
     )
     if not create_user:
         params.append(user_obj.pk)
+    if member_confirmation is not None:
+        from courses.models.cohort import Enrollment
+
+        final_sql += (
+            f", EXISTS(SELECT 1 FROM {quote(Enrollment._meta.db_table)} WHERE student_id = %s)"
+        )
+        params.append(user_obj.pk)
 
     with connection.cursor() as cursor:
-        cursor.execute(final_sql, params)
-        u_id, lp_id, reg_id, pi_id, inserted_job_ids = cursor.fetchone()
+        try:
+            cursor.execute(final_sql, params)
+        except IntegrityError as exc:
+            # FOR UPDATE can lock an existing row, but a missing profile or
+            # registration can appear while we wait on the member lock.
+            cause = exc.__cause__
+            if (
+                member_confirmation is not None
+                and getattr(cause, "sqlstate", None) == "23505"
+                and getattr(getattr(cause, "diag", None), "constraint_name", None)
+                in {
+                    "courses_learnerprofile_user_id_key",
+                    "courses_courseregistrati_campaign_id_email_normal_4e5107ea_uniq",
+                }
+            ):
+                raise ConcurrentMemberConfirmation from exc
+            raise
+        u_id, lp_id, reg_id, pi_id, inserted_job_ids, *extra = cursor.fetchone()
+
+    if member_confirmation is not None:
+        if pi_id is None:
+            return None
+        has_enrollments = has_public_enrollments = bool(extra[0])
+        user_obj._state.db = using
+        intent._state.db = using
+        effective_profile._state.db = using
 
     # Hydrate Python instances to match ORM state
     if create_user:

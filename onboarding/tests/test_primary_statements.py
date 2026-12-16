@@ -837,7 +837,12 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], f"{self.page}#register")
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), 3, routed.describe())
+        self.assertEqual(
+            sum("confirmed_ev AS" in sql and "reg_row AS" in sql for sql in primary),
+            1,
+            routed.describe(),
+        )
         self.assert_course_confirmed(email)
         # AC3: the session, the member and the token's intent read the standby.
         standby = [sql for alias, sql in routed.statements if alias == "standby"]
@@ -850,6 +855,47 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             1,
             routed.describe(),
         )
+
+    def test_member_changed_after_standby_read_cannot_complete(self) -> None:
+        email = _address("member-changed-before-lock")
+        user = self.member(email, verified=False)
+        client = Client()
+        client.force_login(user)
+        self.course_submit(client, email, member=True)
+        lookup = services.pg_writes.pg_token_lookup
+
+        def changed(*args, **kwargs):
+            result = lookup(*args, **kwargs)
+            User.objects.using("default").filter(pk=user.pk).update(email=_address("other"))
+            return result
+
+        with patch("onboarding.pg_writes.pg_token_lookup", side_effect=changed):
+            response, _ = self.click(client, email)
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(CourseRegistration.objects.filter(user=user).exists())
+        self.assertFalse(LearnerProfile.objects.filter(user=user).exists())
+        self.assertFalse(EmailAddress.objects.get(user=user).verified)
+        self.assertFalse(User.objects.get(pk=user.pk).newsletter_subscribed)
+        self.assertIsNone(PendingIntent.objects.get(user=user).completed_at)
+
+    def test_member_stale_profile_uses_current_registration_fields(self) -> None:
+        email = _address("member-changed-profile")
+        user = self.member(email, verified=False)
+        client = Client()
+        client.force_login(user)
+        self.course_submit(client, email, member=True)
+        lookup = services.pg_writes.pg_token_lookup
+
+        def changed(*args, **kwargs):
+            result = lookup(*args, **kwargs)
+            LearnerProfile.objects.using("default").create(user=user, years_experience="5")
+            return result
+
+        with patch("onboarding.pg_writes.pg_token_lookup", side_effect=changed):
+            response, _ = self.click(client, email)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.get(user=user).years_experience, "5")
+        self.assertEqual(LearnerProfile.objects.filter(user=user).count(), 1)
 
     def test_course_signed_out_existing_account_confirm(self) -> None:
         from surveys.models import Survey, SurveyResponse, SurveyVersion
@@ -1699,3 +1745,97 @@ class ParallelConfirmTests(_OnboardingHarness, TransactionTestCase):
             1,
         )
         self.assertEqual(User.objects.filter(email=email).count(), 1)
+
+    def test_two_parallel_member_confirms_issue_one_registration_and_one_consent(self) -> None:
+        email = _address("parallel-member")
+        member = self.member(email, verified=False)
+        client = Client()
+        client.force_login(member)
+        self.course_submit(client, email, member=True)
+        path = _confirm_path(email)
+        both_read = Barrier(2)
+        lookup = services.pg_writes.pg_token_lookup
+
+        def synchronized_lookup(*args, **kwargs):
+            result = lookup(*args, **kwargs)
+            both_read.wait(timeout=10)
+            return result
+
+        def click() -> int:
+            return Client().post(path).status_code
+
+        with patch("onboarding.pg_writes.pg_token_lookup", side_effect=synchronized_lookup):
+            statuses = _run_together([click, click])
+        self.assertEqual(statuses, [302, 302], statuses)
+        registration = CourseRegistration.objects.get(user=member)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=REGISTRATION_CREATED_HANDLER,
+                payload__registration_id=registration.pk,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=CHECKED_CONSENT_HANDLER, payload__user_id=member.pk
+            ).count(),
+            1,
+        )
+
+    def test_distinct_tokens_waiting_on_same_member_create_one_registration(self) -> None:
+        import time
+
+        email = _address("parallel-links")
+        member = self.member(email, verified=False)
+        client = Client()
+        client.force_login(member)
+        self.course_submit(client, email, member=True)
+        first = _confirm_path(email)
+        second = uuid.uuid4().hex
+        intent = PendingIntent.objects.get(user=member)
+        intent.pk = None
+        intent.public_id = uuid.uuid4()
+        intent.token_hash = services._token_hash(second)
+        intent.save(force_insert=True)
+        # Keep the member version stable to exercise a missing-row conflict.
+        User.objects.filter(pk=member.pk).update(newsletter_subscribed=True)
+        LearnerProfile.objects.filter(user=member).delete()
+
+        def click() -> int:
+            try:
+                return Client().post(reverse("onboarding:confirm", args=[second])).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                User.objects.select_for_update().get(pk=member.pk)
+                waiting = pool.submit(click)
+                deadline = time.monotonic() + 10
+                with connection.cursor() as cursor:
+                    while True:
+                        cursor.execute(
+                            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity "
+                            "WHERE datname=current_database() AND pid<>pg_backend_pid() "
+                            "AND wait_event_type='Lock' "
+                            "AND query LIKE '%locked_member AS MATERIALIZED%')"
+                        )
+                        if cursor.fetchone()[0]:
+                            break
+                        self.assertFalse(waiting.done(), "second click did not block")
+                        self.assertLess(time.monotonic(), deadline)
+                        cursor.execute("SELECT pg_stat_clear_snapshot()")
+                        time.sleep(0.02)
+                self.assertEqual(Client().post(first).status_code, 302)
+            self.assertEqual(waiting.result(timeout=10), 302)
+        self.assertEqual(
+            PendingIntent.objects.filter(user=member, completed_at__isnull=False).count(), 2
+        )
+        self.assertEqual(LearnerProfile.objects.filter(user=member).count(), 1)
+        registration = CourseRegistration.objects.get(user=member)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+            ).count(),
+            1,
+        )
