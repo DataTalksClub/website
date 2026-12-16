@@ -64,6 +64,7 @@ class RequestPhaseMiddlewareTests(TestCase):
         for request in (
             RequestFactory().post("/onboarding/confirm/private_token/"),
             RequestFactory().get("/courses/example/module/homework"),
+            RequestFactory().get("/accounts/google/login/callback/?code=private_code"),
             RequestFactory().post("/api/homework-drafts/3/questions/q-1"),
         ):
             RequestPhaseMiddleware(view)(request)
@@ -75,6 +76,21 @@ class RequestPhaseMiddlewareTests(TestCase):
         other = RequestFactory().get("/")
         RequestPhaseMiddleware(view)(other)
         self.assertEqual(other.META["dtc.db_steps"], "-")
+
+    def test_signup_write_has_a_distinct_label_from_identity_and_session(self) -> None:
+        sql = (
+            'WITH u_row AS (INSERT INTO "accounts_user" (email) VALUES (%s) RETURNING id), '
+            's_row AS (INSERT INTO "socialaccount_socialaccount" SELECT id FROM u_row) '
+            "SELECT id FROM u_row"
+        )
+        self.assertEqual(_sql_step(sql), "with-signup")
+        for marker, label in (("locked_intent", "locked-intent"), ("lp_row", "profile")):
+            confirmation = sql.replace("WITH ", f"WITH {marker} AS (SELECT 1), ")
+            self.assertEqual(_sql_step(confirmation), f"with-{label}")
+        self.assertEqual(_sql_step("SELECT * FROM accounts_loginidentity"), "select-identity")
+        self.assertEqual(
+            _sql_step("WITH retired AS (DELETE FROM django_session) SELECT 1"), "with-session"
+        )
 
     def test_draft_cte_has_a_fixed_label_even_when_it_checks_enrollment(self) -> None:
         sql = (

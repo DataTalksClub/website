@@ -18,7 +18,8 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
 ``db_n``/``db_ms``    SQL statements and their wall time, all aliases.
 ``dbp_n``/``dbp_ms``  the share on the primary (``default``) alias, which is
               timed separately from the replica.
-``db_steps``   confirmation and draft POSTs and homework GETs. Up to 24 fixed labels
+``db_steps``   confirmation and draft POSTs, homework and Google callback GETs.
+              Up to 24 fixed labels
               and wall times in ms. p/r denotes primary/other. SQL execution
               includes autocommit. Explicit commits and new connections are
               separate. No query text or parameters enter the log.
@@ -185,6 +186,7 @@ def _sql_step(sql: Any) -> str:
     for table, label in (
         ("locked_intent as", "locked-intent"),
         ("lp_row as", "profile"),
+        ('s_row as (insert into "socialaccount_socialaccount"', "signup"),
         ("cb_homework_steps_homeworkdraft", "draft"),
         ("django_session", "session"),
         ("onboarding_pendingintent", "intent"),
@@ -512,7 +514,11 @@ class RequestPhaseMiddleware:
             request.method == "POST"
             and path.startswith(("/onboarding/confirm/", "/api/homework-drafts/"))
         ) or (
-            request.method == "GET" and path.startswith("/courses/") and path.endswith("/homework")
+            request.method == "GET"
+            and (
+                path == "/accounts/google/login/callback"
+                or (path.startswith("/courses/") and path.endswith("/homework"))
+            )
         ):
             phases.db_steps = []
         token = _current.set(phases)
