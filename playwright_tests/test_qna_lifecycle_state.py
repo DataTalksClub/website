@@ -157,17 +157,34 @@ def test_configured_default_sort_holds_until_the_participant_chooses(
     page = open_room(browser, f"{live_server.url}{qna_event.path}")
     try:
         expect(page.locator(".qna-item")).to_have_count(2, timeout=FIRST_LOAD)
-        # Recent is the configured default: selected, used, newest first.
-        expect(page.locator("#qna-sort")).to_have_value("recent")
+        # Recent is the configured default: the visible switch marks it
+        # current, uses it, and shows newest first.
+        expect(page.locator('.qna-sort-option[data-sort="recent"]')).to_have_attribute(
+            "aria-current", "true"
+        )
         expect(page.locator(".qna-question-text").first).to_have_text(Q2)
 
-        # An explicit user choice takes over the poll parameter and is not
-        # reset by later polls; equal scores fall back to oldest first.
+        # An explicit user choice takes over the poll parameter, lands in the
+        # URL, and is not reset by later polls; equal scores fall back to
+        # oldest first.
         with page.expect_response(lambda r: "sort=popular" in r.url) as _captured:
-            page.locator("#qna-sort").select_option("popular")
+            page.locator('.qna-sort-option[data-sort="popular"]').click()
         poll_now(page)
-        expect(page.locator("#qna-sort")).to_have_value("popular")
+        expect(page.locator('.qna-sort-option[data-sort="popular"]')).to_have_attribute(
+            "aria-current", "true"
+        )
         expect(page.locator(".qna-question-text").first).to_have_text(Q1)
+        assert "sort=popular" in page.url
+
+        # The switch is keyboard operable: focus the other option, Enter
+        # re-sorts the room and rewrites the URL.
+        with page.expect_response(lambda r: "sort=recent" in r.url) as _captured:
+            recent = page.locator('.qna-sort-option[data-sort="recent"]')
+            recent.focus()
+            page.keyboard.press("Enter")
+        poll_now(page)
+        expect(page.locator(".qna-question-text").first).to_have_text(Q2)
+        assert "sort=recent" in page.url
         page.screenshot(path=str(EVIDENCE / "user-chosen-sort.png"), full_page=True)
     finally:
         stop_polling(page)

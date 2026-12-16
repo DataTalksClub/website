@@ -84,7 +84,9 @@ def test_cohort_event_links_the_cohort_and_its_shared_room(
 
         link.click()
         expect(page).to_have_url(f"{live_server.url}{room}")
-        expect(page.locator("h1")).to_have_text("Course Q&A")
+        # The shared room's heading is the cohort's own title — the meaningful
+        # series heading, never a generic "Course Q&A" label (owner, 2026-12-16).
+        expect(page.locator("h1")).to_have_text("Data Engineering Zoomcamp 2027")
         page.locator("#qna-text").fill("Will the 2027 cohort use the same project rules?")
         page.locator("#qna-question-form button[type=submit]").click()
         expect(page.locator(".qna-item")).to_have_count(1, timeout=10_000)

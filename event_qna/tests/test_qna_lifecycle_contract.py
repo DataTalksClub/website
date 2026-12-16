@@ -160,5 +160,5 @@ class EventQnaLifecyclePollContractTests(TestCase):
         session.save()
         page = self.client.get(self.page_url)
         body = page.content.decode()
-        self.assertIn('<option value="recent" selected>', body)
-        self.assertNotIn('<option value="popular" selected>', body)
+        self.assertIn('data-sort="recent" href="?sort=recent" aria-current="true"', body)
+        self.assertNotIn('data-sort="popular" href="?sort=popular" aria-current="true"', body)

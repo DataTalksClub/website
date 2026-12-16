@@ -169,7 +169,7 @@ def submit_question_from(page: Page, text: str) -> None:
                 and candidate.url.rstrip("/").endswith("questions")
             )
         ) as captured:
-            page.get_by_role("button", name="Submit question").click()
+            page.get_by_role("button", name="Send").click()
         outcome = captured.value
         if outcome.ok:
             return
@@ -212,8 +212,11 @@ def test_participant_focus_survives_poll_updates(
         assert focused_action(page) == before
         assert focused_is(page, qna_room.first, "vote")
 
-        # Sorting reorders the rows; the focused action keeps its place.
-        page.locator("#qna-sort").select_option("recent")
+        # Sorting reorders the rows; the focused action keeps its place. The
+        # sort is driven without moving focus (as an assistive-tech sort
+        # change or the old select's programmatic choice did): a pointer or
+        # keyboard activation of the switch legitimately lands focus on it.
+        page.locator('.qna-sort-option[data-sort="recent"]').evaluate("element => element.click()")
         expect(page.locator(".qna-item").first).to_contain_text(Q3)
         assert focused_action(page) == before
         assert focused_is(page, qna_room.first, "vote")
@@ -436,56 +439,59 @@ def test_presenter_question_flow(browser: Browser, live_server) -> None:
                 page.screenshot(path=evidence / f"{name}-{width}.png", full_page=True)
         stop_polling(host)
 
-        # The join block on the presenter screen: the QR image must actually
-        # decode, and the join link must point at the configured share URL.
-        qr = presenter.locator("img#qna-present-qr")
+        qr = presenter.locator("img#qna-present-rail-qr")
         expect(qr).to_be_visible(timeout=FIRST_LOAD)
         presenter.wait_for_function(
-            "() => { const img = document.getElementById('qna-present-qr');"
+            "() => { const img = document.getElementById('qna-present-rail-qr');"
             " return !!img && img.complete && img.naturalWidth > 0; }",
             timeout=FIRST_LOAD,
         )
-        join = presenter.locator("a#qna-present-join")
+        join = presenter.locator("#qna-present-join")
         share_url: str | None = presenter.evaluate(
             "() => { const qna = window.EventQna || {}; const config = qna.config || {};"
             " return config.share_url || (config.settings && config.settings.share_url)"
             " || null; }"
         )
         assert isinstance(share_url, str) and share_url, "presenter config has no share_url"
-        expect(join).to_have_attribute("href", share_url)
+        displayed_join = join.evaluate("el => el.textContent.replace(/\\s+/g, '')")
+        expected_join = share_url.replace("https://", "").replace("http://", "")
+        assert displayed_join == expected_join, (
+            f"join text {displayed_join!r} does not match share_url {expected_join!r}"
+        )
 
         participant.bring_to_front()
         submit_question_from(participant, workload)
         presenter.bring_to_front()
+        poll_now(presenter)
         arrived = presenter.locator(".qna-present-item").filter(has_text=workload)
         expect(arrived).to_be_visible(timeout=FIRST_LOAD)
-        arrived.get_by_role("button", name="Spotlight").click()
-        expect(presenter.locator("#qna-present-heading")).to_have_text("Spotlight")
-        expect(presenter.locator(".qna-present-item")).to_have_count(1)
-        presenter.get_by_role("heading", name="Spotlight", exact=True).focus()
+        pin_button = arrived.locator("button[name=pin]")
+        expect(pin_button).to_have_attribute("aria-pressed", "false")
+        pin_button.click()
+        expect(pin_button).to_have_attribute("aria-pressed", "true")
+        expect(presenter.locator(".qna-present-item").first).to_contain_text(workload)
+        row_font_size = arrived.locator(".qna-question-text").evaluate(
+            "el => parseFloat(getComputedStyle(el).fontSize)"
+        )
+        presenter.locator("#qna-present-spot").click()
+        stage_text = presenter.locator("#qna-present-stage #qna-present-text")
+        expect(stage_text).to_have_text(workload)
+        spotlight_font_size = stage_text.evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+        assert spotlight_font_size == row_font_size, (
+            f"spotlight font {spotlight_font_size} not equal to row font {row_font_size}"
+        )
         presenter.screenshot(path=evidence / "spotlight-1920.png", full_page=True)
-        presenter.get_by_role("button", name="All questions").click()
-
-        arrived.get_by_role("button", name="Hide on this screen").click()
-        expect(arrived).to_have_count(0)
-        expect(participant.get_by_text(workload, exact=True)).to_be_visible()
-        presenter.get_by_role("button", name="Show hidden questions").click()
+        presenter.locator("#qna-present-spot").click()
+        expect(presenter.locator("#qna-present-stage")).to_be_hidden()
         expect(arrived).to_be_visible()
-
-        presenter.once("dialog", lambda dialog: dialog.accept())
-        with presenter.expect_response(
-            lambda response: response.request.method == "PATCH" and "/questions/" in response.url
-        ) as capture:
-            arrived.get_by_role("button", name="Remove from Q&A").click()
-        assert capture.value.ok
+        answered_button = arrived.locator("button[name=answered]")
+        answered_button.click()
         expect(arrived).to_have_count(0)
-        poll_now(participant)
-        expect(participant.get_by_text(workload, exact=True)).to_have_count(0, timeout=FIRST_LOAD)
-
-        # Fullscreen toggle: enter, confirm the pressed state, then leave
-        # again. Browsers without the fullscreen API keep the button disabled
-        # instead, so the test asserts whichever behaviour the page exposes.
-        fullscreen = presenter.locator("#qna-fullscreen")
+        undo_button = presenter.locator("#qna-present-undo")
+        expect(undo_button).to_be_enabled()
+        undo_button.click()
+        expect(arrived).to_be_visible()
+        fullscreen = presenter.locator("#qna-present-full")
         expect(fullscreen).to_be_visible()
         if presenter.evaluate(
             "() => !!(document.documentElement.requestFullscreen && document.fullscreenEnabled)"

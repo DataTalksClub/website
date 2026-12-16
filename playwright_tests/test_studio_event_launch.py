@@ -139,11 +139,9 @@ def test_event_page_studio_launch_browser_journey(page: Page, live_server, width
     _snapshot(page, "attendee-event", width, scheme)
     qna.click()
     expect(page.locator("#qna-text")).to_be_visible()
-    event_header = page.locator(".qna-event")
-    title_box = event_header.get_by_role("link").bounding_box()
-    date_box = event_header.locator("time").bounding_box()
-    assert title_box is not None and date_box is not None
-    assert date_box["y"] >= title_box["y"] + title_box["height"]
-    assert date_box["x"] == title_box["x"]
-    expect(event_header).not_to_contain_text("·")
+    # The room heading is the event's own title; no duplicate event link and
+    # no stale event date under it (owner, 2026-12-16 intake 25a12406).
+    expect(page.get_by_role("heading", name=event.title)).to_be_visible()
+    expect(page.locator(".qna-event")).to_have_count(0)
+    expect(page.locator(".qna-event-date")).to_have_count(0)
     _snapshot(page, "attendee-qna", width, scheme)

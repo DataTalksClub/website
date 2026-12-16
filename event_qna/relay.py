@@ -25,6 +25,10 @@ PREVIEW_CHANNEL = CHANNEL + ":preview"
 _MAX_PREVIEW = 16 * 1024
 _TOPIC = re.compile(r"[a-f0-9]{64}")
 _PATH = re.compile(r"/ws/qna/([a-f0-9]{64})/")
+# The idle cap exists so a half-open socket cannot hold a listener slot
+# forever. Protocol-level keepalive pings (uvicorn --ws-ping-interval 20
+# --ws-ping-timeout 20 in production) already drop dead peers sooner.
+_IDLE_TIMEOUT_SECONDS = 3600.0
 
 
 class _Pending(asyncio.Event):
@@ -83,7 +87,8 @@ class ChangeFeed:
                             pending.preview = preview
                             pending.set()
         except Exception:
-            # Lose the socket with the upstream feed so clients resume HTTP.
+            # Lose the socket with the upstream feed so clients reconnect and
+            # resync; the feed restarts on the first reconnection.
             pass
         finally:
             self.ready.set()
@@ -170,11 +175,14 @@ async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
     incoming = asyncio.create_task(receive())
     try:
         done, _ = await asyncio.wait(
-            {stream, incoming}, timeout=3600, return_when=asyncio.FIRST_COMPLETED
+            {stream, incoming}, timeout=_IDLE_TIMEOUT_SECONDS, return_when=asyncio.FIRST_COMPLETED
         )
         if incoming in done and incoming.result()["type"] == "websocket.disconnect":
             return
-        await send({"type": "websocket.close", "code": 1013 if stream in done else 1000})
+        # Every close this relay sends on an accepted socket is retryable:
+        # the socket carries no client state, so the safest client action
+        # after any server close is to reconnect and resync over HTTP.
+        await send({"type": "websocket.close", "code": 1013})
     finally:
         stream.cancel()
         incoming.cancel()

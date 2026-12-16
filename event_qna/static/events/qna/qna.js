@@ -30,12 +30,28 @@
         return { notModified: true, response: response };
       }
       return response.text().then(function (body) {
-        var value = body ? JSON.parse(body) : {};
+        // A non-JSON answer is never parsed into a row source. The API only
+        // speaks JSON; anything else answering 200 (an edge login page, a
+        // captive portal) means the session no longer reaches the room.
+        var value = null;
+        try {
+          value = body ? JSON.parse(body) : {};
+        } catch (_) {
+          value = null;
+        }
         if (!response.ok) {
-          var error = new Error(value.error && value.error.message || "Q&A request failed");
+          var error = new Error(
+            (value && value.error && value.error.message) || "Q&A request failed"
+          );
           error.payload = value;
           error.response = response;
           throw error;
+        }
+        if (value === null) {
+          var answer = new Error("The Q&A was not answered by its API.");
+          answer.payload = null;
+          answer.response = response;
+          throw answer;
         }
         return { value: value, response: response };
       });
@@ -45,8 +61,16 @@
   // UX-07: connection trouble reports on its own status line, never the
   // lifecycle banner — a failed poll must not make a room look opened or
   // closed, and recovery says so once.
+  //
+  // Two independent sources can break the connection: an HTTP read that
+  // failed (network, abort, 5xx) and a websocket that dropped. Either one
+  // alone is an outage; the line clears only when both are healthy. A
+  // successful HTTP read (including a 304) proves the HTTP path recovered,
+  // but it must not clear a real websocket outage — the socket tracks its
+  // own state separately.
+  var httpBroken = false;
+  var socketBroken = false;
   var connectionBroken = false;
-  var reschedule = null;
 
   function setConnection(message) {
     var node = document.getElementById("qna-connection");
@@ -54,6 +78,72 @@
     node.hidden = !message;
     node.textContent = message || "";
   }
+
+  function renderConnection() {
+    var broken = httpBroken || socketBroken;
+    if (broken) {
+      connectionBroken = true;
+      setConnection("The connection to the Q&A was lost. Retrying…");
+    } else if (connectionBroken) {
+      connectionBroken = false;
+      setConnection("Connection restored.");
+    } else {
+      setConnection("");
+    }
+  }
+
+  // The status line follows both transports: a live socket means live
+  // updates; a down socket means nothing is arriving, so say so and keep
+  // retrying. HTTP reads stay event-driven throughout.
+  function markConnected() {
+    socketBroken = false;
+    renderConnection();
+  }
+
+  function markDisconnected() {
+    socketBroken = true;
+    renderConnection();
+  }
+
+  // A successful HTTP read (including a 304) proves the HTTP path is back.
+  // It clears only the HTTP half of the outage; a real websocket outage
+  // stays reported until the socket itself recovers.
+  function markHttpHealthy() {
+    if (!httpBroken) return;
+    httpBroken = false;
+    renderConnection();
+  }
+
+  function markHttpFailed() {
+    httpBroken = true;
+    renderConnection();
+  }
+
+  // Revocation is not an outage: nothing is retrying, so the line must not
+  // promise recovery. The room itself is emptied through the ordinary render
+  // callback with a terminal lifecycle snapshot.
+  function markAccessLost() {
+    httpBroken = false;
+    socketBroken = false;
+    connectionBroken = false;
+    setConnection("You no longer have access to this Q&A.");
+  }
+
+  // An answer that proves the viewer lost the room: the API said the resource
+  // is gone, forbidden or archived, or something that is not the API answered
+  // in its place (a login or edge page). Everything else — network failure,
+  // abort, 5xx, throttling — is an outage and stays on the retry ladder.
+  function accessLost(error) {
+    var response = error && error.response;
+    if (!response) return false;
+    if (response.ok) return true;
+    return response.status === 401 || response.status === 403 ||
+      response.status === 404 || response.status === 410;
+  }
+
+  // startPolling installs one handler; a bare qna.poll() caller (the room's
+  // manual refresh) shares it. Only the access verdict is terminal.
+  var onAccessLost = null;
 
   // Keep the latest requested sort and at most one follow-up read while
   // an HTTP response is in flight. A late snapshot must never undo a push.
@@ -80,15 +170,12 @@
     api(path, { headers: headers, signal: controller.signal }).then(function (result) {
       // A newer change already queued a read. Never adopt the older ETag.
       if (guard && !guard(result)) return;
-      // Any server answer — 200 or 304 — proves the transport healthy.
-      if (connectionBroken) {
-        connectionBroken = false;
-        setConnection("Connection restored.");
-        if (reschedule) reschedule();
-      }
       // A 304 vouches for the session state as well as the question rows:
       // the ETag covers the session revision, so an unchanged list cannot
-      // hide a lifecycle change.
+      // hide a lifecycle change. A successful read (including a 304) proves
+      // the HTTP path is healthy, but says nothing about the push transport,
+      // so the socket keeps its own outage state.
+      markHttpHealthy();
       if (result.notModified) {
         return;
       }
@@ -96,13 +183,14 @@
       callback(result.value);
     }).catch(function (error) {
       if (guard && !guard()) return;
-      connectionBroken = true;
-      if (reschedule) reschedule();
-      setConnection(
-        error && error.name === "TypeError"
-          ? "The connection to the Q&A was lost. Retrying…"
-          : (error && error.message) || "The connection to the Q&A was lost. Retrying…"
-      );
+      // Revocation (401/403/404/410, or a non-API page answering instead of
+      // the API) ends the room instead of reading as a retriable outage;
+      // anything else keeps the outage retry distinct.
+      if (accessLost(error)) {
+        if (onAccessLost) onAccessLost();
+        return;
+      }
+      markHttpFailed();
     }).finally(function () {
       window.clearTimeout(timeout);
       polling = false;
@@ -230,12 +318,30 @@
   }
 
   function startPolling(sort, callback, visibleMs, options) {
-    var timer, retry, handshake, change, reconcile;
+    // visibleMs is retained for call-site compatibility only: room.js,
+    // present.js and admin.js still pass legacy fallback intervals.
+    // Question data now travels by socket push. HTTP reads are strictly
+    // event-driven: initial authorized hydration, one read per change
+    // (plus at most one trailing replica-replay reconciliation each),
+    // one resync at each (re)subscription, one on visibility return.
+    // No timer schedules a question fetch — healthy or disconnected.
+    var retry, handshake, change, reconcile;
     var socket = null;
     var subscribed = false;
     var failures = 0;
     var suspended = false;
+    var terminated = false;
     var generation = 0;
+    // The lifecycle snapshot that ends the room after revocation: no rows,
+    // no ask/vote affordances, banner state the CSS already styles as over.
+    // Rendered through the caller's own callback so every consumer (room,
+    // presenter, host queue) empties through its ordinary path.
+    var ACCESS_LOST_SNAPSHOT = {
+      items: [],
+      counts: { visible: 0, answered: 0 },
+      state: "archived",
+      capabilities: { can_ask: false, can_vote: false },
+    };
     function invalidatePreview() {
       if (options && options.clearPreview) {
         generation++;
@@ -246,29 +352,30 @@
     var supported = typeof window.WebSocket === "function" &&
       typeof path === "string" && /^\/ws\/qna\/[a-f0-9]{64}\/$/.test(path);
 
-    // A public room snapshot lives four seconds. Give each room a
-    // different minute slot, spreading its audience across three seconds
-    // so the first refresh can refill Redis for other participants.
-    var slot = supported && !config.host_links && !(options && options.presenter)
-      ? (parseInt(path.split("/")[3].slice(0, 8), 16) + Math.floor(Math.random() * 3000)) % 60000
-      : null;
-
-    function healthyDelay() {
-      if (slot === null) return 60000;
-      var untilSlot = 60000 - ((Date.now() - slot) % 60000);
-      // Approach a nearby slot in bounded steps rather than polling
-      // again immediately or delaying access revalidation beyond a minute.
-      return Math.max(40000, untilSlot);
-    }
-
-    function schedule() {
-      window.clearTimeout(timer);
-      if (suspended) return;
-      // HTTP remains authoritative. Revalidate access and recover missed
-      // notifications once a minute, even on an apparently healthy socket.
-      var delay = subscribed && !connectionBroken ? healthyDelay() :
-        (document.hidden ? 30000 : visibleMs + Math.floor(Math.random() * 2000));
-      timer = window.setTimeout(run, delay);
+    // A revoked viewer reads the API once more than they should have — the
+    // read that discovered the loss — and never again: the transport is
+    // ended, pending and future previews die with the epoch bump, the stale
+    // rows go, and the status line stops promising a retry. Terminal until
+    // a reload, which is the one path that re-proves access.
+    function terminateAccess() {
+      if (terminated) return;
+      terminated = true;
+      suspended = true;
+      window.clearTimeout(retry);
+      window.clearTimeout(handshake);
+      window.clearTimeout(change);
+      window.clearTimeout(reconcile);
+      subscribed = false;
+      failures = 0;
+      if (socket) {
+        var current = socket;
+        socket = null;
+        current.onclose = null;
+        current.close();
+      }
+      invalidatePreview();
+      markAccessLost();
+      callback(ACCESS_LOST_SNAPSHOT);
     }
 
     function run() {
@@ -278,10 +385,29 @@
       var started = generation;
       poll(typeof sort === "function" ? sort() : sort, callback,
         options && options.acceptSnapshot ? function (result) {
+          if (terminated) return false;
           if (started !== generation) return false;
           return options.acceptSnapshot(result);
         } : null);
-      schedule();
+    }
+
+    function changed(message) {
+      // Present has a single display to refresh. Start its read now;
+      // poll() coalesces changes into one queued follow-up. Keep the
+      // jitter for the room so viewers don't all fetch at once.
+      // A preview-less change (moderation, opaque hint) must still reach
+      // preview(): an undefined preview cancels any pending decryption.
+      if (options && options.presenter) {
+        generation++;
+        run();
+        if (options.preview) options.preview(message.preview);
+      } else if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
+      // The immediate read can race replica replay or a four-second room
+      // cache. Recheck once after the burst, including after a stale 304.
+      window.clearTimeout(reconcile);
+      reconcile = window.setTimeout(function () {
+        if (!document.hidden) run();
+      }, 5000 + Math.floor(Math.random() * 2000));
     }
 
     function disconnected() {
@@ -290,11 +416,16 @@
       if (subscribed) {
         subscribed = false;
         invalidatePreview();
-        run();
+        run();  // resync once at the drop
       }
-      if (suspended || failures >= 5) return;
-      var delay = Math.min(30000, 2000 * Math.pow(2, failures++));
-      retry = window.setTimeout(connect, delay + Math.floor(Math.random() * 1000));
+      markDisconnected();
+      // Never stop retrying: a stream presenter must not need a manual
+      // refresh after a long outage. Exponential backoff, jittered and
+      // capped at 30s. The old client gave up after five attempts and
+      // left the page stale until a tab switch; that is the regression
+      // this rewrite retires.
+      retry = window.setTimeout(connect, Math.min(30000, 2000 * Math.pow(2, failures++)) +
+        Math.floor(Math.random() * 1000));
     }
 
     function connect() {
@@ -302,52 +433,41 @@
       var scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
       try {
         socket = new WebSocket(scheme + "//" + window.location.host + path);
+        var current = socket;
+        handshake = window.setTimeout(function () { current.close(); }, 10000);
+        current.onclose = function () {
+          if (socket !== current) return;
+          socket = null;
+          disconnected();
+        };
+        current.onmessage = function (event) {
+          if (socket !== current) return;
+          var message;
+          try { message = JSON.parse(event.data); } catch (_) { return; }
+          if (!message) return;
+          if (message.type === "ready" && !subscribed) {
+            window.clearTimeout(handshake);
+            subscribed = true;
+            failures = 0;
+            markConnected();
+            // Cover changes between the initial HTTP snapshot and subscription.
+            run();
+          } else if (message.type === "changed" && subscribed && !document.hidden) {
+            changed(message);
+          }
+        };
       } catch (_) {
         disconnected();
         return;
       }
-      var current = socket;
-      handshake = window.setTimeout(function () { current.close(); }, 10000);
-      current.onclose = function () {
-        if (socket !== current) return;
-        socket = null;
-        disconnected();
-      };
-      current.onmessage = function (event) {
-        if (socket !== current) return;
-        var message;
-        try { message = JSON.parse(event.data); } catch (_) { return; }
-        if (!message) return;
-        if (message.type === "ready" && !subscribed) {
-          window.clearTimeout(handshake);
-          subscribed = true;
-          failures = 0;
-          // Cover changes between the initial HTTP snapshot and subscription.
-          run();
-        } else if (message.type === "changed" && subscribed && !document.hidden) {
-          // Present has a single display to refresh. Start its read now;
-          // poll() coalesces changes during that read into one follow-up.
-          // Keep the jitter for the room so viewers don't all fetch at once.
-          if (options && options.presenter) {
-            generation++;
-            run();
-            if (options.preview) options.preview(message.preview);
-          } else if (!change) change = window.setTimeout(run, 100 + Math.floor(Math.random() * 250));
-          // The immediate read can race replica replay or a four-second room
-          // cache. Recheck once after the burst, including after a stale 304.
-          window.clearTimeout(reconcile);
-          reconcile = window.setTimeout(function () {
-            if (!document.hidden) run();
-          }, 5000 + Math.floor(Math.random() * 2000));
-        }
-      };
     }
 
-    reschedule = schedule;
     document.addEventListener("visibilitychange", function () {
+      if (terminated) return;
       invalidatePreview();
+      if (document.hidden) return;
       run();
-      if (!document.hidden && !socket && failures >= 5) {
+      if (!socket && !suspended) {
         window.clearTimeout(retry);
         failures = 0;
         connect();
@@ -357,7 +477,6 @@
       suspended = true;
       invalidatePreview();
       window.clearTimeout(reconcile);
-      window.clearTimeout(timer);
       window.clearTimeout(change);
       window.clearTimeout(retry);
       window.clearTimeout(handshake);
@@ -366,12 +485,16 @@
       subscribed = false;
     });
     window.addEventListener("pageshow", function () {
+      // Revocation stays ended across a bfcache restore: the page's one path
+      // back into the room is a fresh render, not a resumed script.
+      if (terminated) return;
       if (!suspended) return;
       suspended = false;
       failures = 0;
       run();
       connect();
     });
+    onAccessLost = terminateAccess;
     run();
     connect();
   }

@@ -162,7 +162,7 @@ class EventQnaHttpTests(TestCase):
         self.assertTemplateUsed(participant, "core/content_page.html")
         self.assertContains(participant, 'class="skip-link"')
         self.assertContains(participant, 'data-qna-mode="participant"')
-        self.assertContains(participant, 'id="qna-sort"')
+        self.assertContains(participant, 'id="qna-sort-switch"')
 
         invite = services.create_cohost(
             self.event.content_id,

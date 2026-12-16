@@ -1,0 +1,237 @@
+/* Event Q&A — the participant room's own deltas (templates/events/qna/public.html).
+   The old DataQnA room's density on the site's tokens: one compact heading, a
+   compact ask composer and one question panel whose header row carries the
+   visible Popular / Recent switch above hairline-divided rows. The page loads
+   `qna.css` first; this sheet overrides only what the participant room wears
+   differently — header rules scope under `.qna-header-band`, content rules
+   under `[data-qna-mode="participant"]`. Every value comes from
+   design-system.css. */
+
+/* The reading column: the old room's tighter vertical rhythm, and a header
+   band that hands over to the content without the site's full band padding
+   — the room's own heading is the whole introduction. */
+[data-qna-mode="participant"] .qna-column {
+  gap: var(--space-4);
+}
+
+.qna-header-band {
+  padding-bottom: var(--space-4);
+}
+
+.qna-content-band {
+  padding-top: var(--space-5);
+}
+
+/* ------------------------------------------------------------- header */
+
+.qna-header-band .qna-head-row {
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.qna-header-band .qna-title {
+  font-size: clamp(1.3rem, 2.6vw, 1.6rem);
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* The hosts' corner: two compact shared corner pills in the drawn spot —
+   top-right under the masthead wide, an own right-aligned row above the
+   breadcrumb narrow.  The shared pill's own corner anchoring would stack the
+   pair on one point, so the row owns the position and the pills flow inside
+   it. */
+.qna-header-band .qna-host-corner {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  margin-bottom: var(--space-2);
+}
+
+.qna-header-band .qna-host-corner .studio-corner-link {
+  margin: 0;
+}
+
+@media (min-width: 80rem) {
+  .qna-header-band .qna-host-corner {
+    position: absolute;
+    right: var(--space-5);
+    top: var(--space-4);
+    z-index: 1;
+  }
+
+  .qna-header-band .qna-host-corner .studio-corner-link {
+    position: static;
+  }
+}
+
+/* ------------------------------------------------------------ composer */
+
+[data-qna-mode="participant"] .qna-card {
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+[data-qna-mode="participant"] .qna-form {
+  gap: var(--space-2);
+}
+
+[data-qna-mode="participant"] .qna-textarea {
+  min-height: 4rem;
+}
+
+/* The composer's one foot line: the optional name and Send share it. */
+[data-qna-mode="participant"] .qna-form-foot {
+  align-items: center;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+
+[data-qna-mode="participant"] .qna-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-qna-mode="participant"] .qna-form-actions {
+  flex: none;
+  padding-top: 0;
+}
+
+/* ------------------------------------------------------------ questions */
+
+/* One panel, rows divided by hairlines — the old room's queue reading. The
+   header row lives inside the panel above the first hairline. */
+[data-qna-mode="participant"] .qna-questions {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: grid;
+  gap: 0;
+  overflow: clip;
+}
+
+[data-qna-mode="participant"] .qna-section-head {
+  align-items: center;
+  border-bottom: var(--border-soft);
+  column-gap: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-4);
+  row-gap: var(--space-1);
+}
+
+[data-qna-mode="participant"] .qna-questions h2 {
+  font-size: 1.1rem;
+  line-height: 1.2;
+}
+
+[data-qna-mode="participant"] .qna-counts {
+  flex: 1;
+  font-size: 0.85rem;
+}
+
+/* The old room's visible Popular / Recent switch: inline options, the
+   active one boxed. Real links, so the fallback navigates and the choice
+   lives in the URL; room.js turns a click into an in-place re-sort. */
+[data-qna-mode="participant"] .qna-sort-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+[data-qna-mode="participant"] .qna-sort-option {
+  border: var(--border-soft);
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  padding: var(--space-1) var(--space-3);
+}
+
+[data-qna-mode="participant"] .qna-sort-option:hover {
+  color: var(--ink);
+}
+
+[data-qna-mode="participant"] .qna-sort-option.is-active {
+  border-color: var(--line-soft);
+  color: var(--ink);
+}
+
+[data-qna-mode="participant"] .qna-list {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  gap: 0;
+}
+
+[data-qna-mode="participant"] .qna-item {
+  align-items: start;
+  background: transparent;
+  border: 0;
+  border-bottom: var(--border-soft);
+  border-radius: 0;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+[data-qna-mode="participant"] .qna-item:last-child {
+  border-bottom: 0;
+}
+
+[data-qna-mode="participant"] .qna-item.is-pinned {
+  border-bottom-color: var(--indigo);
+}
+
+[data-qna-mode="participant"] .qna-item-main {
+  gap: var(--space-1);
+}
+
+[data-qna-mode="participant"] .qna-question-text {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+[data-qna-mode="participant"] .qna-meta {
+  font-size: 0.85rem;
+}
+
+[data-qna-mode="participant"] .qna-badge {
+  font-size: 0.72rem;
+  padding: 0 var(--space-2);
+}
+
+[data-qna-mode="participant"] .qna-item-note {
+  font-size: 0.85rem;
+}
+
+/* The empty state sits inside the panel, so it sheds its own card. */
+[data-qna-mode="participant"] .qna-empty {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-6) var(--space-4);
+}
+
+@media (max-width: 34rem) {
+  .qna-header-band .qna-head-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .qna-header-band .qna-host-corner {
+    width: 100%;
+  }
+
+  [data-qna-mode="participant"] .qna-section-head {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  [data-qna-mode="participant"] .qna-item {
+    padding: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

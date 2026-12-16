@@ -51,7 +51,7 @@ def ask(page: Page, text: str, name: str = "") -> None:
     if name:
         page.locator("#qna-name").fill(name)
     with page.expect_navigation():
-        page.get_by_role("button", name="Submit question").click()
+        page.get_by_role("button", name="Send").click()
 
 
 def assert_clean_url(page: Page, live_server, qna_event: SimpleNamespace) -> None:
@@ -123,7 +123,7 @@ def test_running_scripts_keep_the_json_path_navigation_free(
         with page.expect_response(
             lambda r: r.request.method == "POST" and "/api/questions" in r.url
         ):
-            page.get_by_role("button", name="Submit question").click()
+            page.get_by_role("button", name="Send").click()
         # No navigation happened at all — the URL was never at risk.
         assert_clean_url(page, live_server, qna_event)
         expect(page.locator(".qna-item")).to_have_count(1)

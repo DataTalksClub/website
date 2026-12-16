@@ -25,7 +25,7 @@ VIEWPORTS = (
 
 
 @pytest.fixture
-def qna_review_paths() -> tuple[str, str]:
+def qna_review_paths() -> tuple[str, str, object]:
     event = ensure_checked_event_identity_snapshot()
     EventQnaSession.objects.create(event=event, state=EventQnaSession.State.OPEN)
     for text, author in (
@@ -49,7 +49,7 @@ def qna_review_paths() -> tuple[str, str]:
         passcode="bounded-review-42",
         actor_ref="review:issue-237",
     )
-    return f"{services.event_qna_path(event)}/", str(invite["join_url"])
+    return f"{services.event_qna_path(event)}/", str(invite["join_url"]), event
 
 
 @pytest.mark.parametrize(("viewport", "color_scheme", "label"), VIEWPORTS)
@@ -61,7 +61,7 @@ def test_qna_participant_cohost_and_error_shells(
     color_scheme: str,
     label: str,
 ) -> None:
-    participant_path, cohost_path = qna_review_paths
+    participant_path, cohost_path, event = qna_review_paths
     manifest = load_identity_manifest(EVENT_IDENTITY_MANIFEST)
     assert JobIntent.objects.count() == 0
     assert {
@@ -75,12 +75,14 @@ def test_qna_participant_cohost_and_error_shells(
             f"{live_server.url}{participant_path}", wait_until="domcontentloaded"
         )
         assert participant is not None and participant.status == 200
-        expect(page.get_by_role("heading", name="Event Q&A")).to_be_visible()
+        # The heading is the room's own title — the series/course/event the
+        # room belongs to — not a generic "Series Q&A" label.
+        expect(page.get_by_role("heading", name=event.title)).to_be_visible()
         expect(page.locator(".qna-item")).to_have_count(3)
-        event_link = page.locator(".qna-event a")
-        event_link_box = event_link.bounding_box()
-        assert event_link_box is not None and event_link_box["height"] >= 44
-        detail = page.request.get(f"{live_server.url}{event_link.get_attribute('href')}")
+        # The title crumb is gone — the heading carries the title (owner,
+        # 2026-12-16) — so the trail keeps only the parent listing.
+        crumb = page.locator(".breadcrumbs a", has_text="Events")
+        detail = page.request.get(f"{live_server.url}{crumb.get_attribute('href')}")
         assert detail.status == 200
         # UX-08 added the CSRF token as a hidden input: not an interactive
         # target, so the tap-target contract skips it.
@@ -90,7 +92,7 @@ def test_qna_participant_cohost_and_error_shells(
         ).all():
             box = target.bounding_box()
             assert box is not None and box["height"] >= 44
-        sort = page.locator("#qna-sort")
+        sort = page.locator(".qna-sort-option.is-active")
         page.keyboard.press("Tab")
         sort.focus()
         assert sort.evaluate("element => getComputedStyle(element).outlineWidth") == "3px"

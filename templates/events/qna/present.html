@@ -1,50 +1,85 @@
 {% extends "events/qna/_base.html" %}
-{% load static breadcrumbs %}
+{% load static %}
+{% comment %}
+
+  The projector frame — the original DataQnA presentation view, redrawn with
+  the DataTalks.Club design system. The join rail owns the left edge (QR
+  first, then the URL, then the session title); the ranked list takes the
+  rest; a compact toolbar spans the bottom in the original order: progress,
+  undo, spotlight, QR code, theme, fullscreen. Sizes and order follow the
+  original presenter; colours, radii and edges come from the design-system
+  tokens (event_qna/static/events/qna/qna_present.css). The presenter scripts
+  render the rows from template#qna-present-question and blow one question up
+  into #qna-present-stage.
+
+{% endcomment %}
 {% block qna_title %}Present Q&amp;A · {{ event.title }}{% endblock %}
+{% block head_extra %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'events/qna/qna_present.css' %}">
+{% endblock %}
 {% block body_attributes %}data-qna-presenter{% endblock %}
-{% block qna_body_class %}qna-present-page{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="presentation"{% endblock %}
 {% block qna_header %}
-  {% breadcrumbs "Events" "/events" event.title event_url "Q&A" qna.share_url %}
-  <div class="qna-present-session">
-    <h1 class="qna-title">{{ event.title }}</h1>
-    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
+  <img id="qna-present-rail-qr" class="qna-present-qr" src="{{ qna.qr_url }}" alt="QR code to join this Q&amp;A">
+  <div class="qna-present-join-copy">
+    <p class="qna-present-join-label">Join at</p>
+    <p id="qna-present-join" class="qna-present-join-url">{{ qna.share_url }}</p>
   </div>
-  <div class="qna-present-qr-card">
-    <img id="qna-present-qr" class="qna-present-qr" src="{{ qna.qr_url }}" alt="QR code to join this Q&amp;A">
-    <a id="qna-present-join" class="qna-present-join" href="{{ qna.share_url }}">{{ qna.share_url }}</a>
-  </div>
-  <div class="qna-present-rail-actions">
-    {% include "core/_button.html" with tag="button" type="button" id="qna-fullscreen" label="Fullscreen" variant="secondary" compact=True %}
-  </div>
+  <h1 class="qna-present-session">{{ event.title }}</h1>
+  <p id="qna-banner" class="qna-present-state" data-state="{{ session.state }}" hidden></p>
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}
 {% block qna_content %}
-  <div class="qna-present-toolbar">
-    <h2 id="qna-present-heading" tabindex="-1">Live queue</h2>
-    <div class="qna-item-actions">
-      <span id="qna-present-back" hidden>{% include "core/_button.html" with tag="button" type="button" label="All questions" variant="secondary" compact=True %}</span>
-      <span id="qna-present-restore" hidden>{% include "core/_button.html" with tag="button" type="button" label="Show hidden questions" variant="secondary" compact=True %}</span>
-    </div>
-  </div>
-  <div aria-labelledby="qna-present-heading">
+  <section id="qna-present-queue" class="qna-present-stage" aria-labelledby="qna-present-heading">
+    <h2 id="qna-present-heading" class="sr-only" tabindex="-1">Live queue</h2>
     <ol id="qna-list" class="qna-list qna-presentation-list"></ol>
     <p id="qna-empty" class="qna-empty">No questions yet.</p>
-  </div>
+    <div class="qna-present-more-row">
+      <p id="qna-present-more" class="qna-present-more"></p>
+    </div>
+  </section>
+  <section id="qna-present-stage" class="qna-present-spotlight" hidden aria-label="Spotlight">
+    <p id="qna-present-text" class="qna-present-q-text"></p>
+    <p id="qna-present-meta" class="qna-present-q-meta"></p>
+    <div id="qna-present-stage-actions" class="qna-present-stage-actions">
+      {% include "core/_button.html" with tag="button" type="button" id="qna-present-prev" label="Previous question" variant="text" aria_label="Previous question" title="Previous question" icon_template="events/qna/_icon_qna_chevron_left.html" %}
+      {% include "core/_button.html" with tag="button" type="button" id="qna-present-next" label="Next question" variant="text" aria_label="Next question" title="Next question" icon_template="events/qna/_icon_qna_chevron_right.html" %}
+      <span class="qna-present-spacer"></span>
+      {% include "core/_button.html" with tag="button" type="button" id="qna-present-stage-pin" name="pin" label="Pin" variant="text" aria_label="Pin this question" title="Pin this question" icon_template="events/qna/_icon_qna_pin.html" %}
+      {% include "core/_button.html" with tag="button" type="button" id="qna-present-stage-answered" name="answered" label="Mark answered" variant="text" aria_label="Mark answered" title="Mark answered" icon_template="events/qna/_icon_qna_check.html" %}
+    </div>
+  </section>
   <template id="qna-present-question">
-    <div class="qna-item-main">
+    <div class="qna-present-score">
+      <span class="qna-present-chevron" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 14.25 12 7.5l6 7.5"/></svg></span>
+      <span class="qna-present-count">0</span>
+    </div>
+    <div class="qna-present-body">
       <p class="qna-question-text"></p>
       <p class="qna-meta"></p>
       <p class="qna-item-note" role="status"></p>
     </div>
-    <div class="qna-item-actions">
-      {% include "core/_button.html" with tag="button" type="button" name="spotlight" label="Spotlight" variant="secondary" compact=True %}
-      {% include "core/_button.html" with tag="button" type="button" name="hide" label="Hide on this screen" variant="secondary" compact=True %}
-      {% if can_remove_question %}
-        {% include "core/_button.html" with tag="button" type="button" name="remove" label="Remove from Q&A" variant="secondary" compact=True %}
-      {% endif %}
+    <div class="qna-present-row-actions">
+      {% include "core/_button.html" with tag="button" type="button" name="pin" label="Pin" variant="text" aria_label="Pin this question" title="Pin this question" icon_template="events/qna/_icon_qna_pin.html" %}
+      {% include "core/_button.html" with tag="button" type="button" name="answered" label="Mark answered" variant="text" aria_label="Mark answered" title="Mark answered" icon_template="events/qna/_icon_qna_check.html" %}
     </div>
   </template>
+  <footer class="qna-present-toolbar">
+    <p id="qna-present-progress" class="qna-present-progress">No questions yet</p>
+    {% include "core/_button.html" with tag="button" type="button" id="qna-present-undo" label="Undo" variant="text" aria_label="Undo the last answered question" title="Undo the last answered question" icon_template="events/qna/_icon_qna_undo.html" %}
+    {% include "core/_button.html" with tag="button" type="button" id="qna-present-spot" label="Spotlight" variant="text" aria_label="Spotlight the top question" icon_template="events/qna/_icon_qna_focus.html" %}
+    {% include "core/_button.html" with label="QR code" tag="button" type="button" id="qna-present-qr" variant="text" aria_label="Show the join QR code full screen" title="Show the join QR code full screen" icon_template="events/qna/_icon_qna_qr.html" %}
+    {% include "core/_button.html" with tag="button" type="button" id="qna-present-theme" label="Dark" variant="text" aria_label="Switch to the dark theme" icon_template="events/qna/_icon_qna_moon.html" %}
+    {% include "core/_button.html" with tag="button" type="button" id="qna-present-full" label="Fullscreen" variant="text" aria_label="Toggle browser fullscreen" icon_template="events/qna/_icon_qna_expand.html" %}
+  </footer>
+  <div id="qna-present-cue" class="qna-present-cue" role="status"></div>
+  <div id="qna-present-overlay" class="qna-present-overlay">
+    {% include "core/_button.html" with tag="button" type="button" id="qna-present-overlay-close" label="Close" variant="text" aria_label="Close the join screen" title="Close the join screen" icon_template="events/qna/_icon_qna_remove.html" %}
+    <img id="qna-present-overlay-qr" class="qna-present-overlay-qr" src="{{ qna.qr_url }}" alt="QR code to join this Q&amp;A">
+    <p id="qna-present-overlay-url" class="qna-present-overlay-url"></p>
+    <p class="qna-present-overlay-hint">Click anywhere to close</p>
+  </div>
 {% endblock %}
 {% block qna_scripts %}
   {{ qna_config|json_script:"qna-config" }}

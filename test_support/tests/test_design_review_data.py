@@ -70,8 +70,11 @@ def test_issue_237_review_data_builds_distinct_course_contracts_and_routes() -> 
     event = qna_session.event
     assert event is not None
     assert escape(event.title).encode() in qna_participant.content
-    assert b"Event Q&amp;A" in qna_participant.content
-    assert b'id="qna-sort"' in qna_participant.content
+    # The room's heading is the event's own title (owner, 2026-12-16), so the
+    # shell title carries the "Q&A · <title>" ramp instead of the old generic
+    # "Event Q&A" label, and the sort is the visible link switch.
+    assert b"Q&amp;A \xc2\xb7" in qna_participant.content
+    assert b'id="qna-sort-switch"' in qna_participant.content
     event_detail = Client().get(f"/events/{event.public_id}/{event.slug}", follow=False)
     assert event_detail.status_code == 200
 

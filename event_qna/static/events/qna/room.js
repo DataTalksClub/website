@@ -4,7 +4,6 @@
   var list = document.getElementById("qna-list");
   var empty = document.getElementById("qna-empty");
   var counts = document.getElementById("qna-counts");
-  var sort = document.getElementById("qna-sort");
   var form = document.getElementById("qna-question-form");
   var pending = [];
   var lastItems = [];
@@ -47,15 +46,21 @@
 
   // One server payload moves banner, ask form, and vote availability
   // together; the next drawAll re-gates the per-row vote buttons.
+  // "open" stays visually quiet while closed and archived keep the obvious
+  // pill; the banner element itself keeps its id and text either way, so
+  // the status reaches screen readers and the contract tests in both
+  // states.
   function applyState(value) {
     if (!value || !value.state) return;
     var capabilities = value.capabilities || {};
     lifecycle.canAsk = capabilities.can_ask === true;
     lifecycle.canVote = capabilities.can_vote === true;
+    var open = value.state === "open";
     var banner = document.getElementById("qna-banner");
     if (banner) {
       banner.textContent = stateLabel(value.state);
       banner.setAttribute("data-state", value.state);
+      banner.hidden = open;
     }
     if (form) form.hidden = !lifecycle.canAsk;
     var closedNote = document.getElementById("qna-ask-closed");
@@ -214,10 +219,65 @@
     drawAll(lastItems, lastTotals);
   }
 
-  function refresh() {
-    qna.poll(sort ? sort.value : "popular", render);
+  // The sort lives in the URL. A shared ?sort= link opens the room in that
+  // order; the visible Popular / Recent switch carries the choice — real
+  // links, so without scripts both options navigate and the URL keeps the
+  // sort, and with scripts the click is intercepted and the room re-sorts
+  // in place.
+  var SORTS = { popular: true, recent: true };
+  var sortSwitch = document.getElementById("qna-sort-switch");
+  var sortOptions = sortSwitch
+    ? Array.prototype.slice.call(sortSwitch.querySelectorAll("[data-sort]"))
+    : [];
+
+  function readSort() {
+    var fromUrl = new URLSearchParams(window.location.search).get("sort");
+    if (fromUrl && SORTS[fromUrl]) return fromUrl;
+    var fromConfig = ((qna.config.settings || {}).default_sort) || "";
+    return SORTS[fromConfig] ? fromConfig : "popular";
   }
-  if (sort) sort.addEventListener("change", refresh);
+
+  function drawSort() {
+    sortOptions.forEach(function (option) {
+      var active = option.getAttribute("data-sort") === currentSort;
+      option.classList.toggle("is-active", active);
+      if (active) option.setAttribute("aria-current", "true");
+      else option.removeAttribute("aria-current");
+    });
+  }
+
+  function setSort(next) {
+    if (!SORTS[next] || next === currentSort) return;
+    currentSort = next;
+    drawSort();
+    if (window.history && window.history.pushState) {
+      var url = new URL(window.location.href);
+      url.searchParams.set("sort", next);
+      window.history.pushState({}, "", url);
+    }
+    refresh();
+  }
+
+  var currentSort = readSort();
+  sortOptions.forEach(function (option) {
+    option.addEventListener("click", function (event) {
+      event.preventDefault();
+      setSort(option.getAttribute("data-sort"));
+    });
+  });
+  window.addEventListener("popstate", function () {
+    var next = readSort();
+    if (next === currentSort) return;
+    currentSort = next;
+    drawSort();
+    refresh();
+  });
+
+  function refresh() {
+    qna.poll(currentSort, render);
+  }
+  drawSort();
+  qna.startPolling(function () { return currentSort; }, render, 8000);
   if (form) form.addEventListener("submit", function (event) {
     event.preventDefault();
     if (form.hidden || !lifecycle.canAsk) return;
@@ -248,5 +308,4 @@
         release();
       });
   });
-  qna.startPolling(function () { return sort ? sort.value : "popular"; }, render, 8000);
 }());

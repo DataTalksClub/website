@@ -68,7 +68,7 @@ def test_rejected_question_keeps_visible_list_and_draft(
         calls = _reject_post(page)
         form = page.locator("#qna-question-form")
         form.locator("#qna-text").fill(DRAFT)
-        submit = form.get_by_role("button", name="Submit question")
+        submit = form.get_by_role("button", name="Send")
         submit.click()
 
         expect(submit).to_be_disabled()
@@ -87,7 +87,7 @@ def test_rejected_question_keeps_visible_list_and_draft(
         # must already be showing the authoritative list, not depend on the
         # poll to repair itself.
         page.unroute("**/api/questions/")
-        page.locator("#qna-sort").select_option("recent")
+        page.locator('.qna-sort-option[data-sort="recent"]').click()
         expect(page.locator(".qna-item")).to_have_count(1)
         expect(page.locator(".qna-item")).to_contain_text(EXISTING_QUESTION)
         expect(page.locator(".qna-item")).not_to_contain_text(DRAFT)
@@ -107,7 +107,7 @@ def test_accepted_question_replaces_draft_and_pending_card(
 
         form = page.locator("#qna-question-form")
         form.locator("#qna-text").fill(DRAFT)
-        submit = form.get_by_role("button", name="Submit question")
+        submit = form.get_by_role("button", name="Send")
         submit.click()
 
         expect(page.locator(".qna-item")).to_have_count(2)

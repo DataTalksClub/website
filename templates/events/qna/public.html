@@ -1,48 +1,52 @@
 {% extends "events/qna/_base.html" %}
 {% load static breadcrumbs %}
+{% comment %}
+  The participant room, at the old DataQnA room's density: one compact
+  heading with the real series/course/event title, a compact ask composer,
+  and one question panel whose header row carries the visible Popular /
+  Recent switch above hairline-divided rows. Quiet on purpose: the trail
+  names only the parent listing (the heading already carries the title),
+  the open state renders no label at all, and the boilerplate instruction
+  line is gone. It loads `qna.css` first and its own `qna_room.css` deltas
+  on top; `qna.css` stays the presenter's sheet and is never edited here.
+{% endcomment %}
 {% block qna_title %}Q&amp;A · {{ event.title }}{% endblock %}
+{% block head_extra %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'events/qna/qna_room.css' %}">
+{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="participant"{% endblock %}
-{% block qna_header %}
-  {% if qna_cohort %}
-    {% breadcrumbs "Courses" "/courses" qna_cohort.title qna_cohort.path %}
-  {% else %}
-    {% breadcrumbs "Events" "/events" event.title event_url %}
-  {% endif %}
-  <div class="qna-head-row">
-    {% if qna_cohort %}
-      <h1 class="qna-title">Course Q&amp;A</h1>
-    {% else %}
-      <h1 class="qna-title">{% if session.series_id %}Series{% else %}Event{% endif %} Q&amp;A</h1>
-    {% endif %}
-    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
-  </div>
-  {% if qna_cohort %}
-    <p class="qna-event">
-      One room for every event of
-      <a href="{{ qna_cohort.path }}">{{ qna_cohort.title }}</a>
-    </p>
-  {% else %}
-    <p class="qna-event">
-      <a href="/events/{{ event.public_id }}/{{ event.slug }}">{{ event.title }}</a>
-      {% if event.start_datetime %}
-        <time class="qna-event-date" datetime="{{ event.start_datetime|date:'c' }}">{{ event.start_datetime|date:"F j, Y" }}</time>
-      {% endif %}
-    </p>
-  {% endif %}
+{% block studio_corner %}
   {% if can_open_qna_studio %}
     {% url "studio:event-qna-detail" event_id=event.pk as studio_url %}
     {% url "public-event-qna-present" event_id=event.public_id slug=event.slug as present_url %}
-    <nav class="qna-host-actions" aria-label="Q&amp;A management">
-      {% include "core/_button.html" with href=studio_url label="Studio" variant="secondary" %}
-      {% include "core/_button.html" with href=present_url label="Present" variant="secondary" %}
+    <nav class="qna-host-corner" aria-label="Q&amp;A management">
+      {% include "core/_studio_corner_link.html" with href=studio_url label="Studio" %}
+      {% include "core/_studio_corner_link.html" with href=present_url label="Present" %}
     </nav>
   {% endif %}
+{% endblock %}
+{% block qna_header %}
+  {% if qna_cohort %}
+    {% breadcrumbs "Courses" "/courses" %}
+  {% else %}
+    {% breadcrumbs "Events" "/events" %}
+  {% endif %}
+  <div class="qna-head-row">
+    {% if qna_cohort %}
+      <h1 class="qna-title">{{ qna_cohort.title }}</h1>
+    {% else %}
+      <h1 class="qna-title">{{ event.title }}</h1>
+    {% endif %}
+    {# The lifecycle carrier keeps its id and text for the contract tests and screen readers; an open room stays visually quiet and a closed or archived one stays an obvious pill. #}
+    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status"{% if session.state == "open" %} hidden{% endif %}>{{ session.state|capfirst }}</p>
+  </div>
   {# UX-07: connection trouble reports here; the banner stays lifecycle-only. #}
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}
 {% block qna_content %}
   <section class="qna-card" aria-labelledby="ask-heading">
-    <h2 id="ask-heading">Ask a question</h2>
+    <h2 id="ask-heading" class="sr-only">Ask a question</h2>
     {# UX-08: a real POST form — room.js keeps the JSON path when the scripts run; without them the native submit hits the page view, same service and rate limits. #}
     <form class="qna-form" id="qna-question-form" method="post"{% if not qna_config.can_ask %} hidden{% endif %}>
       {% csrf_token %}
@@ -50,17 +54,17 @@
         <p class="qna-muted">JavaScript is off: submitting posts the form directly and reloads this page.</p>
       </noscript>
       <div class="qna-field">
-        <label class="field-label" for="qna-text">Question</label>
-        <textarea id="qna-text" class="field-input qna-textarea" name="text" maxlength="315" required rows="3" placeholder="What would you like to ask?">{{ form_text }}</textarea>
+        <label class="sr-only field-label" for="qna-text">Your question</label>
+        <textarea id="qna-text" class="field-input qna-textarea" name="text" maxlength="315" required rows="2" placeholder="Type your question…">{{ form_text }}</textarea>
       </div>
-      {% if session.allow_names %}
-        <div class="qna-field">
-          <label class="field-label" for="qna-name">Name{% if session.require_names %} (required){% else %} (optional){% endif %}</label>
-          <input id="qna-name" class="field-input" name="author_name" maxlength="60" value="{{ form_name }}" placeholder="Your name"{% if session.require_names %} required{% endif %}>
+      <div class="qna-form-foot">
+        {% if session.allow_names %}
+          <label class="sr-only field-label" for="qna-name">Your name{% if session.require_names %} (required){% else %} (optional){% endif %}</label>
+          <input id="qna-name" class="field-input qna-name-input" name="author_name" maxlength="60" value="{{ form_name }}" placeholder="Your name{% if not session.require_names %} (optional){% endif %}">
+        {% endif %}
+        <div class="qna-form-actions">
+          {% include "core/_button.html" with tag="button" type="submit" label="Send" variant="primary" compact=True %}
         </div>
-      {% endif %}
-      <div class="qna-form-actions">
-        {% include "core/_button.html" with tag="button" type="submit" label="Submit question" variant="primary" compact=True %}
       </div>
       <p id="qna-form-error" class="a11y-error qna-error" role="alert">{{ form_error }}</p>
     </form>
@@ -68,17 +72,13 @@
   </section>
   <section class="qna-questions" aria-labelledby="questions-heading">
     <div class="qna-section-head">
-      <div class="qna-section-title">
-        <h2 id="questions-heading">Questions</h2>
-        <p id="qna-counts" class="qna-muted" aria-live="polite"></p>
-      </div>
-      <div class="qna-sort-control">
-        <label class="field-label qna-sort-label" for="qna-sort">Sort</label>
-        <select id="qna-sort" class="field-input qna-sort-select" name="sort">
-          <option value="popular"{% if qna_config.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option>
-          <option value="recent"{% if qna_config.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option>
-        </select>
-      </div>
+      <h2 id="questions-heading">Questions</h2>
+      <p id="qna-counts" class="qna-muted" aria-live="polite"></p>
+      {# The old room's visible switch, as real links: without scripts both options navigate and the sort stays in the URL; with scripts room.js intercepts the click and re-sorts in place. #}
+      <nav id="qna-sort-switch" class="qna-sort-switch" aria-label="Sort questions">
+        <a class="qna-sort-option" data-sort="popular" href="?sort=popular"{% if qna_config.settings.default_sort != 'recent' %} aria-current="true"{% endif %}>Popular</a>
+        <a class="qna-sort-option" data-sort="recent" href="?sort=recent"{% if qna_config.settings.default_sort == 'recent' %} aria-current="true"{% endif %}>Recent</a>
+      </nav>
     </div>
     <ol id="qna-list" class="qna-list"></ol>
     <p id="qna-empty" class="qna-empty">No questions yet. Be the first to ask one above.</p>
