@@ -89,6 +89,18 @@ def test_project_page_has_no_horizontal_scroll_and_no_leading_separator(
     assert left["y"] >= due["y"] + due["height"] - 1
 
 
+@pytest.mark.parametrize("width", [390, 1440, 1920])
+def test_project_form_has_one_border_per_input(page: Page, project_url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(project_url, wait_until="networkidle")
+    field = page.locator('[data-project-field="github_link"]')
+    expect(field).to_be_visible()
+    expect(field).to_have_css("border-top-width", "0px")
+    expect(field).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(field.locator("input")).to_have_css("border-top-style", "solid")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 #: Each action of a navigation row, measured: how many lines its text takes, and
 #: whether a cut label (`.cta-label`) is actually cut. Line tops cluster with a
 #: small tolerance: the arrow glyph's box sits a pixel or two off the text's
