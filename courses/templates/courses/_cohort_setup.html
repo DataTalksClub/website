@@ -5,13 +5,16 @@
   Context: `cohort_setup` from `courses.views.cohort_setup` (None when there is
   nothing to draw), optional `invite_link` (courses.services.invite_links).
 
-  Every step is one row pattern: the state mark (an empty drawn circle while
-  open, a filled check once done), the title and its one-line description, and
-  a fixed action column (the step's one action, then "Mark done") that lines up
-  from row to row.  A done row keeps its place and drops to a quiet title; it
-  has no actions, because a mark cannot be taken back.  Inviting a friend is not
-  a step (it never finishes, so "1 of 3" does not count it): it is its own
-  block under the list, the personal link in a copy field.
+  Every step is one row pattern: the state mark, the title and its one-line
+  description, and a fixed action column (the step's one external action) that
+  lines up from row to row.  While a step is open its drawn circle is itself
+  the "Mark done" control -- the shared button (`core/_button.html`, variant
+  "text") owns the POST and the circle rides inside it as its icon -- and a
+  done row's circle is the same span, not a control; it
+  keeps its place and drops to a quiet title, because a mark cannot be taken
+  back.  Inviting a friend is not a step (it never finishes, so "1 of 3" does
+  not count it): it is its own block under the list, the personal link in a
+  copy field.
 
   Every control is a real form POST to the dismissal endpoint, which returns
   the reader to this page.
@@ -37,14 +40,19 @@
       <ol class="row-list checklist-list">
         {% for step in cohort_setup.steps %}
           <li class="list-row checklist-row{% if step.complete %} is-done{% endif %}" data-setup-step="{{ step.key }}">
-            <span class="checklist-mark">
-              {% if step.complete %}
+            {% if step.complete %}
+              <span class="checklist-mark">
                 <span aria-hidden="true">✓</span>
                 <span class="sr-only">Done:</span>
-              {% else %}
-                <span class="sr-only">To do:</span>
-              {% endif %}
-            </span>
+              </span>
+            {% else %}
+              <form method="post" action="{% url 'dismiss_home_item' %}" class="checklist-row-mark">
+                {% csrf_token %}
+                <input type="hidden" name="key" value="{{ step.done_key }}">
+                <input type="hidden" name="return_to" value="{{ request.path }}">
+                {% include "core/_button.html" with tag="button" type="submit" label="" variant="text" aria_label="Mark done: "|add:step.title title="Mark done: "|add:step.title icon_template="courses/_checklist_mark.html" %}
+              </form>
+            {% endif %}
             <div class="checklist-row-text">
               <p class="checklist-item-title">{{ step.title }}</p>
               <p class="checklist-item-description">{{ step.description }}</p>
@@ -57,12 +65,6 @@
                 {% else %}
                   {% button label=step.action_label variant="secondary" compact=True href=step.action_url classes="checklist-primary" %}
                 {% endif %}
-                <form method="post" action="{% url 'dismiss_home_item' %}">
-                  {% csrf_token %}
-                  <input type="hidden" name="key" value="{{ step.done_key }}">
-                  <input type="hidden" name="return_to" value="{{ request.path }}">
-                  {% include "core/_button.html" with tag="button" type="submit" label="Mark done" variant="text" classes="checklist-skip interactive-lift" aria_label="Mark done: "|add:step.title %}
-                </form>
               </div>
             {% endif %}
           </li>

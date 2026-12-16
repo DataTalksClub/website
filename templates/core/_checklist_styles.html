@@ -5,9 +5,11 @@
        * dismiss sits on the title's centre line, a thin progress bar with its
        * "1 of 3 done" note, then one row pattern for every step -- the state
        * mark, the title over a one-line description, and a fixed action
-       * column so the steps' actions start on one line from row to row.  The
-       * rows share one block padding and the last draws no rule.  The invite
-       * link is not a step: it sits under the list on its own tinted panel.
+       * column so the steps' actions start on one line from row to row.
+       * While a step is open its circle is the "Mark done" control: the
+       * button owns the POST and the drawn mark rides inside it.  The rows
+       * share one block padding and the last draws no rule.  The invite link
+       * is not a step: it sits under the list on its own tinted panel.
        * ------------------------------------------------------------------ */
 
       .checklist-card-head {
@@ -64,10 +66,9 @@
         border-bottom: 0;
       }
 
-      /* Mark, words, actions.  The action column has one width on every
-         row, and inside it the step's action fills the first track and
-         "Mark done" the second, so the buttons are one width and start on
-         one line whatever their labels say. */
+      /* Mark, words, action.  The action column has one width on every row,
+         so the steps' actions are one width and start on one line whatever
+         their labels say. */
       .checklist-row {
         align-items: center;
         gap: var(--space-2) var(--space-4);
@@ -76,7 +77,7 @@
 
       @media (min-width: 48rem) {
         .checklist-row {
-          grid-template-columns: auto minmax(0, 1fr) 15rem;
+          grid-template-columns: auto minmax(0, 1fr) 9rem;
         }
       }
 
@@ -111,6 +112,40 @@
         background: var(--green);
       }
 
+      /* The open circle is itself the "Mark done" control: the shared
+         text-variant control (`core/_button.html`, drawn bare by `.cta-text`)
+         sits in the mark slot's form as a transparent 2.75rem (44px) target
+         that the 1.5rem drawn mark rides inside of, pulled back by the
+         target's own surplus so the circle sits where the plain mark would.
+         The mark's own start alignment belongs to the standalone span, so
+         the control centres it here.  Hover tints the circle's edge; the
+         shared focus ring lands on the control, not the mark. */
+      .checklist-row-mark {
+        align-self: start;
+        display: flex;
+        margin-top: 0.1rem;
+      }
+
+      .checklist-row-mark > .cta-text {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: -0.625rem;
+        min-height: 2.75rem;
+        min-width: 2.75rem;
+        padding: 0;
+      }
+
+      .checklist-row-mark > .cta-text .checklist-mark {
+        align-self: center;
+        margin-top: 0;
+      }
+
+      .checklist-row-mark > .cta-text:hover .checklist-mark {
+        border-color: var(--indigo);
+      }
+
       .checklist-item-description {
         color: var(--body-text);
         font-size: 0.88rem;
@@ -131,9 +166,8 @@
       .checklist-row-actions {
         align-items: center;
         display: grid;
-        gap: var(--space-2);
         grid-column: 2;
-        grid-template-columns: minmax(0, 1fr) 5.5rem;
+        grid-template-columns: minmax(0, 1fr);
       }
 
       @media (min-width: 48rem) {
@@ -144,29 +178,6 @@
 
       .checklist-row-actions .checklist-primary {
         width: 100%;
-      }
-
-      /* "Mark done": the quiet second action, a text button with the full
-         target height, centred on the primary's line. */
-      .checklist-skip {
-        appearance: none;
-        background: transparent;
-        border: 0;
-        border-radius: var(--radius-sm);
-        color: var(--body-text);
-        cursor: pointer;
-        font: inherit;
-        font-size: 0.85rem;
-        min-height: 2.75rem;
-        padding: 0 var(--space-1);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
-        white-space: nowrap;
-        width: 100%;
-      }
-
-      .checklist-skip:hover {
-        color: var(--indigo);
       }
 
       .checklist-invite {

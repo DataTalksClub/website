@@ -45,7 +45,6 @@
   background: var(--green);
   border: var(--border-strong);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-cta-sm);
   color: var(--on-green);
   cursor: pointer;
   display: inline-flex;

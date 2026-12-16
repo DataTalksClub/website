@@ -5,10 +5,11 @@ Every ``border``, ``border-*`` side, ``border-radius``, ``box-shadow`` and
 ``:root, body`` in ``core/static/core/css/design-system.css`` (see
 ``_docs/design/design-system.md#borders``): ``--border-soft``,
 ``--border-strong``, ``--border-field``, ``--border-quiet``, ``--rule``,
-``--seam``, the five ``--radius-*`` steps, the ``--shadow-cta*`` /
-``--shadow-popover`` shadows and ``--outline-focus``.  Before the system the
-site mixed 1px/1.5px/2px/3px edges, ink and soft colours, a dozen radii and
-hard shadows on cards as well as buttons.
+``--seam``, the five ``--radius-*`` steps, the ``--shadow-popover`` blur and
+``--outline-focus``.  Before the system the site mixed 1px/1.5px/2px/3px edges,
+ink and soft colours, a dozen radii and hard shadows on cards as well as
+buttons; the hard offset CTA shadows were retired outright (owner
+2026-12-16) and the one token shadow left is the popover blur.
 
 This test fails on any raw length (``px``/``rem``/``em``) or raw colour in one
 of those declarations, except:
@@ -242,23 +243,47 @@ class BorderTokenTests(SimpleTestCase):
             "--radius-media: 0.75rem;",
             "--radius-card: 1rem;",
             "--radius-pill: 999px;",
-            "--shadow-cta: 0.3rem 0.3rem 0 var(--shadow);",
             "--shadow-popover: 0 0.75rem 1.75rem var(--shadow-soft);",
             "--outline-focus: 3px solid var(--focus);",
         ):
             self.assertEqual(partial.count(declaration), 1, declaration)
 
-    def test_cards_carry_no_shadow_and_buttons_keep_theirs(self):
+    def test_the_offset_cta_shadows_are_retired(self):
+        """Owner 2026-12-16: the hard offset ``--shadow-cta*`` shadows are
+        retired outright -- no definition, no use anywhere.  A control
+        separates by fill and edge; the popover blur is the one token
+        shadow, and the event art keeps its drawn ``--art-shadow`` offset."""
         partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
-        for selector, present, absent in (
-            (".card {", "border: var(--border-soft);", "box-shadow"),
-            (".event-item {", "border: var(--border-soft);", "box-shadow"),
-            (".cta {", "box-shadow: var(--shadow-cta);", None),
+        self.assertNotIn("--shadow-cta", partial)
+        self.assertNotIn("var(--shadow)", partial.replace("var(--shadow-soft)", ""))
+        for selector in (".cta", ".cta-secondary", ".signup-button", ".card", ".event-item"):
+            self.assertNotIn("box-shadow", declarations_for(partial, selector), selector)
+        for selector in (".card", ".event-item"):
+            block = declarations_for(partial, selector)
+            self.assertIn("border: var(--border-soft);", block, selector)
+        player = (ROOT / "core/static/core/css/podcast-player.css").read_text(encoding="utf-8")
+        self.assertNotIn("box-shadow", declarations_for(player, ".player-play"))
+        # No template restyles a retired shadow back on.
+        for rel, path in _template_files():
+            self.assertNotIn("--shadow-cta", path.read_text(encoding="utf-8"), rel)
+
+    def test_secondary_is_the_flat_light_edge_button(self):
+        """Role "Button / CTA": the secondary action wears the approved flat
+        light-edge look -- card fill, soft 1px edge, no shadow -- while the
+        primary keeps the green fill and the 2px ink edge."""
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
+
+        secondary = declarations_for(partial, ".cta-secondary")
+        for declaration in (
+            "background: var(--card);",
+            "border: var(--border-soft);",
+            "color: var(--ink);",
         ):
-            block = declarations_for(partial, selector.removesuffix(" {"))
-            self.assertIn(present, block, selector)
-            if absent:
-                self.assertNotIn(absent, block, selector)
+            self.assertIn(declaration, secondary)
+        primary = declarations_for(partial, ".cta-primary")
+        self.assertIn("background: var(--green);", primary)
+        base = declarations_for(partial, ".cta")
+        self.assertIn("border: var(--border-strong);", base)
 
     def test_the_search_field_is_drawn_as_one_control_with_its_button(self):
         """Role "Search field": the input takes the button's ink edge, radius and
@@ -295,6 +320,41 @@ class BorderTokenTests(SimpleTestCase):
             public_search_boxes,
             ["templates/core/_search_row.html", "templates/public/podcast_transcript.html"],
         )
+
+    def test_the_copy_field_is_drawn_as_one_control_with_its_button(self):
+        """Role "Copy field": the joined pair carries one edge weight — the
+        flat light edge with the secondary Copy link, the ink edge when the
+        joined button is the primary — and the invite block is the one
+        partial."""
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
+
+        def block(selector: str) -> str:
+            return declarations_for(partial, selector)
+
+        field = block(".copy-field > .field-input")
+        for declaration in (
+            "border: var(--border-soft);",
+            "border-inline-end: 0;",
+            "border-end-end-radius: 0;",
+            "border-start-end-radius: 0;",
+        ):
+            self.assertIn(declaration, field)
+        self.assertNotIn("box-shadow", field)
+        joined = block(".copy-field:has(> .cta-primary) > .field-input")
+        self.assertIn("border: var(--border-strong);", joined)
+        # The ink shorthand must leave the seam shut: the field still gives up
+        # its inline-end edge, so the pair carries one edge, not two.
+        self.assertIn("border-inline-end: 0;", joined)
+        button = block(".copy-field > .cta")
+        for declaration in ("border-end-start-radius: 0;", "border-start-start-radius: 0;"):
+            self.assertIn(declaration, button)
+
+        copy_fields = [
+            rel
+            for rel, path in _template_files()
+            if "copy-field" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(copy_fields, ["courses/templates/courses/_invite_link.html"])
 
     def test_the_newsletter_signup_is_the_shared_signup_form(self):
         """The newsletter signup is the course registration form (owner,

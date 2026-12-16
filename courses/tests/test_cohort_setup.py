@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils.html import escape
 
 from courses.services.invite_links import InviteLink
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
@@ -49,16 +50,56 @@ class CohortSetupTests(CourseDetailViewTestBase):
                 title = row.index('class="checklist-item-title"')
                 description = row.index('class="checklist-item-description"')
                 actions = row.index('class="checklist-row-actions"')
+                self.assertLess(row.index('class="checklist-row-mark"'), title)
                 self.assertLess(mark, title)
                 self.assertLess(title, description)
                 self.assertLess(description, actions)
-                self.assertIn('<span class="sr-only">To do:</span>', row)
+                self.assertEqual(row.count("checklist-row-mark"), 1)
+                self.assertEqual(row.count('class="cta-text"'), 1)
                 self.assertEqual(row.count("checklist-primary"), 1)
                 self.assertNotIn("<h3", row)
-        # "Mark done" is the quiet second action of every step, Slack included
-        # (for a member already in Slack under another account).
-        self.assertEqual(card.count(">Mark done</button>"), 3)
+        # The open circle is itself the "Mark done" control -- the POST rides
+        # in the circle, Slack included (for a member already in Slack under
+        # another account) -- and no separate "Mark done" link remains.
+        self.assertEqual(card.count("checklist-row-mark"), 3)
+        # The retired custom mark-button fork never comes back.
+        self.assertNotIn("checklist-mark-button", card)
+        self.assertNotIn("checklist-skip", card)
+        self.assertNotIn(">Mark done</button>", card)
+        # Every control in the card is drawn through the shared button
+        # (`core/_button.html`): its canonical class contract is each
+        # <button>'s first attribute, no hand-rolled forks.
+        for chunk in card.split("<button")[1:]:
+            self.assertIn('class="cta-', chunk[:120], chunk[:60])
         self.assertIn('class="progress" role="progressbar"', card)
+
+    def test_the_open_circle_posts_the_steps_done_key(self):
+        """Each open circle is one POST naming the step: key, title, return."""
+
+        self.client.login(**credentials)
+        card = self.setup_card(self.page())
+        done_keys = {
+            "slack": ("getting_started_skip_slack", "Join the DataTalks.Club Slack"),
+            "youtube": ("course_setup_youtube_done", "Subscribe on YouTube"),
+            "share": ("course_setup_share_done", "Tell people you're in"),
+        }
+        for step, (done_key, title) in done_keys.items():
+            with self.subTest(step=step):
+                row = self.step_row(card, step)
+                self.assertIn(f'name="key" value="{done_key}"', row)
+                name = escape(f"Mark done: {title}")
+                self.assertIn(f'aria-label="{name}"', row)
+                self.assertIn(f'title="{name}"', row)
+                self.assertIn(f'name="return_to" value="{self.course_url()}"', row)
+                # The circle is the shared text-variant control (`core/_button.html`)
+                # with the accessible name, not a hand-rolled <button> fork.
+                self.assertIn('class="cta-text"', row)
+                self.assertIn('type="submit"', row)
+                self.assertIn('<span class="checklist-mark" aria-hidden="true"></span>', row)
+
+    def step_row(self, card, step):
+        start = card.index(f'data-setup-step="{step}"')
+        return card[start : card.index("</li>", start)]
 
     def test_the_invite_link_is_its_own_block_not_a_step(self):
         self.client.login(**credentials)
@@ -119,23 +160,27 @@ class CohortSetupTests(CourseDetailViewTestBase):
 
         slack_start = card.index('data-setup-step="slack"')
         slack_row = card[slack_start : card.index('data-setup-step="youtube"')]
-        # Done reads from the mark and the quiet title: no "Done" word, no actions.
+        # Done reads from the mark and the quiet title: no "Done" word, no
+        # actions, and the check is the plain span, not a control.
         self.assertIn('checklist-row is-done" data-setup-step="slack"', card)
         self.assertIn('<span class="sr-only">Done:</span>', slack_row)
         self.assertNotIn(">Done<", slack_row)
         self.assertNotIn("checklist-row-actions", slack_row)
+        self.assertNotIn("checklist-row-mark", slack_row)
         self.assertIn("1 of 3 done", card)
         self.assertIn('aria-valuenow="1"', card)
         self.assertIn('style="width: 33%"', card)
 
     def test_slack_opens_the_join_flow_and_a_click_does_not_complete_it(self):
+        from courses.views.cohort_setup import slack_join_url
+
         self.client.login(**credentials)
         card = self.setup_card(self.page())
         slack_row = card[
             card.index('data-setup-step="slack"') : card.index('data-setup-step="youtube"')
         ]
 
-        self.assertIn(f'href="{reverse("slack")}?join=1#join"', slack_row)
+        self.assertIn(f'href="{slack_join_url()}"', slack_row)
         self.assertNotIn('target="_blank"', slack_row)
         self.assertNotIn('name="redirect_to"', slack_row)
         self.assertIn('value="getting_started_skip_slack"', slack_row)

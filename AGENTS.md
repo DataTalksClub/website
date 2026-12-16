@@ -98,6 +98,32 @@ Where the rest went: app and service boundaries are in
 run order, and what `scripts/production_data.py` does — is in
 `_docs/runbooks/data-ingest.md`.
 
+## Design tokens and controls
+
+Approved tokens only: every value a page needs comes from the canonical
+library `core/static/core/css/design-system.css` plus the shared controls it
+defines (`.cta` via `{% button %}` / `core/_button.html`, search row, copy
+field); their rules are `_docs/design/design-system.md`. Never define a
+`--shadow-*`/`--border-*`/`--radius-*`-style token or invent a raw value
+outside the canonical partial — that forks the vocabulary. And never draw a
+raised hard shadow: the `--shadow-cta*` family is retired under any name and
+a shadow is `none`, the soft `--shadow-popover` blur, a zero-offset ring
+(focus, full-bleed layout spreads), or drawn art (the `--art-u` pattern) —
+nothing else.
+
+The guards are tests, not memory: border/radius/shadow/outline tokens in
+`core/tests/test_design_border_tokens.py`, CSS budgets and legacy ratchets in
+`core/tests/test_css_guardrails.py`, and the reintroduction guard
+`core/tests/test_design_control_lint.py` — retired `--shadow-cta*`
+definitions (any suffix), `var(--shadow-cta*)` references and hard offset
+shadows always fail (no arming gate, no skip; soft raw shadow and alias debt
+in the seeded legacy sheets keeps a one-sided ratchet), plus `--shadow-*`
+style token aliases outside the canonical partial, inline `style="..."` CSS
+in templates, and local button classes (use `{% button %}`). When a check
+fails, the fix is a token or a shared control — never a new exception without
+a reason in the test. The on-demand explorer for all of it is
+`uv run python scripts/ui_deslop_check.py --summary`.
+
 ## Page goals
 
 Before creating or changing any page, define its single primary goal and the

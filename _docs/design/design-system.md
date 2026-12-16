@@ -204,7 +204,6 @@ page-local colour holds 4.5:1 in both themes.
 | `--green-deep` | `#41704e` | `#8fd39c` | quiet green notes |
 | `--indigo` | `#5a62c4` | `#a6adf0` | links, time marks |
 | `--indigo-soft` | `#c9cdf2` | `#3b4270` | soft indigo fills, avatars |
-| `--shadow` | `rgba(30,33,54,.9)` | `rgba(0,0,0,.7)` | hard CTA shadow |
 | `--shadow-soft` | `rgba(30,33,54,.16)` | `rgba(0,0,0,.45)` | the popover blur |
 | `--focus` | `#1e2136` | `#f2f1ec` | focus outline |
 | `--page` | `var(--cream)` | `#14172a` | body background |
@@ -218,7 +217,7 @@ page-local colour holds 4.5:1 in both themes.
 | `--olive` | `#6b6034` | `#cbb98a` | text on `--sand` |
 | `--green-ship` | `#1f6b2c` | `#93c7a5` | "you'll ship" lines, mint-pill text |
 | `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text (`.a11y-error`); dakit danger status, ≥ 5.3:1 on `--card` in both themes |
-| `--bubble` | `#b9bff0` | same | brand bubble: play discs, number discs, CTA shadow |
+| `--bubble` | `#b9bff0` | same | brand bubble: play discs, number discs |
 | `--on-bubble` | `#1e2136` | same | glyphs and digits on `--bubble` |
 | `--clay` | `#e0847a` | same | YouTube platform dot |
 | `--gold` | `#e2c67a` | same | RSS platform dot |
@@ -519,12 +518,17 @@ any element other than a code block or snap carousel scrolls sideways. The probe
 
 ## Borders
 
-One rule decides every edge: **content sits in soft frames; only the things you
-press are drawn in ink.** A card, panel, popover, image, table or chart has a 1px
-`--line-soft` edge and no shadow — the `/events` and `/podcast` cards are the
-reference. The heavy 2px ink edge and the hard offset shadow belong to buttons and
-calls to action (and to the drawn marks that share their hand: numbered discs,
-toggles). A person's portrait is content: it takes the soft edge. Dashes mean a seam between parts of a page, nothing else.
+One rule decides every edge: **content sits in soft frames; only the primary
+things you press are drawn in ink.** A card, panel, popover, image, table or
+chart has a 1px `--line-soft` edge and no shadow — the `/events` and `/podcast`
+cards are the reference. The 2px ink edge belongs to the primary action and to
+the drawn marks that share its hand (numbered discs, toggles); a secondary
+action wears the same flat light edge as a soft frame — card fill, 1px
+`--line-soft`, like a filter pill (owner 2026-12-16: the heavy offset CTA
+shadows are retired and the flat light-edge secondary is the approved secondary
+button). Nothing on the site casts a shadow except the popover blur and the
+event art's drawn offset. A person's portrait is content: it takes the soft
+edge. Dashes mean a seam between parts of a page, nothing else.
 
 Every `border`, `border-*`, `border-radius`, `box-shadow` and `outline` in page and
 partial CSS is one of the tokens below, defined once on `:root, body` in
@@ -548,12 +552,14 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | `--radius-media` | `0.75rem` | images, video frames, tables, charts, code blocks, blockquotes, callouts |
 | `--radius-card` | `1rem` | cards, panels, slabs, popovers and menus |
 | `--radius-pill` | `999px` | pills, chips, round buttons, portraits (drawn discs use `--drawn-circle*`) |
-| `--shadow-cta` | `0.3rem 0.3rem 0 var(--shadow)` | `.cta` and other block buttons |
-| `--shadow-cta-sm` | `0.2rem 0.2rem 0 var(--shadow)` | small pressable controls (consent choices, the video play button) |
-| `--shadow-cta-pill` | `0 3px 0 var(--shadow)` | the masthead signup pill and its package twin |
-| `--shadow-cta-bubble` | `0.25rem 0.25rem 0 var(--bubble)` | `.cta-ink` on the ink band |
-| `--shadow-popover` | `0 0.75rem 1.75rem var(--shadow-soft)` | the one blur: menus, popovers, the consent dialog, sticky save bar |
+| `--shadow-popover` | `0 0.75rem 1.75rem var(--shadow-soft)` | the one shadow: the blur under menus, popovers, the consent dialog, sticky save bar |
 | `--outline-focus` | `3px solid var(--focus)` | every focus ring (with `outline-offset: 2px`) |
+
+The hard offset `--shadow-cta*` shadows are **retired** (owner 2026-12-16):
+no button, pill, play disc or consent choice carries a shadow, at rest or on
+hover. A control separates by fill and edge, never by a cast shadow; adding
+the old tokens back is a regression, and `core/tests/test_design_border_tokens.py`
+fails on the class of the name alone.
 
 ### Roles
 
@@ -565,8 +571,8 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
 | In-content block | `--border-soft` (or `--border-quiet`) | `--radius-media` | none | `.callout`, `.prose blockquote`, `.cb-alert`, `.book-replies`, empty states |
 | Input | `--border-field` | `--radius-control` | none | `.field-input`, `.form-control`, `.cb-field`, entrance and event-register fields; read-only values use `--border-soft` |
-| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. `.copy-field` is the same pairing joined edge to edge with Copy (the newsletter signup is the shared signup form, see Forms) |
-| Button / CTA | `--border-strong` | `--radius-control` or `--radius-pill` | a `--shadow-cta*` token | `.cta`, `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
+| Search field | `--border-strong` | `--radius-control` | none | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. `.copy-field` is the same pairing joined edge to edge with Copy and takes its button's edge — soft with the flat light-edge secondary, ink when the joined button is the primary (the newsletter signup is the shared signup form, see Forms) |
+| Button / CTA | primary: `--border-strong`; secondary/subtle: `--border-soft` | `--radius-control` or `--radius-pill` | none | `.cta` (primary green + ink edge, secondary the flat light-edge look), `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
 | Filter pill / page number | `--border-soft`; the current one is filled `--ink` | `--radius-pill` (page numbers `--drawn-circle*`) | none; hover tints the edge to `--indigo-soft` | `.filter-pill` rows: podcast seasons, `/events` Upcoming/Past, course filters, and `.pagination` numbers. A choice among soft things, not a call to action |
 | Carousel arrow | `--border-soft` | `--radius-pill` | none; hover tints the edge to `--indigo-soft` like a soft card | `.scroller-button`: it pages through soft cards, so it wears their edge, not the CTA's ink. Ink chevron, 2.75rem (44px) disc, shared focus ring. Every carousel puts its arrows at the top right of the band head |
 | Chip / status pill | `--border-soft` | `--radius-pill` / `--radius-sm` | none | `.chip`, `.status-pill`, `.cb-badge`, past-supporter names, inline `code`; state variants change only `border-color` |
@@ -576,8 +582,9 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Seam (between page parts) | `--seam` | — | — | `.band`, `.masthead`, `.site-footer`, `.spec-strip`, page sections and chapters, `.cmp-form-actions`, `.prose hr` |
 | Focus | `--outline-focus` | — | — | every `:focus-visible`, including whole-card focus |
 
-What this rules out: an ink-bordered card or panel, a hard shadow on anything that
-is not pressed, a solid ink rule between page sections, a dashed divider inside a
+What this rules out: an ink-bordered card or panel, a shadow on anything except
+the popover blur and the drawn event-art offset, a solid ink rule between page
+sections, a dashed divider inside a
 card, a radius that is not one of the five steps.
 
 ### No accent left-borders
@@ -885,9 +892,12 @@ to this document — do not fork it locally.
 - **`.cta` (canonical button rule)** — **all new and updated buttons must use the
   canonical button control**: either `{% button ... %}` (from `{% load design_system %}`)
   or `{% include "core/_button.html" with ... only %}`. Both render the exact same
-  `templates/core/_button.html` markup (`.cta cta-<variant> interactive-lift`, `--border-strong`,
-  `--radius-control`, `--shadow-cta`, `min-height: 3.25rem`). Four canonical
-  variants are allowed: `primary` (green, white text), `secondary` (card surface, ink
+  `templates/core/_button.html` markup (`.cta cta-<variant> interactive-lift`,
+  `--radius-control`, no shadow, `min-height: 3.25rem`; the primary adds the
+  `--border-strong` ink edge, the secondary the flat light-edge `--border-soft`).
+  Four canonical
+  variants are allowed: `primary` (green, white text), `secondary` (card surface,
+  soft light edge, ink
   text), `subtle` (transparent) and `text` (unstyled running copy: an underlined
   "Skip", a card's "×" dismiss — renders `.cta-text`, never `.cta`, and never adds
   `interactive-lift` itself), plus optional `compact=True` (`.cta-compact`,
@@ -958,7 +968,7 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
 
   **The words carry the state; colour is reinforcement only.** A status pill is
   information, never a call to action: no variant may reuse the primary button
-  fill (`--green` with white text), the strong button border or a button shadow —
+  fill (`--green` with white text) or the strong button border —
   the live tone is an outline (`transparent` ground, `--green-text` edge and text,
   the `.chip-green` pattern). `scripts/ui_deslop_check.py --category buttons` flags
   any non-interactive status/badge/pill/chip selector that restores the primary fill
@@ -1699,7 +1709,7 @@ exception:
   the `.auth-foot` (a `--rule` above it) holding the other way round ("New here?
   Create an account") and the small privacy note.
 - **The provider buttons are secondary**: `.cta.cta-secondary` at full width, one
-  per row, equal height, with the small `--shadow-cta-sm` and a lighter weight so
+  per row, equal height, in the flat light-edge secondary and a lighter weight so
   the green submit stays the page's only primary. Each carries a `.provider-mark`
   pinned to the left edge — a single monochrome path filled with `currentColor`,
   `aria-hidden` because the button already names the provider.
@@ -1846,7 +1856,7 @@ visitor's self-paced card sends them to the program instead. Every other hero is
 the state's sentence, one quiet meta line ("12 weeks · Free · 19,681 registered")
 and one action row; a registered reader sees one `.cta-status` "You're
 registered" beside a primary "Course materials" / "Start module 1" (the cohort
-page's hero draws the same status, the CTA's box without its shadow). "How the course works" is two equal cards
+page's hero draws the same status beside its primary). "How the course works" is two equal cards
 (`courses/_family_join_cards.html`): "Live cohort" and "Self-paced", one fact
 line, three bullets, one action. Past cohorts are one row of year
 `.filter-pill`s under "Previous cohorts", the cohort page's "Other editions"

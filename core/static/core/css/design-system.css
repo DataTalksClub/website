@@ -95,7 +95,6 @@
   --green-deep: #41704e;
   --indigo: #5a62c4;
   --indigo-soft: #c9cdf2;
-  --shadow: rgba(30, 33, 54, 0.9);
   --shadow-soft: rgba(30, 33, 54, 0.16);
   --focus: #1e2136;
   /* Text sitting on a green fill, the closing band's ground, and green in
@@ -313,7 +312,6 @@ body.dark-mode {
   --green-text: #96d9a2;
   --indigo: #b5bdf8;
   --indigo-soft: #38405c;
-  --shadow: rgba(10, 12, 20, 0.55);
   --shadow-soft: rgba(10, 12, 20, 0.42);
   --focus: #f4f1ea;
   --on-green: #ffffff;
@@ -409,13 +407,11 @@ body {
   --radius-media: 0.75rem; /* images, tables, charts, code, quotes, callouts */
   --radius-card: 1rem; /* cards, panels, popovers */
   --radius-pill: 999px; /* pills, chips, round buttons, portraits */
-  /* Hard offsets, never blurs -- and only on things you press.  Cards,
-     panels and media carry no shadow; a popover floats on the one soft
-     blur. */
-  --shadow-cta: 0.3rem 0.3rem 0 var(--shadow);
-  --shadow-cta-sm: 0.2rem 0.2rem 0 var(--shadow);
-  --shadow-cta-pill: 0 3px 0 var(--shadow);
-  --shadow-cta-bubble: 0.25rem 0.25rem 0 var(--bubble);
+  /* One shadow on the whole site: the popover blur.  Controls carry no
+     shadow at rest or on hover (owner 2026-12-16: the heavy offset CTA
+     shadows are retired) -- buttons separate by fill and edge, not by a
+     cast shadow.  Cards, panels and media carry no shadow either; the
+     event art keeps its drawn `--art-shadow` offset. */
   --shadow-popover: 0 0.75rem 1.75rem var(--shadow-soft);
   --outline-focus: 3px solid var(--focus);
 }
@@ -1247,7 +1243,6 @@ body.dark-mode .doodle-dark {
 /* The pill (see .pill-button) in the primary green fill. */
 .signup-button {
   background: var(--green);
-  box-shadow: var(--shadow-cta-pill);
   color: var(--on-green);
   text-decoration: none;
   white-space: nowrap;
@@ -1261,7 +1256,6 @@ body.dark-mode .doodle-dark {
   background: var(--green);
   border: var(--border-strong);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-cta-pill);
   color: var(--on-green);
   cursor: pointer;
   display: inline-flex;
@@ -1828,7 +1822,6 @@ body:has(main > .band-ink:last-child) .site-footer {
 
 .tour-cta .cta-primary {
   border-color: var(--on-ink);
-  box-shadow: none;
 }
 
 /* The heading and its subline, stacked.  A section link never goes
@@ -2001,7 +1994,6 @@ body:has(main > .band-ink:last-child) .site-footer {
   appearance: none;
   border: var(--border-strong);
   border-radius: var(--radius-control);
-  box-shadow: var(--shadow-cta);
   cursor: pointer;
   display: inline-flex;
   font: inherit;
@@ -2023,9 +2015,21 @@ body:has(main > .band-ink:last-child) .site-footer {
   color: var(--on-green);
 }
 
+/* The secondary action wears the approved flat light-edge look (owner
+   2026-12-16): the card fill and the soft 1px edge of a filter pill, no
+   shadow.  Hover tints the edge indigo like a pill and adds the shared
+   wash below.  The primary keeps the 2px ink edge, so hierarchy reads by
+   edge and fill, not by a cast shadow. */
 .cta-secondary {
   background: var(--card);
+  border: var(--border-soft);
   color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cta-secondary:not(:disabled, [aria-disabled="true"]):hover {
+    border-color: var(--indigo-soft);
+  }
 }
 
 /* A state beside a call to action, never clickable: "You're registered"
@@ -3315,9 +3319,8 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 }
 
 .analytics-preferences-choice {
-  border: var(--border-strong);
+  border: var(--border-soft);
   border-radius: var(--radius-control);
-  box-shadow: var(--shadow-cta-sm);
   cursor: pointer;
   font-size: 0.92rem;
   font-weight: 700;
@@ -3326,6 +3329,7 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 
 .analytics-preferences-allow {
   background: var(--green);
+  border: var(--border-strong);
   color: var(--on-green);
 }
 
@@ -5843,8 +5847,10 @@ select.form-control.is-invalid {
 
 /* Copy field: a read-only value (a personal link) with the button that
    copies it attached on its right, so the two read as one control.  The
-   field takes the button's ink edge, like the search row, and gives up
-   its right edge and right corners to the button.  The value is cut with
+   field takes the button's edge -- soft for the flat light-edge secondary
+   Copy link, the 2px ink edge when the joined button is the primary --
+   and gives up its right edge and right corners to the button, so the
+   pair carries one edge weight with no shadow.  The value is cut with
    an ellipsis rather than wrapping or widening the column; the whole
    value is still what the field holds and what the button copies. */
 .copy-field {
@@ -5853,7 +5859,7 @@ select.form-control.is-invalid {
 }
 
 .copy-field > .field-input {
-  border: var(--border-strong);
+  border: var(--border-soft);
   border-end-end-radius: 0;
   border-inline-end: 0;
   border-start-end-radius: 0;
@@ -5868,6 +5874,15 @@ select.form-control.is-invalid {
   border-end-start-radius: 0;
   border-start-start-radius: 0;
   flex: none;
+}
+
+/* A primary "Copy link" joined to the field (a referral-gated event's
+   invite block) keeps the search-row's ink pair. */
+.copy-field:has(> .cta-primary) > .field-input {
+  border: var(--border-strong);
+  /* The shorthand brings the inline-end edge back; the button still carries
+     the pair's one edge (a 2px field edge would draw a double seam). */
+  border-inline-end: 0;
 }
 
 /* A personal invite link (`courses/_invite_link.html`): an optional
@@ -5927,7 +5942,6 @@ select.form-control.is-invalid {
 .project-toolbar .cta-secondary {
   background: transparent;
   border-color: var(--line-soft);
-  box-shadow: none;
   color: var(--indigo);
 }
 

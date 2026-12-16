@@ -2,11 +2,13 @@
 
 Synthetic data only: a cohort with a registration campaign, and a learner who is
 enrolled, holds a confirmed registration (so the card carries the invite link)
-and has one of the three steps done.  At desktop and 360px, light and dark, the
-card keeps one row pattern -- the open rows' primary actions start on one line,
-every row has the same block padding, the last row draws no rule -- and nothing
-scrolls sideways.  Screenshots go to ``.tmp/screenshots/cohort-setup`` for the
-design review.
+and has one of the three steps done.  At desktop, tablet and 360px, light and
+dark, the card keeps one row pattern -- the open rows' primary actions start on
+one line, every row has the same block padding, the last row draws no rule --
+and nothing scrolls sideways.  The open steps' drawn circle is itself the
+"Mark done" control: a 44px button whose POST completes the step, while the
+done row's check is not a control at all.  Screenshots go to
+``.tmp/screenshots/cohort-setup`` for the design review.
 """
 
 from __future__ import annotations
@@ -77,6 +79,7 @@ def _sign_in(page: Page, live_server, user: User) -> None:
     ("viewport", "suffix"),
     [
         ({"width": 1280, "height": 900}, "desktop"),
+        ({"width": 768, "height": 1024}, "tablet"),
         ({"width": 360, "height": 800}, "mobile"),
     ],
 )
@@ -132,6 +135,40 @@ def test_first_steps_card_keeps_one_row_pattern(
         "els => els.map(e => Math.round(e.getBoundingClientRect().left))"
     )
     assert len(set(lefts)) == 1, f"primary actions do not line up: {lefts}"
+
+    # The open circle is itself the "Mark done" POST control -- no separate
+    # link, a full 44px target naming its step -- and the done check is the
+    # plain span, not a control.
+    marks = card.get_by_role("button", name=re.compile(r"^Mark done: "))
+    expect(marks).to_have_count(2)
+    expect(card.get_by_text("Mark done", exact=True)).to_have_count(0)
+    expect(card.locator(".checklist-skip")).to_have_count(0)
+    sizes = marks.evaluate_all(
+        "els => els.map(b => { const r = b.getBoundingClientRect();"
+        " return [Math.round(r.width), Math.round(r.height)]; })"
+    )
+    assert all(w >= 44 and h >= 44 for w, h in sizes), f"circle target under 44px: {sizes}"
+    done_mark = card.locator("[data-setup-step].is-done .checklist-mark")
+    expect(done_mark).to_have_count(1)
+    assert done_mark.first.evaluate("el => el.closest('button') === null"), (
+        "done check is a control"
+    )
+
+    # The circle control is reachable and ringed from the keyboard.
+    card.locator(".checklist-dismiss").focus()
+    page.keyboard.press("Tab")
+    expect(marks.first).to_be_focused()
+    ring = marks.first.evaluate(
+        "el => { const s = getComputedStyle(el);"
+        " return s.outlineStyle + ' ' + parseFloat(s.outlineWidth); }"
+    )
+    assert ring.startswith("solid") and float(ring.split()[1]) > 0, f"no focus ring: {ring}"
+
+    # Clicking it completes the step the same POST the old link made.
+    marks.first.click()
+    page.wait_for_load_state("load")
+    expect(card.get_by_text("2 of 3 done")).to_be_visible()
+    expect(card.get_by_role("button", name=re.compile(r"^Mark done: "))).to_have_count(1)
 
     overflow = page.evaluate(
         "document.documentElement.scrollWidth - document.documentElement.clientWidth"

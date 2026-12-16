@@ -85,7 +85,6 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
         quiet_rule = design_system[quiet_start:quiet_end]
 
         self.assertIn("background: transparent", subtle_rule)
-        self.assertIn("box-shadow: none", subtle_rule)
         self.assertIn("var(--line-soft)", subtle_rule)
         self.assertIn("#learning-in-public-links-container .cta-secondary", design_system)
         self.assertIn(".project-toolbar .cta-secondary", design_system)

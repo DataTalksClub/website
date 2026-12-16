@@ -173,7 +173,6 @@
     appearance: none;
     border: var(--border-strong);
     border-radius: var(--radius-control);
-    box-shadow: var(--shadow-cta);
     cursor: pointer;
     display: inline-flex;
     font: inherit;
@@ -188,8 +187,10 @@
     color: var(--on-green);
   }
 
+  /* Secondary submissions wear the flat light-edge look, like .cta-secondary. */
   .cb-project-submission .cb-button:not(.cb-button-primary) {
     background: var(--card);
+    border: var(--border-soft);
     color: var(--ink);
   }
 
