@@ -168,6 +168,21 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.views.vouch": PRIVATE_DYNAMIC,
     "slack_access.views.member_invite": PRIVATE_DYNAMIC,
     "slack_access.views.redeem": PRIVATE_DYNAMIC,
+    # The join pages (#670): the chooser and the per-method pages render the
+    # link's own invitation or partner context and the applicant's request
+    # state, so they stay private; only a signed-in POST changes anything.
+    "slack_access.join_methods.join": PRIVATE_DYNAMIC,
+    "slack_access.join_methods.join_vouch": PRIVATE_DYNAMIC,
+    "slack_access.join_methods.join_linkedin": PRIVATE_DYNAMIC,
+    "slack_access.join_code_views.join_code": PRIVATE_DYNAMIC,
+    # Staff Studio management for the reusable join codes: an active Studio
+    # session plus the explicit reviewer permission, never public.
+    "slack_access.studio_join_codes.code_list": PRIVATE_DYNAMIC,
+    "slack_access.studio_join_codes.code_enable": PRIVATE_DYNAMIC,
+    "slack_access.studio_join_codes.code_disable": PRIVATE_DYNAMIC,
+    # The join pages' slashless twins: a code-owned 301 that preserves the
+    # link's own query (invitation or partner context).
+    "slack_access.views.slash_redirect": PERMANENT_REDIRECT,
     "onboarding.views.slack_entry": PRIVATE_DYNAMIC,
     "onboarding.views.start": PRIVATE_DYNAMIC,
     "onboarding.views.sent": PRIVATE_DYNAMIC,
