@@ -280,6 +280,14 @@ def _vouch_page(
                 form = JoinRulesForm(ask_rules=False, ask_consent=True)
     else:
         state = "form"
+        # A refused re-share (the consent tick missing on a stale, previously
+        # approved profile) stays in the ready state: the old link and the
+        # stale warning keep their places and the error rides the "Share my
+        # updated profile" form.  The approved profile is republished only on
+        # an explicit consent, so nothing changes here until the form is
+        # valid.
+        if awaiting and stale and complete:
+            state = "ready"
     if state == "step":
         form = None
     context_values = _start_context(request, request.GET)

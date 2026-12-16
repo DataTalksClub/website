@@ -225,17 +225,25 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
 
     # A refused save keeps what was typed: the bio is required on this return
     # (it is what members read behind the link), the links are optional and
-    # stay folded until asked for. The server answers the refused save with
-    # the page's own error summary -- the site's one error presentation, and
-    # the reason every site form skips the browser's validation -- so the
-    # editor submits with ``novalidate`` instead of tripping a native bubble.
-    form.evaluate("el => el.setAttribute('novalidate', '')")
+    # stay folded until asked for. The form carries ``novalidate`` from the
+    # server on this return, so a real Save click reaches the server, and the
+    # refused save answers with the page's own error summary -- the site's one
+    # error presentation -- focused.
     name = form.locator('[name="certificate_name"]')
     name.fill("Synthetic Public Name")
     form.get_by_role("button", name=re.compile("save", re.I)).click()
     page.wait_for_load_state()
     expect(_error_summary(page)).to_be_visible()
+    expect(_error_summary(page)).to_be_focused()
     expect(name).to_have_value("Synthetic Public Name")
+    # The refused save's page is member-facing: Django ``{# #}`` comments are
+    # single-line syntax, and a multiline one once rendered verbatim above the
+    # error summary here (regression: ``editor-error-390``). The save is a real
+    # click that reaches the server, and the error render must answer it with
+    # the same editor DOM -- no leaked developer comment anywhere on the page.
+    editor_text = page.locator("body").inner_text()
+    assert "{#" not in editor_text
+    assert "On the Slack vouch return" not in editor_text
     _shot(page, "editor-error", width)
 
     # The name identifies the person to members and the bio is what they read;

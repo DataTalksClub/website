@@ -1,14 +1,16 @@
 {% comment %}
   What a vouch page shows of the applicant (#670): only the community profile
   values the applicant approved for this request (name, bio, links), never the
-  profile's other fields. The applicant's own view adds one action: complete
-  the profile, or share it again.
+  profile's other fields. The name is drawn once: as the heading on other
+  people's view, as the line under the own-view heading on the applicant's.
+  The applicant's own view adds one action: complete the profile, or share it
+  again.
 {% endcomment %}
 <h2 id="slack-vouch-profile-heading">{% if own_view %}Your community profile as members see it{% elif name %}{{ name }}{% else %}About the applicant{% endif %}</h2>
 {% if own_view and profile_stale %}
   <p role="status">Your community profile changed since you approved it. Members see the version you approved until you share it again.</p>
 {% endif %}
-{% if name %}<p><strong>{{ name }}</strong></p>{% endif %}
+{% if name and own_view %}<p><strong>{{ name }}</strong></p>{% endif %}
 {% if bio %}
   <p>{{ bio|linebreaksbr }}</p>
 {% endif %}

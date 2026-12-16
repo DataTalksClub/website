@@ -160,7 +160,12 @@ def welcome(request):
             require_bio=slack_return,
         )
 
-    if slack_return:
+    if slack_return and not form.is_bound:
+        # The arrival focus goes to the bio, the point of the return.  A
+        # refused save re-renders the form bound, and then the page's own
+        # error summary takes the focus (data-focus-error-summary,
+        # core/accessibility.js) instead of the field: the summary is where
+        # the person must look first.
         form.fields["about_me"].widget.attrs["autofocus"] = ""
     context = {
         "form": form,

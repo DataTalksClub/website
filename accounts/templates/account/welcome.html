@@ -74,6 +74,7 @@
     method="post"
     action="{% url 'account_welcome' %}"
     aria-labelledby="auth-heading"
+    {% if slack_return %}novalidate{% endif %}
   >
     {% csrf_token %}
     {% if next_url %}

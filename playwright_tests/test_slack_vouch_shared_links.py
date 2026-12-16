@@ -24,6 +24,7 @@ from playwright_tests.test_slack_join_methods import (
     SHARE_AGAIN,
     VOUCH,
     _at,
+    _error_summary,
     _fill_profile_form,
     _form_of,
     _get_vouch_link,
@@ -126,6 +127,8 @@ def test_applicant_profile_reaches_the_member_vouch_page(page: Page, live_server
     expect(
         page.get_by_role("heading", name="Your community profile as members see it")
     ).to_be_visible()
+    # The display name is drawn once here (own view), under the heading.
+    expect(page.get_by_text(NAME, exact=True)).to_have_count(1)
     expect(page.get_by_text(BIO, exact=False)).to_be_visible()
     expect(page.get_by_role("button", name="Confirm my vouch")).to_have_count(0)
     _no_sideways_scroll(page)
@@ -222,10 +225,12 @@ def test_existing_applicant_shares_their_community_profile(page: Page, live_serv
     assert application.vouch_bio == BIO
     assert application.vouch_display_name == NAME
 
-    # The member reads it.
+    # The member reads it.  The name is the heading here and nowhere else:
+    # exactly one visible copy.
     _sign_in(page, live_server, member)
     page.goto(link)
     expect(page.get_by_role("heading", name=NAME)).to_be_visible()
+    expect(page.get_by_text(NAME, exact=True)).to_have_count(1)
     links = page.locator(".slack-vouch-links-list a")
     expect(links).to_have_count(len(PROFILES))
     _shot(page, "member-profile-shared", width)
@@ -245,10 +250,21 @@ def test_existing_applicant_shares_their_community_profile(page: Page, live_serv
     expect(page.get_by_text(NEW_BIO, exact=False)).to_have_count(0)
     _shot(page, "owner-profile-stale", width)
     page.goto(live_server.url + VOUCH)
-    # Sharing again is a real consent: the form asks for it, and a submit
-    # without the tick answers with the consent form, publishing nothing.
+    # Sharing again is a real consent: a submit without the tick is refused in
+    # place -- the consent error rides the same "Share my updated profile"
+    # form, the old link and the stale warning keep their places, and nothing
+    # is published.
     share_form = _form_of(page, SHARE_AGAIN)
     expect(share_form).to_be_visible()
+    _press(page, share_form, SHARE_AGAIN)
+    expect(_error_summary(page)).to_be_visible()
+    expect(page.get_by_text("Your community profile changed", exact=False)).to_be_visible()
+    assert _offered_vouch_link(page) == link
+    application.refresh_from_db()
+    assert application.vouch_bio == BIO
+    assert application.vouch_display_name == NAME
+
+    # The tick consents to the new version; the member reads it.
     _tick_every_box(share_form)
     _press(page, share_form, SHARE_AGAIN)
     expect(page.get_by_text("Your community profile changed", exact=False)).to_have_count(0)
