@@ -4091,9 +4091,13 @@ def try_pg_complete_slack_cte(
     }
     if not str(profile_dict.get("about_me") or "").strip():
         legacy = _legacy_bio(intent)
-        if not legacy:
+        if legacy:
+            profile_dict = {"about_me": legacy}
+        elif create_user or intent.user_id is None:
             return None
-        profile_dict = {"about_me": legacy}
+        else:
+            # Dedicated method pages do not edit the community profile.
+            profile_dict = {}
 
     signed_in = intent.user_id is not None
     vouch_answers = intent.answers if signed_in else None
@@ -4108,11 +4112,15 @@ def try_pg_complete_slack_cte(
         sponsor = getattr(intent, "_slack_sponsor", None) or _sponsor(invite_token, user)
     intent._slack_sponsor = sponsor  # type: ignore[attr-defined]
 
-    vouch_fields = (
-        shared_links.submitted_profile_fields(vouch_answers)
-        if vouch_answers is not None and sponsor is None
-        else {}
-    )
+    if not profile_dict and (vouch_answers or {}).get(shared_links.CONSENT_FIELD) is True:
+        vouch_answers = shared_links.canonical_values(user)
+        vouch_fields = shared_links.creation_consent(user)
+    else:
+        vouch_fields = (
+            shared_links.submitted_profile_fields(vouch_answers)
+            if vouch_answers is not None and sponsor is None
+            else {}
+        )
     links = (
         shared_links.submitted_links(vouch_answers)
         if vouch_answers is not None and vouch_fields
@@ -4399,7 +4407,7 @@ def try_pg_complete_slack_cte(
     lp_ins_sql, lp_ins_params = _compile_insert(
         ins_lp,
         using=using,
-        source="opened WHERE NOT prior_profile",
+        source="opened WHERE NOT prior_profile" if profile_dict else "opened WHERE FALSE",
         on_conflict="ON CONFLICT (user_id) DO NOTHING",
         returning="*",
     )
@@ -4586,7 +4594,7 @@ def try_pg_complete_slack_cte(
 
     lp_names = [f.attname for f in lp_concrete]
     if lp_created is None:
-        if not prior_profile:
+        if not prior_profile and profile_dict:
             relation = LearnerProfile.user.field.remote_field
             if relation.is_cached(user_obj):
                 relation.delete_cached_value(user_obj)

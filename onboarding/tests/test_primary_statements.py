@@ -68,15 +68,14 @@ from slack_access.models import (
 from test_support.cache_calls import count_cache_calls
 
 ANSWERS = {"about_me": "Synthetic data"}
-#: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
-SLACK_PROFILE = {
-    "about_me": "Synthetic data",
-    "public_profile_consent": "on",
+# Only the vouch method asks to share the existing community profile.
+SLACK_RULES = {
     "rules_guidelines": "on",
     "rules_asking": "on",
     "rules_promotion": "on",
 }
-SLACK_JOIN = "/slack?join=1"
+SLACK_LINKEDIN = "/community/slack/join/linkedin/"
+SLACK_VOUCH = "/community/slack/join/vouch/"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 #: Confirming course & Slack-member requests at most 4 primary statements on PostgreSQL
@@ -443,28 +442,29 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         )
         for case in ("new", "saved", "invited"):
             with self.subTest(case=case):
-                existing_profile = case == "saved"
+                existing_profile = case != "new"
                 user = self.member(_address(f"slack-member-{case}"))
                 if existing_profile:
                     LearnerProfile.objects.create(
                         user=user,
                         about_me="Old bio",
+                        linkedin_url="https://www.linkedin.com/in/synthetic-join",
                         country="Germany",
                         github_url="https://github.com/slack-synthetic",
                     )
                 client = Client()
                 client.force_login(user)
-                data = {
-                    **SLACK_PROFILE,
-                    "linkedin_url": "https://www.linkedin.com/in/synthetic-join",
-                    "github_url": "",
-                }
+                data = dict(SLACK_RULES)
+                if existing_profile:
+                    data["public_profile_consent"] = "on"
                 if case == "invited":
                     data["invite"] = dumps(sponsor.pk, salt="slack-member-invite")
                 # Production normally admits through Redis. The database
                 # fallback has its own one-statement regression test.
                 with patch("slack_access.rate_limits._admit_redis", return_value=True):
-                    response, routed = self.routed(client, SLACK_JOIN, data)
+                    response, routed = self.routed(
+                        client, SLACK_VOUCH if existing_profile else SLACK_LINKEDIN, data
+                    )
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
                 primary = _real(routed.primary)
@@ -481,19 +481,26 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
                 self.assertEqual(application.sponsor_id, sponsor.pk if case == "invited" else None)
                 self.assertEqual(Decision.objects.get(application=application).action, "apply")
                 self.assertTrue(LinkedInEvidence.objects.get(application=application).code)
-                self.assertEqual(
+                self.assertCountEqual(
                     list(
                         SharedLink.objects.filter(application=application).values_list(
                             "kind", flat=True
                         )
                     ),
-                    [] if case == "invited" else ["linkedin"],
+                    ["linkedin", "github"] if existing_profile else [],
                 )
-                profile = LearnerProfile.objects.get(user=user)
-                self.assertEqual(profile.about_me, SLACK_PROFILE["about_me"])
-                self.assertEqual(profile.linkedin_url, data["linkedin_url"])
-                self.assertFalse(profile.github_url)
-                self.assertEqual(profile.country, "Germany" if existing_profile else "")
+                if existing_profile:
+                    profile = LearnerProfile.objects.get(user=user)
+                    self.assertEqual(profile.about_me, "Old bio")
+                    self.assertEqual(
+                        profile.linkedin_url, "https://www.linkedin.com/in/synthetic-join"
+                    )
+                    self.assertEqual(application.vouch_bio, profile.about_me)
+                    self.assertIsNotNone(application.vouch_profile_consented_at)
+                    self.assertEqual(profile.github_url, "https://github.com/slack-synthetic")
+                    self.assertEqual(profile.country, "Germany")
+                else:
+                    self.assertFalse(LearnerProfile.objects.filter(user=user).exists())
                 self.assertEqual(
                     JobIntent.objects.filter(
                         handler=FOLLOWUP_HANDLER, payload={"intent_id": intent.pk}
@@ -508,12 +515,12 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         user = self.member(_address(name))
         client = Client()
         client.force_login(user)
-        data = {**SLACK_PROFILE, "linkedin_url": "https://www.linkedin.com/in/synthetic-join"}
+        data = dict(SLACK_RULES)
         with (
             patch("slack_access.rate_limits._admit_redis", return_value=True) as admit,
             count_cache_calls() as self.cache_calls,
         ):
-            response, routed = self.routed(client, SLACK_JOIN, data)
+            response, routed = self.routed(client, SLACK_LINKEDIN, data)
         # The rate-limit admission: the request's one other Redis round trip.
         self.assertEqual(admit.call_count, 1)
         self.assertEqual(response.status_code, 302)
@@ -570,7 +577,6 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         client.force_login(user)
         sent: list[str] = []
         fetch = pg_writes._fetch_under_graph_lock
-        record = {"title": "Synthetic Slack", "lead": "Join", "public_path": "/slack"}
 
         def fetch_then_fail(cursor: Any, graph_lock: Any, sql: str, params: list[Any]) -> Any:
             fetch(cursor, graph_lock, sql, params)
@@ -580,9 +586,8 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         with (
             patch("slack_access.rate_limits._admit_redis", return_value=True),
             patch.object(pg_writes, "_fetch_under_graph_lock", fetch_then_fail),
-            patch("content.review_views.catalogue.slack_page", return_value=record),
         ):
-            response = client.post(SLACK_JOIN, dict(SLACK_PROFILE))
+            response = client.post(SLACK_LINKEDIN, dict(SLACK_RULES))
         # The form again, with the error.
         self.assertContains(response, "synthetic failure after the batch")
         self.assertIn("slack_access_rulesacknowledgement", sent[0])
@@ -702,13 +707,11 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         user = self.member(_address("slack-get"))
         client = Client()
         client.force_login(user)
-        record = {"title": "Synthetic Slack", "lead": "Join", "public_path": "/slack"}
-        with patch("content.review_views.catalogue.slack_page", return_value=record):
-            client.get(SLACK_JOIN)  # Warm page chrome and template loading.
-            with routed_statements() as routed:
-                response = client.get(SLACK_JOIN)
-        self.assertContains(response, 'data-slack-join="form"')
-        # With the landing record stubbed: the session, user and panel state.
+        client.get(SLACK_LINKEDIN)  # Warm page chrome and template loading.
+        with routed_statements() as routed:
+            response = client.get(SLACK_LINKEDIN)
+        self.assertContains(response, "Get my verification code")
+        # The session, user and join state come from the standby.
         self.assertLessEqual(len(routed.statements), 4, routed.describe())
         self.assertFalse(routed.primary, routed.describe())
 
@@ -723,8 +726,8 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             patch.object(services, "member_state", return_value=services.MemberState(True, False)),
             patch("slack_access.rate_limits._admit_redis", return_value=True),
         ):
-            response, _ = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
-        self.assertEqual(response["Location"], SLACK_JOIN + "#join")
+            response, _ = self.routed(client, SLACK_LINKEDIN, dict(SLACK_RULES))
+        self.assertEqual(response.status_code, 200)
         self.assertFalse(PendingIntent.objects.filter(user=user).exists())
         self.assertFalse(LearnerProfile.objects.filter(user=user).exists())
         self.assertEqual(Decision.objects.filter(application=application).count(), 1)
@@ -771,7 +774,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
                         services, "_warm_confirm_reads", side_effect=change_after_precheck
                     ),
                 ):
-                    response, _ = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
+                    response, _ = self.routed(client, SLACK_LINKEDIN, dict(SLACK_RULES))
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
                 self.assertFalse(Application.objects.filter(user=user).exists())
@@ -1059,7 +1062,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         email = _address("slack-member-confirm")
         client = Client()
         client.force_login(self.member(email, verified=False))
-        self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
+        self.routed(client, SLACK_LINKEDIN, dict(SLACK_RULES))
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -1082,7 +1085,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             override_settings(COMMUNITY_BASE=_relay_settings()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
-            services.start_intent(action="slack", email=email, answers=dict(SLACK_PROFILE))
+            services.start_intent(action="slack", email=email, answers=dict(ANSWERS))
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -1091,9 +1094,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertIsNotNone(intent.completed_at)
         self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
         self.assertTrue(EmailAddress.objects.filter(user=intent.user, verified=True).exists())
-        self.assertEqual(
-            LearnerProfile.objects.get(user=intent.user).about_me, SLACK_PROFILE["about_me"]
-        )
+        self.assertEqual(LearnerProfile.objects.get(user=intent.user).about_me, ANSWERS["about_me"])
         self.assert_lock_not_held_across_mail(primary)
 
     def test_a_token_the_standby_has_not_replayed_is_found_on_the_primary(self) -> None:

@@ -32,6 +32,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from core.db_router import caught_up_replica_reads
+from onboarding import pg_writes
 from onboarding.partner_codes import clean_partner_code, remembered_code_value, usable_code
 from onboarding.partners import PARTNER_CODE_KEY
 from onboarding.slack_join import carried_query, join_vouch_url
@@ -112,21 +113,12 @@ def join(request: HttpRequest) -> HttpResponse:
     return render(request, "slack_access/join.html", {"methods": methods(request, query)})
 
 
-def _member_state(user: Any):
+def _member_state(user: Any, *, submit: bool):
     from onboarding.services import member_state
 
-    # ``slack_join`` asks the same Slack questions the retired join panel did:
-    # whether a request or a completed signup exists, and whether the roster
-    # already has this member.
-    return member_state(user, slack_join="panel")
-
-
-def _in_slack(user) -> bool:
-    """Whether the roster already has this account, whatever its request says."""
-
-    from .existing_member import current_member
-
-    return current_member(user) is not None
+    # A submit also needs completion eligibility. Reuse that same read when
+    # the onboarding engine starts the intent.
+    return member_state(user, slack_join="submit" if submit else "panel")
 
 
 def _status_page(request: HttpRequest, current, method: str, **extra) -> HttpResponse:
@@ -172,6 +164,29 @@ def _hidden(context: dict[str, str]) -> dict[str, str]:
     }
 
 
+def _acknowledgement_prelude(user: Any) -> pg_writes.SlackBatchPrelude | None:
+    """The rules-acknowledgement ``INSERT``, to ride the at-once completion's batch.
+
+    The same row ``slack_access.rules.record_acknowledgement`` writes (an
+    ``INSERT ... ON CONFLICT DO NOTHING``: a repeat submit keeps the first);
+    sent with the graph lock and the completion CTE it costs no round trip of
+    its own (intake 9d9d2331).  ``None`` off PostgreSQL.
+    """
+
+    if not pg_writes.is_postgres():
+        return None
+    from django.utils import timezone
+
+    from slack_access.forms import RULES_DOCUMENT_PATHS
+    from slack_access.models import RulesAcknowledgement
+
+    row = RulesAcknowledgement(
+        user=user, acknowledged_at=timezone.now(), documents=list(RULES_DOCUMENT_PATHS)
+    )
+    sql, params = pg_writes._compile_insert(row, on_conflict="ON CONFLICT DO NOTHING")
+    return pg_writes.SlackBatchPrelude(statements=[(sql, params)])
+
+
 def _open_request(
     request: HttpRequest, answers: dict[str, Any], *, back: str
 ) -> tuple[HttpResponse | None, Any]:
@@ -188,21 +203,30 @@ def _open_request(
     from onboarding.views import OUTCOME_ENVIRON_KEY, _finish, _remember
     from slack_access.rules import record_acknowledgement
 
+    acknowledgement = _acknowledgement_prelude(request.user)
+    started = False
     try:
-        result = onboarding.start_intent(
-            action="slack",
-            email="",
-            user=request.user,
-            entrance=None,
-            answers=answers,
-            context=_start_context(request, request.POST),
-            newsletter=False,
-        )
+        with pg_writes.slack_batch_prelude(acknowledgement):
+            result = onboarding.start_intent(
+                action="slack",
+                email="",
+                user=request.user,
+                entrance=None,
+                answers=answers,
+                context=_start_context(request, request.POST),
+                newsletter=False,
+            )
+        started = True
     except services.ApplicationAlreadyExists:
         return None, None
     except (onboarding.IntentError, ValidationError) as error:
         return None, error
-    record_acknowledgement(request.user)
+    finally:
+        # A failed batch rolled back its acknowledgement. Persist it separately
+        # as on paths that completed without the PostgreSQL batch.
+        sent = acknowledgement is not None and acknowledgement.sent
+        if started != sent:
+            record_acknowledgement(request.user)
     intent = result.intent
     if intent.completed_at is not None:
         request.META[OUTCOME_ENVIRON_KEY] = "at_once"
@@ -354,8 +378,8 @@ def join_vouch(request: HttpRequest) -> HttpResponse:
 
     user = request.user
     with caught_up_replica_reads():
-        state = _member_state(user)
-        if _in_slack(user):
+        state = _member_state(user, submit=request.method == "POST")
+        if state.in_slack:
             return render(
                 request,
                 "slack_access/join_vouch.html",
@@ -411,8 +435,8 @@ def join_linkedin(request: HttpRequest) -> HttpResponse:
     user = request.user
     action = request.POST.get("action") if request.method == "POST" else None
     with caught_up_replica_reads():
-        state = _member_state(user)
-        if _in_slack(user):
+        state = _member_state(user, submit=request.method == "POST")
+        if state.in_slack:
             return render(
                 request,
                 "slack_access/join_linkedin.html",
