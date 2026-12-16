@@ -2015,7 +2015,7 @@ class HomeSessionAuthCacheTests(TestCase):
             self.assertEqual(first.status_code, 200)
             self.assertIn("Auth Cache Zoomcamp 2026", first.content.decode())
 
-            # The warm read runs only the page's four feature-section reads:
+            # The warm read batches four sections in two statements:
             # enrollments, sign-in methods, registrations and downloads.  No
             # django_session or accounts_user statement anywhere.
             with CaptureQueriesContext(connection) as warm:
@@ -2023,7 +2023,7 @@ class HomeSessionAuthCacheTests(TestCase):
             self.assertEqual(second.status_code, 200)
             self.assertIn("Auth Cache Zoomcamp 2026", second.content.decode())
             warm_sql = [q["sql"] for q in warm.captured_queries]
-            self.assertEqual(len(warm_sql), 4, warm_sql)
+            self.assertEqual(len(warm_sql), 2, warm_sql)
             for table in ("django_session", "accounts_user", "courses_learnerprofile"):
                 self.assertFalse(any(table in sql for sql in warm_sql), warm_sql)
 
@@ -2034,7 +2034,7 @@ class HomeSessionAuthCacheTests(TestCase):
             with CaptureQueriesContext(connection) as unhinted:
                 third = self.client.get(settings_url)
             self.assertEqual(third.status_code, 200)
-            self.assertEqual(len(unhinted.captured_queries), 4, unhinted.captured_queries)
+            self.assertEqual(len(unhinted.captured_queries), 2, unhinted.captured_queries)
 
     def test_settings_profile_post_invalidates_the_cached_auth_snapshot(self):
         from django.db import connection
@@ -2046,7 +2046,7 @@ class HomeSessionAuthCacheTests(TestCase):
             self.client.get(settings_url)
             with CaptureQueriesContext(connection) as warm:
                 self.assertEqual(self.client.get(settings_url).status_code, 200)
-            self.assertEqual(len(warm.captured_queries), 4, warm.captured_queries)
+            self.assertEqual(len(warm.captured_queries), 2, warm.captured_queries)
 
             # The profile POST writes the user and learner-profile rows; the
             # write watcher bumps the user generation, so the redirected read
@@ -2076,7 +2076,7 @@ class HomeSessionAuthCacheTests(TestCase):
                 again = self.client.get(settings_url)
             self.assertEqual(again.status_code, 200)
             self.assertContains(again, "Grace Hopper")
-            self.assertEqual(len(rewarmed.captured_queries), 4, rewarmed.captured_queries)
+            self.assertEqual(len(rewarmed.captured_queries), 2, rewarmed.captured_queries)
 
     def test_settings_logout_replay_and_deactivation_block_cached_auth(self):
         """A deleted or deactivated session can never replay the settings snapshot."""
