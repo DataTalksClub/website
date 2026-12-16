@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from community_base.config.models import Setting as PackageSetting
 from community_base.kernel.services import ServiceContext, validate_actor_ref
 from django.db import IntegrityError, transaction
+from django.db.models import BigIntegerField, Value
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.configuration import (
@@ -166,23 +167,38 @@ def scope_definitions(scope: SettingsScope) -> tuple[OperationalSettingDefinitio
     return definitions
 
 
-def query_settings(scope: SettingsScope, *, using: str = "default") -> JsonObject:
-    """Resolve the scope with one bounded query per storage.
+class _StoredSetting(NamedTuple):
+    key: str
+    value_type: str
+    value: JsonValue
+    source: str
+    revision: int | None
 
-    Cutover reads the package table first with the site table as
-    fallback; D0.1d retires the site query and restores a single
-    bounded read.
-    """
+
+def query_settings(scope: SettingsScope, *, using: str = "default") -> JsonObject:
+    """Read both stores in one snapshot, keeping the site revision for writes."""
 
     definitions = scope_definitions(scope)
     keys = tuple(definition.key for definition in definitions)
-    package_rows = {
-        setting.key: setting for setting in PackageSetting.objects.using(using).filter(key__in=keys)
-    }
-    site_rows = {
-        setting.key: setting
-        for setting in OperationalSetting.objects.using(using).filter(key__in=keys)
-    }
+    fields = _StoredSetting._fields
+    # Site revisions start at one. NULL marks a package row, so precedence
+    # never depends on which side of UNION ALL the database returns first.
+    package = (
+        PackageSetting.objects.using(using)
+        .filter(key__in=keys)
+        .order_by()
+        .annotate(revision=Value(None, output_field=BigIntegerField()))
+        .values_list(*fields)
+    )
+    site = (
+        OperationalSetting.objects.using(using).filter(key__in=keys).order_by().values_list(*fields)
+    )
+    package_rows: dict[str, _StoredSetting] = {}
+    site_rows: dict[str, _StoredSetting] = {}
+    for values in package.union(site, all=True):
+        row = _StoredSetting(*values)
+        target = package_rows if row.revision is None else site_rows
+        target[row.key] = row
     resolved: list[JsonValue] = []
     for definition in definitions:
         site_row = site_rows.get(definition.key)
@@ -207,7 +223,7 @@ def query_settings(scope: SettingsScope, *, using: str = "default") -> JsonObjec
                 definition=definition,
                 value=validate_operational_setting_value(definition.key, setting.value),
                 source=setting.source,
-                revision=site_row.revision if site_row is not None else 0,
+                revision=site_row.revision if site_row and site_row.revision is not None else 0,
             )
         resolved.append(item.as_dict())
     return {"settings": [item for item in resolved]}

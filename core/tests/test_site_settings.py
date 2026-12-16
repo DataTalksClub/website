@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import cast
 from unittest import mock
 
+from community_base.config.models import Setting as PackageSetting
 from django.db import DatabaseError
 from django.test import RequestFactory, TestCase
 
@@ -210,9 +211,7 @@ class SiteSettingsQueryTests(TestCase):
             revision=1,
         )
 
-        # Cutover reads one bounded query per storage; D0.1d retires the
-        # site-table query and restores the single-query contract.
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(1):
             result = query_site_settings()
 
         settings = settings_from_result(result)
@@ -227,6 +226,28 @@ class SiteSettingsQueryTests(TestCase):
         self.assertEqual(settings[1]["source"], "studio")
         self.assertEqual(settings[1]["revision"], 3)
         self.assertNotIn("must not be enumerated", json.dumps(result))
+
+    def test_package_value_wins_and_site_revision_survives_the_combined_read(self) -> None:
+        OperationalSetting.objects.create(
+            key=ANNOUNCEMENT_MESSAGE_KEY,
+            value_type="string",
+            value="Old",
+            source="studio",
+            revision=7,
+        )
+        PackageSetting.objects.create(
+            key=ANNOUNCEMENT_MESSAGE_KEY, value_type="str", value="New", source="admin_api"
+        )
+        PackageSetting.objects.create(
+            key=ANNOUNCEMENT_ENABLED_KEY, value_type="bool", value=True, source="studio"
+        )
+        with self.assertNumQueries(1):
+            enabled, message = settings_from_result(query_site_settings())
+        self.assertIs(enabled["value"], True)
+        self.assertEqual(enabled["revision"], 0)
+        self.assertEqual(message["value"], "New")
+        self.assertEqual(message["source"], "admin_api")
+        self.assertEqual(message["revision"], 7)
 
     def test_corrupt_site_row_fails_closed_in_public_context(self) -> None:
         OperationalSetting.objects.create(

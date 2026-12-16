@@ -91,6 +91,7 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
+        from core.ttl_cache import clear_all_ttl_caches
         from courses.models import ProjectState
         from courses.views import site_project_gallery as gallery
 
@@ -98,8 +99,15 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         self.project.save(update_fields=["state"])
         self.submission.project_score = 10
         self.submission.save(update_fields=["project_score"])
-        # Warm only the site chrome. Drop assignment scope and submission rows.
-        self.client.get(self.project_list_url())
+
+        # Include the announcement and navigation reads on a cold worker.
+        clear_all_ttl_caches()
+        with CaptureQueriesContext(connection) as cold:
+            response = self.client.get(self.project_list_url())
+        self.assert_project_list_response(response)
+        self.assertLessEqual(len(cold), 5, cold.captured_queries)
+
+        # With site chrome warm, a cold assignment takes three reads.
         for url in (
             self.project_list_url(),
             reverse("project_list", args=[self.course.slug, self.project.slug]),

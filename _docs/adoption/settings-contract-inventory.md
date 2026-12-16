@@ -98,9 +98,9 @@ so the two storages commit together or not at all.
 | Historical copy | data migration copies key/value/type/source, skips existing keys, single transaction, noop reverse | `core/migrations/0003_copy_operational_settings_to_cb_config.py` |
 | Audit/history | site `AuditEvent` rows unchanged; package `SettingChange` accrues for package-side writes | unchanged |
 
-Query count during cutover: batch and public reads issue one bounded query per
-storage (`assertNumQueries(2)` in `core/tests/test_site_settings.py`). The
-single-query contract returns in D0.1d when the site-table read is retired.
+Batch and public reads use one bounded SQL statement across both stores
+(`assertNumQueries(1)` in `core/tests/test_site_settings.py`). The package
+value takes precedence and the site row supplies the revision.
 
 ## Copy migration rehearsal (synthetic development copy, 2026-09-08)
 
@@ -155,9 +155,9 @@ so the two storages commit together or not at all.
 | Historical copy | data migration copies key/value/type/source, skips existing keys, single transaction, noop reverse | `core/migrations/0003_copy_operational_settings_to_cb_config.py` |
 | Audit/history | site `AuditEvent` rows unchanged; package `SettingChange` accrues for package-side writes | unchanged |
 
-Query count during cutover: batch and public reads issue one bounded query per
-storage (`assertNumQueries(2)` in `core/tests/test_site_settings.py`). The
-single-query contract returns in D0.1d when the site-table read is retired.
+Batch and public reads use one bounded SQL statement across both stores
+(`assertNumQueries(1)` in `core/tests/test_site_settings.py`). The package
+value takes precedence and the site row supplies the revision.
 
 ## Copy migration rehearsal (synthetic development copy, 2026-09-08)
 
