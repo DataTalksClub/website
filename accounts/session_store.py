@@ -106,6 +106,23 @@ class SessionStore(DatabaseSessionStore):
         # written here.
         self._deferred_audit: dict[str, Any] | None = None
 
+    def load(self) -> dict[str, Any]:
+        """Read only the signed payload, without compiling a queryset or building a model."""
+        if not self.session_key:
+            return {}
+        connection = connections[router.db_for_read(self.model)]
+        table = connection.ops.quote_name(self.model._meta.db_table)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT session_data FROM {table} WHERE session_key = %s AND expire_date > %s",
+                [self.session_key, connection.ops.adapt_datetimefield_value(timezone.now())],
+            )
+            row = cursor.fetchone()
+        if row is None:
+            self._session_key = None
+            return {}
+        return self.decode(row[0])
+
     def load_session_member(self, *, lean: bool) -> Any:
         """Load a fresh session and candidate account in one read.
 
@@ -415,7 +432,11 @@ class SessionStore(DatabaseSessionStore):
 
         connection = connections[using]
         ops = connection.ops
-        obj = self.create_model_instance(self._get_session(no_load=True))  # type: ignore[attr-defined]
+        # cycle_key already picked the key. Keep Django's signing and expiry
+        # semantics without constructing a Session just to unpack it again.
+        key = self._get_or_create_session_key()  # type: ignore[attr-defined]
+        payload = self.encode(self._get_session(no_load=True))  # type: ignore[attr-defined]
+        expiry = self.get_expiry_date()
         sessions = ops.quote_name(self.model._meta.db_table)
         mappings = ops.quote_name(UserSession._meta.db_table)
         clauses: list[str] = []
@@ -423,7 +444,7 @@ class SessionStore(DatabaseSessionStore):
         if self._replaced_key:
             clauses.append(f"retired AS (DELETE FROM {sessions} WHERE session_key = %s)")
             params.append(self._replaced_key)
-            if self._retired_user_mapping and self._replaced_key != obj.session_key:
+            if self._retired_user_mapping and self._replaced_key != key:
                 clauses.append(
                     f"retired_mapping AS (DELETE FROM {mappings} WHERE session_key = %s)"
                 )
@@ -437,7 +458,7 @@ class SessionStore(DatabaseSessionStore):
             params.extend(
                 [
                     self._mapped_user_id,
-                    obj.session_key,
+                    key,
                     ops.adapt_datetimefield_value(timezone.now()),
                 ]
             )
@@ -451,12 +472,12 @@ class SessionStore(DatabaseSessionStore):
                 f"(SELECT session_key FROM {mappings} WHERE user_id = %s "
                 "AND session_key != %s))"
             )
-            params.extend([flushed_user_id, obj.session_key])
+            params.extend([flushed_user_id, key])
             clauses.append(
                 f"flushed_mappings AS (DELETE FROM {mappings} WHERE user_id = %s "
                 "AND session_key != %s)"
             )
-            params.extend([flushed_user_id, obj.session_key])
+            params.extend([flushed_user_id, key])
         stamped = self._stamped_user
         if stamped is not None:
             users = ops.quote_name(type(stamped)._meta.db_table)
@@ -530,9 +551,7 @@ class SessionStore(DatabaseSessionStore):
             f"{prefix}INSERT INTO {sessions} (session_key, session_data, expire_date) "
             f"VALUES (%s, %s, %s){returning}"
         )
-        params.extend(
-            [obj.session_key, obj.session_data, ops.adapt_datetimefield_value(obj.expire_date)]
-        )
+        params.extend([key, payload, ops.adapt_datetimefield_value(expiry)])
         row = None
         try:
             with connection.cursor() as cursor:
