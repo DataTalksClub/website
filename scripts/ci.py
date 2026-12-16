@@ -251,6 +251,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_identity_quarantine_revocation.py",
     "accounts/tests/test_email_authentication_lookup.py",
     "accounts/tests/test_draft_session_auth.py",
+    "accounts/tests/test_session_payload.py",
     "accounts/tests/test_cmp_learner_import_run_binding.py",
     "api/utils.py",
     "api/crud.py",
