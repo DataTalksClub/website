@@ -10,9 +10,11 @@ mirror.
 import gc
 import logging
 import os
+import random
 import subprocess
 import sys
 import threading
+import time
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:
@@ -208,6 +210,15 @@ def _check_preload_resources() -> None:
 
 
 def pre_fork(server, worker) -> None:  # noqa: ARG001
+    # Space consecutive forks in the master. The first worker and a lone
+    # replacement after an idle interval start immediately.
+    gap_ms = min(_int_env("GUNICORN_FORK_GAP_MS", 350, 0), 1000)
+    previous = getattr(server, "_dtc_last_fork", None)
+    if gap_ms and previous is not None:
+        delay = previous + gap_ms * random.uniform(1, 1.25) / 1000 - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+    server._dtc_last_fork = time.monotonic()
     # Recheck on worker replacement as well as the first boot.
     if server.cfg.preload_app:
         _check_preload_resources()

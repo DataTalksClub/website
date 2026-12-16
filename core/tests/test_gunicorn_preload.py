@@ -28,6 +28,22 @@ class GunicornPreloadTests(SimpleTestCase):
     def setUp(self):
         self.server = SimpleNamespace(cfg=SimpleNamespace(preload_app=True))
 
+    def test_fork_spacing_only_delays_bursts(self):
+        config = _config()
+        self.server.cfg.preload_app = False
+        with (
+            patch.dict(os.environ, GUNICORN_FORK_GAP_MS="400"),
+            patch.object(config.random, "uniform", return_value=1.25),
+            patch.object(config.time, "monotonic", side_effect=[10, 10.25, 10.5, 20, 20]),
+            patch.object(config.time, "sleep") as sleep,
+        ):
+            config.pre_fork(self.server, None)
+            sleep.assert_not_called()
+            config.pre_fork(self.server, None)
+            sleep.assert_called_once_with(0.25)
+            config.pre_fork(self.server, None)
+            sleep.assert_called_once()
+
     def test_preload_defaults_on_and_has_a_master_restart_rollback(self):
         with patch.dict(os.environ):
             os.environ.pop("GUNICORN_PRELOAD_APP", None)
