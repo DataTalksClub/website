@@ -373,12 +373,12 @@ class MediaGenProjectGuideTests(TestCase):
             Project.objects.create(
                 course=cohort,
                 slug=f"research-attempt-{number}",
-                title=f"Research Attempt {number}",
+                title=f"Research Project (Attempt {number})",
                 criteria_set=criteria_set,
-                submission_due_date=due + timedelta(days=14 * (number - 1)),
-                peer_review_due_date=due + timedelta(days=14 * (number - 1) + 7),
+                submission_due_date=due + timedelta(days=14 * number),
+                peer_review_due_date=due + timedelta(days=14 * number + 7),
             )
-            for number in (1, 2)
+            for number in range(3)
         ]
         standard_url = reverse(
             "cohort_project_section_criteria", args=[cohort.course.slug, cohort.identifier]

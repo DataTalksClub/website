@@ -33,7 +33,9 @@ from courses.models.project import (
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
 PROJECT_GUIDE_COHORT = ("production-ai-agents-generative-media", "2026")
-MEDIAGEN_RESEARCH_ATTEMPTS = frozenset({"research-attempt-1", "research-attempt-2"})
+MEDIAGEN_RESEARCH_ATTEMPTS = frozenset(
+    {"research-attempt-0", "research-attempt-1", "research-attempt-2"}
+)
 
 
 def has_projects_section(cohort, *, course_slug: str | None = None) -> bool:
