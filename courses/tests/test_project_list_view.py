@@ -140,14 +140,44 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         ProjectVote.objects.create(voter=self.user, submission=self.other_submission)
         self.submission.volunteer_review_only = True
         self.submission.save(update_fields=["volunteer_review_only"])
-        # One viewer query plus one review query, even with votes and assignments.
-        with self.assertNumQueries(2):
+        # One viewer query even with votes, voluntary submissions and assignments.
+        with self.assertNumQueries(1):
             viewer = project_viewer_state(self.project, self.course, self.user)
+        self.assertEqual(viewer.submission_count, 1)
         self.assertEqual(viewer.voted_submission_ids, {self.other_submission.pk})
         self.assertEqual(viewer.project_vote_counts, {self.project.pk: 1})
         self.assertFalse(viewer.has_submission)
         self.assertTrue(viewer.has_assigned_reviews)
         self.assertEqual(viewer.review_ids[self.other_submission.pk], self.peer_review)
+
+    def test_viewer_does_not_inherit_someone_elses_assignment_or_vote(self):
+        from courses.models import ProjectVote
+        from courses.views.project_submission_viewer import project_viewer_state
+
+        ProjectVote.objects.create(voter=self.user, submission=self.other_submission)
+        with self.assertNumQueries(1):
+            viewer = project_viewer_state(self.project, self.course, self.other_user)
+        self.assertEqual(viewer.submission_count, 2)
+        self.assertEqual(viewer.voted_submission_ids, set())
+        self.assertEqual(viewer.own_submissions, {self.other_submission.pk})
+        self.assertEqual(viewer.review_ids, {})
+        self.assertFalse(viewer.has_assigned_reviews)
+
+    def test_public_name_fallback_stays_private_until_opted_in(self):
+        from courses.views.project_submission_listing import project_submission_row_tuples
+
+        self.user.first_name = "VisibleOnlyByConsent"
+        self.user.save(update_fields=["first_name"])
+        self.enrollment.display_public_profile = False
+        self.enrollment.save(update_fields=["display_public_profile"])
+        with self.assertNumQueries(1):
+            rows = project_submission_row_tuples(self.project)
+        self.assertNotIn("VisibleOnlyByConsent", str(rows))
+        self.enrollment.display_public_profile = True
+        self.enrollment.save(update_fields=["display_public_profile"])
+        with self.assertNumQueries(1):
+            rows = project_submission_row_tuples(self.project)
+        self.assertIn("VisibleOnlyByConsent", str(rows))
 
     def test_authenticated_list_reads_votes_once(self):
         from django.db import connection
@@ -163,7 +193,7 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         vote_reads = [s for s in sql if '"courses_projectvote" INNER JOIN' in s]
         # Voted ids and per-project counts derive from the same pairs.
         self.assertEqual(len(vote_reads), 1, sql)
-        self.assertLessEqual(len(captured), 20, sql)
+        self.assertLessEqual(len(captured), 5, sql)
         self.assertLessEqual(calls.total, 8, calls)
 
     def test_authenticated_list_skips_peer_reviews_without_submission_and_limits_page_sql(self):

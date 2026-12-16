@@ -146,6 +146,29 @@ def test_hidden_presenter_catches_up_on_return_without_per_change_reads(browser:
         expect(question).to_have_text("Snapshot 3")
 
 
+def test_idle_audience_shares_a_staggered_room_refresh_window(browser: Browser) -> None:
+    room_offset = int("aaaaaaaa", 16) % 60_000
+    with browser.new_page() as page:
+        reads, sockets = _present(page, SOCKET_PATH, script_name="room.js")
+        now = page.evaluate("Date.now()")
+        # Enter the room 45 seconds before its assigned minute slot.
+        start = (now // 60_000 + 2) * 60_000 + room_offset - 45_000
+        # Advance the clock without firing the fallback and handshake timers.
+        page.clock.set_system_time(datetime.fromtimestamp(start / 1000, UTC))
+        sockets[0].send('{"type":"ready"}')
+        question = page.locator(".qna-question-text")
+        expect(question).to_have_text("Snapshot 2")
+        page.clock.run_for(44_000)
+        assert len(reads) == 2
+        page.clock.run_for(5000)
+        expect(question).to_have_text("Snapshot 3")
+        assert "known_etag=" in reads[-1]
+        page.clock.run_for(55_000)
+        assert len(reads) == 3
+        page.clock.run_for(5000)
+        expect(question).to_have_text("Snapshot 4")
+
+
 def test_audience_burst_reconciles_once_after_a_stale_conditional_read(browser: Browser) -> None:
     with browser.new_page() as page:
         reads, sockets = _present(page, SOCKET_PATH, script_name="room.js")

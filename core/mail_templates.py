@@ -259,6 +259,14 @@ def published_version(template_key: str) -> int:
     unresolved default 1 instead of guessing.
     """
 
+    from django.db import router
+
+    from core.mail_preflight import current_preflight
+    from core.models import MailTemplatePublication
+
+    snapshot = current_preflight(router.db_for_read(MailTemplatePublication))
+    if snapshot is not None and snapshot.purpose == template_key:
+        return snapshot.version
     return _PUBLISHED_VERSION_CACHE.get_or_compute(
         template_key, lambda: _fetch_published_version(template_key)
     )

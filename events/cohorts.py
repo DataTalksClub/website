@@ -457,8 +457,8 @@ def _preloaded_standalone_room(event: Event) -> tuple[bool, QnaRoom | None]:
     memory: no ``EventCohort`` read, no ``EventQnaSession`` read. An occurrence
     with its own override room (``is_event_override``) resolves to that room
     whatever its series, since the room join prefers the override over every
-    shared room. Anything else with a series or a cohort still needs the full
-    ``resolve_qna_rooms`` join for shared rooms.
+    shared room. Conditional polls also preload the series room and rule
+    out curated hosts before using it. Other shared rooms need the full join.
     """
 
     cache = event._state.fields_cache
@@ -467,6 +467,12 @@ def _preloaded_standalone_room(event: Event) -> tuple[bool, QnaRoom | None]:
         if own is not None and own.is_event_override:
             return True, QnaRoom(own)
     if event.event_series_id is not None:
+        series = cache.get("event_series")
+        if series is not None and getattr(event, "_qna_has_series_host", None) is False:
+            rooms = series._state.fields_cache
+            if "qna_session" in rooms:
+                shared = rooms["qna_session"]
+                return True, QnaRoom(shared) if shared is not None else None
         return False, None
     if "cohort_link" not in cache or cache["cohort_link"] is not None:
         return False, None

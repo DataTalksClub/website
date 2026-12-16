@@ -246,12 +246,27 @@
     var supported = typeof window.WebSocket === "function" &&
       typeof path === "string" && /^\/ws\/qna\/[a-f0-9]{64}\/$/.test(path);
 
+    // A public room snapshot lives four seconds. Give each room a
+    // different minute slot, spreading its audience across three seconds
+    // so the first refresh can refill Redis for other participants.
+    var slot = supported && !config.host_links && !(options && options.presenter)
+      ? (parseInt(path.split("/")[3].slice(0, 8), 16) + Math.floor(Math.random() * 3000)) % 60000
+      : null;
+
+    function healthyDelay() {
+      if (slot === null) return 60000;
+      var untilSlot = 60000 - ((Date.now() - slot) % 60000);
+      // Approach a nearby slot in bounded steps rather than polling
+      // again immediately or delaying access revalidation beyond a minute.
+      return Math.max(40000, untilSlot);
+    }
+
     function schedule() {
       window.clearTimeout(timer);
       if (suspended) return;
       // HTTP remains authoritative. Revalidate access and recover missed
       // notifications once a minute, even on an apparently healthy socket.
-      var delay = subscribed && !connectionBroken ? 60000 :
+      var delay = subscribed && !connectionBroken ? healthyDelay() :
         (document.hidden ? 30000 : visibleMs + Math.floor(Math.random() * 2000));
       timer = window.setTimeout(run, delay);
     }

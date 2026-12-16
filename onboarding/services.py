@@ -197,9 +197,15 @@ _MEMBER_STATE_ATTR = "_onboarding_member_state"
 _NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 
 
-def action_post_user_queryset(users: Any, *, campaign: str, newsletter_offer: bool) -> Any:
+def action_post_user_queryset(
+    users: Any, *, campaign: str, newsletter_offer: bool, verify_mail: bool = False
+) -> Any:
     """Fetch action preflight fields with the authenticated user's own row."""
 
+    if verify_mail and pg_writes.is_postgres():
+        from core.mail_preflight import mail_annotations
+
+        users = users.annotate(**mail_annotations(VERIFY_PURPOSE))
     return users.annotate(**_action_post_annotations(campaign, newsletter_offer))
 
 
@@ -220,6 +226,9 @@ def _action_post_annotations(campaign: str, newsletter_offer: bool) -> dict[str,
 
 
 def remember_action_post_member(user: Any, *, campaign: str, newsletter_offer: bool) -> None:
+    from core.mail_preflight import remember_preflight
+
+    remember_preflight(user, VERIFY_PURPOSE)
     email = user.email or ""
     if not email or not email.isascii() or normalized(email) != email:
         # The regular lookup uses Python's exact address normalization.
@@ -1214,7 +1223,10 @@ def start_intent(
         _flush_cache_batch()
         return StartResult(completion.intent, session_folded=completion.session_folded)
     # Resolve once before the write transaction, while policy reads can use the standby.
-    policy = mail_policy(VERIFY_PURPOSE, category="account", to=email_normalized, user=user)
+    from core.mail_preflight import use_preflight
+
+    with use_preflight(user, VERIFY_PURPOSE):
+        policy = mail_policy(VERIFY_PURPOSE, category="account", to=email_normalized, user=user)
     preview_intent = PendingIntent(action=action, context=cleaned_context)
     verify_title = action_title(preview_intent)
     if pg_writes.is_postgres():

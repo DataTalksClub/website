@@ -6,7 +6,7 @@ from community_base.coursework.project_forms import update_commit_action
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.safestring import mark_safe
@@ -289,7 +289,16 @@ def project_page_objects(
                 "course__course",
                 "criteria_set",
                 "shared_module",
-            ).defer(*[f"shared_module__{field}" for field in RAIL_MODULE_DEFERRED_FIELDS]),
+            )
+            .annotate(
+                family_has_practice=Exists(
+                    Cohort.objects.filter(
+                        course_id=OuterRef("course__course_id"),
+                        delivery_mode=DeliveryMode.SELF_PACED,
+                    )
+                )
+            )
+            .defer(*[f"shared_module__{field}" for field in RAIL_MODULE_DEFERRED_FIELDS]),
             **lookup,
         )
         course = project.course
@@ -303,19 +312,15 @@ def project_page_objects(
             if shared_module is not None
             else ()
         )
+        # Only an approval wall can render the registration campaign.
         registration_campaign = (
             RegistrationCampaign.objects.filter(current_course=course, is_active=True)
             .order_by("id")
             .first()
+            if course.requires_registration_approval
+            else None
         )
-        family_runs_self_paced = course.delivery_mode == DeliveryMode.SELF_PACED or (
-            Cohort.objects.filter(
-                course_id=course.course_id,
-                delivery_mode=DeliveryMode.SELF_PACED,
-            ).exists()
-            if course.course_id is not None
-            else False
-        )
+        family_runs_self_paced = project.family_has_practice
         rail_modules: tuple[SharedModule, ...] = ()
         module_projects: tuple[Project, ...] = ()
         if shared_module is not None and not course.legacy_workspace:

@@ -273,6 +273,40 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             routed.describe(),
         )
 
+    def test_cold_signed_course_post_reads_mail_policy_in_member_query(self) -> None:
+        from community_base.config.models import Setting
+
+        from core.models import MailTemplatePublication, OperationalSetting
+        from core.runtime_config import reset_runtime_settings_cache
+        from core.ttl_cache import clear_all_ttl_caches
+
+        key = "relay.transactional_dry_run"
+        OperationalSetting.objects.create(
+            key=key, value_type="boolean", value=False, source="admin_api"
+        )
+        Setting.objects.create(key=key, value_type="boolean", value=True, source="admin_api")
+        MailTemplatePublication.objects.update_or_create(
+            key=services.VERIFY_PURPOSE, defaults={"version": 17}
+        )
+        email = _address("member-suppressed")
+        client = Client()
+        client.force_login(self.member(email))
+        client.post(self.action, self.course_form(email))
+        clear_all_ttl_caches()
+        reset_runtime_settings_cache()
+        response, routed = self.routed(client, "/onboarding/course/", dict(ANSWERS))
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(
+            len(_real([sql for _, sql in routed.statements])), 5, routed.describe()
+        )
+        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE, recipient_email=email)
+        self.assertEqual(delivery.state, EmailDelivery.State.SUPPRESSED)
+        self.assertEqual(delivery.reason_code, "transactional_dry_run")
+        self.assertEqual(delivery.template_version, 17)
+        self.assertFalse(
+            JobIntent.objects.filter(payload={"delivery_id": str(delivery.pk)}).exists()
+        )
+
     def test_visitor_submit_that_mails_the_link(self) -> None:
         email = _address("visitor-submit")
         response, routed = self.course_submit(Client(), email, member=False)

@@ -15,7 +15,7 @@ from accounts.models import User
 from accounts_ext.models import IdentityState
 
 # Bound only while Django resolves the session user for an onboarding action POST.
-action_post_member_scope: ContextVar[tuple[str, bool] | None] = ContextVar(
+action_post_member_scope: ContextVar[tuple[str, bool, bool] | None] = ContextVar(
     "action_post_member_scope", default=None
 )
 
@@ -38,9 +38,9 @@ class DurableAccountBackend(AuthenticationBackend):
         if scope is not None:
             from onboarding.services import action_post_user_queryset
 
-            campaign, newsletter_offer = scope
+            campaign, newsletter_offer, verify_mail = scope
             users = action_post_user_queryset(
-                users, campaign=campaign, newsletter_offer=newsletter_offer
+                users, campaign=campaign, newsletter_offer=newsletter_offer, verify_mail=verify_mail
             )
         try:
             user = users.get(pk=user_id)
@@ -51,7 +51,7 @@ class DurableAccountBackend(AuthenticationBackend):
         if scope is not None:
             from onboarding.services import remember_action_post_member
 
-            campaign, newsletter_offer = scope
+            campaign, newsletter_offer, _ = scope
             remember_action_post_member(user, campaign=campaign, newsletter_offer=newsletter_offer)
         return user
 

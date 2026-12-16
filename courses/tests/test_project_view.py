@@ -1,14 +1,14 @@
-from courses.models.learner_profile import LearnerProfile
 from courses.models import (
-    ProjectSubmission,
     ProjectState,
+    ProjectSubmission,
 )
+from courses.models.learner_profile import LearnerProfile
 from courses.tests.project_view_base import (
     ProjectViewTestBase,
 )
 
-class ProjectViewTestCase(ProjectViewTestBase):
 
+class ProjectViewTestCase(ProjectViewTestBase):
     def test_project_detail_unauthenticated_no_submission(self):
         project_url = self.project_url()
         response = self.client.get(project_url)
@@ -27,9 +27,7 @@ class ProjectViewTestCase(ProjectViewTestBase):
         self.assertEqual(context["course"], self.course)
 
     def test_project_detail_displays_optional_instructions_url(self):
-        self.project.instructions_url = (
-            "https://example.com/project-instructions"
-        )
+        self.project.instructions_url = "https://example.com/project-instructions"
         self.project.save()
 
         project_url = self.project_url()
@@ -194,6 +192,8 @@ class ProjectDetailSpeedBudgetTests(ProjectViewTestBase):
         sql = [query["sql"] for query in captured.captured_queries]
         cohort_reads = [s for s in sql if 'WHERE ("courses_course_family"."slug"' in s]
         self.assertEqual(len(cohort_reads), 1, sql)
+        self.assertFalse(any('FROM "courses_registrationcampaign"' in s for s in sql), sql)
+        self.assertIn('FROM "courses_course"', cohort_reads[0])
 
     def test_project_description_renders_once_per_revision(self):
         from unittest import mock

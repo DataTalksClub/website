@@ -436,14 +436,9 @@ def user_download(user, slug: str):
     return ResourceDownload.objects.filter(user=user, download_slug=slug).first()
 
 
-def user_downloads(user) -> list[dict[str, Any]]:
-    """Every recorded download for ``user``, joined with catalogue metadata."""
+def download_entries(user, rows) -> list[dict[str, Any]]:
+    """Decorate the member's settings rows with catalogue metadata and signed links."""
 
-    from accounts.models import ResourceDownload
-
-    if user is None or not getattr(user, "is_authenticated", False):
-        return []
-    rows = list(ResourceDownload.objects.filter(user=user).order_by("-last_downloaded_at", "-id"))
     if not rows:
         return []
     catalog = {item.slug: item for item in resources()}

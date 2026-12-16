@@ -701,6 +701,28 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         self.assertLessEqual(len(standby), 4, routed.describe())
         self.assertFalse(self._family_scans(standby), routed.describe())
 
+    def test_cold_post_campaign_reads_two_queries_for_every_binding(self) -> None:
+        from courses.views.registration import _post_campaign_and_host_page, registration_page_path
+        from courses.views.registration_form import NEXT_COHORT_DEFAULTS_ATTR
+
+        def check(slug):
+            with self.assertNumQueries(2):
+                campaign, path = _post_campaign_and_host_page(slug)
+            self.assertEqual(path, registration_page_path(campaign))
+            self.assertEqual(
+                getattr(campaign, NEXT_COHORT_DEFAULTS_ATTR), next_cohort_defaults(campaign)
+            )
+            return path
+
+        self.assertEqual(check("cost-zoomcamp"), self.page)
+        self.assertEqual(check(self.solo.slug), self.solo_action)
+        self.self_paced.registration_url = f"https://example.org/register/{self.solo.slug}/"
+        self.self_paced.save(update_fields=["registration_url"])
+        self.assertEqual(check(self.solo.slug), reverse("course_family", args=[self.solo.slug]))
+        RegistrationCampaign.objects.create(slug="rival", current_course=self.self_paced)
+        self.assertEqual(check(self.solo.slug), self.solo_action)
+        self.assertEqual(check("rival"), reverse("course_family", args=[self.solo.slug]))
+
     def test_promoted_family_wins_without_fallback_scans(self) -> None:
         from courses.services.registration_campaigns import hosting_family
 

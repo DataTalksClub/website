@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from community_base.events.models import Event, EventSeries
 from community_base.kernel.access import LEVEL_REGISTERED
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from PIL import Image
@@ -36,6 +37,39 @@ class SeriesRoomTests(TestCase):
     def attach(self, event) -> None:
         attach_event_to_series_admin({"event": str(event.content_id)}, series_ref=self.series.pk)
         event.refresh_from_db()
+
+    def test_cold_conditional_series_read_then_zero_sql_across_participants(self) -> None:
+        from event_qna.tests.test_qna_questions_standby import _app_sql, standby_routing
+
+        cache.clear()
+        path = f"{services.event_qna_path(self.first)}/api/questions/"
+        viewers = [self.client_class() for _ in range(3)]
+        validators = []
+        for viewer in viewers:
+            _, token = security.new_participant()
+            viewer.cookies[security.PARTICIPANT_COOKIE] = token
+            validators.append(viewer.get(path)["ETag"])
+        self.assertEqual(len(set(validators)), len(viewers))
+        cache.clear()
+        for index, (viewer, validator) in enumerate(zip(viewers, validators, strict=True)):
+            with standby_routing() as (primary, replica):
+                response = viewer.get(path, {"known_etag": validator})
+            self.assertEqual(response.status_code, 304)
+            self.assertEqual(response["ETag"], validator)
+            self.assertEqual(_app_sql(primary), [])
+            self.assertEqual(len(_app_sql(replica)), 1 if index == 0 else 0)
+
+    def test_conditional_series_poll_respects_curated_host_on_another_event(self) -> None:
+        family = make_family("synthetic-poll-host", "Synthetic Poll Host")
+        make_cohort(family, 2027)
+        set_event_cohort(self.first, f"{family.slug}/2027", hosts_qna=True)
+        participant, _ = security.new_participant()
+        services.submit_question(self.first.pk, text="Curated", participant=participant)
+        cache.clear()
+        path = f"{services.event_qna_path(self.second)}/api/questions/"
+        response = self.client.get(path, {"known_etag": "older"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["text"] for item in response.json()["items"]], ["Curated"])
 
     def test_share_codes_have_a_light_quiet_zone_and_valid_raster_pixels(self) -> None:
         path = services.event_qna_path(self.first)

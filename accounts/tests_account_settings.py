@@ -764,15 +764,14 @@ class AccountSettingsGetBudgetTests(AccountSettingsViewTestBase):
     view so no lazy read runs inside the template render.
     """
 
-    #: Warm GET statements: session, user (+identity+profile), enrollments
-    #: (+cohort+family), social accounts, registrations (+campaign), downloads.
-    SETTINGS_BUDGET = 6
+    #: Session, user, combined course/download rows and social connections.
+    SETTINGS_BUDGET = 4
 
     def _login(self):
         self.client.force_login(self.user)
         return reverse("account_settings")
 
-    def test_warm_get_runs_six_statements_without_writes(self):
+    def test_warm_get_runs_four_statements_without_writes(self):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
@@ -790,6 +789,38 @@ class AccountSettingsGetBudgetTests(AccountSettingsViewTestBase):
         self.assertEqual([s for s in sql if _is_write_sql(s)], [], sql)
         # The timezone select's fragment cache: one cache GET on a warm GET.
         self.assertLessEqual(calls.total, 2, calls)
+
+    def test_combined_settings_rows_keep_ownership_and_pending_management_token(self):
+        from django.core import signing
+
+        from accounts.models import ResourceDownload
+        from accounts.views.account_settings import _settings_rows
+        from courses.models import CourseRegistration, Enrollment, RegistrationCampaign
+        from courses.registration_confirmation import MANAGEMENT_TOKEN_SALT
+
+        other = get_user_model().objects.create_user(
+            username="other-settings", email="other-settings@example.com"
+        )
+        campaign = RegistrationCampaign.objects.create(slug="pending", title="Pending")
+        pending = CourseRegistration.objects.create(
+            campaign=campaign, email=self.user.email, email_confirmed=False
+        )
+        CourseRegistration.objects.create(campaign=campaign, user=other, email=other.email)
+        Enrollment.objects.create(student=other, course=self.course, display_name="Other member")
+        ResourceDownload.objects.create(user=other, download_slug="private-worksheet")
+        ResourceDownload.objects.create(user=self.user, download_slug="own-worksheet")
+
+        enrollments, registrations, downloads = _settings_rows(self.user)
+        self.assertEqual(len(enrollments), 1)
+        self.assertNotEqual(enrollments[0]["display_name"], "Other member")
+        self.assertEqual([row.download_slug for row in downloads], ["own-worksheet"])
+        self.assertEqual([row.pk for row in registrations], [pending.pk])
+        self.assertEqual(
+            signing.loads(
+                registrations[0].confirmation_management_token, salt=MANAGEMENT_TOKEN_SALT
+            ),
+            [pending.pk, pending.email_normalized],
+        )
 
     def test_busy_member_pays_no_per_row_reads(self):
         from allauth.socialaccount.models import SocialAccount, SocialApp
@@ -871,10 +902,17 @@ class AccountSettingsGetBudgetTests(AccountSettingsViewTestBase):
         self.assertContains(response, "Budget Camp 1")
         self.assertContains(response, "Budget Student 2")
         self.assertIn("courses_registrationcampaign", registration_reads[0])
-        self.assertNotIn('JOIN "courses_course"', registration_reads[0])
+        self.assertEqual(enrollment_reads, registration_reads)
+        self.assertIn('FROM "accounts_resourcedownload"', registration_reads[0])
+        registration_branch = next(
+            branch
+            for branch in registration_reads[0].split("UNION ALL")
+            if 'FROM "courses_courseregistration"' in branch
+        )
+        self.assertNotIn('JOIN "courses_course"', registration_branch)
         self.assertEqual([s for s in sql if 'FROM "socialaccount_socialapp"' in s], [], sql)
         self.assertEqual([s for s in sql if 'FROM "content_resourcepagesettings"' in s], [], sql)
-        self.assertLessEqual(len(sql), 6, sql)
+        self.assertLessEqual(len(sql), self.SETTINGS_BUDGET, sql)
 
 
 class AccountSignupGetBudgetTests(AccountSettingsViewTestBase):

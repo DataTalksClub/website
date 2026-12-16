@@ -1,8 +1,11 @@
 from django.contrib.auth.decorators import login_required
+from django.db.models import DateTimeField, Q, Value
+from django.db.models.functions import JSONObject
 from django.shortcuts import redirect, render
 
 from accounts.email_preferences import EMAIL_PREFERENCE_CATEGORIES
 from accounts.forms import AccountSettingsForm, cached_ordered_countries
+from accounts.models import ResourceDownload
 from accounts.services import downloads_catalog
 from accounts.services.social_connections import (
     connectable_providers,
@@ -65,19 +68,7 @@ def _preserve_local_account_toggles(data, user):
 
 
 def _account_settings_context(request, user, form):
-    # Both row lists are materialized here, not lazily in the template: the
-    # template's ``{% if %}``/``{% for %}`` would otherwise run each read
-    # inside the outermost template render, where the access log counts it
-    # toward ``render_ms``.  The enrollment rows join their cohort's family
-    # in the same read: the template names the family per row
-    # (``enrollment.course.course.slug``), and without the join every
-    # enrollment cost its own family lookup during the render.
-    enrollments = list(
-        Enrollment.objects.filter(student=user)
-        .select_related("course__course")
-        .only("display_name", "course__title", "course__identifier", "course__course__slug")
-        .order_by("course__title")
-    )
+    enrollments, registrations, downloads = _settings_rows(user)
     preferred_timezone_label = get_timezone_label(user.preferred_timezone)
     browser_timezone_label = _browser_timezone_label(request, user)
     social_connections = list_social_connections(user)
@@ -86,8 +77,8 @@ def _account_settings_context(request, user, form):
         "form": form,
         "learner_profile": _learner_profile(user),
         "enrollments": enrollments,
-        "course_registrations": list(_user_course_registrations(user)),
-        "resource_downloads": downloads_catalog.user_downloads(user),
+        "course_registrations": registrations,
+        "resource_downloads": downloads_catalog.download_entries(user, downloads),
         "preferred_timezone_label": preferred_timezone_label,
         "browser_timezone_label": browser_timezone_label,
         "email_preference_categories": EMAIL_PREFERENCE_CATEGORIES,
@@ -106,21 +97,90 @@ def _learner_profile(user):
     return learner_profile_for(user)
 
 
-def _user_course_registrations(user):
-    from django.db.models import Q
+def _settings_rows(user):
+    """Fetch the three independent, private lists in one round trip.
 
-    email_normalized = normalized_user_email(user)
-    filters = Q(user=user)
-    if email_normalized:
-        filters = filters | Q(email_normalized=email_normalized)
-    # The template reads the campaign per row (its title) but never the
-    # cohort: joining only the campaign keeps the row narrow.
-    return (
-        CourseRegistration.objects.filter(filters)
-        .select_related("campaign")
-        .only("email_normalized", "email_confirmed", "campaign__title")
-        .order_by("-created_at")
+    Keep the ownership checks in each branch. UNION ALL avoids both a
+    cartesian product and accidental deduplication. Common sort columns
+    retain the original database ordering and native download timestamps.
+    """
+    from types import SimpleNamespace
+
+    from courses.registration_confirmation import management_token
+
+    email = normalized_user_email(user)
+    owned = Q(user=user)
+    if email:
+        owned |= Q(email_normalized=email)
+
+    enrollments = (
+        Enrollment.objects.filter(student=user)
+        .order_by()
+        .annotate(
+            sort_date=Value(None, output_field=DateTimeField()),
+        )
+        .values_list(
+            Value("enrollment"),
+            "pk",
+            "course__title",
+            "sort_date",
+            JSONObject(
+                display_name="display_name",
+                identifier="course__identifier",
+                slug="course__course__slug",
+            ),
+        )
     )
+    registrations = (
+        CourseRegistration.objects.filter(owned)
+        .order_by()
+        .values_list(
+            Value("registration"),
+            "pk",
+            Value(""),
+            "created_at",
+            JSONObject(
+                email_normalized="email_normalized",
+                email_confirmed="email_confirmed",
+                title="campaign__title",
+            ),
+        )
+    )
+    downloads = (
+        ResourceDownload.objects.filter(user=user)
+        .order_by()
+        .values_list(
+            Value("download"),
+            "pk",
+            Value(""),
+            "last_downloaded_at",
+            JSONObject(download_slug="download_slug", download_count="download_count"),
+        )
+    )
+    rows = enrollments.union(registrations, downloads, all=True).order_by(
+        "course__title", "-sort_date", "-pk"
+    )
+    enrolled, registered, downloaded = [], [], []
+    for kind, pk, title, created, data in rows:
+        if kind == "enrollment":
+            enrolled.append(
+                {
+                    "display_name": data["display_name"],
+                    "course": {
+                        "title": title,
+                        "identifier": data["identifier"],
+                        "course": {"slug": data["slug"]},
+                    },
+                }
+            )
+        elif kind == "registration":
+            registration = SimpleNamespace(pk=pk, campaign={"title": data.pop("title")}, **data)
+            if not registration.email_confirmed:
+                registration.confirmation_management_token = management_token(registration)
+            registered.append(registration)
+        else:
+            downloaded.append(SimpleNamespace(last_downloaded_at=created, **data))
+    return enrolled, registered, downloaded
 
 
 def _browser_timezone_label(request, user):

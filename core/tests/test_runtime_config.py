@@ -63,6 +63,20 @@ class RuntimeSettingResolutionTests(TestCase):
                     runtime_config.DATABASE_LAYER,
                 )
 
+    def test_dry_run_uses_one_read_with_package_precedence(self) -> None:
+        from community_base.config.models import Setting
+
+        key = "relay.transactional_dry_run"
+        _store(key, OperationalSetting.ValueType.BOOLEAN, False)
+        with self.assertNumQueries(1):
+            self.assertIs(resolve_runtime_setting(key).value, False)
+        Setting.objects.create(key=key, value_type="boolean", value=True, source="admin_api")
+        with self.assertNumQueries(1):
+            self.assertIs(resolve_runtime_setting(key).value, True)
+        Setting.objects.filter(key=key).update(value_type="string", value="false")
+        with self.assertRaises(runtime_config.InvalidOperationalSetting):
+            resolve_runtime_setting(key)
+
     def test_environment_beats_settings(self) -> None:
         key = "public_media.s3_prefix"
         with mock.patch.dict(os.environ, {"PUBLIC_MEDIA_S3_PREFIX": "from-environment"}):

@@ -106,13 +106,17 @@ def _session_user_authenticated(request: HttpRequest) -> bool:
         return bool(request.user.is_authenticated)
     campaign = ((carry or {}).get("context") or {}).get("campaign") if action == "course" else None
     newsletter_offer = not handler.newsletter_is_action and (carry or {}).get("newsletter") is None
-    return _resolve_member(request, campaign if isinstance(campaign, str) else "", newsletter_offer)
+    return _resolve_member(
+        request, campaign if isinstance(campaign, str) else "", newsletter_offer, verify_mail=True
+    )
 
 
-def _resolve_member(request: HttpRequest, campaign: str, newsletter_offer: bool) -> bool:
+def _resolve_member(
+    request: HttpRequest, campaign: str, newsletter_offer: bool, *, verify_mail: bool = False
+) -> bool:
     from accounts.backends import action_post_member_scope
 
-    token = action_post_member_scope.set((campaign, newsletter_offer))
+    token = action_post_member_scope.set((campaign, newsletter_offer, verify_mail))
     try:
         return bool(request.user.is_authenticated)
     finally:

@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig
 from django.db import DEFAULT_DB_ALIAS, connection, router
+from django.db.models import Exists, OuterRef
 from django.http import (
     HttpRequest,
     HttpResponse,
@@ -36,6 +37,7 @@ from core.audit import AuditWriteContext
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
 from core.models import RevisionConflict
+from event_registrants.models import EventCohort
 from events.cohorts import (
     can_attend_qna,
     cohort_entry,
@@ -127,6 +129,7 @@ def _event(
     using: str | None = None,
     include_cohort: bool = True,
     defer_content: bool = False,
+    conditional_poll: bool = False,
 ) -> tuple[Any, HttpResponse | None]:
     # The own Q&A session rides the event row so standalone rooms resolve in
     # memory via ``_preloaded_standalone_room`` with no extra session query
@@ -137,7 +140,21 @@ def _event(
         else ("event_series", "cohort_link", "qna_session")
     )
     queryset = services.Event.objects.using(using).select_related(*related)
-    if defer_content:
+    if conditional_poll:
+        # A series room is authoritative only when no occurrence supplies a
+        # curated host. Check the entire series in the same statement.
+        queryset = (
+            queryset.select_related("event_series__qna_session")
+            .only(*_API_EVENT_FIELDS, "event_series__qna_session")
+            .annotate(
+                _qna_has_series_host=Exists(
+                    EventCohort.objects.filter(
+                        event__event_series_id=OuterRef("event_series_id"), hosts_cohort_qna=True
+                    )
+                )
+            )
+        )
+    elif defer_content:
         queryset = queryset.only(*_API_EVENT_FIELDS)
     try:
         event = queryset.get(public_id=int(event_id))
@@ -510,6 +527,7 @@ def _api_context(
         using=resolved_using,
         include_cohort=False,
         defer_content=True,
+        conditional_poll=request.method in {"GET", "HEAD"} and bool(_request_validator(request)),
     )
     if redirect is not None:
         raise QnaError(404, "not_found", "The Q&A resource was not found.")

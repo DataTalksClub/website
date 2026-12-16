@@ -1,6 +1,5 @@
 from typing import cast
 
-from django.contrib.auth import get_user_model
 from django.core.paginator import Page, Paginator
 from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Value, When
 from django.db.models.functions import Coalesce
@@ -122,10 +121,12 @@ def project_submissions_page(
         # only the requested page's 25 rows run the vote/review subqueries and
         # hydrate lightweight row objects instead of loading every submission
         # in the assignment (400+ rows).
-        total = ProjectSubmission.objects.filter(
-            project=project,
-            volunteer_review_only=False,
-        ).count()
+        total = viewer_state.submission_count
+        if total is None:
+            total = ProjectSubmission.objects.filter(
+                project=project,
+                volunteer_review_only=False,
+            ).count()
         paginator = Paginator(
             cast(list, _CountOnlySequence(total)),
             PROJECT_SUBMISSIONS_PAGE_SIZE,
@@ -220,7 +221,17 @@ def project_submission_row_tuples(
         )[:1]
     )
     queryset = _project_submissions_queryset(project, prioritize_ids=prioritize_ids).annotate(
-        enrollment_profile_name=profile_name_subquery
+        enrollment_profile_name=profile_name_subquery,
+        # Keep names out of private-profile rows, including the cached
+        # anonymous list. Only a public profile can use this fallback.
+        public_first_name=Case(
+            When(enrollment__display_public_profile=True, then="enrollment__student__first_name"),
+            default=Value(""),
+        ),
+        public_last_name=Case(
+            When(enrollment__display_public_profile=True, then="enrollment__student__last_name"),
+            default=Value(""),
+        ),
     )
     if offset is not None and limit is not None:
         queryset = queryset[offset : offset + limit]
@@ -236,38 +247,11 @@ def project_submission_row_tuples(
             "enrollment_id",
             "enrollment__display_name",
             "enrollment__display_public_profile",
-            "enrollment__student_id",
+            "public_first_name",
+            "public_last_name",
             "enrollment_profile_name",
         )
     )
-    fallback_user_ids = {
-        student_id
-        for (
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            _,
-            display_public_profile,
-            student_id,
-            profile_name,
-        ) in raw_rows
-        if display_public_profile and not (profile_name or "").strip()
-    }
-    fallback_names: dict[int, str] = {}
-    if fallback_user_ids:
-        user_model = get_user_model()
-        for user_id, first_name, last_name in user_model.objects.filter(
-            id__in=fallback_user_ids
-        ).values_list("id", "first_name", "last_name"):
-            full_name = f"{first_name or ''} {last_name or ''}".strip()
-            if full_name:
-                fallback_names[user_id] = full_name
-
     return [
         (
             pk,
@@ -282,7 +266,7 @@ def project_submission_row_tuples(
                 display_public_profile=display_public_profile,
                 enrollment_display_name=enrollment_display_name,
                 profile_name=profile_name,
-                user_full_name=fallback_names.get(student_id),
+                user_full_name=f"{first_name or ''} {last_name or ''}".strip(),
             ),
         )
         for (
@@ -296,7 +280,8 @@ def project_submission_row_tuples(
             enrollment_id,
             enrollment_display_name,
             display_public_profile,
-            student_id,
+            first_name,
+            last_name,
             profile_name,
         ) in raw_rows
     ]

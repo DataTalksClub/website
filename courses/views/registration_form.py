@@ -369,6 +369,14 @@ def next_cohort_defaults(campaign) -> tuple[str, str] | None:
         .order_by("-year", "-id")
         .values_list("delivery_mode", "finished")
     )
+    return defaults_for_editions(editions)
+
+
+def defaults_for_editions(editions) -> tuple[str, str]:
+    """The form uses newest-first visible editions of the bound family."""
+
+    from courses.services import self_paced
+
     paced = self_paced.DeliveryMode.SELF_PACED
     label = (
         self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY

@@ -79,7 +79,7 @@ from django.conf import settings as django_settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DEFAULT_DB_ALIAS, router
 from django.db import Error as DatabaseLayerError
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Value
 
 from core.configuration import (
     InvalidOperationalSetting,
@@ -278,13 +278,32 @@ def _resolve_uncached(
     try:
         from community_base.config.models import Setting as PackageSetting
 
+        # A cold value (including the transactional mail dry-run switch)
+        # used to require two round trips whenever the package key was absent.
+        # Resolve both in one snapshot, keeping package overrides first.
+        def candidates(model, priority):
+            return (
+                model.objects.using(using)
+                .filter(key=definition.key)
+                .order_by()
+                .annotate(priority=Value(priority))
+                .values_list("value_type", "value", "priority", named=True)
+            )
+
         stored = (
-            PackageSetting.objects.using(using).filter(key=definition.key).first()
-        ) or OperationalSetting.objects.using(using).filter(key=definition.key).first()
+            candidates(PackageSetting, 0)
+            .union(candidates(OperationalSetting, 1), all=True)
+            .order_by("priority")
+            .first()
+        )
     except Exception as error:
         if not _database_unreachable(error):
             raise
         stored = None
+    return _resolve_stored(definition, stored)
+
+
+def _resolve_stored(definition: OperationalSettingDefinition, stored: Any) -> tuple[JsonValue, str]:
     if stored is not None:
         expected = package_value_type(
             str(getattr(definition.value_type, "value", definition.value_type)).lower()
@@ -334,6 +353,13 @@ def get_setting(key: str, *, using: str | None = None) -> JsonValue:
 
     definition = _stamped_definition(key)
     alias = using or router.db_for_read(OperationalSetting)
+
+    if key == "relay.transactional_dry_run":
+        from core.mail_preflight import current_preflight
+
+        snapshot = current_preflight(alias)
+        if snapshot is not None:
+            return _resolve_stored(definition, snapshot.dry_run)[0]
 
     # The clock is bound at import on purpose.  A caller that mocks
     # ``time.monotonic`` to drive its own deadline must not also drain this

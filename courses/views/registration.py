@@ -18,7 +18,12 @@ explicit button, so a mail scanner that follows the link registers nobody.
 
 from __future__ import annotations
 
+import json
+
+from django.conf import settings
 from django.contrib.auth import login
+from django.db.models import Q, StringAgg, Subquery, TextField, Value
+from django.db.models.functions import Cast, JSONObject
 from django.http import (
     Http404,
     HttpRequest,
@@ -38,17 +43,24 @@ from core.countries import ordered_countries
 from core.db_router import replica_reads
 from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 from courses.course_page_content import registration_course_hero
-from courses.models.cohort import CourseRegistration, RegistrationCampaign
+from courses.models.cohort import Cohort, CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.registration import youtube_embed_url
 from courses.services import cross_sell
 from courses.services import registration_flow as flow
 from courses.services.invite_links import remember_invite_visit
-from courses.services.registration_campaigns import hosting_family
+from courses.services.registration_campaigns import (
+    campaign_slug_in_registration_url,
+    family_registration,
+    hosting_family,
+)
 from courses.services.registration_counts import public_course_registration_count
 from courses.views.course_page_context import cohort_materials_link
-from courses.views.registration_form import NEXT_COHORT_DEFAULTS_ATTR, next_cohort_defaults
+from courses.views.registration_form import (
+    NEXT_COHORT_DEFAULTS_ATTR,
+    defaults_for_editions,
+)
 from courses.views.registration_marketing import (
     application_notice_in_copy,
     registration_marketing,
@@ -146,23 +158,93 @@ class _InactiveCampaign(Exception):
     """No active campaign has this slug: answer 404 and cache nothing."""
 
 
+def _prepare_campaign_page(campaign: RegistrationCampaign, bindings: list[dict]) -> str:
+    """Resolve the form defaults and host together, without per-family reads.
+
+    The default family may be hidden. Only a visible family offering this
+    campaign can host it. A same-slug family with no editions has exactly the
+    same defaults and standalone path as a missing family.
+    """
+    slug = campaign.slug
+    bound = Cohort.objects.filter(registration_url__contains=f"/register/{slug}")
+    candidates = Q(course_id__in=bound.values("course_id")) | Q(course__slug=slug)
+    promoted = campaign.current_course
+    if promoted:
+        candidates |= Q(course_id=promoted.course_id)
+    rows = list(
+        Cohort.objects.filter(candidates)
+        .select_related("course")
+        .only(
+            "course__slug",
+            "course__visible",
+            "year",
+            "registration_url",
+            "visible",
+            "delivery_mode",
+            "finished",
+        )
+        .order_by("id")
+    )
+    families = {}
+    if promoted:
+        families[promoted.course_id] = promoted.course
+    for row in rows:
+        if campaign_slug_in_registration_url(row.registration_url) == slug:
+            families[row.course_id] = row.course
+    for row in rows:
+        if row.course.slug == slug:
+            families[row.course_id] = row.course
+    defaults = None
+    if not promoted:
+        family_id = next(iter(families), None)
+        editions = sorted(
+            (row for row in rows if row.visible and row.course_id == family_id),
+            key=lambda row: (row.year, row.pk),
+            reverse=True,
+        )
+        defaults = defaults_for_editions([(row.delivery_mode, row.finished) for row in editions])
+    setattr(campaign, NEXT_COHORT_DEFAULTS_ATTR, defaults)
+    if getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
+        offers = [RegistrationCampaign(**binding) for binding in bindings]
+        for family in families.values():
+            if family.visible:
+                editions = [row for row in rows if row.visible and row.course_id == family.pk]
+                selected = family_registration(family, editions=editions, campaigns=offers).campaign
+                if selected and selected.pk == campaign.pk:
+                    return course_family_url(family)
+    return reverse("registration_campaign", args=[slug])
+
+
 def _post_campaign_and_host_page(campaign_slug: str) -> tuple[RegistrationCampaign, str]:
     def compute() -> tuple[RegistrationCampaign, str]:
         # A miss reads from the local standby, never the WireGuard primary
         # (intake 488a5ac3).
         with replica_reads():
+            # Project all active bindings as one scalar, without fetching
+            # the other campaigns' page content. StringAgg works on both
+            # SQLite and PostgreSQL. Sort after decoding for a stable tie.
+            binding = JSONObject(id="id", slug="slug", current_course_id="current_course_id")
+            bindings = (
+                RegistrationCampaign.objects.filter(is_active=True)
+                .order_by()
+                .values("is_active")
+                .annotate(rows=StringAgg(Cast(binding, TextField()), Value(",")))
+                .values("rows")
+            )
             campaign = (
                 RegistrationCampaign.objects.select_related(
                     "current_course", "current_course__course"
                 )
                 .filter(slug=campaign_slug, is_active=True)
+                .annotate(_bindings=Subquery(bindings))
                 .first()
             )
             if campaign is None:
                 raise _InactiveCampaign
-            # Pickled with the row, so every cached copy skips the reads.
-            setattr(campaign, NEXT_COHORT_DEFAULTS_ATTR, next_cohort_defaults(campaign))
-            return campaign, registration_page_path(campaign)
+            data = json.loads(f"[{campaign._bindings}]")
+            del campaign._bindings
+            data.sort(key=lambda binding: binding["id"])
+            return campaign, _prepare_campaign_page(campaign, data)
 
     try:
         return _POST_CAMPAIGN_CACHE.get_or_compute(campaign_slug, compute)
