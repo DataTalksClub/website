@@ -187,7 +187,9 @@ class PublicSurfaceTests(CohortFixture):
         self.assertIn("no-store", response["Cache-Control"])
         host = self.client.get(response["Location"])
         self.assertEqual(host.status_code, 200)
-        self.assertIn('<h1 class="qna-title">Course Q&amp;A</h1>', host.content.decode())
+        host_body = host.content.decode()
+        self.assertIn('<h1 class="qna-title">Data Engineering Zoomcamp 2027</h1>', host_body)
+        self.assertNotIn('<h1 class="qna-title">Course Q&amp;A</h1>', host_body)
 
 
 class QnaReadBudgetTests(CohortFixture):
