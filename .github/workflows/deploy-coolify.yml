@@ -310,7 +310,8 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:16
+        # Use GCR mirror to avoid Docker Hub login failures on hosted runners
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: dtc_test
           POSTGRES_PASSWORD: dtc_test_password
