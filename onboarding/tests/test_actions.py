@@ -387,6 +387,29 @@ class CourseOnEngineTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             return client.post(_confirm_path(email))
 
+    def test_action_preflight_reuses_expressions_but_reads_live_proof(self):
+        member = _ready_member(_address("proof-template"), bio=False)
+        other = _ready_member(_address("other-template"), bio=False, confirmed=False)
+
+        def preflight(user, *, offer=True):
+            return services.action_post_user_queryset(
+                User.objects.filter(pk=user.pk), campaign="proof-template", newsletter_offer=offer
+            ).get()
+
+        with patch.object(
+            services, "_member_annotations", wraps=services._member_annotations
+        ) as build:
+            self.assertTrue(preflight(member)._ob_confirmed)
+            self.assertFalse(preflight(other)._ob_confirmed)
+            EmailVerification.objects.filter(email_normalized=member.email).delete()
+            EmailAddress.objects.filter(user=member).update(verified=False)
+            fresh = preflight(member)
+            self.assertFalse(fresh._ob_confirmed)
+            self.assertFalse(fresh._ob_verified)
+            self.assertEqual(build.call_count, 1)
+            self.assertFalse(hasattr(preflight(member, offer=False), "_ob_newsletter_history"))
+            self.assertEqual(build.call_count, 2)
+
     def test_signed_in_action_reads_the_member_once_and_keeps_first_touch_proof(self):
         email = _address("course-action-member")
         member = _ready_member(email, bio=False, confirmed=False)

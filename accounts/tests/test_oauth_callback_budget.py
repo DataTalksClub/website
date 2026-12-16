@@ -636,6 +636,37 @@ class NewUserSignupBudgetTests(ImportedAccountSignInTestCase):
         self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
         self._assert_budget(captured, cache_calls)
 
+    def test_github_ready_verified_address_shares_the_uid_probe(self) -> None:
+        from accounts.tests.test_github_oauth import _inline_concurrency
+
+        with _inline_concurrency():
+            client, response, captured, cache_calls = self._signup(
+                "github",
+                self.github_routes(
+                    uid="github-ready",
+                    profile_email=None,
+                    emails=(("ready@example.invalid", True, True),),
+                ),
+            )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="ready@example.invalid")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self._assert_budget(captured, cache_calls)
+        probes = [
+            sql
+            for sql in self._statements(captured)
+            if sql.lstrip().upper().startswith("SELECT")
+            and (
+                'FROM "socialaccount_socialaccount"' in sql
+                or 'FROM "accounts_ext_identitystate"' in sql
+            )
+        ]
+        self.assertEqual(len(probes), 1)
+        self.assertIn('FROM "accounts_ext_identitystate"', probes[0])
+        self.assertIn('FROM "socialaccount_socialaccount"', probes[0])
+        if combined_cycle_write("default"):
+            self.assertLessEqual(len(self._statements(captured)), 4)
+
     def test_github_new_user_signup_stays_within_budget(self) -> None:
         client, response, captured, cache_calls = self._signup(
             "github",

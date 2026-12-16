@@ -353,7 +353,7 @@ def next_cohort_defaults(campaign) -> tuple[str, str] | None:
     resolve the campaign's family (a ``LIKE`` scan plus a same-slug read for a
     campaign promoting no cohort): six reads on every form built for such a
     campaign, four of the six active campaigns in production.  One family
-    resolution here makes it four, and the shared campaign cache makes it
+    resolution and one read of the visible editions make it three, and the cache makes it
     none on a warm registration GET or POST.
     """
 
@@ -362,15 +362,21 @@ def next_cohort_defaults(campaign) -> tuple[str, str] | None:
     if not self_paced.offers_next_cohort_choice(campaign):
         return None
     family = self_paced.campaign_family(campaign)
+    if family is None:
+        return self_paced.ROLLOVER_LABEL, self_paced.INTENT_NOTIFY
+    editions = list(
+        family.cohorts.filter(visible=True)
+        .order_by("-year", "-id")
+        .values_list("delivery_mode", "finished")
+    )
+    paced = self_paced.DeliveryMode.SELF_PACED
     label = (
         self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY
-        if self_paced.family_is_self_paced_only(family)
+        if editions and editions[0][0] == paced
         else self_paced.ROLLOVER_LABEL
     )
     intent = (
-        self_paced.INTENT_SELF_PACED
-        if self_paced.family_self_paced_cohort(family) is not None
-        else self_paced.INTENT_NOTIFY
+        self_paced.INTENT_SELF_PACED if (paced, False) in editions else self_paced.INTENT_NOTIFY
     )
     return label, intent
 

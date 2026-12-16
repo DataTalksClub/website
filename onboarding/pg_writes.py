@@ -30,11 +30,12 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from allauth.account.models import EmailAddress
@@ -123,13 +124,15 @@ def _compile_insert(
     return stmt, params
 
 
+@lru_cache(maxsize=64)
 def _model_select_columns(
     model: Any,
     alias: str,
     *,
     using: str = DEFAULT_DB_ALIAS,
     selected: tuple[str, ...] | None = None,
-) -> tuple[str, list[str]]:
+) -> tuple[str, tuple[str, ...]]:
+    """Reuse only the immutable SQL projection and model field order."""
     quote = connections[using].ops.quote_name
     fields = (
         [model._meta.get_field(name) for name in selected]
@@ -137,13 +140,13 @@ def _model_select_columns(
         else list(model._meta.concrete_fields)
     )
     cols = ", ".join(f"{alias}.{quote(f.column)}" for f in fields)
-    names = [f.attname for f in fields]
+    names = tuple(f.attname for f in fields)
     return cols, names
 
 
 def _hydrate_model(
     model: Any,
-    names: list[str],
+    names: Sequence[str],
     values: tuple[Any, ...],
     *,
     using: str = DEFAULT_DB_ALIAS,

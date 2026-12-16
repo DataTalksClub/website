@@ -293,22 +293,32 @@ def _hosting_family_uncached(campaign: RegistrationCampaign) -> Course | None:
 
     if not getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
         return None
-    candidates: list[Course] = []
-    if campaign.current_course_id is not None:
-        candidates.append(campaign.current_course.course)
-    for cohort in Cohort.objects.filter(
-        registration_url__contains=f"/register/{campaign.slug}"
-    ).select_related("course"):
-        candidates.append(cohort.course)
-    same_slug = Course.objects.filter(slug=campaign.slug).first()
-    if same_slug is not None:
-        candidates.append(same_slug)
+
+    def candidates() -> Iterable[Course]:
+        # Try the promoted family before scanning indirect URL bindings.
+        if campaign.current_course_id is not None:
+            yield campaign.current_course.course
+        for cohort in (
+            Cohort.objects.filter(registration_url__contains=f"/register/{campaign.slug}")
+            .select_related("course")
+            .only("course")
+        ):
+            yield cohort.course
+        same_slug = Course.objects.filter(slug=campaign.slug).first()
+        if same_slug is not None:
+            yield same_slug
+
     seen: set[int] = set()
-    for family in candidates:
+    for family in candidates():
         if family is None or family.pk in seen or not family.visible:
             continue
         seen.add(family.pk)
-        offered = family_registration(family).campaign
+        # Only the binding and edition order matter here. A full cohort
+        # includes large descriptions that the redirect never displays.
+        editions = list(
+            family.cohorts.filter(visible=True).only("year", "registration_url", "course_id")
+        )
+        offered = family_registration(family, editions=editions).campaign
         if offered is not None and offered.pk == campaign.pk:
             return family
     return None

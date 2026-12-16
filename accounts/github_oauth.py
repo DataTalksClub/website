@@ -20,7 +20,9 @@ ownership evidence; only an explicit ``email_verified``/``verified_email``
 boolean or GitHub's own verified ``emails`` list is).  New sign-ups and
 first-time links wait for both and attach ``emails`` exactly as allauth
 does, including the documented ``/user/emails`` 404 that keeps the profile
-only.
+only. When a single verified address is already available, the UID and
+potential claimants are loaded together. A matching UID still takes
+precedence and the returned login discards the addresses in that case.
 
 Worker threads carry no measurement context, so the request thread records
 both waits itself: ``core.request_phases.outside_calls`` for the access-log
@@ -35,6 +37,7 @@ from __future__ import annotations
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 
 from allauth.socialaccount import app_settings
@@ -43,7 +46,8 @@ from allauth.socialaccount.providers.github.views import GitHubOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.views import OAuth2CallbackView
 from django.http import HttpRequest
 
-from accounts.auth import lookup_socialaccount_with_conflict
+from accounts.auth import lookup_socialaccount_with_conflict, preload_socialaccount_or_candidates
+from accounts.identity_values import normalize_account_email
 from accounts.signin_phases import _current as _signin_current
 from core import request_phases
 
@@ -115,6 +119,19 @@ def _profile_verified_emails(extra_data: dict[str, Any]) -> list[dict[str, Any]]
     return None
 
 
+def _single_verified_address(payload: Any) -> str | None:
+    """A hint for the combined UID/claim query, never ownership evidence by itself."""
+    if not isinstance(payload, list) or len(payload) != 1:
+        return None
+    item = payload[0]
+    if not isinstance(item, dict) or item.get("verified") is not True:
+        return None
+    email = normalize_account_email(item.get("email"))
+    if not email or "\x00" in email or len(email) > 254:
+        return None
+    return email
+
+
 class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
     """``GitHubOAuth2Adapter`` that fetches profile and addresses concurrently."""
 
@@ -122,8 +139,9 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
 
     def complete_login(self, request: HttpRequest, app, token, **kwargs):
         headers = {"Authorization": f"token {token.token}"}
+        preload = SimpleNamespace()
         if app_settings.QUERY_EMAIL:
-            extra_data, account, miss = self._fetch_concurrent(headers)
+            extra_data, account, miss = self._fetch_concurrent(headers, preload)
         else:
             profile = _fetch_profile(self.profile_url, headers)
             if profile.error is not None:
@@ -140,10 +158,12 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
                 login._dtc_preloaded_socialaccount = account  # type: ignore[attr-defined]
             elif miss is not None:
                 login._dtc_preloaded_socialaccount_miss = miss  # type: ignore[attr-defined]
+                if hasattr(preload, "_dtc_preloaded_candidates"):
+                    login._dtc_preloaded_candidates = preload._dtc_preloaded_candidates
         return login
 
     def _fetch_concurrent(
-        self, headers: dict[str, str]
+        self, headers: dict[str, str], preload: SimpleNamespace
     ) -> tuple[dict[str, Any], Any | None, tuple[str, str] | None]:
         """Fire ``/user`` + ``/user/emails`` together; wait only for what the sign-in needs."""
 
@@ -162,7 +182,21 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
             extra_data = profile.payload
             uid_raw = extra_data.get("id")
             uid = str(uid_raw) if uid_raw is not None else ""
-            account = lookup_socialaccount_with_conflict(self.provider_id, uid) if uid else None
+            # Never delay a returning member for addresses. If one verified
+            # address is already available, reuse Google's single UID/claim
+            # probe. pre_social_login still checks the exact provider, UID and
+            # allauth-cleaned verified addresses before consuming candidates.
+            verified_from_profile = _profile_verified_emails(extra_data)
+            ready = verified_from_profile
+            if ready is None and emails_future.done():
+                ready = emails_future.result().payload
+            if uid and (email := _single_verified_address(ready)):
+                preload_socialaccount_or_candidates(
+                    preload, provider=self.provider_id, uid=uid, emails=(email,)
+                )
+                account = getattr(preload, "_dtc_preloaded_socialaccount", None)
+            else:
+                account = lookup_socialaccount_with_conflict(self.provider_id, uid) if uid else None
             miss = None if account is not None else ((self.provider_id, uid) if uid else None)
             if account is not None:
                 # Returning member: the pipeline never inspects addresses, so
@@ -171,7 +205,7 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
                 pool.shutdown(wait=False)
                 joined = True
                 return extra_data, account, None
-            if verified_from_profile := _profile_verified_emails(extra_data):
+            if verified_from_profile:
                 extra_data["emails"] = verified_from_profile
                 pool.shutdown(wait=False)
                 joined = True

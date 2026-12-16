@@ -42,7 +42,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any, Literal
 
 from allauth.account.models import EmailAddress
@@ -200,14 +200,22 @@ _NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 def action_post_user_queryset(users: Any, *, campaign: str, newsletter_offer: bool) -> Any:
     """Fetch action preflight fields with the authenticated user's own row."""
 
+    return users.annotate(**_action_post_annotations(campaign, newsletter_offer))
+
+
+@lru_cache(maxsize=64)
+def _action_post_annotations(campaign: str, newsletter_offer: bool) -> dict[str, Any]:
+    """Reuse the correlated expressions, never a user, address or query result.
+
+    Django resolves copies against each caller's queryset. The member and
+    verification checks still run together on every request.
+    """
     email = OuterRef("email")
-    return users.annotate(
-        **_member_annotations(
-            email=email,
-            email_norm=email,
-            course_campaign=campaign,
-            newsletter_history_needed=newsletter_offer,
-        )
+    return _member_annotations(
+        email=email,
+        email_norm=email,
+        course_campaign=campaign,
+        newsletter_history_needed=newsletter_offer,
     )
 
 

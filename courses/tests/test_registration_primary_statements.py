@@ -701,6 +701,30 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         self.assertLessEqual(len(standby), 4, routed.describe())
         self.assertFalse(self._family_scans(standby), routed.describe())
 
+    def test_promoted_family_wins_without_fallback_scans(self) -> None:
+        from courses.services.registration_campaigns import hosting_family
+
+        campaign = RegistrationCampaign.objects.select_related("current_course__course").get(
+            slug="cost-zoomcamp"
+        )
+        assert campaign.current_course is not None
+        with self.assertNumQueries(2):
+            self.assertEqual(hosting_family(campaign), campaign.current_course.course)
+
+    def test_next_cohort_box_reads_newest_and_open_editions_together(self) -> None:
+        Cohort.objects.create(
+            course=self.self_paced.course,
+            slug="solo-new-live",
+            title="New live edition",
+            year=2028,
+            visible=True,
+        )
+        with self.assertNumQueries(3):
+            self.assertEqual(
+                next_cohort_defaults(self.solo),
+                (self_paced.ROLLOVER_LABEL, self_paced.INTENT_SELF_PACED),
+            )
+
     def test_cached_box_matches_the_service_and_follows_a_cohort_write(self) -> None:
         self.assertEqual(
             next_cohort_defaults(self.solo),
