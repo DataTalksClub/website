@@ -28,7 +28,9 @@ class ModeratorMailTests(Base):
     def _mail(self):
         return EmailDelivery.objects.filter(recipient_user=self.applicant)
 
-    def _assert_outcome(self, application, state, action, details):
+    def _assert_outcome(
+        self, application, state, action, details, *, request_route="slack-access:application"
+    ):
         application.refresh_from_db()
         self.assertEqual(application.state, state)
         decision = Decision.objects.get(application=application, action=action)
@@ -36,9 +38,7 @@ class ModeratorMailTests(Base):
         self.assertEqual(delivery.recipient_email, self.applicant.email)
         self.assertEqual(delivery.job.payload, {"delivery_id": str(delivery.pk)})
         self.assertIn(details, delivery.context_data["details"])
-        self.assertTrue(
-            delivery.context_data["request_url"].endswith(reverse("slack-access:application"))
-        )
+        self.assertTrue(delivery.context_data["request_url"].endswith(reverse(request_route)))
         self.assertNotIn("invite_url", delivery.context_data)
         return delivery
 
@@ -88,14 +88,18 @@ class ModeratorMailTests(Base):
             self.staff, application.pk, outcome="mismatch", issue=LinkedInEvidence.Issue.UNVERIFIED
         )
         delivery = self._assert_outcome(
-            application, Application.State.PENDING, "linkedin_mismatch", "identity verification"
+            application,
+            Application.State.PENDING,
+            "linkedin_mismatch",
+            "identity verification",
+            request_route="slack-access:join-vouch",
         )
         self.assertIn("reviewed your post", delivery.context_data["details"])
         self.assertEqual(
             delivery.context_data["outcome"], "We declined your Slack application through LinkedIn"
         )
-        self.assertIn("Slack member can use to vouch for you", delivery.context_data["next_step"])
-        self.assertIn("work-email verification alone", delivery.context_data["next_step"])
+        self.assertIn("once LinkedIn verifies your identity", delivery.context_data["next_step"])
+        self.assertIn("Slack member to vouch for you", delivery.context_data["next_step"])
 
     def test_rejection_commits_with_outbox_and_leaves_no_invite(self):
         application = self.apply(sponsor=False)

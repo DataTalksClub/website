@@ -19,9 +19,9 @@ _CORRECTION_STEPS = {
         "then submit the post again."
     ),
     LinkedInEvidence.Issue.UNVERIFIED: (
-        "Open your Slack request to get a link a DataTalks.Club Slack member can use to vouch "
-        "for you. You can also complete LinkedIn identity verification and submit your post "
-        "again. LinkedIn's work-email verification alone does not meet this requirement."
+        "You can submit your profile for identity verification on LinkedIn and resubmit your "
+        "post once LinkedIn verifies your identity. Or use the link below to ask a "
+        "DataTalks.Club Slack member to vouch for you."
     ),
 }
 
@@ -29,9 +29,11 @@ _CORRECTION_STEPS = {
 def notify_linkedin_correction(decision, evidence):
     outcome = "Your LinkedIn post needs another look"
     details = f"{evidence.get_issue_display()}."
+    request_route = "slack-access:application"
     if evidence.issue == LinkedInEvidence.Issue.UNVERIFIED:
         outcome = "We declined your Slack application through LinkedIn"
         details = "We reviewed your post. Your LinkedIn profile doesn't show identity verification."
+        request_route = "slack-access:join-vouch"
     return notify_applicant(
         decision,
         outcome=outcome,
@@ -40,10 +42,13 @@ def notify_linkedin_correction(decision, evidence):
             evidence.issue,
             "Follow the LinkedIn instructions on your request page, then submit the post again.",
         ),
+        request_route=request_route,
     )
 
 
-def notify_applicant(decision, *, outcome, details, next_step):
+def notify_applicant(
+    decision, *, outcome, details, next_step, request_route="slack-access:application"
+):
     application = decision.application
     site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
     return send_package_mail(
@@ -53,7 +58,7 @@ def notify_applicant(decision, *, outcome, details, next_step):
             "outcome": outcome,
             "details": details,
             "next_step": next_step,
-            "request_url": f"{site}{reverse('slack-access:application')}",
+            "request_url": f"{site}{reverse(request_route)}",
         },
         idempotency_key=mail_idempotency_key(PURPOSE, str(decision.pk)),
         category="account",
