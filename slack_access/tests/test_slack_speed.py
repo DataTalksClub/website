@@ -22,6 +22,7 @@ from django.urls import reverse
 from accounts.studio_test_support import authenticated_studio_client
 from core.db_router import _reads_replica_until_write
 from core.runtime_config import reset_runtime_settings_cache, runtime_setting_snapshot
+from courses.models.learner_profile import LearnerProfile
 from slack_access import moderator_decisions
 from slack_access.existing_member import current_member
 from slack_access.models import Application, Membership, MonitorState, RosterMember
@@ -200,6 +201,8 @@ class SlackJoinRouteTests(TestCase):
     def test_join_post_creates_the_request_within_budget(self):
         applicant = _person("joiner")
         MonitorState.objects.get_or_create(key="graph")
+        # The vouch link waits for the community profile's bio (#670).
+        LearnerProfile.objects.create(user=applicant, about_me="Data engineer")
         client = authenticated_studio_client(applicant)
         # The runtime-settings cache is process-wide, so what earlier tests in
         # the same process left in it would change the count.  Prime it: the

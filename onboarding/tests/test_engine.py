@@ -507,7 +507,7 @@ class MemberJourneyTests(TestCase):
         self.assertTrue(Application.objects.filter(user=member).exists())
 
     def test_email_changed_after_the_link_was_sent_fails_closed(self):
-        member = _member("moving", verified=False)
+        member = _member("moving", verified=False, bio=True)
         self.client.force_login(member)
         _join(self.client, PROFILE)
         token = _last_token()
@@ -575,7 +575,7 @@ class NewsletterTests(TestCase):
         # signup with its own consent.
         for name, subscribed in (("unticked", False), ("ticked", True)):
             with self.subTest(subscribed=subscribed):
-                member = _member(name, verified=False)
+                member = _member(name, verified=False, bio=True)
                 member.newsletter_subscribed = subscribed
                 member.save(update_fields=["newsletter_subscribed"])
                 self.client.force_login(member)
@@ -583,7 +583,8 @@ class NewsletterTests(TestCase):
                 self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
                 member.refresh_from_db()
                 self.assertEqual(member.newsletter_subscribed, subscribed)
-                self.assertFalse(PendingIntent.objects.get().newsletter_consent)
+                # This member's own intent: the two subtests each start one.
+                self.assertFalse(PendingIntent.objects.get(user=member).newsletter_consent)
 
     def test_no_newsletter_message_promises_a_slack_invite(self):
         from core.newsletter import MESSAGES
@@ -688,7 +689,7 @@ class PartnerHookTests(TestCase):
         )
         redirect = self.client.get("/community/slack/?code=ACME-2027")
         self.assertEqual(redirect["Location"], f"{CHOOSER}?code=ACME-2027")
-        partner = _member("partner", verified=False)
+        partner = _member("partner", verified=False, bio=True)
         self.client.force_login(partner)
         _join(self.client, {**PROFILE, "code": "ACME-2027"}, "?code=ACME-2027")
         self.assertEqual(PendingIntent.objects.get().context, {"partner_code": "ACME-2027"})
@@ -701,7 +702,7 @@ class PartnerHookTests(TestCase):
     def test_malformed_partner_code_is_dropped(self):
         self.assertEqual(partners.clean_partner_code("bad code!"), "")
         self.assertEqual(partners.clean_partner_code(None), "")
-        self.client.force_login(_member("odd", verified=False))
+        self.client.force_login(_member("odd", verified=False, bio=True))
         _join(self.client, {**PROFILE, "code": "bad code!"})
         self.assertEqual(PendingIntent.objects.get().context, {})
 

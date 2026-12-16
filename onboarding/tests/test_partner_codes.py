@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import TestCase
 from django.urls import reverse
@@ -15,7 +16,11 @@ from partners import services as partner_services
 from partners.models import PartnerCode, PartnerRedemption
 from slack_access.models import Application
 
-from .test_engine import PROFILE, _address, _last_token, _member
+from .test_engine import _address, _last_token, _member
+
+VOUCH = "/community/slack/join/vouch/"
+RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
+CONSENT = {"public_profile_consent": "on"}
 
 
 def _code(**overrides) -> PartnerCode:
@@ -30,40 +35,37 @@ def _code(**overrides) -> PartnerCode:
 
 
 class PartnerCodeOnboardingTests(TestCase):
-    def _signup(self, name: str, query: str = "&partner=SYNTH-ONB", **data) -> None:
-        # The Join Slack form on /slack (AC revisions 4-5), signed in on an
-        # account whose address the emailed link still has to confirm.
-        self.client.force_login(_member(name, verified=False))
+    def _signup(self, name: str, **data) -> None:
+        # The vouch method's page (/community/slack/join/vouch/, #670), signed
+        # in on an account whose address the emailed link still has to
+        # confirm. The hidden partner input travels back with the form, the
+        # way a browser posts it. The community profile has its bio: the vouch
+        # page opens a request only for a complete profile (#670).
+        self.client.force_login(_member(name, verified=False, bio=True))
         self.client.post(
-            f"/slack?join=1{query}",
-            {
-                **PROFILE,
-                "partner": "SYNTH-ONB",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-                **data,
-            },
+            f"{VOUCH}?partner=SYNTH-ONB",
+            {"partner": "SYNTH-ONB", **RULES, **CONSENT, **data},
         )
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
         _code()
         redirect = self.client.get("/community/slack/?partner=SYNTH-ONB")
-        self.assertEqual(redirect["Location"], "/slack?join=1&partner=SYNTH-ONB#join")
-        self.client.force_login(_member("viewer"))
-        page = self.client.get("/slack?join=1&partner=SYNTH-ONB")
+        self.assertEqual(urlsplit(redirect["Location"]).path, "/community/slack/join/")
+        self.assertEqual(parse_qs(urlsplit(redirect["Location"]).query), {"partner": ["SYNTH-ONB"]})
+        self.client.force_login(_member("viewer", bio=True))
+        page = self.client.get(f"{VOUCH}?partner=SYNTH-ONB")
         self.assertContains(page, "Partner code: <strong>SYNTH-ONB</strong>", html=False)
         self.assertContains(page, 'name="partner" value="SYNTH-ONB"')
 
     def test_a_remembered_partner_link_prefills_the_code(self):
         code = _code()
-        self.client.force_login(_member("remembered"))
+        self.client.force_login(_member("remembered", bio=True))
         session = self.client.session
         session[partner_services.SESSION_KEY] = code.code
         session.save()
-        page = self.client.get("/slack?join=1")
+        page = self.client.get(VOUCH)
         self.assertContains(page, "Partner code: <strong>SYNTH-ONB</strong>", html=False)
+        self.assertContains(page, 'name="partner" value="SYNTH-ONB"')
 
     def test_code_through_verification_and_completion_redeems_once(self):
         code = _code()
@@ -130,27 +132,8 @@ class PartnerCodeOnboardingTests(TestCase):
         member = _member("member", bio=True)
         _code()
         self.client.force_login(member)
-        self.client.post(
-            "/slack?join=1&partner=SYNTH-ONB",
-            {
-                "partner": "SYNTH-ONB",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-                **PROFILE,
-            },
-        )
-        self.client.post(
-            "/slack?join=1&partner=SYNTH-ONB",
-            {
-                "partner": "SYNTH-ONB",
-                "public_profile_consent": "on",
-                "rules_guidelines": "on",
-                "rules_asking": "on",
-                "rules_promotion": "on",
-                **PROFILE,
-            },
-        )
+        self.client.post(VOUCH, {**RULES, **CONSENT, "partner": "SYNTH-ONB"})
+        # A repeat submit never counts the code twice.
+        self.client.post(VOUCH, {**RULES, **CONSENT, "partner": "SYNTH-ONB"})
         self.assertEqual(PartnerRedemption.objects.filter(user=member).count(), 1)
         self.assertEqual(PartnerCode.objects.get().redemption_count, 1)

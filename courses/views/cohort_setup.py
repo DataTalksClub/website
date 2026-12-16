@@ -80,10 +80,10 @@ def has_joined_or_requested_slack(user) -> bool:
 
 
 def slack_join_url() -> str:
-    """The Join Slack section of /slack: the profile step opens the request
-    (intake 2955fb98); staff approval, then the invite."""
+    """The Slack join method chooser: the vouch page opens the request
+    (#670); staff approval, then the invite."""
 
-    return f"{reverse('slack')}?join=1#join"
+    return "/community/slack/join/"
 
 
 @dataclass(frozen=True)

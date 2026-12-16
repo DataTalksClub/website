@@ -47,19 +47,24 @@
 
 {% block auth_header %}
   <h1 id="auth-heading">
-    {% if profile_complete %}
+    {% if slack_return %}
+      Your community profile
+    {% elif profile_complete %}
       Your learner profile
     {% else %}
       About you
     {% endif %}
   </h1>
-  {% if profile_complete %}
+  {% if slack_return %}
+    <p class="entrance-lede">
+      Add a short bio so members know who they’re vouching for. You come back
+      to your vouch link after you save.
+    </p>
+  {% elif profile_complete %}
     <p class="entrance-lede">
       Check these details and update anything that changed. Every course
       registration uses them.
     </p>
-  {% elif slack_return %}
-    <p class="entrance-lede">You come back to your vouch link after you save.</p>
   {% endif %}
 {% endblock %}
 
@@ -79,11 +84,13 @@
     {% endif %}
     {% accessibility_error_summary form %}
     {% if slack_return %}
-      {% include "account/_welcome_bio.html" %}
+      {# The bio is the point of the return: first, outside the links fold. #}
+      {% include "account/_welcome_field.html" with field=form.about_me %}
+      {% include "account/_welcome_links.html" %}
       {% include "account/_welcome_registration_fields.html" %}
     {% else %}
       {% include "account/_welcome_registration_fields.html" %}
-      {% include "account/_welcome_bio.html" %}
+      {% include "account/_welcome_links.html" %}
     {% endif %}
     {% if form.newsletter %}
       <div class="welcome-consent" data-signup-newsletter>

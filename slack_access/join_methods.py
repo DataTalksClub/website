@@ -362,6 +362,14 @@ def join_vouch(request: HttpRequest) -> HttpResponse:
             if current is not None and not shared_links.awaiting(current):
                 return _status_page(request, current, VOUCH)
             return _vouch_page(request, current)
+        # A vouch link is issued only for a community profile with a bio
+        # (#670): a direct POST without one gets the "One more step" state and
+        # writes nothing -- no request, no acknowledgement, no consent.  A
+        # request whose consent predates the profile keeps its working link
+        # (its state renders it above the step), but a new consent, first or
+        # again, waits for the bio like everything else.
+        if not shared_links.profile_is_complete(user):
+            return _vouch_page(request, current)
         if current is None:
             form = JoinRulesForm(request.POST, ask_rules=True, ask_consent=True)
             if not form.is_valid():

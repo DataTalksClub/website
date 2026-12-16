@@ -19,7 +19,7 @@ this still up to date?" step registration shows when that stamp is older than
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.decorators import login_required
@@ -86,22 +86,47 @@ def _social_prefill_initial(user, profile) -> dict:
 
 @login_required
 def welcome(request):
-    from urllib.parse import urlsplit
-
-    from slack_access.join_methods import join_paths
 
     next_url = safe_next_url(request, request.POST.get("next") or request.GET.get("next"), "")
     onboarding = (request.POST.get("onboarding") or request.GET.get("onboarding")) == "1"
+    # The Slack join pages send the person here to add their bio ("One more
+    # step", #670): the same canonical editor, led by the bio, focused, and
+    # returning to the vouch link on save.  On this return the bio is the one
+    # required field; the course-only registration fields stay optional, and
+    # unposted fields keep their stored values (an edit never drops them).
+    slack_return = bool(next_url) and urlsplit(next_url).path == reverse("slack-access:join-vouch")
     # The signup step requires opting in to course and community emails
     # (confirmed by an emailed link); an account already receiving them is
     # not asked again.
     ask_newsletter = onboarding and newsletter_state(request.user) != STATE_ACTIVE
     if request.method == "POST":
         profile = _unbound_or_existing_profile(request.user)
+        data = request.POST
+        if slack_return:
+            # Fields the vouch return does not ask are filled from the
+            # profile's stored values before the form is built, so the bound
+            # form always renders whole and ``form.save()`` writes only real
+            # changes: an omitted field keeps its stored value.  The required
+            # fields (the bio, the community name) are never filled in, and
+            # the newsletter field does not exist on this form.
+            data = data.copy()
+            for name in (
+                "certificate_name",
+                "country",
+                "registration_role",
+                "company_name",
+                "years_experience",
+                "github_url",
+                "linkedin_url",
+                "personal_website_url",
+            ):
+                data.setdefault(name, str(getattr(profile, name, "") or ""))
         form = AboutYouForm(
-            request.POST,
+            data,
             instance=profile,
             ask_newsletter=ask_newsletter,
+            course_fields_required=not slack_return,
+            require_bio=slack_return,
         )
         if form.is_valid():
             # Pure reads, before the first write: the welcome POST reads the
@@ -131,13 +156,10 @@ def welcome(request):
             instance=profile,
             initial=_social_prefill_initial(request.user, profile),
             ask_newsletter=ask_newsletter,
+            course_fields_required=not slack_return,
+            require_bio=slack_return,
         )
 
-    # The Slack join pages send the person here to add their bio ("One more
-    # step", #670): the same canonical editor, led by the bio, focused, and
-    # returning to the vouch link on save. Every field stays optional, so the
-    # course-only registration fields never block a Slack join.
-    slack_return = bool(next_url) and urlsplit(next_url).path in join_paths()
     if slack_return:
         form.fields["about_me"].widget.attrs["autofocus"] = ""
     context = {

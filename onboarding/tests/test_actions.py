@@ -95,13 +95,17 @@ def _slack_join(client: Client, email: str, **extra: str) -> Any:
     """Start a Slack request the only way there is now (#670).
 
     Signed in on an account whose address is not verified yet, posting the
-    vouch method's one form: the confirmation link completes it.
+    vouch method's one form: the confirmation link completes it.  The vouch
+    page opens a request only for a community profile with a bio, so the
+    helper completes the profile first, as the flow's "One more step" would
+    have the member do.
     """
 
     user = User.objects.filter(email=email).first()
     if user is None:
         user = User.objects.create_user(username=email, email=email)
         EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
+    LearnerProfile.objects.get_or_create(user=user, defaults={"about_me": "A synthetic bio"})
     client.force_login(user)
     return client.post(
         "/community/slack/join/vouch/",
@@ -167,7 +171,7 @@ class EventOnEngineTests(RegistrantMailTestCase):
         confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
         # The one follow-up: the Zoom link, the Slack button and the ICS invite.
         self.assertIn("join_url", confirmed.context_data)
-        self.assertTrue(confirmed.context_data["slack_url"].endswith("/slack?join=1#join"))
+        self.assertTrue(confirmed.context_data["slack_url"].endswith("/community/slack/join/"))
         calendar = confirmed.transport_options.get("calendar_alternative")
         self.assertIsNotNone(calendar)
         assert calendar is not None
@@ -480,7 +484,7 @@ class CourseOnEngineTests(TestCase):
         self.assertTrue(account.newsletter_subscribed)
         self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, COURSE_REGISTERED]))
         registered = EmailDelivery.objects.get(purpose=COURSE_REGISTERED)
-        self.assertTrue(registered.context_data["slack_url"].endswith("/slack?join=1#join"))
+        self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/join/"))
         section = self.client.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
 
@@ -1016,8 +1020,28 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
                 path(email)
                 self.assertEqual(_run_contact_jobs(opted_out=True), [], name)
 
+    def test_a_completed_slack_signup_queues_no_newsletter_push(self):
+        """The join pages ask no newsletter box (#670): nothing is queued.
+
+        A completed signup pushes nothing to Relay even for a clean address,
+        and a stray posted ``newsletter`` field changes nothing: the vouch
+        form does not read one.  The account keeps its unsubscribed state.
+        """
+
+        email = _address("optin-slack")
+        self._slack(email)
+        intent = PendingIntent.objects.get(action="slack", email_normalized=email)
+        self.assertIsNotNone(intent.completed_at)
+        followup = EmailDelivery.objects.get(purpose=services.FOLLOWUP_PURPOSE)
+        self.assertTrue(followup.context_data["slack_request"])
+        self.assertFalse(User.objects.get(email=email).newsletter_subscribed)
+        self.assertEqual(_run_contact_jobs(opted_out=False), [])
+
     def test_without_an_opt_out_each_tick_reaches_relay(self):
-        paths = (("slack", self._slack), ("event", self._event), ("course", self._course))
+        # Slack is not here: the join pages ask no newsletter box (#670), so a
+        # Slack signup queues no consent push at all -- the previous test
+        # covers an opted-out address, the Slack test above covers a clean one.
+        paths = (("event", self._event), ("course", self._course))
         for name, path in paths:
             with self.subTest(name):
                 self.client = Client()

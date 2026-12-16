@@ -1,5 +1,6 @@
 """Real form submissions preserve CSRF without disclosing private links externally."""
 
+import re
 from urllib.parse import urlsplit
 
 import pytest
@@ -15,6 +16,11 @@ from slack_access.models import Application, Membership
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
+CHOICE = "/community/slack/join/"
+VOUCH = "/community/slack/join/vouch/"
+NAME = "Synthetic Person"
+BIO = "I study data pipelines and want to learn with the community."
+
 
 def _person(name):
     user = get_user_model().objects.create_user(username=name, email=f"dev+{name}@dtcdev.click")
@@ -22,19 +28,18 @@ def _person(name):
     return user
 
 
-def _sign_in(page, live_server, user):
+def _sign_in(page, live_server, user=None):
+    """A fresh browser: analytics stay off, so the consent banner never covers a page."""
     page.context.clear_cookies()
-    client = Client()
-    client.force_login(user)
-    page.context.add_cookies(
-        [
-            {
-                "name": django_settings.SESSION_COOKIE_NAME,
-                "value": client.cookies[django_settings.SESSION_COOKIE_NAME].value,
-                "url": live_server.url,
-            }
-        ]
-    )
+    cookies = [{"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url}]
+    if user is not None:
+        client = Client()
+        client.force_login(user)
+        session = django_settings.SESSION_COOKIE_NAME
+        cookies.append(
+            {"name": session, "value": client.cookies[session].value, "url": live_server.url}
+        )
+    page.context.add_cookies(cookies)
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -47,22 +52,59 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     membership = Membership.objects.create(user=sponsor, slack_user_id=f"USYNTH{width}")
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, applicant)
+    # Without a request the private request page sends the person to the method
+    # chooser, and the private pages still withhold themselves from referrers.
     response = page.goto(live_server.url + reverse("slack-access:application"))
     assert response.headers["referrer-policy"] == "same-origin"
+    expect(page).to_have_url(live_server.url + CHOICE)
+    assert not Application.objects.filter(user=applicant).exists()
+
+    # The vouch method's page: the community profile is the one profile, so an
+    # account without a bio first goes to the editor every member uses.
+    response = page.goto(live_server.url + VOUCH)
+    assert response.headers["referrer-policy"] == "same-origin"
+    expect(page.get_by_role("heading", name="One more step")).to_be_visible()
+    page.get_by_role("link", name="Complete community profile").click()
+    expect(page).to_have_url(
+        re.compile(re.escape(live_server.url) + r"/accounts/welcome/\?next=.*$")
+    )
+    # The community profile form the step opens: the registration fields it
+    # always asks, and the bio that makes the profile shareable.
+    page.get_by_label("Name", exact=True).fill(NAME)
+    country = page.get_by_label("Country")
+    country.fill("Germany")
+    option = page.locator(".country-combobox-option").filter(has_text="Germany").first
+    if option.count() and option.is_visible():
+        option.click()
+    page.get_by_label("Role").select_option("data_engineer")
+    page.get_by_label("About me").fill(BIO)
+    page.get_by_role("button", name="Save and continue").click()
+    expect(page).to_have_url(re.compile(re.escape(live_server.url + VOUCH) + r"#vouch-link$"))
+    expect(page.get_by_role("heading", name="One more step")).to_have_count(0)
 
     # Invalid and valid HTML POSTs both go through the browser and Django CSRF.
-    page.get_by_role("button", name="Request access", exact=True).click()
+    vouch_form = (
+        page.locator("form").filter(has=page.get_by_role("button", name="Get my vouch link")).first
+    )
+    vouch_form.get_by_role("button", name="Get my vouch link").click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
-    page.get_by_label("Short bio").fill("Study data")
-    page.locator('[name="public_profile_consent"]').check()
-    for rule in ("rules_guidelines", "rules_asking", "rules_promotion"):
-        page.locator(f'[name="{rule}"]').check()
-    page.get_by_role("button", name="Request access", exact=True).click()
-    expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
+    assert not Application.objects.filter(user=applicant).exists()
+    for box in vouch_form.get_by_role("checkbox").all():
+        box.check()
+    vouch_form.get_by_role("button", name="Get my vouch link").click()
+    expect(page).to_have_url(re.compile(re.escape(live_server.url + VOUCH) + r"(?:#vouch-link)?$"))
+    expect(page.get_by_role("heading", name="Your vouch link")).to_be_visible()
     application = Application.objects.get(user=applicant)
+    # The consent the form recorded is what members read behind the link.
+    assert application.vouch_profile_consented_at is not None
+    assert application.vouch_bio == BIO
+
+    page.goto(live_server.url + reverse("slack-access:application"))
+    expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
 
     _sign_in(page, live_server, sponsor)
     page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
+    expect(page.locator("main").get_by_text(BIO)).to_be_visible()
     page.get_by_label(
         "I've checked who this person is and accept responsibility for vouching for them."
     ).check()

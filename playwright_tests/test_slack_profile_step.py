@@ -1,36 +1,67 @@
-"""Slack profile-completion step and existing-member access in a real browser (intake 2955fb98).
+"""The community profile step and existing-member access in a real browser.
 
-Synthetic accounts only. Captures the design evidence (phone, desktop, wide)
-under ``.tmp/screenshots/slack-profile-step``.
+The profile is completed where every member edits it: the vouch method's "One
+more step" opens the About-you editor, prefilled from the account's profile,
+and saving returns to the vouch link; the rules and the sharing consent are
+the vouch page's one form; a current member sees workspace access instead of
+any of it (intake 2955fb98, #670). Synthetic accounts only; design evidence
+(phone, desktop, wide, both themes) under ``.tmp/screenshots/slack-profile-step``.
 """
 
+from __future__ import annotations
+
+import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
-from allauth.account.models import EmailAddress
+from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from community_base.mail.models import EmailDelivery
 from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from courses.models.learner_profile import LearnerProfile
+from onboarding import services
 from playwright_tests.accessibility_support import assert_accessible_page
+from playwright_tests.test_slack_join_methods import (
+    BIO,
+    CHOICE,
+    GET_VOUCH_LINK,
+    LINKEDIN,
+    VOUCH,
+    _at,
+    _choose,
+    _complete_profile_control,
+    _error_summary,
+    _expect_chooser,
+    _fill_profile_form,
+    _form_of,
+    _get_vouch_link,
+    _no_sideways_scroll,
+    _one_more_step,
+    _open,
+    _press,
+    _profile_form,
+    _save_profile_form,
+    _sign_in,
+)
 from slack_access.existing_member import WORKSPACE_URL
 from slack_access.models import Application, Membership, RosterMember
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
-SCREENSHOTS = Path(".tmp/screenshots/slack-profile-step")
-SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "slack-profile-step"
 WORKSPACE = "TSYNTHPW01"
 WIDTHS = [360, 390, 1440, 1920]
 
 
 def _person(name, **profile):
     user = get_user_model().objects.create_user(
-        username=name, email=f"dev+{name}@dtcdev.click", first_name="Synthetic", last_name="Person"
+        username=name,
+        email=f"dev+{name}@dtcdev.click",
+        first_name="Synthetic",
+        last_name="Person",
     )
     EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
     if profile:
@@ -38,190 +69,206 @@ def _person(name, **profile):
     return user
 
 
-def _sign_in(page: Page, live_server, user) -> None:
-    page.context.clear_cookies()
-    client = Client()
-    client.force_login(user)
-    page.context.add_cookies(
-        [
-            {
-                "name": django_settings.SESSION_COOKIE_NAME,
-                "value": client.cookies[django_settings.SESSION_COOKIE_NAME].value,
-                "url": live_server.url,
-            }
-        ]
-    )
-
-
 def _shot(page: Page, name: str, width: int) -> None:
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(SCREENSHOTS / f"{name}-{width}.png"), full_page=True)
 
 
-def _no_sideways_scroll(page: Page) -> None:
-    overflow = page.evaluate(
-        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
-    )
-    assert overflow <= 1, overflow
+def _theme(page: Page, dark: bool) -> None:
+    page.evaluate("dark => window.applyDarkModePreference(dark)", dark)
+    expect(page.locator("body.dark-mode")).to_have_count(int(dark))
 
 
-@pytest.mark.parametrize("open_in_new_browser", [False, True])
-def test_email_signup_returns_to_slack_join(page: Page, live_server, open_in_new_browser):
-    email = f"slack-signup-{int(open_in_new_browser)}@example.invalid"
+@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("open_in_new_browser", [False, True], ids=["same-browser", "new-browser"])
+def test_email_signup_returns_to_the_vouch_method(
+    page: Page, live_server, width: int, open_in_new_browser: bool
+):
+    """A fresh signup is asked to confirm its address ("One last step"), and
+    confirming returns to the method it picked; with the profile shared, the
+    rules-and-consent submit opens the request at once."""
+    email = f"slack-signup-{int(open_in_new_browser)}-{width}@example.invalid"
     password = "a-sufficiently-long-password-1"
-    join_path = "/slack?join=1#join"
-    page.goto(f"{live_server.url}/slack")
-    page.locator(".slack-hero-actions").get_by_role("link", name="Create a free account").click()
+    page.set_viewport_size({"width": width, "height": 900})
+
+    # The chooser is public; the vouch method is where a visitor gets an account.
+    _sign_in(page, live_server)
+    _open(page, live_server, CHOICE)
+    _choose(page, "vouch")
+    _at(page, "/accounts/login/")
+    page.goto(live_server.url + f"/accounts/signup/?next={quote(VOUCH)}")
     signup = page.locator("form.entrance-form")
     signup.locator('[name="email"]').fill(email)
     signup.locator('[name="password1"]').fill(password)
     signup.locator('[name="password2"]').fill(password)
-    signup.get_by_role("button", name="Create account").click()
+    signup.get_by_role("button", name="Create account", exact=True).click()
     expect(page.get_by_role("heading", name="One last step")).to_be_visible()
-    delivery = EmailDelivery.objects.get(recipient_email=email, purpose="account-verify-email")
-    link = urlsplit(delivery.context_data["verify_url"])
+    assert not Application.objects.exists()
+    _shot(page, "one-last-step", width)
+    user = get_user_model().objects.get(email=email)
 
+    # Confirming the account email proves the address and signs the visitor in,
+    # back on the method they picked. The site confirms addresses with allauth's
+    # HMAC keys: there is no EmailConfirmation row to read, so the test derives
+    # the signed key from the address and opens it with the ``next`` the emailed
+    # link carries (``AccountAdapter.get_email_confirmation_url``).
+    address = EmailAddress.objects.get(email=email)
+    assert not address.verified
+    key = EmailConfirmationHMAC(address).key
     if open_in_new_browser:
+        # The emailed link is opened in a browser of its own.
         page.context.clear_cookies()
-    page.goto(f"{live_server.url}{link.path}?{link.query}")
-    assert not EmailAddress.objects.get(email=email).verified
-    page.get_by_role("button", name="Confirm my email").click()
-    expect(page).to_have_url(f"{live_server.url}{join_path}")
+    page.goto(live_server.url + f"/accounts/confirm-email/{key}/?next={quote(VOUCH)}")
+    page.get_by_role("button", name="Confirm my email", exact=True).click()
 
-    if open_in_new_browser:
-        page.locator("#join").get_by_role("link", name="Sign in", exact=True).click()
+    if not open_in_new_browser:
+        # The same browser finishes the signup's staged sign-in on the method.
+        _at(page, VOUCH)
+    else:
+        # A confirmed address does not carry a session into a fresh browser:
+        # the method asks for the account first, and comes back after sign-in.
+        _at(page, "/accounts/login/")
         login = page.locator("form.auth-form")
         login.locator('[name="login"]').fill(email)
         login.locator('[name="password"]').fill(password)
         login.get_by_role("button", name="Sign in", exact=True).click()
-        expect(page).to_have_url(f"{live_server.url}{join_path}")
-    expect(page.locator("#join").get_by_label("Short bio")).to_be_visible()
+        _at(page, VOUCH)
+
+    # No community profile yet: the method's one step opens the editor.
+    expect(_one_more_step(page)).to_be_visible()
+    _complete_profile_control(page).click()
+    page.wait_for_load_state()
+    _at(page, "/accounts/welcome/")
+    form = _profile_form(page)
+    saved = _fill_profile_form(page, form)
+    _save_profile_form(page, form)
+    _at(page, VOUCH)
+    profile = LearnerProfile.objects.get(user=user)
+    assert profile.about_me == saved["about_me"]
+
+    # With the address proven and the profile shared, the request opens at once.
+    _get_vouch_link(page)
+    application = Application.objects.get(user=user)
+    assert application.state == Application.State.PENDING
+    assert application.vouch_profile_consented_at is not None, (
+        "the consent accepted with the rules travels with the request"
+    )
+    assert not EmailDelivery.objects.filter(purpose=services.VERIFY_PURPOSE).exists(), (
+        "the proven account address spares the request its own verification round"
+    )
+    _shot(page, "slack-request-link-ready", width)
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_signed_out_landing_offers_account_creation_only(page: Page, live_server, width):
+def test_signed_out_landing_and_chooser_offer_account_creation(page: Page, live_server, width):
+    """The shared landing carries one fixed Join Slack link to the chooser; the
+    chooser lists the methods and the methods ask for an account first."""
     page.set_viewport_size({"width": width, "height": 900})
+    _sign_in(page, live_server)
     page.goto(live_server.url + "/slack")
     hero = page.locator(".slack-hero-actions")
-    expect(hero.get_by_role("link", name="Create a free account", exact=True)).to_be_visible()
-    expect(hero.get_by_role("link", name="Sign in", exact=True)).to_have_count(0)
+    expect(hero.get_by_role("link", name="Join Slack", exact=True)).to_have_attribute(
+        "href", "/community/slack/join/"
+    )
     expect(page.locator("form[data-onboarding-form]")).to_have_count(0)
     _no_sideways_scroll(page)
-    _shot(page, "landing-signed-out", width)
-    page.goto(live_server.url + "/slack?join=1#join")
-    panel = page.locator('[data-slack-join="signin"]')
-    expect(panel).to_be_visible()
-    expect(panel.get_by_role("link", name="Sign in", exact=True)).to_have_attribute(
-        "href", "/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join"
-    )
-    expect(page.get_by_label("Short bio")).to_have_count(0)
+    for dark in (False, True):
+        _theme(page, dark)
+        _shot(page, f"landing-signed-out-{'dark' if dark else 'light'}", width)
+
+    _open(page, live_server, CHOICE)
+    _expect_chooser(page)
+    expect(page.locator("main form")).to_have_count(0)
     _no_sideways_scroll(page)
     assert_accessible_page(page, f"slack.join.signin.{width}")
-    panel.scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"join-signed-out-{width}.png"))
+    for dark in (False, True):
+        _theme(page, dark)
+        _shot(page, f"chooser-signed-out-{'dark' if dark else 'light'}", width)
+
+    # Each method asks for an account before anything else, and comes back.
+    for path in (VOUCH, LINKEDIN):
+        _open(page, live_server, path)
+        _at(page, "/accounts/login/")
+        assert parse_qs(urlsplit(page.url).query).get("next") == [path], page.url
 
 
 @pytest.mark.parametrize("width", WIDTHS)
 def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, width):
+    """The editor is prefilled from the profile, a refused save keeps what was
+    typed, saving returns to the vouch link, and Account settings reads it all
+    back (the old join form's contract, one source of truth)."""
     user = _person(
         f"slack-profile-{width}",
-        about_me="I build synthetic pipelines",
         linkedin_url="https://www.linkedin.com/in/synthetic-person/",
         company_name="Synthetic Corp",
     )
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, user)
-    page.goto(live_server.url + "/slack")
-    page.locator(".slack-hero-actions").get_by_role("link", name="Join Slack", exact=True).click()
-    expect(page).to_have_url(f"{live_server.url}/slack?join=1#join")
-    panel = page.locator('[data-slack-join="form"]')
-    expect(panel.get_by_role("heading", name="Complete your profile", level=2)).to_be_visible()
-    expect(page.get_by_label("Short bio")).to_have_value("I build synthetic pipelines")
-    expect(page.get_by_label("LinkedIn profile URL")).to_have_value(
+    _open(page, live_server, VOUCH)
+    # A profile without a bio is what the step is for.
+    expect(_one_more_step(page)).to_be_visible()
+    _complete_profile_control(page).click()
+    page.wait_for_load_state()
+    _at(page, "/accounts/welcome/")
+
+    form = _profile_form(page)
+    # The editor is prefilled from the profile; the bio is the one gap, and it
+    # is the point of the return (first on the page, focused).
+    expect(form.locator('[name="linkedin_url"]')).to_have_value(
         "https://www.linkedin.com/in/synthetic-person/"
     )
-    expect(page.get_by_label("GitHub profile URL")).to_be_visible()
-    consent = panel.locator('[name="public_profile_consent"]')
-    expect(consent).not_to_be_checked()
-    expect(
-        panel.locator('[name="slack_profile_url"], [name="post_url"], [name="share_linkedin"]')
-    ).to_have_count(0)
-    title_box = panel.get_by_role("heading", level=2).bounding_box()
-    form_box = panel.locator("form").bounding_box()
-    assert title_box and form_box
-    assert abs(title_box["x"] - form_box["x"]) <= 1
-    assert title_box["y"] + title_box["height"] <= form_box["y"]
-    for absent in ("Who are you?", "Where do you work or study?", "Email"):
-        expect(page.get_by_label(absent, exact=True)).to_have_count(0)
-    _no_sideways_scroll(page)
+    expect(form.locator('[name="company_name"]')).to_have_value("Synthetic Corp")
+    expect(form.locator('[name="about_me"]')).to_have_value("")
+    expect(page.locator("main").get_by_text("Add links (optional)", exact=True)).to_be_visible()
     assert_accessible_page(page, f"slack.profile-step.{width}")
-    panel.scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"join-form-prefilled-{width}.png"))
-    _shot(page, "join-form-prefilled-full", width)
+    _shot(page, "editor-prefilled", width)
 
-    # A failed submit stays on /slack with the errors and the typed values.
-    x_profile = panel.locator('[name="x_url"]')
-    x_profile.fill("https://example.com/not-x")
-    panel.get_by_role("button", name="Request access", exact=True).click()
-    expect(page.locator(".a11y-error-summary")).to_be_visible()
-    expect(x_profile).to_have_value("https://example.com/not-x")
-    expect(
-        panel.locator(".a11y-error").get_by_text(
-            "Confirm that Slack members can see your vouch profile."
-        )
-    ).to_be_visible()
-    expect(panel.locator('.a11y-error-summary a[href="#id_public_profile_consent"]')).to_have_text(
-        "Confirm that Slack members can see your vouch profile."
-    )
-    assert "/slack?join=1" in page.url
-    _no_sideways_scroll(page)
-    page.locator('[data-slack-join="form"]').scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"join-form-error-{width}.png"))
+    # A refused save keeps what was typed: the bio is required on this return
+    # (it is what members read behind the link), the links are optional and
+    # stay folded until asked for. The server answers the refused save with
+    # the page's own error summary -- the site's one error presentation, and
+    # the reason every site form skips the browser's validation -- so the
+    # editor submits with ``novalidate`` instead of tripping a native bubble.
+    form.evaluate("el => el.setAttribute('novalidate', '')")
+    name = form.locator('[name="certificate_name"]')
+    name.fill("Synthetic Public Name")
+    form.get_by_role("button", name=re.compile("save", re.I)).click()
+    page.wait_for_load_state()
+    expect(_error_summary(page)).to_be_visible()
+    expect(name).to_have_value("Synthetic Public Name")
+    _shot(page, "editor-error", width)
 
-    x_profile.fill("https://twitter.com/synth_person?ref=example")
-    page.get_by_label("GitHub profile URL").fill("https://github.com/synth-person")
-    page.get_by_label("Personal website").fill("https://synthetic.example/")
-    consent.check()
-    # The three community-rules boxes are mandatory: one left unticked blocks the request.
-    rules = [
-        panel.locator(f'[name="{n}"]')
-        for n in ("rules_guidelines", "rules_asking", "rules_promotion")
-    ]
-    for box in rules[:2]:
-        box.check()
-    panel.get_by_role("button", name="Request access", exact=True).click()
-    expect(
-        panel.locator(".a11y-error").get_by_text(
-            "Confirm that you have read the rules for promoting"
-        )
-    ).to_be_visible()
-    _shot(page, "rules-error", width)
-    assert not Application.objects.filter(user=user).exists()
-    for box in rules:
-        box.check()
-    page.locator('[data-slack-join="form"]').get_by_role(
-        "button", name="Request access", exact=True
-    ).click()
-    expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
-    _shot(page, "request-pending", width)
-    application = Application.objects.get(user=user)
-    assert application.state == Application.State.PENDING
+    # The name identifies the person to members and the bio is what they read;
+    # both are required, and a bare domain gets its scheme on save.
+    saved = _fill_profile_form(page, form)
+    assert saved.get("about_me") == BIO
+    _save_profile_form(page, form)
+    _at(page, VOUCH)
+
+    # Read back from the profile, then from Account settings.
     profile = LearnerProfile.objects.get(user=user)
-    assert profile.about_me == "I build synthetic pipelines"
-    assert profile.github_url == "https://github.com/synth-person"
-
-    page.goto(live_server.url + "/slack?join=1#join")
-    expect(page.locator('[data-slack-join="application"]')).to_be_visible()
-    _no_sideways_scroll(page)
-    page.locator('[data-slack-join="application"]').scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"join-has-request-{width}.png"))
-
+    assert profile.about_me == BIO
+    assert profile.personal_website_url == "https://synthetic.example/"
     page.goto(live_server.url + "/accounts/settings/")
-    expect(page.get_by_label("X profile URL")).to_have_value("https://x.com/synth_person")
+    expect(page.locator("#id_about_me")).to_have_value(BIO)
     expect(page.locator("#id_personal_website_url")).to_have_value("https://synthetic.example/")
     _no_sideways_scroll(page)
-    page.get_by_label("X profile URL").scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"settings-x-field-{width}.png"))
+    _shot(page, "settings-reads-back", width)
+
+    # The step is gone; the one form remains, and consent is not optional.
+    page.goto(live_server.url + VOUCH)
+    expect(_one_more_step(page)).to_have_count(0)
+    _press(page, _form_of(page, GET_VOUCH_LINK), GET_VOUCH_LINK)
+    expect(_error_summary(page)).to_be_visible()
+    assert not Application.objects.filter(user=user).exists()
+    _shot(page, "consent-error", width)
+    _get_vouch_link(page)
+
+    application = Application.objects.get(user=user)
+    assert application.state == Application.State.PENDING
+    assert application.vouch_profile_consented_at is not None
+    assert profile.about_me == BIO
+    _shot(page, "request-pending", width)
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -240,14 +287,19 @@ def test_existing_member_sees_workspace_access(page: Page, live_server, settings
     )
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, user)
-    page.goto(live_server.url + "/slack?join=1#join")
-    expect(page.get_by_role("heading", name="You're already in Slack", level=2)).to_be_visible()
+    # The chooser hands a current member to the request page, which is the
+    # workspace-access page: no questionnaire, nothing written or sent.
+    _open(page, live_server, CHOICE)
+    _at(page, "/community/slack/")
+    expect(page.get_by_role("heading", name="You're already in Slack")).to_be_visible()
     expect(page.get_by_role("link", name="Open Slack", exact=True)).to_have_attribute(
         "href", WORKSPACE_URL
     )
     expect(page.get_by_label("Short bio")).to_have_count(0)
+    expect(page.get_by_role("link", name="Invite someone you know")).to_be_visible()
+    assert not Application.objects.filter(user=user).exists()
     _no_sideways_scroll(page)
     assert_accessible_page(page, f"slack.already-member.{width}")
-    page.locator('[data-slack-join="member"]').scroll_into_view_if_needed()
-    page.screenshot(path=str(SCREENSHOTS / f"join-already-member-{width}.png"))
-    assert not Application.objects.filter(user=user).exists()
+    for dark in (False, True):
+        _theme(page, dark)
+        _shot(page, f"already-member-{'dark' if dark else 'light'}", width)

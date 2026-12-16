@@ -3,13 +3,17 @@
 Two journeys with synthetic ``dev+...@dtcdev.click`` visitors, at desktop and
 phone widths:
 
-* a direct Slack visitor opens ``/community/slack/``, answers the entrance
-  questionnaire, checks their email, opens the emailed link (the page asks
-  for one click) and lands back on their pending Slack request;
+* a direct Slack visitor opens ``/community/slack/`` and is sent to the
+  method chooser (``/community/slack/join/``); picking the vouch method sends
+  a signed-out visitor to sign in and back to that method's own page. There
+  the "One more step" opens the community profile every member edits, the
+  one form asks the three community rules and the consent to show the
+  profile, and an unverified account confirms the emailed link and lands on
+  the pending Slack request with the consent already recorded;
 * a newsletter reader types an address into the newsletter form, lands on the
   questionnaire, ticks the explicit consent box, confirms, and sees the
-  result with the **Join DataTalks.Club Slack** button (W2b: the signup is
-  queued through the form's one Relay pipeline);
+  result with the **Join DataTalks.Club Slack** button, which opens the
+  chooser (W2b: the signup is queued through the form's one Relay pipeline);
 * an event visitor registers with the event page's email form, answers the
   questionnaire, confirms, and lands on the event page registered (W2b);
 * a worksheet visitor submits the worksheet form, answers the questionnaire,
@@ -25,6 +29,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from community_base.mail.backends.ses_local import render_delivery
@@ -77,21 +82,35 @@ def _email_shot(page: Page, purpose: str, email: str, name: str, width: int) -> 
 
 @pytest.mark.parametrize("width", [1440, 390])
 def test_unverified_member_confirms_then_returns_to_their_request(page: Page, live_server, width):
-    """Slack joins only on /slack (intake 2955fb98): sign in, complete the
-    profile, confirm the account email through the shared link, land on the
-    request."""
+    """Slack joins only through the method chooser (#670): pick the vouch
+    method, complete the community profile where every member edits it, open
+    the request with the rules and the sharing consent, confirm the account
+    email through the shared link and land on the request, consent recorded."""
 
     from allauth.account.models import EmailAddress
     from django.conf import settings as django_settings
     from django.test import Client
+
+    from slack_access.models import RulesAcknowledgement
 
     email = f"dev+onboarding-slack-{width}@dtcdev.click"
     user = User.objects.create_user(username=f"onboarding-slack-{width}", email=email)
     EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(live_server.url + "/community/slack/")
-    expect(page).to_have_url(re.compile(r"/slack\?join=1#join$"))
-    expect(page.locator('[data-slack-join="signin"]')).to_be_visible()
+    # A visitor goes to the method chooser (/community/slack/join/), which
+    # offers each method on its own page and asks nothing itself.
+    expect(page).to_have_url(re.compile(r"/community/slack/join/$"))
+    for method in ("vouch", "linkedin", "code"):
+        link = page.locator("main").locator(f'a[href="/community/slack/join/{method}/"]')
+        expect(link).to_be_visible()
+    expect(page.locator("main form")).to_have_count(0)
+    # The vouch method sends a visitor to sign in and back to that method.
+    page.locator("main").locator('a[href="/community/slack/join/vouch/"]').click()
+    expect(page).to_have_url(re.compile(r"/accounts/login/\?next="))
+    assert parse_qs(urlsplit(page.url).query).get("next") == ["/community/slack/join/vouch/"], (
+        page.url
+    )
 
     client = Client()
     client.force_login(user)
@@ -105,27 +124,56 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
             }
         ]
     )
-    # A fresh load (the redirect already left the browser on this URL).
-    page.goto(live_server.url + "/slack?join=1")
-    panel = page.locator('[data-slack-join="form"]')
-    panel.get_by_role("button", name="Request access", exact=True).click()
+    # The account has no community profile yet: the "One more step" comes
+    # before any link, and nothing is asked or shared before it is done.
+    page.goto(live_server.url + "/community/slack/join/vouch/")
+    expect(page.get_by_role("heading", name="One more step")).to_be_visible()
+    step = page.get_by_role("link", name="Complete community profile")
+    expect(step).to_be_visible()
+    expect(page.get_by_role("heading", name="Your vouch link")).to_have_count(0)
+    expect(page.locator('[name="public_profile_consent"]')).to_have_count(0)
+    assert not Application.objects.exists()
+    _shot(page, "one-more-step", width)
+
+    # The step's one action opens the community profile every member edits.
+    step.click()
+    expect(page).to_have_url(re.compile(r"/accounts/welcome/"))
+    # The bio the step asked for, led by it, plus the details the editor
+    # requires before it saves.
+    page.get_by_label("Name").fill("Synthetic Person")
+    country = page.get_by_label("Country")
+    country.fill("Germany")
+    option = page.locator(".country-combobox-option").filter(has_text="Germany").first
+    if option.count() and option.is_visible():
+        option.click()
+    else:
+        country.press("Enter")  # The widget commits its active option on Enter.
+    expect(country).to_have_value("Germany")
+    page.get_by_label("Role").select_option("data_engineer")
+    page.get_by_label("About me").fill("I build synthetic dashboards")
+    page.get_by_label("LinkedIn URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
+    _shot(page, "community-profile", width)
+    page.get_by_role("button", name="Save and continue").click()
+    expect(page).to_have_url(re.compile(r"/community/slack/join/vouch/(#.*)?$"))
+
+    # The one form: the rules and the consent. The old request-page profile
+    # editor is gone, and nothing opens without the boxes ticked.
+    expect(page.get_by_label("Short bio")).to_have_count(0)
+    page.get_by_role("button", name="Get my vouch link").click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
-    _shot(page, "questionnaire-errors", width)
-    page.get_by_label("Short bio").fill("I build synthetic dashboards")
-    page.get_by_label("LinkedIn profile URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
-    panel.locator('[name="public_profile_consent"]').check()
+    _shot(page, "vouch-form-errors", width)
+    assert not Application.objects.exists()
     for rule in ("rules_guidelines", "rules_asking", "rules_promotion"):
-        panel.locator(f'[name="{rule}"]').check()
-    _shot(page, "questionnaire", width)
-    page.locator('[data-slack-join="form"]').get_by_role(
-        "button", name="Request access", exact=True
-    ).click()
+        page.locator(f'[name="{rule}"]').check()
+    page.locator('[name="public_profile_consent"]').check()
+    _shot(page, "vouch-form", width)
+    page.get_by_role("button", name="Get my vouch link").click()
 
     expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
     assert_accessible_page(page, f"onboarding.sent.{width}")
     _shot(page, "check-your-email", width)
     expect(page.get_by_role("link", name="Start again")).to_have_attribute(
-        "href", "/slack?join=1#join"
+        "href", "/community/slack/join/"
     )
     assert not Application.objects.exists()
     _email_shot(page, services.VERIFY_PURPOSE, email, "email-verify", width)
@@ -140,10 +188,22 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     _shot(page, "slack-request", width)
     application = Application.objects.get(user__email=email)
     assert application.state == Application.State.PENDING
+    # The profile details live on the community profile, and the consent
+    # travelled with the request: members already see this profile.
     profile = LearnerProfile.objects.get(user=application.user)
     assert profile.about_me == "I build synthetic dashboards"
     assert profile.linkedin_url == "https://www.linkedin.com/in/synthetic-analyst/"
+    assert application.vouch_profile_consented_at is not None
+    assert application.vouch_bio == "I build synthetic dashboards"
+    assert RulesAcknowledgement.objects.filter(user=application.user).exists()
     _email_shot(page, services.FOLLOWUP_PURPOSE, email, "email-followup-slack", width)
+
+    # Back on the vouch page the link is ready: the consent was recorded once,
+    # with the request, so no second form and no editor step come back.
+    page.goto(live_server.url + "/community/slack/join/vouch/")
+    expect(page.get_by_role("heading", name="Your vouch link")).to_be_visible()
+    expect(page.get_by_role("heading", name="One more step")).to_have_count(0)
+    expect(page.locator('[name="public_profile_consent"]')).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -181,7 +241,7 @@ def test_newsletter_signup_goes_through_onboarding(page: Page, live_server, sett
     result = page.get_by_text(re.compile("subscribed to the weekly DataTalks.Club newsletter"))
     expect(result).to_be_visible()
     join = page.get_by_role("link", name="Join DataTalks.Club Slack", exact=True)
-    expect(join).to_have_attribute("href", "/slack?join=1#join")
+    expect(join).to_have_attribute("href", "/community/slack/join/")
     assert_accessible_page(page, f"onboarding.done.newsletter.{width}")
     _shot(page, "result-newsletter", width)
     # The one newsletter pipeline: the queued Relay signup (its welcome email

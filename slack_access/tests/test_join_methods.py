@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models.learner_profile import LearnerProfile
+from slack_access import shared_links
 from slack_access.models import (
     Application,
     LinkedInEvidence,
@@ -281,17 +282,151 @@ class VouchMethodTests(JoinPagesTests):
         # The LinkedIn method needs no profile step.
         self.assertNotContains(self.client.get(LINKEDIN_PAGE), "One more step")
 
-    def test_a_consented_request_without_a_bio_shows_the_step_above_its_link(self):
-        # A consent recorded on an empty profile shows what it approved
-        # (nothing yet): the step sits above the working link, never instead
-        # of it.
+    def test_a_grandfathered_consent_keeps_its_link_and_refuses_a_new_one(self):
+        # A consent recorded before the bio gate (or on an empty profile)
+        # keeps its working link; the step sits above it, never instead of it.
         LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
-        self.assertEqual(self.client.post(VOUCH_PAGE, {**RULES, **CONSENT}).status_code, 302)
+        from slack_access import services
+
+        application = services.apply(self.applicant, sponsor=None)
+        shared_links.consent(self.applicant)
+        before = shared_links.approved_values(application).get("about_me", "")
+        self.assertEqual(before, "")
+
         page = self.client.get(VOUCH_PAGE)
         self.assertEqual(page.context["state"], "ready")
         self.assertContains(page, "One more step")
         self.assertContains(page, "data-vouch-copy")
+        self.assertContains(page, f"/community/slack/vouch/{application.vouch_key}/")
         self.assertNotContains(page, 'name="public_profile_consent"')
+
+        # A direct consent POST without a bio is refused: the record and its
+        # timestamp stay as they were.
+        response = self.client.post(VOUCH_PAGE, CONSENT)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["state"], "ready")
+        application.refresh_from_db()
+        self.assertEqual(
+            application.vouch_profile_consented_at,
+            shared_links.approved_values(application) and application.vouch_profile_consented_at,
+        )
+        self.assertFalse(RulesAcknowledgement.objects.filter(user=self.applicant).exists())
+
+    def test_a_direct_post_without_a_bio_opens_nothing(self):
+        # The GET gates, and so does the POST: no request, no acknowledgement,
+        # no consent record -- only "One more step".
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        response = self.client.post(VOUCH_PAGE, {**RULES, **CONSENT})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["state"], "step")
+        self.assertContains(response, "One more step")
+        self.assertNotContains(response, 'name="public_profile_consent"')
+        self.assertEqual(self.applications(), 0)
+        self.assertFalse(RulesAcknowledgement.objects.filter(user=self.applicant).exists())
+
+    def test_a_consent_post_without_a_bio_is_refused_for_a_switching_request(self):
+        # A request opened by another method (no bio yet) cannot gain the
+        # vouch consent by a direct POST either.
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        self.assertEqual(self.client.post(LINKEDIN_PAGE, RULES).status_code, 302)
+        self.assertEqual(self.applications(), 1)
+        response = self.client.post(VOUCH_PAGE, CONSENT)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["state"], "step")
+        self.assertIsNone(Application.objects.get(user=self.applicant).vouch_profile_consented_at)
+
+        # Completing the bio in the canonical editor unblocks the same POST.
+        LearnerProfile.objects.filter(user=self.applicant).update(
+            about_me="A synthetic applicant builds data pipelines."
+        )
+        self.assertEqual(self.client.post(VOUCH_PAGE, CONSENT).status_code, 302)
+        self.assertIsNotNone(
+            Application.objects.get(user=self.applicant).vouch_profile_consented_at
+        )
+
+    def test_the_welcome_return_requires_only_the_bio_and_returns_to_the_link(self):
+        # The scratch journey POSTs the profile editor with the bio alone:
+        # the course fields are not required there, and the save returns to
+        # the vouch link, not to the home page.
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        return_url = f"{VOUCH_PAGE}#vouch-link"
+        page = self.client.get(VOUCH_PAGE)
+        welcome_url = page.context["profile_form_url"]
+        # The one action is the canonical account_welcome editor, carrying the
+        # vouch link -- fragment included -- as its return address.
+        editor = urlsplit(welcome_url)
+        self.assertEqual(editor.path, reverse("account_welcome"))
+        self.assertEqual(parse_qs(editor.query), {"next": [return_url]})
+        editor_page = self.client.get(welcome_url)
+        self.assertEqual(editor_page.status_code, 200)
+        self.assertContains(editor_page, "About me")
+
+        refused = self.client.post(
+            "/accounts/welcome/", {"next": return_url, "certificate_name": "Synthetic Applicant"}
+        )
+        self.assertEqual(refused.status_code, 200)
+        self.assertContains(refused, "This field is required")
+        self.assertContains(refused, "About me")
+        self.assertFalse(RulesAcknowledgement.objects.filter(user=self.applicant).exists())
+
+        response = self.client.post(
+            "/accounts/welcome/",
+            {
+                "about_me": "Bio from the canonical editor",
+                "certificate_name": "Synthetic Applicant",
+                "next": return_url,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], return_url)
+        self.assertEqual(
+            LearnerProfile.objects.get(user=self.applicant).about_me,
+            "Bio from the canonical editor",
+        )
+        # Back on the method page, the profile counts as complete.
+        self.assertEqual(self.client.get(VOUCH_PAGE).context["state"], "form")
+
+    def test_the_welcome_return_never_drops_private_fields(self):
+        LearnerProfile.objects.update_or_create(
+            user=self.applicant,
+            defaults={
+                "about_me": "",
+                "company_name": "Private Company",
+                "country": "Germany",
+                "registration_role": "DE",
+            },
+        )
+        return_url = f"{VOUCH_PAGE}#vouch-link"
+        response = self.client.post(
+            "/accounts/welcome/",
+            {
+                "about_me": "Only the bio",
+                "certificate_name": "Synthetic Applicant",
+                "next": return_url,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        profile = LearnerProfile.objects.get(user=self.applicant)
+        self.assertEqual(
+            (profile.company_name, profile.country, profile.registration_role, profile.about_me),
+            ("Private Company", "Germany", "DE", "Only the bio"),
+        )
+
+    def test_the_welcome_return_reports_invalid_social_urls(self):
+        LearnerProfile.objects.filter(user=self.applicant).update(about_me="")
+        response = self.client.post(
+            "/accounts/welcome/",
+            {
+                "about_me": "A bio",
+                "linkedin_url": "not-a-url",
+                "next": f"{VOUCH_PAGE}#vouch-link",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Enter a valid URL")
+        self.assertContains(response, "Add links (optional)")
+        self.assertIsNone(LearnerProfile.objects.get(user=self.applicant).linkedin_url)
+        self.assertIsNone(Application.objects.filter(user=self.applicant).first())
 
     def test_a_member_invitation_is_carried_into_the_request(self):
         token = signing.dumps(self.membership.pk, salt="slack-member-invite")

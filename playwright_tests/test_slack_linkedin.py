@@ -1,4 +1,11 @@
-"""#670: the /slack approval copy and the LinkedIn ownership route, end to end in a browser."""
+"""#670: the /slack approval copy and the LinkedIn ownership route, end to end in a browser.
+
+The join entry is the method chooser (``/community/slack/join/``) and each
+method lives on its own page: ``join/linkedin/`` holds the post template and
+its review form, and ``join/vouch/`` asks the consent that shows the community
+profile behind the ready-to-copy vouch link. These tests follow the applicant,
+the reviewer and the member through those pages.
+"""
 
 import re
 from pathlib import Path
@@ -21,6 +28,8 @@ pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "w5-slack-linkedin"
 POST = "https://www.linkedin.com/posts/synthetic-person_dtc-activity-7100000000000000000-abcd"
 PROFILE = "https://www.linkedin.com/in/synthetic-person/"
+BIO = "I build synthetic data pipelines and help other learners debug their projects."
+VOUCH_METHOD = "/community/slack/join/vouch/"
 
 
 def _person(name, *, staff=False):
@@ -116,17 +125,20 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     )
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, applicant)
-    # No request yet: /community/slack/ sends the person to the Join Slack
-    # section on /slack, where the request form lives (intake 2955fb98).
+    # No request yet: the old Join Slack entry lands on the method chooser
+    # (#670); an entry marker alone carries no link context.
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
-    expect(page).to_have_url(re.compile(r"/slack\?join=1#join$"))
+    expect(page).to_have_url(re.compile(re.escape(live_server.url + "/community/slack/join/")))
     _shot(page, f"{width}-application-no-request")
     services.apply(applicant)
+    # The request page shows the request's status; the LinkedIn method's own
+    # page holds the post template and its review form.
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     expect(
         page.get_by_text("The community team reviews applications once a day.").first
     ).to_be_visible()
+    _goto(page, live_server, live_server.url + reverse("slack-access:join-linkedin"))
     expect(page.get_by_text("Tell us about yourself to request access")).to_have_count(0)
     application = Application.objects.get(user=applicant)
     code = application.linkedin_evidence.code
@@ -186,7 +198,7 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     assert LinkedInEvidence.objects.get(application=application).reviewed_by == staff
 
     _sign_in(page, live_server, applicant)
-    _goto(page, live_server, live_server.url + reverse("slack-access:application"))
+    _goto(page, live_server, live_server.url + reverse("slack-access:join-linkedin"))
     expect(page.get_by_role("button", name="Join DataTalks.Club Slack", exact=True)).to_be_visible()
 
 
@@ -300,13 +312,30 @@ def test_member_invitation_retains_explicit_acknowledgement(page, live_server, w
 def test_share_the_pending_application_vouch_link(page, live_server, width, dark):
     applicant = _person(f"slack-share-{width}")
     application = services.apply(applicant)
-    LearnerProfile.objects.update_or_create(user=applicant, defaults={"dark_mode": dark})
+    LearnerProfile.objects.update_or_create(
+        user=applicant, defaults={"dark_mode": dark, "about_me": BIO}
+    )
     page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     _sign_in(page, live_server, applicant)
-    _goto(page, live_server, live_server.url + reverse("slack-access:application"))
     url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
     theme = "dark" if dark else "light"
+    # The consent is asked on the vouch method's page: it is what members read.
+    _goto(page, live_server, live_server.url + VOUCH_METHOD)
+    consent_form = (
+        page.locator("form").filter(has=page.get_by_role("button", name="Get my vouch link")).first
+    )
+    consent = consent_form.locator('[name="public_profile_consent"]')
+    expect(consent).to_be_visible()
+    expect(consent).not_to_be_checked()
+    expect(page.get_by_role("heading", name="Your vouch link")).to_have_count(0)
+    consent.check()
+    consent_form.get_by_role("button", name="Get my vouch link").click()
+    expect(page).to_have_url(
+        re.compile(re.escape(live_server.url + VOUCH_METHOD) + r"(?:#vouch-link)?$")
+    )
+    application.refresh_from_db()
+    assert application.vouch_profile_consented_at is not None
     expect(page.locator("body")).to_have_attribute("data-dark-mode", str(dark).lower())
     fallback = page.get_by_label("Your vouch link")
     expect(fallback).to_have_value(url)
@@ -343,17 +372,23 @@ def test_share_the_pending_application_vouch_link(page, live_server, width, dark
     # Sharing publishes the link only: no answer, and no single-use invitation.
     expect(page.locator("main")).not_to_contain_text("Private")
     expect(page.locator('input[name="action"][value="redeem"]')).to_have_count(0)
-    # One primary action on the page, and the copy controls are not it.
-    expect(page.get_by_role("button", name="Submit for review")).to_be_visible()
+    # The copy controls are the page's only actions, and neither is a primary CTA.
+    actions = page.locator("main").get_by_role("button")
+    expect(actions).to_have_count(2)
+    for action in actions.all():
+        assert "cta-secondary" in (action.get_attribute("class") or "")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
     _shot(page, f"{width}-{theme}-application-share-post")
-    # The shared link opens the vouch page, which shows none of the answers.
+    # The shared link opens the vouch page, which shows the approved profile.
     page.goto(url)
-    expect(page.get_by_role("heading", name="Your vouch profile")).to_be_visible()
+    expect(
+        page.get_by_role("heading", name="Your community profile as members see it")
+    ).to_be_visible()
+    expect(page.locator("main").get_by_text(BIO)).to_be_visible()
     expect(page.get_by_role("note")).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("Private")
-    _goto(page, live_server, live_server.url + reverse("slack-access:application"))
+    _goto(page, live_server, live_server.url + VOUCH_METHOD)
     page.evaluate(
         "() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }"
     )
@@ -377,12 +412,24 @@ def test_share_the_pending_application_vouch_link(page, live_server, width, dark
 def test_pending_vouch_link_is_selectable_without_javascript(new_context, live_server):
     applicant = _person("slack-share-no-js")
     application = services.apply(applicant)
+    LearnerProfile.objects.update_or_create(user=applicant, defaults={"about_me": BIO})
     url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
     context = new_context(java_script_enabled=False, viewport={"width": 360, "height": 800})
     page = context.new_page()
     _sign_in(page, live_server, applicant)
-    _goto(page, live_server, live_server.url + reverse("slack-access:application"))
+    # The consent is asked on the method page and answers without JavaScript.
+    _goto(page, live_server, live_server.url + VOUCH_METHOD)
+    consent = page.locator('[name="public_profile_consent"]')
+    expect(consent).to_be_visible()
+    expect(page.get_by_role("button", name="Copy vouch link")).to_have_count(0)
+    consent.check()
+    page.get_by_role("button", name="Get my vouch link").click()
     fallback = page.get_by_label("Your vouch link")
     expect(fallback).to_be_visible()
     expect(fallback).to_have_value(url)
+    # No script added a copy button: the field itself is the selectable link.
     expect(page.get_by_role("button", name="Copy vouch link")).to_have_count(0)
+    page.get_by_text("Sample post to ask for a vouch", exact=True).click()
+    expect(page.locator("blockquote[data-copy-value]")).to_contain_text(url)
+    application.refresh_from_db()
+    assert application.vouch_profile_consented_at is not None

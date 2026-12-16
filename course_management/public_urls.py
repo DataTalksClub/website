@@ -67,11 +67,12 @@ def public_route_url(route_name, route_kwargs=None):
 
 
 def slack_join_url() -> str:
-    """The Join Slack section of the public /slack page every confirmation email's
-    button opens (issue #670; intake 2955fb98).
+    """The Slack join method chooser every confirmation email's button opens
+    (issue #670).
 
-    Never a Slack URL. For a person without a request it is the profile step
-    that opens the request; staff approval sends the separate invitation.
+    Never a Slack URL. For a person without a request it is the method
+    chooser, then the method's own page; staff approval sends the separate
+    invitation.
     """
 
-    return f"{public_url(reverse('slack'))}?join=1#join"
+    return f"{public_url('/community/slack/join/')}"

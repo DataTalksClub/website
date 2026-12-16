@@ -637,7 +637,19 @@ class AboutYouForm(forms.ModelForm):
         ),
     )
 
-    def __init__(self, *args, ask_newsletter=False, **kwargs):
+    #: The course-only fields the Slack vouch return does not ask for: a vouch
+    #: link needs the person's bio, not their course details.  The community
+    #: name stays required either way: it identifies the person to members.
+    VOUCH_OPTIONAL_COURSE_FIELDS = ("country", "registration_role")
+
+    def __init__(
+        self,
+        *args,
+        ask_newsletter=False,
+        course_fields_required=True,
+        require_bio=False,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         # The signup-onboarding email consent: asked only on that step
         # (accounts/services/newsletter_consent.py).
@@ -646,8 +658,13 @@ class AboutYouForm(forms.ModelForm):
         # The learner-profile gate's required set: registration cannot go
         # ahead without these, so the form that completes the profile asks
         # for them.  Everything else saves if present.
+        required = set(REQUIRED_PROFILE_FIELDS)
+        if not course_fields_required:
+            required -= set(self.VOUCH_OPTIONAL_COURSE_FIELDS)
+        if require_bio:
+            required.add("about_me")
         for field_name in self.fields:
-            self.fields[field_name].required = field_name in REQUIRED_PROFILE_FIELDS
+            self.fields[field_name].required = field_name in required
         if "newsletter" in self.fields:
             self.fields["newsletter"].required = True
             self.fields["newsletter"].initial = False

@@ -1,6 +1,16 @@
-"""Partner codes: Studio create/disable through the browser, and the public link."""
+"""Partner codes: Studio create/disable through the browser, and the public link.
 
+The public link lands on the Slack join method chooser
+(``/community/slack/join/``, #670) with the code as ``?partner=``, signed out
+and signed in alike; the chooser offers each method on its own page and the
+method pages carry the code through sign-in into the request.
+"""
+
+from __future__ import annotations
+
+import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -11,6 +21,7 @@ from django.test import Client
 from django.urls import reverse
 from playwright.sync_api import expect
 
+from courses.models.learner_profile import LearnerProfile
 from partners.models import PartnerCode
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
@@ -94,33 +105,45 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
         assert label == '"Redemptions"', label
     _shot(page, "studio-list", width)
 
-    # The public link remembers the code and opens the Join Slack section of
-    # /slack with it (intake 2955fb98). Signed out there is no anonymous form:
-    # sign-in and sign-up carry the code back. Signed in, the profile step
-    # shows the code prefilled.
+    # The public link remembers the code and opens the method chooser with it
+    # (#670). Signed out the chooser is a choice, not a form: every method's
+    # own link carries the code, and picking one asks sign-in to come back to
+    # that method. Signed in, the member's method page shows the code and
+    # carries it into the request's own form.
     visitor = page.context.browser.new_context(viewport={"width": width, "height": 900})
     try:
         public = visitor.new_page()
         public.goto(live_server.url + "/p/acme-corp/")
-        assert public.url.endswith("/slack?join=1&partner=ACME-CORP#join"), public.url
-        panel = public.locator('[data-slack-join="signin"]')
-        expect(panel).to_be_visible()
-        expect(panel.get_by_role("link", name="Sign in", exact=True)).to_have_attribute(
-            "href",
-            "/accounts/login/?next=%2Fslack%3Fjoin%3D1%26partner%3DACME-CORP%23join",
-        )
-        expect(public.locator("form[data-onboarding-form]")).to_have_count(0)
-        panel.scroll_into_view_if_needed()
+        landed = urlsplit(public.url)
+        assert landed.path == "/community/slack/join/", public.url
+        assert parse_qs(landed.query) == {"partner": ["ACME-CORP"]}, public.url
+        expect(public.locator("main form")).to_have_count(0)
+        for method in ("vouch", "linkedin", "code"):
+            link = public.locator("main").locator(
+                f'a[href="/community/slack/join/{method}/?partner=ACME-CORP"]'
+            )
+            expect(link).to_be_visible()
         SCREENSHOTS.mkdir(parents=True, exist_ok=True)
         public.screenshot(path=SCREENSHOTS / f"public-join-signed-out-{width}.png")
 
-        _sign_in(public, live_server, _member(f"partner-visitor-{width}"))
-        public.goto(live_server.url + "/slack?join=1&partner=ACME-CORP#join")
-        # Same document apart from the fragment, so reload to send the new cookie.
-        public.reload()
-        form = public.locator('[data-slack-join="form"]')
-        expect(form.get_by_text("Partner code: ACME-CORP")).to_be_visible()
-        expect(form.locator('input[name="partner"]')).to_have_value("ACME-CORP")
+        # The vouch method sends the visitor to sign in and back to that
+        # method, code included.
+        public.locator("main").locator(
+            'a[href="/community/slack/join/vouch/?partner=ACME-CORP"]'
+        ).click()
+        expect(public).to_have_url(re.compile(r"/accounts/login/\?next="))
+        assert parse_qs(urlsplit(public.url).query).get("next") == [
+            "/community/slack/join/vouch/?partner=ACME-CORP"
+        ], public.url
+
+        visitor_member = _member(f"partner-visitor-{width}")
+        LearnerProfile.objects.create(
+            user=visitor_member, about_me="I build synthetic dashboards at Acme Corp."
+        )
+        _sign_in(public, live_server, visitor_member)
+        public.goto(live_server.url + "/community/slack/join/vouch/?partner=ACME-CORP")
+        expect(public.locator("main")).to_contain_text("Partner code: ACME-CORP")
+        expect(public.locator('form input[name="partner"]')).to_have_value("ACME-CORP")
 
         code = PartnerCode.objects.get(code="ACME-CORP")
         page.goto(live_server.url + reverse("studio:partner-code-detail", args=[code.public_id]))

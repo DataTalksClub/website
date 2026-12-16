@@ -97,8 +97,19 @@ class SlackPostRoundTripTests(TestCase):
 
     def test_join_post_creates_the_request_within_budget(self):
         # The request is opened on the vouch method's page (#670), through the
-        # onboarding engine; no page takes a questionnaire any more.
+        # onboarding engine; no page takes a questionnaire any more.  The
+        # vouch link waits for the community profile's bio: without it the
+        # page answers with "One more step" and writes nothing.
         self.client.force_login(self.applicant)
+        response = self.client.post(VOUCH, CONSENT)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Complete community profile")
+        self.assertFalse(Application.objects.filter(user=self.applicant).exists())
+        # The bio completes the community profile: the same POST now opens
+        # the request through the engine and returns to the page, keeping the
+        # link's context (the create path has no #vouch-link anchor; the
+        # consent-again path keeps it).
+        LearnerProfile.objects.create(user=self.applicant, about_me="Data engineer")
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.post(VOUCH, CONSENT)
         self.assertEqual(response["Location"], VOUCH)
@@ -111,7 +122,9 @@ class SlackPostRoundTripTests(TestCase):
             list(Decision.objects.filter(application=application).values_list("action", flat=True)),
             ["apply"],
         )
-        self.assertEqual(ActionBucket.objects.get().hits, 1)
+        # One window covers both posts: the step page's admission and the
+        # request POST's.
+        self.assertEqual(ActionBucket.objects.get().hits, 2)
 
     def test_vouch_post_stays_within_budget(self):
         application = services.apply(self.applicant)
@@ -287,6 +300,13 @@ class SlackPostRoundTripTests(TestCase):
         self.assertFalse(Application.objects.filter(user=self.applicant).exists())
         page = self.client.get(CHOOSER)
         self.assertContains(page, "Ask a member to vouch")
+        # The vouch POST waits for the community profile's bio: without it
+        # the page answers with "One more step" and opens no request.
+        gated = self.client.post(VOUCH, CONSENT)
+        self.assertEqual(gated.status_code, 200)
+        self.assertContains(gated, "Complete community profile")
+        self.assertFalse(Application.objects.filter(user=self.applicant).exists())
+        LearnerProfile.objects.create(user=self.applicant, about_me="Data engineer")
         invalid = self.client.post(VOUCH, {})
         self.assertEqual(invalid.status_code, 200)
         self.assertContains(invalid, "Get my vouch link")
@@ -309,6 +329,8 @@ class SlackPostRoundTripTests(TestCase):
         # The method pages refuse too: they send the person back to their page.
         again = self.client.post(JOIN, CONSENT)
         self.assertEqual(again["Location"], CHOOSER)
+        # The consent on the method page waits for the profile's bio too.
+        LearnerProfile.objects.create(user=self.applicant, about_me="Data engineer")
         vouch_again = self.client.post(VOUCH, CONSENT)
         self.assertEqual(unquote(vouch_again["Location"]), f"{VOUCH}#vouch-link")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
@@ -329,6 +351,9 @@ class SlackPostRoundTripTests(TestCase):
         self.client.force_login(unverified)
         url = reverse("slack-access:application")
         self.assertEqual(self.client.post(url, {"about_me": "z"})["Location"], CHOOSER)
+        # Even with the profile complete, an unverified account is sent to
+        # confirm its address first; no request opens until it does.
+        LearnerProfile.objects.create(user=unverified, about_me="Data engineer")
         response = self.client.post(VOUCH, CONSENT)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/onboarding/sent/"))
@@ -553,8 +578,12 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
             self.assertEqual(response.status_code, 302)
 
     def test_consent_refuses_when_the_request_no_longer_waits(self):
-        from slack_access import shared_links
+        from slack_access import request_details, shared_links
 
+        # The POST itself waits for the profile's bio (#670); with the profile
+        # complete it reaches the view, and the view still writes nothing when
+        # the request no longer waits for a vouch.
+        request_details.save_profile(self.applicant, {"about_me": "Ready to share"})
         self._approved(source=Application.VOUCH_APPROVAL)
         response, primary, _routed = self._consent_post()
         self.assertEqual(response.status_code, 302)

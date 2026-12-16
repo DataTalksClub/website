@@ -62,7 +62,7 @@ SLACK_PROFILE = {
     "rules_asking": "on",
     "rules_promotion": "on",
 }
-SLACK_JOIN = "/slack?join=1"
+SLACK_JOIN = "/community/slack/join/vouch/"
 
 #: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 3 lower).
 SUBMIT_BUDGET = 8
@@ -344,7 +344,11 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
     def test_slack_member_confirm_and_replay_cost(self) -> None:
         email = _address("slack-member")
         client = Client()
-        client.force_login(self.member(email, verified=False))
+        member = self.member(email, verified=False)
+        client.force_login(member)
+        # The vouch page opens a request only for a community profile with a
+        # bio (#670); the submit's stray profile keys are never read there.
+        LearnerProfile.objects.create(user=member, about_me=SLACK_PROFILE["about_me"])
         with (
             override_settings(COMMUNITY_BASE=_relay_settings()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
