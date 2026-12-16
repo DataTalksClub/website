@@ -84,6 +84,7 @@ def execute_idempotent(
     request: JsonObject,
     command: Callable[[], JsonObject],
     using: str = "default",
+    insert_first: bool = False,
 ) -> IdempotencyResult:
     """Execute a command and persist its replay result in one database transaction.
 
@@ -99,14 +100,23 @@ def execute_idempotent(
     owner_token = uuid.uuid4()
 
     with transaction.atomic(using=using):
-        record, created = IdempotencyRecord.objects.using(using).get_or_create(
-            scope=scope,
-            key_hash=key_hash,
-            defaults={
-                "request_hash": request_hash,
-                "owner_token": owner_token,
-            },
-        )
+        records = IdempotencyRecord.objects.using(using)
+        if insert_first:
+            # Frequent first submissions avoid get_or_create's inner savepoint.
+            # A conflicting insert waits for its owner. Read the winner in a new
+            # statement so READ COMMITTED also sees a concurrently committed row.
+            candidate = IdempotencyRecord(
+                scope=scope, key_hash=key_hash, request_hash=request_hash, owner_token=owner_token
+            )
+            records.bulk_create([candidate], ignore_conflicts=True)
+            record = records.get(scope=scope, key_hash=key_hash)
+            created = record.pk == candidate.pk and record.owner_token == owner_token
+        else:
+            record, created = records.get_or_create(
+                scope=scope,
+                key_hash=key_hash,
+                defaults={"request_hash": request_hash, "owner_token": owner_token},
+            )
         if not created:
             if record.request_hash != request_hash:
                 raise IdempotencyConflict(

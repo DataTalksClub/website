@@ -258,6 +258,7 @@ def _command(action, payload, context, actor, command):
         key=context.idempotency_key,
         request=payload,
         command=effect,
+        insert_first=action == "slack.applications.linkedin_review",
     )
     return {**result.value, "replayed": result.replayed}
 
@@ -395,25 +396,27 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
             "Verify only with every checklist item passing, or mark mismatched with a reason.",
         )
 
-    @transaction.atomic
     def effect():
+        # _command holds the idempotency transaction through audit and completion.
+        # The graph lock precedes every moderation write. Start at the evidence
+        # so both joins are inner joins and PostgreSQL locks all three rows.
         services._lock()
-        application = (
-            Application.objects.select_for_update()
-            .select_related("user")
-            .filter(public_id=identifier)
+        current = (
+            LinkedInEvidence.objects.select_for_update()
+            .select_related("application__user")
+            .filter(application__public_id=identifier)
             .first()
         )
-        if application is None:
-            raise SlackManagementError(404, "not_found", "The application was not found.")
-        current = (
-            LinkedInEvidence.objects.select_for_update().filter(application=application).first()
-        )
+        if current is None:
+            if not Application.objects.select_for_update().filter(public_id=identifier).exists():
+                raise SlackManagementError(404, "not_found", "The application was not found.")
+            raise SlackManagementError(
+                409, "state_conflict", "The LinkedIn evidence is no longer awaiting review."
+            )
+        application = current.application
         if (
-            (application.state != Application.State.PENDING and not services.appealing(application))
-            or current is None
-            or current.status != LinkedInEvidence.Status.SUBMITTED
-        ):
+            application.state != Application.State.PENDING and not services.appealing(application)
+        ) or current.status != LinkedInEvidence.Status.SUBMITTED:
             raise SlackManagementError(
                 409, "state_conflict", "The LinkedIn evidence is no longer awaiting review."
             )

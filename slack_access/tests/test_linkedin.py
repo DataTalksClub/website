@@ -601,6 +601,8 @@ class StudioAndApiTests(Base):
 
         with CaptureQueriesContext(connection) as ctx:
             first = post(verify, "li-api-1")
+        # Only the outer idempotency transaction may create a savepoint.
+        self.assertLessEqual(sum(q["sql"].startswith("SAVEPOINT") for q in ctx), 1)
         app_table = services.Application._meta.db_table
         evidence_table = services.LinkedInEvidence._meta.db_table
         app_selects = [
@@ -613,13 +615,18 @@ class StudioAndApiTests(Base):
             for q in ctx.captured_queries
             if q["sql"].startswith("SELECT") and f'FROM "{evidence_table}"' in q["sql"]
         ]
-        self.assertEqual(len(app_selects), 1)
+        self.assertEqual(len(app_selects), 0)
         self.assertEqual(len(evidence_selects), 1)
+        self.assertIn(f'JOIN "{app_table}"', evidence_selects[0]["sql"])
+        self.assertLessEqual(len(ctx), 14)
         self.assertEqual(first.status_code, 200, first.content)
         self.assertEqual(first.json()["linkedin_status"], "verified")
         replay = post(verify, "li-api-1")
         self.assertTrue(replay.json()["replayed"])
         self.assertEqual(Decision.objects.filter(action="linkedin_verify").count(), 1)
+        conflict = post({**verify, "issue": None}, "li-api-1")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["error"]["code"], "idempotency_conflict")
         stale = post(
             {"outcome": "mismatch", "issue": "private", "expected_status": "submitted"},
             "li-api-2",
