@@ -304,6 +304,30 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         self.assertEqual(asked, [])
 
+    def test_autosave_honors_pin_without_a_replay_poll(self) -> None:
+        path = "/api/homework-drafts/3/questions/q-1"
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("", status=409)
+
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "replica_has_replayed") as replay,
+            mock.patch.object(db_router, "primary_wal_lsn") as wal,
+        ):
+            for pin in ("", "16-B374D848", "1"):
+                request = self.factory.post(path)
+                if pin:
+                    request.COOKIES[READ_YOUR_OWN_WRITES_COOKIE] = pin
+                response = ReadReplicaMiddleware(view)(request)
+                self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+                self.assertNotIn(db_router._VERIFIED_COOKIE, response.cookies)
+        self.assertEqual(observed, ["replica", "default", "default"])
+        replay.assert_not_called()
+        wal.assert_not_called()
+
     def test_homework_step_post_reads_replica_until_its_first_write(self) -> None:
         observed: list[str] = []
 

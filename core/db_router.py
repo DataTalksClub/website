@@ -482,6 +482,15 @@ def _reads_replica_until_write(request: HttpRequest) -> bool:
         match = resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
         return False
+    # A repeat autosave already needs the primary for its conditional write.
+    # Honor the browser's pin directly for the session read, avoiding a
+    # standby replay probe on every edit. Unpinned saves still use the replica.
+    if (
+        match.view_name == "embedded_homework_answer"
+        and request.method == "POST"
+        and request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
+    ):
+        return False
     # A namespaced entry (``onboarding:confirm``) matches only its own app's
     # route, so another app's ``confirm`` keeps reading the primary.
     return match.url_name in url_names or match.view_name in url_names

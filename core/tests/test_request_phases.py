@@ -64,6 +64,7 @@ class RequestPhaseMiddlewareTests(TestCase):
         for request in (
             RequestFactory().post("/onboarding/confirm/private_token/"),
             RequestFactory().get("/courses/example/module/homework"),
+            RequestFactory().post("/api/homework-drafts/3/questions/q-1"),
         ):
             RequestPhaseMiddleware(view)(request)
             steps = request.META["dtc.db_steps"].split(",")
@@ -74,6 +75,14 @@ class RequestPhaseMiddlewareTests(TestCase):
         other = RequestFactory().get("/")
         RequestPhaseMiddleware(view)(other)
         self.assertEqual(other.META["dtc.db_steps"], "-")
+
+    def test_draft_cte_has_a_fixed_label_even_when_it_checks_enrollment(self) -> None:
+        sql = (
+            'WITH guarded AS (SELECT 1 FROM "courses_enrollment"), '
+            'written AS (UPDATE "cb_homework_steps_homeworkdraft" SET answers = %s) '
+            "SELECT * FROM written"
+        )
+        self.assertEqual(_sql_step(sql), "with-draft")
 
     def test_counts_sql_and_cpu(self) -> None:
         def view(request):  # type: ignore[no-untyped-def]
