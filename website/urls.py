@@ -74,6 +74,13 @@ namespaced_course_patterns.append(
 )
 
 urlpatterns = [
+    # Routing, session authentication and Django dispatch all resolve this
+    # exact autosave path. Avoid scanning the public catalogue on every edit.
+    path(
+        "api/homework-drafts/<int:homework_id>/questions/<slug:question_key>",
+        save_embedded_answer,
+        name="embedded_homework_answer",
+    ),
     *public_catalog.urlpatterns,
     path(
         "community/slack",
@@ -420,12 +427,6 @@ urlpatterns = [
     # (GitHub Actions OIDC; content_sync/ci_trigger.py).
     path("api/content-sync/ci/", content_sync_ci_trigger.content_sync, name="content-sync-ci"),
     path("api/content-sync/", include("community_base.content_sync.urls")),
-    # Autosave of one embedded homework answer (courses.views.module_homework).
-    path(
-        "api/homework-drafts/<int:homework_id>/questions/<slug:question_key>",
-        save_embedded_answer,
-        name="embedded_homework_answer",
-    ),
     # Dapier Slack member-joined callback (#670); bearer service credential only.
     path("api/slack/member-joined", slack_join_views.member_joined, name="slack-member-joined"),
     path("api/", include("api.urls")),

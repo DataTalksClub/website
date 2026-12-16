@@ -26,6 +26,7 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     # Shared public values and the view's own time (intake 949f18e6).
     "spc_hit=%({dtc.spc_hit}e)s spc_miss=%({dtc.spc_miss}e)s spc_bytes=%({dtc.spc_bytes}e)s "
     "view_ms=%({dtc.view_ms}e)s "
+    "pre_cpu_ms=%({dtc.pre_cpu_ms}e)s view_cpu_ms=%({dtc.view_cpu_ms}e)s "
     # Query parameter names, never values (intake 9da950e8).
     "qk=%({dtc.qk}e)s "
     # Which header gave the rate limiter the client address (intake 9da950e8).

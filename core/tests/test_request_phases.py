@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.db import connection
 from django.http import HttpResponse
@@ -34,6 +35,8 @@ PHASE_FIELDS = (
     "spc_miss",
     "spc_bytes",
     "view_ms",
+    "pre_cpu_ms",
+    "view_cpu_ms",
     "queue_ms",
     "inflight",
     "app_ms",
@@ -219,6 +222,30 @@ class SharedValueFieldTests(SimpleTestCase):
         self.assertEqual(request.META[request_phases.SPC_MISS_KEY], "1")
         self.assertEqual(request.META[request_phases.SPC_BYTES_KEY], "6")
         request_phases.note_shared_value(hit=True)  # outside a request: no error
+
+    def test_cpu_split_uses_thread_clock_only_for_traced_views(self) -> None:
+        timed = request_phases._timed_view(lambda request: HttpResponse("ok"))
+        for request in (
+            RequestFactory().post("/api/homework-drafts/3/questions/q-1"),
+            RequestFactory().get("/accounts/google/login/callback/"),
+        ):
+            with patch.object(time, "thread_time", side_effect=[1.0, 1.025, 1.065, 1.080]):
+                RequestPhaseMiddleware(timed)(request)
+            self.assertEqual(request.META["dtc.pre_cpu_ms"], "25")
+            self.assertEqual(request.META["dtc.view_cpu_ms"], "40")
+            self.assertEqual(request.META[CPU_MS_KEY], "80")
+
+        for request, handler in (
+            (RequestFactory().get("/"), timed),
+            (
+                RequestFactory().post("/api/homework-drafts/3/questions/q-1"),
+                lambda r: HttpResponse(status=403),
+            ),
+        ):
+            with patch.object(time, "thread_time", side_effect=[1.0, 1.015]):
+                RequestPhaseMiddleware(handler)(request)
+            self.assertEqual(request.META["dtc.pre_cpu_ms"], "-")
+            self.assertEqual(request.META["dtc.view_cpu_ms"], "-")
 
     def test_view_time_is_the_view_callables_own_time(self) -> None:
         request_phases.install_view_timing()

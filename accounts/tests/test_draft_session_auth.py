@@ -36,9 +36,9 @@ class DraftSessionAuthTests(EmbeddedHomeworkTestCase):
         return response
 
     def test_confirm_and_homework_share_one_live_session_and_member_read(self) -> None:
-        for method, path in (
-            (self.client.get, self.homework_page()),
-            (self.client.post, "/onboarding/confirm/invalid-test-token/"),
+        for method, path, needs_profile in (
+            (self.client.get, self.homework_page(), True),
+            (self.client.post, "/onboarding/confirm/invalid-test-token/", False),
         ):
             with CaptureQueriesContext(connection) as captured:
                 result = method(path)
@@ -54,7 +54,9 @@ class DraftSessionAuthTests(EmbeddedHomeworkTestCase):
             self.assertEqual(len(reads), 1, path)
             self.assertIn('FROM "django_session"', reads[0])
             self.assertIn('FROM "accounts_user"', reads[0])
-            self.assertIn('JOIN "courses_learnerprofile"', reads[0])
+            # Confirmation loads the intent owner's profile, which can differ
+            # from the browser principal. Homework needs the browser profile.
+            self.assertEqual('JOIN "courses_learnerprofile"' in reads[0], needs_profile, path)
             self.assertIsNone(session_member_candidate.get())
 
     def test_homework_rechecks_session_after_revocation(self) -> None:

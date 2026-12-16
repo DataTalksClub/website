@@ -39,6 +39,10 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
               serialized size this request unpickled; 0 off Redis).
 ``view_ms``    wall time inside the view function itself (middleware and a
               lazily rendered ``TemplateResponse`` excluded).
+``pre_cpu_ms``/``view_cpu_ms``  request-thread CPU before the first synchronous
+              view and inside synchronous views on db_steps routes. Subtract
+              both from cpu_ms for response work (allow rounding). A dash
+              means no timed view ran or the route was not sampled.
 ``gc_ms``/``gc2_n``   time this process spent in the cyclic garbage collector
               while the request ran (any thread: a collection holds the GIL,
               so it stalls every thread) and the number of full (generation
@@ -106,6 +110,8 @@ class _Phases:
         "spc_hit",
         "spc_miss",
         "spc_reading",
+        "view_cpu_start",
+        "view_cpu_ms",
         "view_ms",
     )
 
@@ -126,6 +132,8 @@ class _Phases:
         self.spc_miss = 0
         self.spc_bytes = 0
         self.spc_reading = False
+        self.view_cpu_start: float | None = None
+        self.view_cpu_ms = 0.0
         self.view_ms = 0.0
 
 
@@ -424,11 +432,16 @@ def _timed_view(view: Callable[..., Any]) -> Callable[..., Any]:
         phases = _current.get()
         if phases is None:
             return view(*args, **kwargs)
+        cpu_start = time.thread_time() if phases.db_steps is not None else None
+        if phases.view_cpu_start is None:
+            phases.view_cpu_start = cpu_start
         started = time.perf_counter()
         try:
             return view(*args, **kwargs)
         finally:
             phases.view_ms += (time.perf_counter() - started) * 1000
+            if cpu_start is not None:
+                phases.view_cpu_ms += (time.thread_time() - cpu_start) * 1000
 
     timed.__dtc_request_phases__ = True  # type: ignore[attr-defined]
     return timed
@@ -546,6 +559,11 @@ class RequestPhaseMiddleware:
             meta[INFLIGHT_KEY] = str(inflight)
             meta[APP_MS_KEY] = _fmt(app_ms)
             meta[CPU_MS_KEY] = _fmt(cpu_ms)
+            if phases.view_cpu_start is not None:
+                meta["dtc.pre_cpu_ms"] = _fmt((phases.view_cpu_start - cpu_started) * 1000)
+                meta["dtc.view_cpu_ms"] = _fmt(phases.view_cpu_ms)
+            else:
+                meta["dtc.pre_cpu_ms"] = meta["dtc.view_cpu_ms"] = "-"
             meta["dtc.db_steps"] = ",".join(phases.db_steps or ()) or "-"
             meta[DB_N_KEY] = str(phases.db_n)
             meta[DB_MS_KEY] = _fmt(phases.db_ms)
