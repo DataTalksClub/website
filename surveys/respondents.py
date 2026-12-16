@@ -425,7 +425,7 @@ def _certificate_candidate_responses(user_id, response_id=None):
     return responses
 
 
-def queue_pending_certificates(user_id, response_id=None) -> None:
+def queue_pending_certificates(user_id, response_id=None, verified_address=None) -> None:
     """Issue pending named certificates when the account can receive them.
 
     Every address verification and account creation calls this, and almost
@@ -437,6 +437,26 @@ def queue_pending_certificates(user_id, response_id=None) -> None:
     ``on_commit`` pass.  With candidates present the locked pass runs exactly
     as before.
     """
+
+    if verified_address is not None:
+        from accounts.models import User
+        from slack_access.models import SlackPendingCodeJoin
+
+        has_candidate = Exists(
+            _certificate_candidate_responses(user_id, response_id).filter(user_id=OuterRef("pk"))
+        )
+        has_pending_code = Exists(SlackPendingCodeJoin.objects.filter(user_id=OuterRef("pk")))
+        candidate, pending_code = User.objects.using("default").filter(pk=user_id).annotate(
+            _has_candidate=has_candidate,
+            _has_pending_code=has_pending_code,
+        ).values_list("_has_candidate", "_has_pending_code").first() or (False, False)
+        if not candidate and not pending_code:
+            verified_address.__dict__["_dtc_no_pending_code_join"] = True
+            return
+        if not candidate:
+            return
+        _issue_pending_certificates(user_id, response_id)
+        return
 
     if not _certificate_candidate_responses(user_id, response_id).using("default").exists():
         return

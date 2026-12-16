@@ -274,6 +274,8 @@ def complete_after_verification(sender, request, email_address, **kwargs) -> Non
     user = email_address.user
     if user is None or user.pk is None:
         return
+    if email_address.__dict__.pop("_dtc_no_pending_code_join", False):
+        return
     row = pending_row(user)
     if row is None:
         return

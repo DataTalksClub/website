@@ -35,7 +35,11 @@ def issue_survey_certificate_for_verified_address(
     ):
         return
     transaction.on_commit(
-        partial(respondents.queue_pending_certificates, instance.user_id),
+        partial(
+            respondents.queue_pending_certificates,
+            instance.user_id,
+            verified_address=instance,
+        ),
         using=using,
         robust=True,
     )

@@ -16,6 +16,7 @@ from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.http.response import HttpResponseBase
 from django.test import TestCase
 from django.urls import reverse
 
@@ -121,7 +122,7 @@ class CodeSignupProfileSubmitTests(TestCase):
         session[SESSION_KEY] = {"digest": "0" * 64, "rules": True}
         session.save()
 
-    def _post(self, **overrides) -> object:
+    def _post(self, **overrides) -> HttpResponseBase:
         payload = {
             "email": EMAIL,
             "password1": PASSWORD,
@@ -139,7 +140,7 @@ class CodeSignupProfileSubmitTests(TestCase):
         user = User.objects.get(email=EMAIL)
         self.assertFalse(EmailAddress.objects.get(user=user).verified)
         profile = learner_profile_for(user)
-        self.assertIsNotNone(profile)
+        assert profile is not None
         self.assertEqual(profile.certificate_name, "Ada Lovelace")
         self.assertEqual(profile.about_me, PROFILE_VALUES["about_me"])
         self.assertFalse(profile.linkedin_url)
@@ -176,6 +177,7 @@ class CodeSignupProfileSubmitTests(TestCase):
         )
         self.assertRedirects(response, "/accounts/confirm-email/", fetch_redirect_response=False)
         profile = learner_profile_for(User.objects.get(email=EMAIL))
+        assert profile is not None
         self.assertEqual(profile.certificate_name, "Ada Lovelace")
         self.assertEqual(profile.about_me, PROFILE_VALUES["about_me"])
         self.assertFalse(profile.linkedin_url)
@@ -185,4 +187,5 @@ class CodeSignupProfileSubmitTests(TestCase):
     def test_name_whitespace_collapses_the_way_signup_collapses_it(self) -> None:
         self._post(certificate_name="  Ada   Lovelace ")
         profile = learner_profile_for(User.objects.get(email=EMAIL))
+        assert profile is not None
         self.assertEqual(profile.certificate_name, "Ada Lovelace")

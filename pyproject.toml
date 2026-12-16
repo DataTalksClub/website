@@ -291,6 +291,8 @@ module = [
     "courses.services.course_family_identity",
     "courses.services.course_catalog_cards",
     "accounts.services.email_verification",
+    "accounts.services.code_signup_profile",
+    "accounts.tests.test_code_signup_profile",
     "accounts.privacy_capabilities",
     "accounts.services.privacy_erasure",
     "courses.services.historical_certificate_import",
