@@ -22,8 +22,8 @@
             <span class="rail-unit-title">Project guide</span>
           </a>
         </li>
-        <li class="rail-unit{% if projects_section and not is_project_guide %} is-current{% endif %}">
-          <a class="rail-unit-link rail-unit-link-text" href="{{ criteria_url }}"{% if projects_section and not is_project_guide %} aria-current="page"{% endif %}>
+        <li class="rail-unit{% if projects_section and not is_project_guide and not is_research_criteria %} is-current{% endif %}">
+          <a class="rail-unit-link rail-unit-link-text" href="{{ criteria_url }}"{% if projects_section and not is_project_guide and not is_research_criteria %} aria-current="page"{% endif %}>
             <span class="rail-unit-title">Project Evaluation Criteria</span>
           </a>
         </li>

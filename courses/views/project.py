@@ -17,7 +17,11 @@ from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode, RegistrationCampaign
 from courses.models.project import Project, ProjectState, project_yaml_criteria
 from courses.models.shared_curriculum import SharedLesson, SharedModule
-from courses.services.attempt_flow import criteria_url, has_project_guide
+from courses.services.attempt_flow import (
+    criteria_url,
+    has_project_guide,
+    is_mediagen_research_project,
+)
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
     RAIL_MODULE_DEFERRED_FIELDS,
@@ -394,6 +398,7 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
         context["project_criteria_url"] = objects.criteria_url
     if context["project_guide_url"]:
         context["attempt_page"] = SUBMIT_PAGE
+        context["is_research_project"] = is_mediagen_research_project(project)
     elif project.shared_module is not None:
         context.update(
             {

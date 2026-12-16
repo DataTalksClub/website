@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from community_base.coursework.models import ReviewCriteriaSet
+from community_base.coursework.project_results import review_total
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -17,7 +18,16 @@ from django.utils import timezone
 
 from accounts.models import User
 from content_sync.course_repository import CourseRepositoryValidationError, parse_course_repository
-from courses.models import Project, ProjectState, SharedModule
+from courses.models import (
+    Enrollment,
+    PeerReview,
+    Project,
+    ProjectState,
+    ProjectSubmission,
+    SharedModule,
+)
+from courses.models.project import PeerReviewState, project_yaml_criteria
+from courses.project_assignment import ProjectActionStatus, assign_peer_reviews_for_project
 from courses.services.attempt_flow import criteria_url, project_guide_url, submit_url
 from courses.services.curriculum_import import import_course_repository_curriculum
 from courses.tests.test_shared_curriculum_import import fixture_snapshot, make_command
@@ -325,3 +335,99 @@ class MediaGenProjectGuideTests(TestCase):
             kwargs={"course_slug": "llm-zoomcamp", "cohort_identifier": "2026"},
         )
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_research_attempts_use_their_own_rubric_for_display_and_peer_review(self):
+        scales = {
+            "question-and-hypothesis": 4,
+            "baseline-and-comparison": 4,
+            "executed-experiment": 4,
+            "measurements": 4,
+            "reproducibility-and-conclusions": 4,
+            "presentation": 2,
+        }
+        criteria_set = ReviewCriteriaSet.objects.create(
+            slug="mediagen-capstone-research",
+            title="Research",
+            criteria=[
+                {
+                    "id": criterion_id,
+                    "title": criterion_id.replace("-", " ").capitalize(),
+                    "type": "scale",
+                    "options": [
+                        {"points": points, "text": label}
+                        for points, label in (
+                            (0, "Missing"),
+                            (maximum // 2, "Partial"),
+                            (maximum, "Complete"),
+                        )
+                    ],
+                }
+                for criterion_id, maximum in scales.items()
+            ],
+        )
+        cohort = self.first.course
+        due = timezone.now() - timedelta(hours=2)
+        attempts = [
+            Project.objects.create(
+                course=cohort,
+                slug=f"research-attempt-{number}",
+                title=f"Research Attempt {number}",
+                criteria_set=criteria_set,
+                submission_due_date=due + timedelta(days=14 * (number - 1)),
+                peer_review_due_date=due + timedelta(days=14 * (number - 1) + 7),
+            )
+            for number in (1, 2)
+        ]
+        standard_url = reverse(
+            "cohort_project_section_criteria", args=[cohort.course.slug, cohort.identifier]
+        )
+        standard = self.client.get(standard_url)
+        self.assertContains(standard, 'data-criterion="problem"')
+        self.assertNotContains(standard, 'data-criterion="question-and-hypothesis"')
+        self.assertContains(standard, f'href="{criteria_url(attempts[0])}"')
+        self.assertRedirects(self.client.get(criteria_url(self.first)), standard_url)
+        for project in attempts:
+            response = self.client.get(criteria_url(project))
+            self.assertContains(
+                response, "<h1>Research Project Evaluation Criteria</h1>", html=True
+            )
+            self.assertContains(response, 'data-criterion="question-and-hypothesis"')
+            self.assertContains(response, "up to 22 points")
+            self.assertNotContains(response, 'data-criterion="problem"')
+
+        for index in range(4):
+            user = get_user_model().objects.create_user(f"research-reviewer-{index}")
+            enrollment = Enrollment.objects.create(student=user, course=cohort)
+            for project in (self.first, *attempts):
+                ProjectSubmission.objects.create(
+                    project=project,
+                    student=user,
+                    enrollment=enrollment,
+                    github_link=f"https://github.com/example/research-{index}",
+                    commit_id="a123456",
+                )
+        research = attempts[0]
+        status, _ = assign_peer_reviews_for_project(research, preserve_review_deadline=True)
+        self.assertEqual(status, ProjectActionStatus.OK)
+        self.assertEqual(PeerReview.objects.filter(reviewer__project=research).count(), 12)
+        self.assertEqual(
+            PeerReview.objects.exclude(
+                reviewer__project=research, submission_under_evaluation__project=research
+            ).count(),
+            0,
+        )
+        review = PeerReview.objects.filter(reviewer__project=research).first()
+        assert review is not None
+        self.client.force_login(review.reviewer.student)
+        review_url = reverse(
+            "cohort_projects_eval_submit",
+            args=[cohort.course.slug, cohort.identifier, research.slug, review.pk],
+        )
+        form = self.client.get(review_url)
+        self.assertContains(form, "(4 points)")
+        self.assertNotContains(form, 'name="criterion-problem"')
+        response = self.client.post(review_url, {f"criterion-{key}": 2 for key in scales})
+        self.assertEqual(response.status_code, 302)
+        review.refresh_from_db()
+        self.assertEqual(review.state, PeerReviewState.SUBMITTED.value)
+        self.assertEqual(review_total(project_yaml_criteria(research), review.criteria_scores), 22)
