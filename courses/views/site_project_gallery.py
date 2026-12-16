@@ -118,15 +118,8 @@ _MAX_SCORES_NAME = "project-max-scores"
 _PAGE_NAME = "project-gallery-page"
 _PKS_NAME = "project-gallery-pks"
 _SITE_ROWS_NAME = "project-gallery-site-rows"
-_PROJECT_LIST_SCOPE_CACHE: SharedTTLCache[tuple[str, str, str], tuple[Any, Any, Any]] = (
-    SharedTTLCache(
-        "courses.project_list_scope",
-        ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
-        invalidated_by_labels=frozenset({"courses.course", "courses.cohort", "courses.project"}),
-    )
-)
 # Only the public model fields and public choices enter this value.
-_SIGNED_LIST_PUBLIC_CACHE: SharedTTLCache = SharedTTLCache(
+_PROJECT_LIST_PUBLIC_CACHE: SharedTTLCache = SharedTTLCache(
     "courses.project_list_public_scope",
     ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
     invalidated_by_labels=frozenset(
@@ -140,25 +133,8 @@ _SIGNED_LIST_PUBLIC_CACHE: SharedTTLCache = SharedTTLCache(
         }
     ),
 )
-_PROJECT_LIST_FACETS_CACHE: SharedTTLCache[str, list[dict[str, str]]] = SharedTTLCache(
-    "courses.project_list_facets",
-    ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
-    invalidated_by_labels=frozenset({"courses.course", "courses.cohort", "courses.project"}),
-)
-_PROJECT_LIST_MAX_SCORE_CACHE: SharedTTLCache[int, int | None] = SharedTTLCache(
-    "courses.project_list_max_score",
-    ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
-    invalidated_by_labels=frozenset(
-        {
-            "courses.project",
-            "courses.projectcriteriaset",
-            "courses.projectcriteriaassignment",
-            "courses.reviewcriteria",
-        }
-    ),
-)
 _PROJECT_LIST_SCOPE_META_MAX = 512
-_PROJECT_LIST_SCOPE_META: OrderedDict[tuple[str, str, str], tuple[int, str, str]] = OrderedDict()
+_PROJECT_LIST_SCOPE_META: OrderedDict[tuple[str, str, str], tuple[int, str]] = OrderedDict()
 _PROJECT_LIST_SCOPE_META_LOCK = threading.Lock()
 
 
@@ -178,10 +154,9 @@ def _remember_project_scope_meta(
     project_slug: str | None,
     project_pk: int,
     project_state: str,
-    family_slug: str,
 ) -> None:
     key = _scope_meta_key(course_slug, cohort_identifier, project_slug)
-    value = (project_pk, project_state, family_slug)
+    value = (project_pk, project_state)
     with _PROJECT_LIST_SCOPE_META_LOCK:
         _PROJECT_LIST_SCOPE_META[key] = value
         _PROJECT_LIST_SCOPE_META.move_to_end(key)
@@ -191,7 +166,7 @@ def _remember_project_scope_meta(
 
 def _project_scope_meta_hint(
     course_slug: str | None, cohort_identifier: str | int | None, project_slug: str | None
-) -> tuple[int, str, str] | None:
+) -> tuple[int, str] | None:
     key = _scope_meta_key(course_slug, cohort_identifier, project_slug)
     with _PROJECT_LIST_SCOPE_META_LOCK:
         value = _PROJECT_LIST_SCOPE_META.get(key)
@@ -214,41 +189,18 @@ def _prefetch_project_list(
     from courses.versioned_cache import _PREFETCH_VERSIONED_MEMO_KEY
 
     hint = _project_scope_meta_hint(course_slug, cohort_identifier, project_slug)
-    facets_course = (
-        course_slug
-        if (cohort_identifier is not None and course_slug)
-        else (hint[2] if hint is not None else "")
+    key = _scope_meta_key(course_slug, cohort_identifier, project_slug)
+    scope_pair = (
+        _PROJECT_LIST_PUBLIC_CACHE._generation_key(),
+        _PROJECT_LIST_PUBLIC_CACHE._entry_key(key),
     )
-    entries: list[tuple[SharedTTLCache[Any, Any], Any]] = []
-    scope_cache = (
-        _SIGNED_LIST_PUBLIC_CACHE if request.user.is_authenticated else _PROJECT_LIST_SCOPE_CACHE
-    )
-    entries.append((scope_cache, _scope_meta_key(course_slug, cohort_identifier, project_slug)))
-    if facets_course and not request.user.is_authenticated:
-        entries.append((_PROJECT_LIST_FACETS_CACHE, facets_course))
-    if hint is not None and hint[1] == ProjectState.COMPLETED.value:
-        entries.append((_PROJECT_LIST_MAX_SCORE_CACHE, hint[0]))
-
-    ordered_keys: list[str] = []
-    seen_keys: set[str] = set()
-    pairs: list[tuple[str, str]] = []
-    already_held = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
-    held_pairs = already_held if isinstance(already_held, dict) else {}
-    for cache_obj, cache_key in entries:
-        gen_key = cache_obj._generation_key()
-        entry_key = cache_obj._entry_key(cache_key)
-        pair = (gen_key, entry_key)
-        if pair in held_pairs:
-            continue
-        pairs.append(pair)
-        for k in pair:
-            if k not in seen_keys:
-                seen_keys.add(k)
-                ordered_keys.append(k)
+    held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
+    fetch_scope = scope_pair not in held
+    ordered_keys = list(scope_pair) if fetch_scope else []
 
     versioned_triple: tuple[str, str, str] | None = None
     if not request.user.is_authenticated and hint is not None:
-        hint_pk, hint_state, _ = hint
+        hint_pk, hint_state = hint
         gen_key = PROJECT_LIST_ROWS_CACHE._generation_key()
         ver_key = PROJECT_LIST_ROWS_CACHE._version_key(hint_pk)
         entry_key = PROJECT_LIST_ROWS_CACHE._entry_key((hint_pk, hint_state, "tuples"))
@@ -258,10 +210,7 @@ def _prefetch_project_list(
             and (gen_key, ver_key, entry_key) in already_versioned
         ):
             versioned_triple = (gen_key, ver_key, entry_key)
-            for v_key in versioned_triple:
-                if v_key not in seen_keys:
-                    seen_keys.add(v_key)
-                    ordered_keys.append(v_key)
+            ordered_keys.extend(versioned_triple)
 
     if not ordered_keys:
         return
@@ -271,12 +220,8 @@ def _prefetch_project_list(
         return
 
     found_dict = found if isinstance(found, dict) else {}
-    if pairs:
-        held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
-        for gen_key, entry_key in pairs:
-            held[(gen_key, entry_key)] = {
-                name: found_dict[name] for name in (gen_key, entry_key) if name in found_dict
-            }
+    if fetch_scope:
+        held[scope_pair] = {name: found_dict[name] for name in scope_pair if name in found_dict}
     if versioned_triple is not None:
         held_versioned = memo.setdefault(_PREFETCH_VERSIONED_MEMO_KEY, {})
         held_versioned[versioned_triple] = {
@@ -401,16 +346,17 @@ def _project_lookup(course_slug, cohort_identifier, project_slug):
 
 
 @functools.lru_cache(maxsize=32)
-def _signed_scope_query(user_id: int):
-    """Reuse only unevaluated ORM plans keyed by numeric viewer id.
+def _list_scope_query(user_id: int | None):
+    """Reuse only unevaluated ORM plans keyed by viewer id or None.
 
     Each caller filters a fresh clone. Never hold a user instance, materialized
     row, visibility decision, or vote in this process cache.
     """
-    projects = with_project_viewer(
-        _with_rubric_options(Project.objects.select_related("course__course", "criteria_set")),
-        user_id,
+    projects = _with_rubric_options(
+        Project.objects.select_related("course__course", "criteria_set")
     )
+    if user_id is not None:
+        projects = with_project_viewer(projects, user_id)
     # One per visible assignment with public work. An EXISTS keeps an
     # assignment with hundreds of submissions out of the array more than once.
     public = site_project_submissions(
@@ -438,14 +384,16 @@ def _signed_scope_query(user_id: int):
     return projects
 
 
-def _signed_project_scope(user, course_slug, cohort_identifier, project_slug):
+def _list_project_scope(user, course_slug, cohort_identifier, project_slug):
     """Keep the live viewer on the request. Cache only a public projection."""
     fresh = None
 
     def load():
         nonlocal fresh
         lookup = _project_lookup(course_slug, cohort_identifier, project_slug)
-        project = get_object_or_404(_signed_scope_query(user.pk).all(), **lookup)
+        project = get_object_or_404(
+            _list_scope_query(user.pk if user.is_authenticated else None).all(), **lookup
+        )
         fresh = project
         family = project.course.course
         facets = [
@@ -469,24 +417,11 @@ def _signed_project_scope(user, course_slug, cohort_identifier, project_slug):
             vars(public)["_gallery_max_score"] = _assignment_max_score(project)
         return public, facets
 
-    public, facets = _SIGNED_LIST_PUBLIC_CACHE.get_or_compute(
+    public, facets = _PROJECT_LIST_PUBLIC_CACHE.get_or_compute(
         _scope_meta_key(course_slug, cohort_identifier, project_slug), load
     )
     project = fresh if fresh is not None else public
     return project.course.course, project.course, project, facets
-
-
-def _project_scope_objects(course_slug, cohort_identifier, project_slug):
-    if course_slug and project_slug:
-        lookup = _project_lookup(course_slug, cohort_identifier, project_slug)
-        project = get_object_or_404(Project.objects.select_related("course__course"), **lookup)
-        cohort = project.course
-        family = cohort.course
-        return family, cohort, project
-    family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
-    if project is not None and cohort is not None:
-        project.course = cohort
-    return family, cohort, project
 
 
 def _choice_rows(submissions):
@@ -1787,16 +1722,9 @@ def project_gallery_view(
         return project_vote_response(request, cohort, project)
 
     _prefetch_project_list(request, course_slug, cohort_identifier, project_slug)
-    signed_choices = None
-    if request.user.is_authenticated and course_slug and project_slug:
-        family, cohort, project, signed_choices = _signed_project_scope(
-            request.user, course_slug, cohort_identifier, project_slug
-        )
-    else:
-        family, cohort, project = _PROJECT_LIST_SCOPE_CACHE.get_or_compute(
-            _scope_meta_key(course_slug, cohort_identifier, project_slug),
-            lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
-        )
+    family, cohort, project, assignment_choices = _list_project_scope(
+        request.user, course_slug, cohort_identifier, project_slug
+    )
     if project is not None and family is not None:
         _remember_project_scope_meta(
             course_slug,
@@ -1804,13 +1732,13 @@ def project_gallery_view(
             project_slug,
             project.pk,
             project.state,
-            family.slug,
         )
     if cohort is not None:
         request._resolved_cohort = cohort  # type: ignore[attr-defined]
     # A nearest-page variant is never stored (``_shared_cache_policy``).
     return _shared_cache_policy(
-        request, _render_gallery(request, family, cohort, project, signed_choices=signed_choices)
+        request,
+        _render_gallery(request, family, cohort, project, assignment_choices=assignment_choices),
     )
 
 
@@ -1820,7 +1748,7 @@ def _render_gallery(
     cohort: Cohort | None = None,
     project: Project | None = None,
     *,
-    signed_choices=None,
+    assignment_choices=None,
 ):
     """Render a gallery scope through the one filterable gallery template.
 
@@ -1885,17 +1813,8 @@ def _render_gallery(
                 choice_submissions().filter(project__course__course__slug=selected_course)
             ),
         ]
-    elif signed_choices is not None:
-        facet_rows = signed_choices
     else:
-        facet_rows = list(
-            _PROJECT_LIST_FACETS_CACHE.get_or_compute(
-                selected_course or "",
-                lambda: _choice_rows(
-                    choice_submissions().filter(project__course__course__slug=selected_course)
-                ),
-            )
-        )
+        facet_rows = assignment_choices
     picked_family = index.family if index is not None else None
     filters, courses = _gallery_filters(
         request,
@@ -1991,12 +1910,7 @@ def _render_gallery(
         if project.results_final and any(
             submission.project_score > 0 for submission in submissions_page.object_list
         ):
-            project_max = {
-                project.pk: _PROJECT_LIST_MAX_SCORE_CACHE.get_or_compute(
-                    project.pk,
-                    lambda: _assignment_max_score(project),
-                )
-            }
+            project_max = {project.pk: _assignment_max_score(project)}
         else:
             project_max = {}
         decorate_gallery_rows(

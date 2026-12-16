@@ -87,6 +87,35 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         self.assertFalse(any('GROUP BY "courses_projectsubmission"' in s for s in sql), sql)
         self.assertLessEqual(len(captured), 12, sql)
 
+    def test_anonymous_completed_list_batches_rubric_and_choices(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models import ProjectState
+        from courses.views import site_project_gallery as gallery
+
+        self.project.state = ProjectState.COMPLETED.value
+        self.project.save(update_fields=["state"])
+        self.submission.project_score = 10
+        self.submission.save(update_fields=["project_score"])
+        # Warm only the site chrome. Drop assignment scope and submission rows.
+        self.client.get(self.project_list_url())
+        for url in (
+            self.project_list_url(),
+            reverse("project_list", args=[self.course.slug, self.project.slug]),
+        ):
+            gallery._PROJECT_LIST_PUBLIC_CACHE.clear()
+            gallery.PROJECT_LIST_ROWS_CACHE.clear()
+            with CaptureQueriesContext(connection) as captured:
+                response = self.client.get(url)
+            self.assert_project_list_response(response)
+            sql = [q["sql"] for q in captured]
+            self.assertLessEqual(len(sql), 3, sql)
+            self.assertTrue(
+                any('AS "choice_rows"' in q and 'AS "assigned_options"' in q for q in sql)
+            )
+            self.assertFalse(any('AS "viewer_votes"' in q for q in sql))
+
     def test_list_author_link_matches_reverse_without_reversing(self):
         self.submission.delete()
         response = self.get_project_list_response(login=True)
@@ -197,10 +226,7 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
             self.project.save(update_fields=["state"])
             self.submission.project_score = 10
             self.submission.save(update_fields=["project_score"])
-            gallery._SIGNED_LIST_PUBLIC_CACHE.clear()
-            gallery._PROJECT_LIST_SCOPE_CACHE.clear()
-            gallery._PROJECT_LIST_FACETS_CACHE.clear()
-            gallery._PROJECT_LIST_MAX_SCORE_CACHE.clear()
+            gallery._PROJECT_LIST_PUBLIC_CACHE.clear()
             with CaptureQueriesContext(connection) as captured:
                 response = self.client.get(url)
             self.assert_project_list_response(response)
@@ -211,7 +237,7 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         key = gallery._scope_meta_key(
             self.course.course.slug, self.course.identifier, self.project.slug
         )
-        public = gallery._SIGNED_LIST_PUBLIC_CACHE.get_or_compute(
+        public = gallery._PROJECT_LIST_PUBLIC_CACHE.get_or_compute(
             key, lambda: self.fail("missing shared project scope")
         )
         # Pickling traverses the loaded family, cohort and criteria relations too.
