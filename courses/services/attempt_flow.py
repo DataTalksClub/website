@@ -35,11 +35,10 @@ from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 PROJECT_GUIDE_COHORT = ("production-ai-agents-generative-media", "2026")
 
 
-def has_projects_section(cohort) -> bool:
-    return (
-        cohort.course_id is not None
-        and (cohort.course.slug, cohort.identifier) == PROJECT_GUIDE_COHORT
-    )
+def has_projects_section(cohort, *, course_slug: str | None = None) -> bool:
+    if cohort.identifier != PROJECT_GUIDE_COHORT[1] or cohort.course_id is None:
+        return False
+    return (course_slug or cohort.course.slug) == PROJECT_GUIDE_COHORT[0]
 
 
 def has_project_guide(project: Project) -> bool:

@@ -145,9 +145,12 @@ def rail_attempts(context, module, cohort, unplaced=False, project_section=False
         return {"rows": []}
     request = context.get("request")
     user = getattr(request, "user", None)
+    course_family = context.get("course_family")
     if project_section:
         attempts = cohort_attempts_for_request(request, user, cohort)
-    elif has_projects_section(cohort) or (module is None and not unplaced):
+    elif (course_family and has_projects_section(cohort, course_slug=course_family.slug)) or (
+        module is None and not unplaced
+    ):
         return {"rows": []}
     else:
         attempts = module_attempts_for_request(request, user, cohort, module, unplaced=unplaced)

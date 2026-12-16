@@ -18,12 +18,12 @@
       </div>
       <ol class="rail-units" aria-label="In Projects">
         <li class="rail-unit{% if is_project_guide %} is-current{% endif %}">
-          <a class="rail-unit-link" href="{{ guide_url }}"{% if is_project_guide %} aria-current="page"{% endif %}>
+          <a class="rail-unit-link rail-unit-link-text" href="{{ guide_url }}"{% if is_project_guide %} aria-current="page"{% endif %}>
             <span class="rail-unit-title">Project guide</span>
           </a>
         </li>
         <li class="rail-unit{% if projects_section and not is_project_guide %} is-current{% endif %}">
-          <a class="rail-unit-link" href="{{ criteria_url }}"{% if projects_section and not is_project_guide %} aria-current="page"{% endif %}>
+          <a class="rail-unit-link rail-unit-link-text" href="{{ criteria_url }}"{% if projects_section and not is_project_guide %} aria-current="page"{% endif %}>
             <span class="rail-unit-title">Project Evaluation Criteria</span>
           </a>
         </li>
