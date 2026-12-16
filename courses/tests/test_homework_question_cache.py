@@ -21,7 +21,7 @@ class HomeworkQuestionCacheTests(SimpleTestCase):
         self.assertEqual(_step_question(question).type, "checkbox")
         question.possible_answers = "A\nC"
         self.assertEqual(_step_question(question).options[1].label, "C")
-        question.source_option_ids[1] = "c"
+        question.source_option_ids = ["a", "c"]
         self.assertEqual(_step_question(question).options[1].key, "c")
         question.source_question_id = "groups"
         self.assertEqual(_step_question(question).key, "groups")

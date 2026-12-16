@@ -80,7 +80,8 @@ class HomeworkGetBenchmark(EmbeddedHomeworkTestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(expected in response.content.decode(), name)
-        wall, cpu, renders = [], [], []
+        wall, cpu = [], []
+        renders: list[float] = []
         render = Template.render
 
         def timed_render(*args, **kwargs):

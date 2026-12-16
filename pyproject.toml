@@ -663,6 +663,8 @@ module = [
     "courses.invite_code_jobs",
     "courses.tests.test_cohort_series_link_cache",
     "courses.tests.test_homework_draft_reads",
+    "courses.tests.benchmark_homework_get",
+    "courses.tests.test_homework_question_cache",
     "courses.tests.test_draft_metadata_cache",
     "courses.tests.test_invite_code_off_request",
     "courses.versioned_cache",

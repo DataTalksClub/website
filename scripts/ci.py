@@ -130,6 +130,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/invite_code_jobs.py",
     "courses/tests/test_cohort_series_link_cache.py",
     "courses/tests/test_homework_draft_reads.py",
+    "courses/tests/benchmark_homework_get.py",
+    "courses/tests/test_homework_question_cache.py",
     "courses/tests/test_draft_metadata_cache.py",
     "courses/tests/test_invite_code_off_request.py",
     "courses/versioned_cache.py",
