@@ -59,6 +59,7 @@ from courses.models.curriculum_import import (
     SOURCE_VERSION_PATTERN,
     validate_source_path,
 )
+from courses.models.project import CourseReviewCriteriaSet, PeerReview
 from courses.registration import render_markdown
 from courses.services.curriculum_source import (
     CohortSource,
@@ -71,6 +72,10 @@ from courses.services.curriculum_source import (
     UnitSource,
 )
 from courses.services.launch_validation import serialize_rows
+from courses.services.project_criteria_sets import (
+    create_course_review_criteria_set,
+    scoring_options,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1448,18 +1453,35 @@ class _CurriculumImporter:
         project's state and every submission and review untouched.
         """
         criteria_sets: dict[str, ReviewCriteriaSet] = {}
+        if source.criteria_sets:
+            serialize_rows(Course.objects.filter(pk=cohort.course_id))
         for item in source.criteria_sets:
-            criteria_set = _update_or_create_if_changed(
-                ReviewCriteriaSet,
-                slug=item.slug,
-                defaults={
-                    "title": item.title,
-                    "description": item.description,
-                    "criteria": list(item.criteria),
-                    "status": ReviewCriteriaSet.STATUS_PUBLISHED,
-                },
-            )[0]
-            criteria_sets[item.slug] = criteria_set
+            criteria = list(item.criteria)
+            binding = (
+                CourseReviewCriteriaSet.objects.select_related("criteria_set")
+                .filter(course_id=cohort.course_id, slug=item.slug)
+                .first()
+            )
+            if binding is None:
+                binding = create_course_review_criteria_set(
+                    cohort.course, item.slug, item.title, item.description, criteria
+                )
+            else:
+                criteria_set = binding.criteria_set
+                if scoring_options(criteria_set.criteria) != scoring_options(criteria) and (
+                    PeerReview.objects.filter(
+                        submission_under_evaluation__project__criteria_set=criteria_set
+                    ).exists()
+                ):
+                    raise CurriculumImportError(
+                        "review_criteria_locked_after_assignment", source_path=item.source_path
+                    )
+                criteria_set.title = item.title
+                criteria_set.description = item.description
+                criteria_set.criteria = criteria
+                criteria_set.status = ReviewCriteriaSet.STATUS_PUBLISHED
+                _save_if_changed(criteria_set)
+            criteria_sets[item.slug] = binding.criteria_set
             self.counts["criteria_sets"] += 1
         module_ids = {module.slug: module.content_id for module in self.command.source.modules}
         for item in source.projects:
@@ -1497,7 +1519,21 @@ class _CurriculumImporter:
                 project.peer_review_due_date = item.review_due
                 project.review_deadline_rescheduled_from = None
             project.number_of_peers_to_evaluate = item.peers
-            project.criteria_set = criteria_sets[item.criteria_set]
+            if not project.criteria_set_operator_managed or not project.criteria_set_id:
+                selected_set = criteria_sets[item.criteria_set]
+                if (
+                    project.pk
+                    and project.criteria_set_id != selected_set.pk
+                    and (
+                        PeerReview.objects.filter(
+                            submission_under_evaluation__project=project
+                        ).exists()
+                    )
+                ):
+                    raise CurriculumImportError(
+                        "project_criteria_locked_after_assignment", source_path=source.source_path
+                    )
+                project.criteria_set = selected_set
             project.shared_module = shared_module
             _validate_model(project)
             _save_if_changed(project)

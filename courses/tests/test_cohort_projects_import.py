@@ -124,8 +124,10 @@ class CohortProjectsImportTests(TestCase):
     def test_import_upserts_criteria_set_and_project_and_keeps_state_on_reimport(self) -> None:
         import_course_repository_curriculum(make_command(project_snapshot()))
 
-        criteria_set = ReviewCriteriaSet.objects.get(slug="llm-zoomcamp-project")
         project = Project.objects.get(course__identifier="2026", slug="project-attempt-1")
+        criteria_set = project.course.course.review_criteria_sets.get(
+            slug="llm-zoomcamp-project"
+        ).criteria_set
         self.assertEqual(project.criteria_set, criteria_set)
         self.assertEqual(project.number_of_peers_to_evaluate, 3)
         self.assertEqual(project.shared_module, SharedModule.objects.get())

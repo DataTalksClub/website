@@ -57,6 +57,27 @@ PROJECT_STATE_LABELS = {
 }
 
 
+class CourseReviewCriteriaSet(models.Model):
+    """A named assessment shared by project attempts in one course."""
+
+    course = models.ForeignKey(
+        "courses.Course", on_delete=models.CASCADE, related_name="review_criteria_sets"
+    )
+    criteria_set = models.OneToOneField(
+        "cb_coursework.ReviewCriteriaSet", on_delete=models.PROTECT, related_name="dtc_owner"
+    )
+    slug = models.SlugField(max_length=100)
+
+    class Meta:
+        ordering = ("slug",)
+        constraints = [
+            models.UniqueConstraint(fields=("course", "slug"), name="course_review_criteria_slug")
+        ]
+
+    def __str__(self):
+        return str(self.criteria_set)
+
+
 class Project(TimingOwner, models.Model):
     course = models.ForeignKey(Cohort, on_delete=models.CASCADE)
     slug = models.SlugField(blank=False)
@@ -101,6 +122,9 @@ class Project(TimingOwner, models.Model):
         related_name="dtc_projects",
         help_text="Standalone reusable review criteria set for this project.",
     )
+    criteria_set_operator_managed = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
     evaluation_criteria = models.JSONField(default=list, blank=True)
     shared_module = models.ForeignKey(
         "courses.SharedModule",
@@ -113,8 +137,19 @@ class Project(TimingOwner, models.Model):
 
     def clean(self):
         super().clean()
-        has_legacy_criteria = bool(self.pk and self.criteria_assignments.exists())
-        if not self.criteria_set_id and not self.evaluation_criteria and not has_legacy_criteria:
+        if (
+            self.criteria_set_id
+            and self.course_id
+            and not CourseReviewCriteriaSet.objects.filter(
+                course__cohorts__pk=self.course_id, criteria_set_id=self.criteria_set_id
+            ).exists()
+        ):
+            raise ValidationError({"criteria_set": "Choose a set that belongs to this course."})
+        if (
+            not self.criteria_set_id
+            and not self.evaluation_criteria
+            and not (self.pk and self.criteria_assignments.exists())
+        ):
             raise ValidationError(
                 {"criteria_set": "Every project must reference a review criteria set."}
             )
