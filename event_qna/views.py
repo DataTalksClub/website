@@ -62,15 +62,16 @@ _PUBLIC_RATE_WINDOW = 300
 # validator only: it never joins the ETag computation and is never reflected.
 _KNOWN_ETAG_PARAM = "known_etag"
 _POLL_QUERY_PARAMS = frozenset({"sort", "status", _KNOWN_ETAG_PARAM})
-_API_EVENT_DEFER = (
-    "description",
-    "description_html",
-    "transcript_text",
-    "timestamps",
-    "materials",
-    "tags",
-    "event_series__description",
-    "event_series__description_html",
+# API requests need identity and access policy, not the event page. Load
+# the whole room for moderation and state changes without a deferred read.
+_API_EVENT_FIELDS = (
+    "public_id",
+    "slug",
+    "status",
+    "required_level",
+    "event_series__required_level",
+    "cohort_link",
+    "qna_session",
 )
 
 
@@ -137,7 +138,7 @@ def _event(
     )
     queryset = services.Event.objects.using(using).select_related(*related)
     if defer_content:
-        queryset = queryset.defer(*_API_EVENT_DEFER)
+        queryset = queryset.only(*_API_EVENT_FIELDS)
     try:
         event = queryset.get(public_id=int(event_id))
     except (ValueError, services.Event.DoesNotExist) as exc:
