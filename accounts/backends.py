@@ -20,6 +20,10 @@ action_post_member_scope: ContextVar[tuple[str, bool, bool] | None] = ContextVar
 )
 
 
+# Only during Django's lazy auth lookup for this draft POST. Never cross-request.
+draft_session_member: ContextVar[User | None] = ContextVar("draft_session_member", default=None)
+
+
 class DurableAccountBackend(AuthenticationBackend):
     """Email-first authentication with fail-closed legacy compatibility."""
 
@@ -32,6 +36,10 @@ class DurableAccountBackend(AuthenticationBackend):
         round trips to the primary.  A missing row reads as ``None`` exactly
         as a separate lookup would.
         """
+
+        candidate = draft_session_member.get()
+        if candidate is not None and candidate.pk == user_id:
+            return candidate if self.user_can_authenticate(candidate) else None
 
         scope = action_post_member_scope.get()
         users = User._default_manager.select_related("identity", "learner_profile")

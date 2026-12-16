@@ -1123,12 +1123,33 @@ def store_tiered_cache_value[K: Hashable, V](
     """Store ``value`` in ``cache``'s local tier immediately and buffer its shared write."""
 
     computed_at = _wall_clock()
-    seed_tiered_cache_local(cache, key, value)
+    _remember_tiered_value(cache, key, value, computed_at, generation)
     enqueue_shared_cache_write(
         entry_key,
         (generation, repr(key), (computed_at, value)),
         cache.shared_ttl_seconds,
     )
+
+
+def _remember_tiered_value[K: Hashable, V](
+    cache: TieredTTLCache[K, V], key: K, value: V, computed_at: float, generation: str
+) -> bool:
+    expires = computed_at + cache.shared_ttl_seconds
+    keep = min(cache.ttl_seconds, expires - _wall_clock())
+    if keep <= 0:
+        return False
+    with cache._lock:
+        cache._entries[key] = (_monotonic() + keep, value)
+        if isinstance(generation, str) and generation:
+            cache._generation_entries[key] = (
+                ttl_cache._shared_code_version(),
+                generation,
+                expires,
+                value,
+            )
+        else:
+            cache._generation_entries.pop(key, None)
+    return True
 
 
 def peek_tiered_cache[K: Hashable, V](
@@ -1147,9 +1168,27 @@ def peek_tiered_cache[K: Hashable, V](
     entry_key = shared._entry_key(key)
     found = ttl_cache._take_prefetched(gen_key, entry_key)
     if found is None:
-        found = shared._backend().get_many([gen_key, entry_key])
+        backend = shared._backend()
+        if getattr(backend, "supports_deferred_get_many", False) and cache.has_generation_entry(
+            key
+        ):
+            # A pause between answers often expires the five-second local
+            # copy. Keep the fallback in the same MGET as its generation,
+            # but unpickle the homework graph only if it actually changed.
+            found = backend.get_many([gen_key, entry_key], deferred_keys={entry_key})
+        else:
+            found = backend.get_many([gen_key, entry_key])
     generation = found.get(gen_key) or ""
     raw_entry = found.get(entry_key)
+    from core.cache_backends import DeferredCacheValue
+
+    if isinstance(raw_entry, DeferredCacheValue):
+        if cache.refresh_if_generation_matches(key, generation):
+            with cache._lock:
+                refreshed = cache._entries.get(key)
+            if refreshed is not None:
+                return True, refreshed[1], generation, entry_key
+        raw_entry = raw_entry.load()
     if (
         isinstance(raw_entry, tuple)
         and len(raw_entry) == 3
@@ -1159,12 +1198,8 @@ def peek_tiered_cache[K: Hashable, V](
         and len(raw_entry[2]) == 2
     ):
         computed_at, value = raw_entry[2]
-        shared_left = cache.shared_ttl_seconds - max(0.0, _wall_clock() - float(computed_at))
-        keep = min(cache.ttl_seconds, shared_left)
-        if keep > 0:
-            with cache._lock:
-                cache._entries[key] = (_monotonic() + keep, value)
-        return True, value, generation, entry_key
+        if _remember_tiered_value(cache, key, value, float(computed_at), generation):
+            return True, value, generation, entry_key
     return False, None, generation, entry_key
 
 

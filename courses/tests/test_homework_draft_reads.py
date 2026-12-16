@@ -124,7 +124,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             saved = self._autosave(unsaved, "forty-two")
         writes = [sql for sql in _writes(captured) if '"cb_homework_steps_homeworkdraft"' in sql]
         self.assertEqual(len(writes), 1)
-        self.assertTrue(writes[0].startswith("INSERT"))
+        self.assertIn('INSERT INTO "cb_homework_steps_homeworkdraft"', writes[0])
 
         self.assertEqual(saved.status_code, 200, saved.content)
         self.assertEqual(saved.json(), {"revision": 1, "saved": True})
@@ -150,9 +150,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             refused = self._autosave(draft, "stale", revision=1)
         self.assertEqual(refused.status_code, 409)
         updates = [
-            sql
-            for sql in _writes(captured)
-            if '"cb_homework_steps_homeworkdraft"' in sql and sql.startswith("UPDATE")
+            sql for sql in _writes(captured) if 'UPDATE "cb_homework_steps_homeworkdraft"' in sql
         ]
         self.assertLessEqual(len(updates), 1)
         row = HomeworkDraft.objects.get(user=self.learner)
@@ -196,9 +194,9 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             other_tab = self._autosave(tab_b, "other tab")
             same_tab = self._autosave(tab_a, "same tab, stale revision", revision=0)
 
-        # Each request tries one routed draft read. The write-side
-        # get_or_create then sees the existing row on the primary.
-        self.assertEqual(lookup.call_count, 2)
+        # PostgreSQL classifies both conflicts inside the guarded upsert.
+        # The portable path still does one draft lookup per request.
+        self.assertEqual(lookup.call_count, 0 if module_homework._is_postgresql() else 2)
         self.assertEqual(other_tab.status_code, 409)
         self.assertEqual(same_tab.status_code, 409)
         self.assertEqual(HomeworkDraft.objects.filter(user=self.learner).count(), 1)

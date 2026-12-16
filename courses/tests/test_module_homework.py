@@ -355,13 +355,15 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         revision = first.json()["revision"]
 
         with CaptureQueriesContext(connection) as captured:
-            # Warm cached homework metadata + single draft UPDATE on PostgreSQL (3 queries)
-            # or user-state query + draft UPDATE on SQLite (4 queries).
+            # One joined auth read plus a guarded draft UPDATE on PostgreSQL.
+            # SQLite also reads the user state separately.
             saved = self.client.post(
                 url,
                 {"draft_token": str(draft.token), "revision": revision, "answer": "forty-three"},
             )
-        self.assertIn(len(captured), (3, 4))
+        self.assertEqual(
+            len(captured), 2 if transaction.get_connection().vendor == "postgresql" else 3
+        )
         self.assertFalse(
             any(
                 "courses_submission" in q["sql"] or "courses_answer" in q["sql"]
@@ -2023,6 +2025,50 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
         self.assertEqual(len(primary_sql), 1, primary_sql)
         self.assertLessEqual(len(default_ops), 2, default_ops)
         self.assertEqual(HomeworkDraft.objects.get(user=self.learner).answers[k1], "2")
+
+    def test_autosave_conflict_uses_the_guarded_write_only(self) -> None:
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL guarded autosave")
+        import uuid
+
+        from django.core.cache import caches
+
+        from accounts.tests.test_signin_phases import routed_statements
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+        from core.ttl_cache import clear_all_ttl_caches
+
+        self.client.force_login(self.learner)
+        key = f"q-{self.choice.pk}"
+        url = self._save_url(key)
+        token = str(uuid.uuid4())
+        for revision in (0, 1):
+            response = self.client.post(
+                url, {"draft_token": token, "revision": revision, "answer": "2"}
+            )
+            self.assertEqual(response.json(), {"saved": True, "revision": revision + 1})
+        for cold in (False, True):
+            for revision, posted_token in ((0, token), (1, token), (2, str(uuid.uuid4()))):
+                with self.subTest(cold=cold, revision=revision):
+                    if cold:
+                        _drop_process_caches()
+                        _drop_local_ttl_caches()
+                        clear_all_ttl_caches()
+                        caches["default"].clear()
+                    self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+                    with routed_statements() as queries:
+                        response = self.client.post(
+                            url, {"draft_token": posted_token, "revision": revision, "answer": "1"}
+                        )
+                    self.assertEqual(response.status_code, 409)
+                    self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+                    self.assertEqual(len(queries.primary), 1, queries.primary)
+                    self.assertLessEqual(len(queries.statements), 3, queries.statements)
+            invalid = self.client.post(
+                url, {"draft_token": token, "revision": 1, "answer": "unknown-option"}
+            )
+            self.assertEqual(invalid.status_code, 400)
+        draft = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual((draft.revision, draft.answers), (2, {key: "2"}))
 
     def test_fully_cold_module_homework_submit_and_step_save_meet_budgets(self) -> None:
         """Fully cold (L1+L2 cleared, non-colliding PKs) module POSTs run <=5 SQL / 1 dbp / <=2c."""

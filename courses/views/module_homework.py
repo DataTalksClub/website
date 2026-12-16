@@ -3797,8 +3797,9 @@ def _pg_try_single_statement_autosave(
 ) -> int | None:
     """Save one draft answer on PostgreSQL in 1 primary query with inline eligibility guards.
 
-    Returns the new ``revision`` when the fast write succeeded, or ``None`` when
-    0 rows matched (falling back to ``_load_draft_autosave_user_state`` to
+    Raise DraftConflict for a confirmed token or revision mismatch. Otherwise
+    return the persisted revision on success or ``None`` on an unclassified miss
+    (falling back to ``_load_draft_autosave_user_state`` to
     classify 403/404/409 or seed from an existing live ``Submission``).
     """
 
@@ -3954,6 +3955,10 @@ def _pg_try_single_statement_autosave(
     saved_at = timezone.now()
     prior_wrote = request_has_written()
 
+    # Resolve the assignment once for the write and (only on a miss) the
+    # conflict check. Never classify an unauthorized assignment as stale.
+    guard = " AND ".join(guard_clauses) or "TRUE"
+    target = f"WITH guarded AS (SELECT {key_sql}::text AS target_key, ({guard}) AS can_write), "
     if revision == 0:
         initial_answers = {} if answer in ("", []) else {question_key_str: answer}
         initial_answers_json = json.dumps(initial_answers, ensure_ascii=False)
@@ -3968,22 +3973,20 @@ def _pg_try_single_statement_autosave(
             conflict_answers_expr = f'{table}."answers" || %s::jsonb'
             conflict_answer_params = [json.dumps({question_key_str: answer}, ensure_ascii=False)]
 
-        insert_guards = list(guard_clauses)
-        insert_guard_params = list(guard_params)
+        where_sql = " FROM guarded WHERE can_write"
+        insert_guard_params: list[Any] = []
         if may_target_live:
-            # If a live submission already exists, let the slow path seed from its answers.
-            insert_guards.append(
-                f"({key_sql} != %s OR NOT EXISTS (SELECT 1 FROM {sub_table} "
+            where_sql += (
+                f" AND (target_key != %s OR NOT EXISTS (SELECT 1 FROM {sub_table} "
                 'WHERE "homework_id" = %s AND "student_id" = %s))'
             )
-            insert_guard_params.extend([*key_params, meta.live_key, homework.pk, user.pk])
+            insert_guard_params.extend([meta.live_key, homework.pk, user.pk])
 
-        where_sql = f" WHERE {' AND '.join(insert_guards)}" if insert_guards else ""
         sql = (
             f"INSERT INTO {table} "
             '("user_id", "assignment_key", "answers", "final_fields", '
             '"token", "revision", "saved_at") '
-            f"SELECT %s, {key_sql}, %s::jsonb, '{{}}'::jsonb, %s::uuid, 1, %s{where_sql} "
+            f"SELECT %s, target_key, %s::jsonb, '{{}}'::jsonb, %s::uuid, 1, %s{where_sql} "
             'ON CONFLICT ("user_id", "assignment_key") DO UPDATE SET '
             f'"answers" = {conflict_answers_expr}, '
             '"revision" = 1, '
@@ -3991,11 +3994,10 @@ def _pg_try_single_statement_autosave(
             f'WHERE {table}."token" = EXCLUDED."token" AND {table}."revision" = 0 '
             f"AND octet_length(jsonb_build_object('answers', {conflict_answers_expr}, "
             f"'final_fields', {table}.\"final_fields\")::text) <= %s "
-            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+            "RETURNING revision, pg_current_wal_insert_lsn()::text AS lsn"
         )
         params = [
             user.pk,
-            *key_params,
             initial_answers_json,
             str(token),
             saved_at,
@@ -4011,34 +4013,41 @@ def _pg_try_single_statement_autosave(
         else:
             new_answers_expr = "answers || %s::jsonb"
             answer_params = [json.dumps({question_key_str: answer}, ensure_ascii=False)]
-        extra_guard = f" AND {' AND '.join(guard_clauses)}" if guard_clauses else ""
         sql = (
             f"UPDATE {table} "
             f"SET answers = {new_answers_expr}, revision = revision + 1, saved_at = %s "
-            f"WHERE user_id = %s AND assignment_key = {key_sql} "
+            "FROM guarded WHERE can_write AND user_id = %s AND assignment_key = target_key "
             "AND token = %s::uuid AND revision = %s "
             f"AND octet_length(jsonb_build_object('answers', {new_answers_expr}, "
-            f"'final_fields', final_fields)::text) <= %s{extra_guard} "
-            "RETURNING revision, pg_current_wal_insert_lsn()::text"
+            f"'final_fields', final_fields)::text) <= %s "
+            "RETURNING revision, pg_current_wal_insert_lsn()::text AS lsn"
         )
         params = [
             *answer_params,
             saved_at,
             user.pk,
-            *key_params,
             str(token),
             revision,
             *answer_params,
             MAX_ANSWER_BYTES,
-            *guard_params,
         ]
 
+    sql = (
+        target + f"written AS ({sql}) "
+        "SELECT revision, lsn, FALSE FROM written UNION ALL "
+        "SELECT NULL, NULL, TRUE WHERE NOT EXISTS (SELECT 1 FROM written) "
+        f"AND EXISTS (SELECT 1 FROM guarded g JOIN {table} d ON d.assignment_key = g.target_key "
+        "WHERE g.can_write AND d.user_id = %s AND (d.token <> %s::uuid OR d.revision <> %s))"
+    )
+    params = [*key_params, *guard_params, *params, user.pk, str(token), revision]
     with conn.cursor() as cursor:
         cursor.execute(sql, params)
         row = cursor.fetchone()
-    if row is None:
+    if row is None or row[2]:
         if not prior_wrote:
             _wrote_in_request.set(False)
+        if row is not None:
+            raise DraftConflict
         return None
     note_primary_autocommit_lsn(conn, row[1])
     return int(row[0])
@@ -4054,9 +4063,9 @@ def _pg_try_cold_single_statement_autosave(
 ) -> tuple[int | None, _DraftHomeworkMeta | None, bool]:
     """Cold-cache PostgreSQL autosave: resolve metadata, guard, and write draft in 1 primary CTE.
 
-    Returns ``(saved_revision, meta, found_homework)`` so a cold cache miss still
-    completes in 3 SQL total (session + user + 1 primary CTE) and populates
-    ``_DRAFT_HOMEWORK_CACHE`` without issuing separate metadata queries.
+    Raise DraftConflict for a confirmed mismatch. Otherwise return
+    ``(saved_revision, meta, found_homework)`` to populate the metadata cache
+    without a separate lookup.
     """
 
     from community_base.coursework.deadline_policy import DEADLINE_GRACE, get_deadline_start_at
@@ -4286,7 +4295,8 @@ def _pg_try_cold_single_statement_autosave(
         f'INNER JOIN {course_table} cf ON cf."id" = sc."course_id" '
         'WHERE csm."terminal_homework_id" = %(homework_id)s '
         'ORDER BY csm."position" ASC, csm."id" ASC LIMIT 1), '
-        "modes AS ("
+        # Prevent inlining the enrollment and registration checks at every mode use.
+        "modes AS MATERIALIZED ("
         "SELECT hm.homework_id, "
         "('dtc:cohort:' || hm.cohort_id::text || ':homework:' || hm.homework_id::text) "
         "AS live_key, "
@@ -4319,7 +4329,11 @@ def _pg_try_cold_single_statement_autosave(
         "(SELECT revision FROM written), "
         "CASE WHEN EXISTS (SELECT 1 FROM written) "
         "THEN pg_current_wal_insert_lsn()::text ELSE NULL END, "
-        "(SELECT to_jsonb(hm) FROM hw_meta hm)"
+        "(SELECT to_jsonb(hm) FROM hw_meta hm), "
+        "CASE WHEN NOT EXISTS (SELECT 1 FROM written) THEN EXISTS ("
+        f"SELECT 1 FROM guarded g JOIN {draft_table} d ON d.assignment_key = g.target_key "
+        "WHERE g.can_write AND d.user_id = %(user_id)s AND "
+        "(d.token <> %(token)s::uuid OR d.revision <> %(revision)s)) ELSE FALSE END"
     )
 
     params: dict[str, Any] = {
@@ -4354,7 +4368,11 @@ def _pg_try_cold_single_statement_autosave(
         if not prior_wrote:
             _wrote_in_request.set(False)
         return None, None, False
-    saved_rev, insert_lsn, raw_meta = row
+    saved_rev, insert_lsn, raw_meta, stale = row
+    if stale:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise DraftConflict
     meta = _draft_homework_meta_from_json(raw_meta)
     if saved_rev is None:
         if not prior_wrote:
@@ -4372,7 +4390,10 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"error": "Authentication required"}, status=401)
 
     with coalesce_post_shared_cache_writes():
-        return _save_embedded_answer_impl(request, homework_id, question_key)
+        try:
+            return _save_embedded_answer_impl(request, homework_id, question_key)
+        except DraftConflict:
+            return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
 
 
 def _save_embedded_answer_impl(

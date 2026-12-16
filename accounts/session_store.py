@@ -106,6 +106,44 @@ class SessionStore(DatabaseSessionStore):
         # written here.
         self._deferred_audit: dict[str, Any] | None = None
 
+    def load_draft_member(self) -> Any:
+        """Load a fresh session and candidate account in one autosave read.
+
+        UserSession is an index, not proof of identity. The session data must
+        exist and be unexpired, and Django still checks the decoded backend,
+        user id and password hash. A missing mapping uses the usual loader.
+        """
+        from django.db.models import Subquery
+
+        from accounts.models import User
+
+        if not self.session_key or hasattr(self, "_session_cache"):
+            return None
+        using = router.db_for_read(self.model)
+        if using != router.db_for_read(User):
+            return None
+        active = self.model.objects.filter(
+            session_key=self.session_key, expire_date__gt=timezone.now()
+        )
+        try:
+            candidate = (
+                User._default_manager.using(using)
+                .select_related("identity")
+                .only(
+                    "pk", "password", "email", "is_active", "is_staff", "is_superuser", "identity"
+                )
+                .annotate(_draft_session_data=Subquery(active.values("session_data")))
+                .get(tracked_sessions__session_key=self.session_key)
+            )
+        except User.DoesNotExist:
+            return None
+        encoded = candidate._draft_session_data
+        del candidate._draft_session_data
+        if encoded is None:
+            return None
+        self._session_cache = self.decode(encoded)
+        return candidate
+
     def _get_new_session_key(self) -> str:
         # 32 characters from a 36-letter alphabet; a collision is caught by
         # the INSERT's unique constraint and retried in ``create()``.

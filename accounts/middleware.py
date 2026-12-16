@@ -79,12 +79,24 @@ def _session_user_authenticated(request: HttpRequest) -> bool:
     """Resolve the lazy user with the member fields an action POST will read."""
 
     if request.method != "POST" or not request.path_info.startswith(
-        ("/onboarding/", "/courses/register/")
+        ("/onboarding/", "/courses/register/", "/api/homework-drafts/")
     ):
         return bool(request.user.is_authenticated)
     try:
         match = resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
+        return bool(request.user.is_authenticated)
+    if match.view_name == "embedded_homework_answer":
+        from accounts.backends import draft_session_member
+        from accounts.session_store import SessionStore
+
+        session = request.session
+        if isinstance(session, SessionStore):
+            token = draft_session_member.set(session.load_draft_member())
+            try:
+                return bool(request.user.is_authenticated)
+            finally:
+                draft_session_member.reset(token)
         return bool(request.user.is_authenticated)
     if match.view_name == "registration_campaign":
         # The course POST also reads member_state before taking a seat or
