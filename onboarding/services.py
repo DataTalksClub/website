@@ -202,17 +202,33 @@ def action_post_user_queryset(
 ) -> Any:
     """Fetch action preflight fields with the authenticated user's own row."""
 
+    users = users.annotate(**_action_post_annotations(campaign, newsletter_offer))
     if verify_mail and pg_writes.is_postgres():
         from core.mail_preflight import mail_annotations
 
         users = users.annotate(**mail_annotations(VERIFY_PURPOSE))
         if campaign:
+            from course_management.observability.events import schema_annotations
+
             from .handlers.course import verification_offers
 
             users = users.annotate(
                 _ob_offer=Subquery(verification_offers(campaign).values("_offer")[:1])
             )
-    return users.annotate(**_action_post_annotations(campaign, newsletter_offer))
+            # A confirmed member needs the full campaign, including the
+            # hosting family and signup events. Keep that read conditional
+            # so a verification email still needs only the small offer.
+            users = users.annotate(
+                **schema_annotations(),
+                _ob_course=Case(
+                    When(
+                        _ob_verified=True,
+                        _ob_confirmed=True,
+                        then=pg_writes.member_course_context(campaign, users.db),
+                    ),
+                ),
+            )
+    return users
 
 
 @lru_cache(maxsize=64)
@@ -238,9 +254,21 @@ def remember_action_post_member(user: Any, *, campaign: str, newsletter_offer: b
 
     remember_preflight(user, VERIFY_PURPOSE)
     if campaign:
+        from course_management.observability.events import remember_event_schema
+
         from .handlers.course import remember_member_offer
 
         remember_member_offer(user, campaign)
+        remember_event_schema(user)
+        packed = getattr(user, "_ob_course", None)
+        if hasattr(user, "_ob_course"):
+            del user._ob_course
+        if packed is not None:
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                _seed_course_context(memo, *pg_writes.unpack_course_context(packed, user._state.db))
     email = user.email or ""
     if not email or not email.isascii() or normalized(email) != user._ob_normalized_email:
         # The regular lookup uses Python's exact address normalization.

@@ -303,6 +303,33 @@ def _resolve_uncached(
     return _resolve_stored(definition, stored)
 
 
+def stored_setting_annotation(key: str) -> Any:
+    """Read the package override or site value in a caller's existing query."""
+    from community_base.config.models import Setting
+    from django.db.models import Subquery
+    from django.db.models.functions import Coalesce, JSONObject
+
+    def stored(model):
+        return Subquery(
+            model.objects.filter(key=key)
+            .order_by()
+            .values(row=JSONObject(value_type="value_type", value="value"))[:1]
+        )
+
+    return Coalesce(stored(Setting), stored(OperationalSetting))
+
+
+def resolve_prefetched_string(key: str, row: dict[str, Any] | None) -> str:
+    """Apply normal validation and fallback without seeding the stamped cache."""
+    from types import SimpleNamespace
+
+    stored = SimpleNamespace(**row) if row is not None else None
+    value, _ = _resolve_stored(_stamped_definition(key), stored)
+    if not isinstance(value, str):
+        raise InvalidOperationalSetting(f"setting {key} did not resolve to a string")
+    return value
+
+
 def _resolve_stored(definition: OperationalSettingDefinition, stored: Any) -> tuple[JsonValue, str]:
     if stored is not None:
         expected = package_value_type(

@@ -7,7 +7,6 @@ from functools import lru_cache
 from typing import Any
 
 from django.db.models import Subquery
-from django.db.models.functions import Coalesce, JSONObject
 
 from core.db_router import request_has_written
 from core.request_cache import current_memo
@@ -33,19 +32,11 @@ _ACTIVE = object()
 @lru_cache(maxsize=8)
 def mail_annotations(purpose: str) -> dict[str, Any]:
     """Uncorrelated expressions only. No user or query result is cached."""
-    from community_base.config.models import Setting
-
-    from core.models import MailTemplatePublication, OperationalSetting
-
-    def stored(model):
-        return Subquery(
-            model.objects.filter(key="relay.transactional_dry_run")
-            .order_by()
-            .values(row=JSONObject(value_type="value_type", value="value"))[:1]
-        )
+    from core.models import MailTemplatePublication
+    from core.runtime_config import stored_setting_annotation
 
     return {
-        "_mail_dry_run": Coalesce(stored(Setting), stored(OperationalSetting)),
+        "_mail_dry_run": stored_setting_annotation("relay.transactional_dry_run"),
         "_mail_version": Subquery(
             MailTemplatePublication.objects.filter(key=purpose).order_by().values("version")[:1]
         ),

@@ -231,6 +231,32 @@ def pg_load_course_context(
     if not is_postgres(using):
         return None
 
+    sql, projections = _course_context_query(using)
+    with connections[using].cursor() as cursor:
+        cursor.execute(sql, [slug])
+        row = cursor.fetchone()
+    if row is None:
+        return None
+    return _course_context_from_row(row, projections, using)
+
+
+def member_course_context(slug: str, using: str) -> Any:
+    """Embed the same campaign read in the session user's SELECT."""
+    from django.db.models import JSONField
+    from django.db.models.expressions import RawSQL
+
+    sql, _ = _course_context_query(using, packed=True)
+    return RawSQL(sql, [slug], output_field=JSONField())
+
+
+def unpack_course_context(row: list[Any], using: str) -> tuple[Any, Any, bool]:
+    _, projections = _course_context_query(using, packed=True)
+    return _course_context_from_row(row, projections, using, packed=True)
+
+
+@lru_cache(maxsize=8)
+def _course_context_query(using: str, *, packed: bool = False) -> tuple[str, tuple[Any, ...]]:
+    """Cache only SQL and field order. The slug is always a bound parameter."""
     from courses.models.cohort import Cohort, Course, RegistrationCampaign
     from event_registrants.models import CohortSignupEvents
 
@@ -258,10 +284,7 @@ def pg_load_course_context(
         cohort_table=cohort_t,
         family_table=family_t,
     )
-    with connection.cursor() as cursor:
-        cursor.execute(
-            f"""
-            SELECT {cols},
+    fields_sql = f"""{cols},
                    EXISTS (SELECT 1 FROM {events_t} WHERE cohort_id = cohort.id),
                    EXISTS (
                        SELECT 1 FROM {campaign_t} rival
@@ -270,28 +293,46 @@ def pg_load_course_context(
                          AND edition.course_id = family.id
                          AND (edition.year, edition.id, -rival.id)
                              > (cohort.year, cohort.id, -campaign.id)
-                   )
+                   )"""
+    if packed:
+        fields_sql = f"jsonb_build_array({fields_sql})"
+    sql = f"""
+            SELECT {fields_sql}
             FROM {campaign_t} campaign
             LEFT JOIN {cohort_t} cohort ON cohort.id = campaign.current_course_id
             LEFT JOIN {family_t} family ON family.id = cohort.course_id
             {lateral}
             WHERE campaign.slug = %s AND campaign.is_active
             LIMIT 1
-            """,
-            [slug],
-        )
-        row = cursor.fetchone()
-    if row is None:
-        return None
+            """
+    return sql, tuple(
+        (model, names) for (model, _, _), (_, names) in zip(models, selections, strict=True)
+    )
+
+
+def _course_context_from_row(
+    row: Sequence[Any], projections: tuple[Any, ...], using: str, *, packed: bool = False
+) -> tuple[Any, Any, bool]:
     objects: list[Any] = []
     start = 0
-    for (model, _, _), (_, names) in zip(models, selections, strict=True):
+    for model, names in projections:
         end = start + len(names)
-        obj = (
-            _hydrate_model(model, names, row[start:end], using=using)
-            if row[start] is not None
-            else None
-        )
+        obj = None
+        if row[start] is not None:
+            values = tuple(row[start:end])
+            if packed:
+                # JSON already decoded nested JSON fields, but timestamps
+                # still need the model field's Python conversion.
+                obj = model.from_db(
+                    using,
+                    names,
+                    tuple(
+                        model._meta.get_field(name).to_python(value)
+                        for name, value in zip(names, values, strict=True)
+                    ),
+                )
+            else:
+                obj = _hydrate_model(model, names, values, using=using)
         objects.append(obj)
         start = end
     offer, edition, promoted_host, url_host = objects

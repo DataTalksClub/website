@@ -391,6 +391,51 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertLessEqual(len(primary), SUBMIT_COURSE_AT_ONCE_BUDGET, routed.describe())
         self.assert_course_confirmed(email)
 
+    def test_cold_immediate_course_post(self) -> None:
+        from community_base.config.models import Setting
+
+        from core import db_router
+        from core.models import OperationalSetting
+        from core.runtime_config import reset_runtime_settings_cache
+        from core.ttl_cache import clear_all_ttl_caches
+        from course_management.observability.events import event_schema_version
+
+        key = "observability.event_schema_version"
+        OperationalSetting.objects.create(
+            key=key, value_type="string", value="2", source="admin_api"
+        )
+        Setting.objects.create(key=key, value_type="string", value="3", source="admin_api")
+        CohortSignupEvents.objects.create(cohort=self.cohort)
+        email = _address("cold-at-once")
+        user = self.member(email, verified=True)
+        prior = RegistrationCampaign.objects.create(slug="prior-campaign")
+        CourseRegistration.objects.create(
+            campaign=prior, user=user, email=email, email_confirmed=True
+        )
+        EmailVerification.objects.create(
+            email_normalized=email,
+            confirmed_at=timezone.now(),
+            confirmed_by="account_link",
+        )
+        client = Client()
+        client.force_login(user)
+        client.post(self.action, self.course_form(email))
+        clear_all_ttl_caches()
+        reset_runtime_settings_cache()
+        db_router.reset_verified_replay_lsn()
+        client.cookies[READ_YOUR_OWN_WRITES_COOKIE] = "16-B374D848"
+        with patch.object(db_router, "connections", {"default": connection, "replica": connection}):
+            response, routed = self.routed(client, "/onboarding/course/", dict(ANSWERS))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
+        statements = _real([sql for _, sql in routed.statements])
+        self.assertLessEqual(len(statements), 5, routed.describe())
+        self.assertTrue(any("pg_last_wal_replay_lsn" in sql for sql in statements))
+        self.assertTrue(any("pg_current_wal_insert_lsn" in sql for sql in statements))
+        with self.assertNumQueries(0):
+            self.assertEqual(event_schema_version(), "3")
+        self.assert_course_confirmed(email)
+
     def test_slack_member_submit_completes_at_once(self) -> None:
         sponsor = Membership.objects.create(
             user=self.member(_address("slack-inviter")),

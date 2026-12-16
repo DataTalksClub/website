@@ -95,11 +95,42 @@ def _settings_read_alias() -> str | None:
     return "replica" if "replica" in settings.DATABASES else None
 
 
+_SCHEMA_KEY = "observability.event_schema_version"
+
+
+def schema_annotations() -> dict[str, Any]:
+    """Only cold workers need the event setting alongside the member."""
+    from core.runtime_config import stored_setting_annotation
+
+    if _schema_version_cache.holds(_SCHEMA_KEY):
+        return {}
+    return {"_event_schema": stored_setting_annotation(_SCHEMA_KEY)}
+
+
+def remember_event_schema(user: Any) -> None:
+    if not hasattr(user, "_event_schema"):
+        return
+    row = user._event_schema
+    del user._event_schema
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None:
+        memo[_SCHEMA_KEY] = row
+
+
+def _load_schema_version() -> str:
+    from core.request_cache import current_memo
+    from core.runtime_config import resolve_prefetched_string
+
+    memo = current_memo()
+    if memo is not None and _SCHEMA_KEY in memo:
+        return resolve_prefetched_string(_SCHEMA_KEY, memo.pop(_SCHEMA_KEY))
+    return get_str_setting(_SCHEMA_KEY, using=_settings_read_alias())
+
+
 def event_schema_version() -> str:
-    return _schema_version_cache.get_or_compute(
-        "observability.event_schema_version",
-        lambda: get_str_setting("observability.event_schema_version", using=_settings_read_alias()),
-    )
+    return _schema_version_cache.get_or_compute(_SCHEMA_KEY, _load_schema_version)
 
 
 def record_event(
