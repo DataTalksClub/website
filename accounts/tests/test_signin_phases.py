@@ -28,7 +28,7 @@ from django.contrib.sessions.backends.db import SessionStore as StockSessionStor
 from django.contrib.sessions.models import Session
 from django.contrib.sites.models import Site
 from django.core.cache import cache
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -38,7 +38,6 @@ from accounts.auth import (
     ConsolidatingSocialAccountAdapter,
     _get_pooled_provider_session,
     _has_unresolved_email_collision,
-    _provider_uid_conflicts,
 )
 from accounts.models import User, UserSession
 from accounts.password_hashing import OwaspArgon2idPasswordHasher, restamp_sessions_after_rehash
@@ -650,33 +649,6 @@ class ProviderSessionTests(TestCase):
         self.assertEqual(phases.counts["provider"], 1)
 
 
-class ProviderUidConflictTests(TestCase):
-    def test_one_query_answers_both_conflicts(self) -> None:
-        member = User.objects.create_user(username="uid-member", email="uid.m@example.invalid")
-        other = User.objects.create_user(username="uid-other", email="uid.o@example.invalid")
-
-        class _Login:
-            def __init__(self, uid: str) -> None:
-                self.account = SocialAccount(provider="github", uid=uid)
-
-        self.assertFalse(_provider_uid_conflicts(_Login("uid-1"), member))
-        SocialAccount.objects.create(user=member, provider="github", uid="uid-1")
-        self.assertFalse(_provider_uid_conflicts(_Login("uid-1"), member))
-        with self.assertNumQueries(1):
-            self.assertTrue(_provider_uid_conflicts(_Login("uid-2"), member))
-        # The reverse direction (another account holding uid-1) is already
-        # ruled out by the unique (provider, uid) lookup before this check
-        # (commit 9cdd50a2), so _provider_uid_conflicts only probes user_id.
-        self.assertFalse(_provider_uid_conflicts(_Login("uid-1"), other))
-        SocialAccount.objects.create(user=other, provider="google", uid="uid-1")
-        self.assertFalse(
-            _provider_uid_conflicts(
-                _Login("uid-3"),
-                User.objects.create_user(username="uid-third", email="uid.t@example.invalid"),
-            )
-        )
-
-
 class EmailCollisionTests(TestCase):
     def test_an_account_without_an_identity_row_is_still_compared(self) -> None:
         member = User.objects.create_user(username="col-member", email="collide@example.invalid")
@@ -853,7 +825,8 @@ class ReturningCallbackStatementTests(TransactionTestCase):
                     self.assertTrue(
                         any(
                             sql.lstrip().upper().startswith("SELECT")
-                            and "NOT" in sql
+                            and "accounts_loginidentity" in sql
+                            and "EXISTS" not in sql
                             and "socialaccount_socialaccount" in sql
                             for sql in reads
                         ),
@@ -892,15 +865,12 @@ class ReturningCallbackStatementTests(TransactionTestCase):
                 self.assertEqual(response.status_code, 409)
                 self.assertNotIn("_auth_user_id", client.session)
 
-    def test_conflicting_provider_identity_refuses_the_very_next_sign_in(self) -> None:
-        # The account now also holds a different Google identity.
-        SocialAccount.objects.create(user=self.user, provider="google", uid="google-uid-other")
-        stored = SocialAccount.objects.get(provider="google", uid="google-uid-returning")
+    def test_second_provider_uid_is_rejected_before_it_can_break_login(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SocialAccount.objects.create(user=self.user, provider="google", uid="google-uid-other")
         client, response, _routed = self._returning("google", self.google)
-        self.assertEqual(response.status_code, 409)
-        self.assertNotIn("_auth_user_id", client.session)
-        # A refused sign-in writes nothing to the account row.
-        self.assertEqual(SocialAccount.objects.get(pk=stored.pk).last_login, stored.last_login)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), self.user.pk)
 
     def test_deactivated_account_is_refused(self) -> None:
         User.objects.filter(pk=self.user.pk).update(is_active=False)

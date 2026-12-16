@@ -46,7 +46,7 @@ from allauth.socialaccount.providers.github.views import GitHubOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.views import OAuth2CallbackView
 from django.http import HttpRequest
 
-from accounts.auth import lookup_socialaccount_with_conflict, preload_socialaccount_or_candidates
+from accounts.auth import lookup_socialaccount, preload_login_identity
 from accounts.identity_values import normalize_account_email
 from accounts.signin_phases import _current as _signin_current
 from core import request_phases
@@ -119,17 +119,23 @@ def _profile_verified_emails(extra_data: dict[str, Any]) -> list[dict[str, Any]]
     return None
 
 
-def _single_verified_address(payload: Any) -> str | None:
-    """A hint for the combined UID/claim query, never ownership evidence by itself."""
-    if not isinstance(payload, list) or len(payload) != 1:
-        return None
-    item = payload[0]
-    if not isinstance(item, dict) or item.get("verified") is not True:
-        return None
-    email = normalize_account_email(item.get("email"))
-    if not email or "\x00" in email or len(email) > 254:
-        return None
-    return email
+def _verified_addresses(payload: Any) -> tuple[str, ...]:
+    """Hints only. The login adapter verifies the final allauth address set."""
+    if not isinstance(payload, list):
+        return ()
+    return tuple(
+        sorted(
+            {
+                email
+                for item in payload
+                if isinstance(item, dict)
+                and item.get("verified") is True
+                and (email := normalize_account_email(item.get("email")))
+                and "\x00" not in email
+                and len(email) <= 254
+            }
+        )
+    )
 
 
 class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
@@ -150,7 +156,7 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
             extra_data = profile.payload
             uid_raw = extra_data.get("id")
             uid = str(uid_raw) if uid_raw is not None else ""
-            account = lookup_socialaccount_with_conflict(self.provider_id, uid) if uid else None
+            account = lookup_socialaccount(self.provider_id, uid) if uid else None
             miss = None if account is not None else ((self.provider_id, uid) if uid else None)
         login = self.get_provider().sociallogin_from_response(request, extra_data)
         if hasattr(login, "__dict__"):
@@ -158,8 +164,8 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
                 login._dtc_preloaded_socialaccount = account  # type: ignore[attr-defined]
             elif miss is not None:
                 login._dtc_preloaded_socialaccount_miss = miss  # type: ignore[attr-defined]
-                if hasattr(preload, "_dtc_preloaded_candidates"):
-                    login._dtc_preloaded_candidates = preload._dtc_preloaded_candidates
+                if hasattr(preload, "_dtc_email_keys"):
+                    login._dtc_email_keys = preload._dtc_email_keys
         return login
 
     def _fetch_concurrent(
@@ -190,13 +196,13 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
             ready = verified_from_profile
             if ready is None and emails_future.done():
                 ready = emails_future.result().payload
-            if uid and (email := _single_verified_address(ready)):
-                preload_socialaccount_or_candidates(
-                    preload, provider=self.provider_id, uid=uid, emails=(email,)
+            if uid and (emails_ready := _verified_addresses(ready)):
+                preload_login_identity(
+                    preload, provider=self.provider_id, uid=uid, emails=emails_ready
                 )
                 account = getattr(preload, "_dtc_preloaded_socialaccount", None)
             else:
-                account = lookup_socialaccount_with_conflict(self.provider_id, uid) if uid else None
+                account = lookup_socialaccount(self.provider_id, uid) if uid else None
             miss = None if account is not None else ((self.provider_id, uid) if uid else None)
             if account is not None:
                 # Returning member: the pipeline never inspects addresses, so

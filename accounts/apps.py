@@ -6,11 +6,16 @@ class AccountsConfig(AppConfig):
     name = "accounts"
 
     def ready(self):
+        from django.db.backends.signals import connection_created
+
         import accounts.checks  # noqa: F401  (registers the sign-in provider check)
         import accounts.identity_monitoring  # noqa: F401  (identity audit monitor)
         import accounts.newsletter_jobs  # noqa: F401  (Relay newsletter push handlers)
         import accounts.signals  # noqa: F401
 
+        connection_created.connect(
+            _register_login_normalizer, dispatch_uid="accounts.login_normalize"
+        )
         _install_signin_shortcuts()
 
 
@@ -55,3 +60,12 @@ def _install_signin_shortcuts() -> None:
         weak=False,
     )
     warm_signin_runtime()
+
+
+def _register_login_normalizer(sender, connection, **kwargs):
+    if connection.vendor == "sqlite":
+        from accounts.identity_values import normalize_account_email
+
+        connection.connection.create_function(
+            "login_normalize", 1, normalize_account_email, deterministic=True
+        )

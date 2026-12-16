@@ -261,37 +261,39 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         self.assertEqual(updates, [])
         self.assertEqual(SocialAccount.objects.filter(user=user).count(), 1)
         self.assertEqual(stored.pk, SocialAccount.objects.get(user=user).pk)
-        # Returning lookup annotates sibling provider-uid conflict in the same
-        # SELECT instead of issuing a second query against socialaccount_socialaccount.
-        social_selects = [
+        reads = [
             q["sql"]
             for q in captured
             if q["sql"].lstrip().upper().startswith("SELECT")
-            and 'FROM "socialaccount_socialaccount"' in q["sql"]
+            and any(
+                table in q["sql"]
+                for table in (
+                    "accounts_loginidentity",
+                    "socialaccount_socialaccount",
+                    "account_emailaddress",
+                    '"accounts_user"',
+                )
+            )
         ]
-        self.assertEqual(len(social_selects), 1, social_selects)
+        self.assertEqual(len(reads), 1, reads)
+        self.assertIn('FROM "accounts_loginidentity"', reads[0])
+        self.assertNotIn("EXISTS", reads[0])
+        self.assertNotIn("UNION", reads[0])
+        self.assertNotIn("account_emailaddress", reads[0])
+        self.assertNotIn("accounts_usersession", reads[0])
+        if combined_cycle_write("default"):
+            self.assertLessEqual(len(captured), 8)
 
-    def test_returning_google_conflict_detected_from_annotated_lookup(self) -> None:
-        user = self.imported_user(email="conflict.returning@example.invalid")
+    def test_returning_google_provider_uid_wins_over_changed_email(self) -> None:
+        user = self.imported_user(email="original@example.invalid")
+        self.imported_user(email="different@example.invalid")
         SocialAccount.objects.create(user=user, provider="google", uid="google-uid-primary")
-        SocialAccount.objects.create(user=user, provider="google", uid="google-uid-sibling")
-
-        client, response, captured = self._callback_with_capture(
+        client, response, _ = self._callback_with_capture(
             provider="google",
-            routes=self.google_routes(
-                uid="google-uid-primary",
-                email="conflict.returning@example.invalid",
-            ),
+            routes=self.google_routes(uid="google-uid-primary", email="different@example.invalid"),
         )
-        self.assertEqual(response.status_code, 409)
-        self.assertNotIn("_auth_user_id", client.session)
-        social_selects = [
-            q["sql"]
-            for q in captured
-            if q["sql"].lstrip().upper().startswith("SELECT")
-            and 'FROM "socialaccount_socialaccount"' in q["sql"]
-        ]
-        self.assertEqual(len(social_selects), 1, social_selects)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
 
     def test_github_volatile_counts_do_not_rewrite_the_social_account(self) -> None:
         """Follower/repo counts move without the member; they must not rewrite.
@@ -377,7 +379,7 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         ]
         self.assertEqual(unindexed_user_email_selects, [])
 
-    def test_first_link_annotates_provider_uid_conflict_on_candidate_lookup(self) -> None:
+    def test_first_link_has_no_standalone_conflict_query(self) -> None:
         user = self.imported_user(email="firstlink.conflict@example.invalid")
         client, response, captured = self._callback_with_capture(
             provider="github",
@@ -512,16 +514,15 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
                 if not sql.lstrip("( ").upper().startswith(("SELECT", "BEGIN", "COMMIT"))
             ]
             self.assertLessEqual(len(writes), self.PG_PRIMARY_WRITES, writes)
-        # One combined standby statement (SocialAccount + candidate UNION as a
-        # pk subquery plus per-address and conflict EXISTS probes) instead of a
-        # separate SocialAccount miss followed by a candidate fetch.
+        # First links share the single indexed key lookup.
         user_selects = [
             sql
             for sql in statements
             if sql.lstrip().upper().startswith("SELECT") and '"accounts_user"' in sql
         ]
         self.assertEqual(len(user_selects), 1, statements)
-        self.assertEqual(sum(1 for sql in user_selects if "UNION ALL" in sql), 1, statements)
+        self.assertIn('FROM "accounts_loginidentity"', user_selects[0])
+        self.assertNotIn("UNION", user_selects[0])
         # At most one stale-session read (the SQLite fallback's; the
         # PostgreSQL fast path revokes by user id in the session CTE with
         # none).  The SQLite mapping check (`session_key =` for the new key,
@@ -656,14 +657,11 @@ class NewUserSignupBudgetTests(ImportedAccountSignInTestCase):
             sql
             for sql in self._statements(captured)
             if sql.lstrip().upper().startswith("SELECT")
-            and (
-                'FROM "socialaccount_socialaccount"' in sql
-                or 'FROM "accounts_ext_identitystate"' in sql
-            )
+            and ('FROM "accounts_loginidentity"' in sql)
         ]
         self.assertEqual(len(probes), 1)
-        self.assertIn('FROM "accounts_ext_identitystate"', probes[0])
-        self.assertIn('FROM "socialaccount_socialaccount"', probes[0])
+        self.assertNotIn("UNION", probes[0])
+        self.assertNotIn("EXISTS", probes[0])
         if combined_cycle_write("default"):
             self.assertLessEqual(len(self._statements(captured)), 4)
 

@@ -523,6 +523,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_repo_availability.py",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts/tests/test_oauth_callback_budget.py",
+    "accounts/tests/test_login_identity.py",
     # Fast pages (intake bf001b67): warm query budgets for the logged-in
     # account pages (member home is pinned with the public budgets).
     "accounts/tests/test_logged_in_page_budgets.py",

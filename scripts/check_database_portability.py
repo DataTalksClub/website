@@ -220,6 +220,17 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # PostgreSQL and standard CREATE INDEX on SQLite; the index definitions and
     # model state stay identical and portable across both engines.
     Path("core/migration_operations.py"): frozenset({"connection.vendor"}),
+    # Login keys have the same unique constraints, Unicode normalization
+    # and transactional maintenance on both engines. SQLite installs a Python
+    # function on connection and serializes writers. PostgreSQL installs the
+    # equivalent SQL function and locks a key even before its first insert.
+    # test_login_identity exercises both, plus simultaneous PostgreSQL commits.
+    Path("accounts/apps.py"): frozenset({"connection.vendor"}),
+    Path("accounts/auth.py"): frozenset({"select_for_update"}),
+    Path("accounts/migrations/0020_login_identity.py"): frozenset(
+        {"connection.vendor", "pg_advisory", "create trigger", "create function"}
+    ),
+    Path("accounts/tests/test_login_identity.py"): frozenset({"connection.vendor"}),
     # Zero-downtime concurrent B-tree indexes on accounts_user (UPPER(email),
     # UPPER(username)) and account_emailaddress (UPPER(email)): PostgreSQL uses
     # CREATE INDEX CONCURRENTLY (atomic = False) to avoid table write locks on

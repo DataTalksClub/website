@@ -406,3 +406,47 @@ class ResourceDownload(models.Model):
 
     def __str__(self):
         return f"resource-download:{self.user_id}:{self.download_slug}"
+
+
+class LoginIdentity(models.Model):
+    """One indexed sign-in key. A contested email has no owner.
+
+    Database triggers maintain keys even for bulk imports, raw signup CTEs,
+    and older workers during rolling deployments.
+    """
+
+    user = models.ForeignKey(User, null=True, on_delete=models.DO_NOTHING, related_name="+")
+    social = models.OneToOneField(
+        "socialaccount.SocialAccount", null=True, on_delete=models.DO_NOTHING, related_name="+"
+    )
+    normalized_email = models.TextField(null=True, unique=True)  # noqa: DJ001
+    verified = models.BooleanField(default=False)
+    provider = models.CharField(max_length=200, null=True)  # noqa: DJ001
+    uid = models.TextField(null=True)  # noqa: DJ001
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("provider", "uid"), name="login_provider_uid"),
+            models.UniqueConstraint(fields=("user", "provider"), name="login_user_provider"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        normalized_email__isnull=False,
+                        social__isnull=True,
+                        provider__isnull=True,
+                        uid__isnull=True,
+                    )
+                    | models.Q(
+                        normalized_email__isnull=True,
+                        social__isnull=False,
+                        user__isnull=False,
+                        provider__isnull=False,
+                        uid__isnull=False,
+                    )
+                ),
+                name="login_one_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"login-key:{self.pk}"

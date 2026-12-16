@@ -63,6 +63,9 @@ _MANDATORY_RELATIONS = (
     # Ephemeral index of active Django session keys for O(user sessions)
     # revocation; absorbed accounts' sessions are never transferred to a survivor.
     AccountRelationSpec("accounts.UserSession", "user", "no_handling_required"),
+    # Login keys follow their source rows via transactional database triggers.
+    # Reparenting keys separately could assign a disputed email to a survivor.
+    AccountRelationSpec("accounts.LoginIdentity", "user", "no_handling_required"),
     # Durable per-member resource download history (shown in Account Settings
     # under Downloads and on /resources/<slug>). Follows the surviving account;
     # the (user, download_slug) unique constraint fails a merge closed on
