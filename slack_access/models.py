@@ -115,6 +115,27 @@ class Application(models.Model):
         )
 
     @property
+    def invite_review_requested(self):
+        """Whether the current consumed invite has an open manual review request.
+
+        One ``request_invite_review`` Decision per consumption: a request made
+        before the current ``redirect_consumed_at`` belongs to an earlier
+        consumption and no longer counts.
+        """
+
+        if self.state != Application.State.APPROVED:
+            return False
+        if self.joined_at is not None:
+            return False
+        if self.redirect_consumed_at is None:
+            return False
+        return Decision.objects.filter(
+            application=self,
+            action="request_invite_review",
+            created_at__gte=self.redirect_consumed_at,
+        ).exists()
+
+    @property
     def invite_expires_at(self):
         if not self.redirect_digest or self.redirect_issued_at is None:
             return None

@@ -355,6 +355,24 @@ Engineering never runs `apply` against production. After deployment:
    fresh preview (`eligible_count` 0) and `dtc slack applications list --state
    joined`.
 
+## Manual invite follow-up requests
+
+An approved applicant whose invite was consumed can ask for a manual review
+from the application page (`POST action=request_invite_review` to
+`slack-access:application`). `services.request_invite_review(user)` records at
+most one `Decision` with `action="request_invite_review"` per consumption
+(`created_at >= redirect_consumed_at`) and returns the application. The
+application stays `APPROVED`: its digest, `redirect_consumed_at`, sponsor and
+code reservation are unchanged, and nothing is minted or reopened. The request
+is refused once the application is no longer approved (for example after the
+actual join or an operator recovery invalidates the current consumption).
+
+Requests appear in the existing Studio `slack-review` page as a separate
+manual follow-up queue alongside pending requests, until the person actually
+joins or an operator recovery invalidates the current consumption. Staff
+follow up by hand; the request itself does not reissue an invite, does not
+promise a reissue, and does not bypass any operator recovery guard.
+
 ## Operator invite recovery (intake f21bf1fc)
 
 When the upstream Slack destination fails, approved applicants redeem their DTC

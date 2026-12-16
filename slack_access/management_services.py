@@ -12,7 +12,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.idempotency import execute_idempotent, hash_idempotency_key
@@ -20,7 +20,15 @@ from core.models import AuditEvent
 from management_auth.models import APIPrincipal
 
 from . import request_details, services
-from .models import Application, JoinObservation, LinkedInEvidence, MonitorState, RosterMember
+from .models import (
+    Application,
+    Decision,
+    JoinObservation,
+    LinkedInEvidence,
+    Membership,
+    MonitorState,
+    RosterMember,
+)
 
 _review_queue_preloaded: ContextVar[dict[str, Any] | None] = ContextVar(
     "slack_review_queue_preloaded", default=None
@@ -311,11 +319,35 @@ def list_applications(payload, *, context: ServiceContext):
     relations = ["sponsor", "linkedin_evidence", "user__learner_profile"]
     if sink is not None:
         relations.append("user__slack_membership__roster_account")
-    rows = list(
-        Application.objects.filter(pk__gt=after, state=state)
-        .select_related(*relations)
-        .order_by("pk")[: limit + 1]
-    )
+    queryset = Application.objects.filter(pk__gt=after)
+    if sink is not None and state == Application.State.PENDING:
+        invite_review_requested = Exists(
+            Decision.objects.filter(
+                application_id=OuterRef("pk"),
+                action="request_invite_review",
+                created_at__gte=OuterRef("redirect_consumed_at"),
+            )
+        )
+        has_membership = Exists(
+            Membership.objects.filter(user_id=OuterRef("user_id"), present=True)
+        )
+        has_banned_membership = Exists(
+            Membership.objects.filter(user_id=OuterRef("user_id"), banned_at__isnull=False)
+        )
+        queryset = queryset.filter(
+            Q(state=Application.State.PENDING)
+            | (
+                Q(state=Application.State.APPROVED)
+                & Q(joined_at__isnull=True)
+                & Q(redirect_consumed_at__isnull=False)
+                & invite_review_requested
+                & ~has_membership
+                & ~has_banned_membership
+            )
+        )
+    else:
+        queryset = queryset.filter(state=state)
+    rows = list(queryset.select_related(*relations).order_by("pk")[: limit + 1])
     page_rows = rows[:limit]
     if sink is not None:
         _populate_queue_preloaded(sink, page_rows)

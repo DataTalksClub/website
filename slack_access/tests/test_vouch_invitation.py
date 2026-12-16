@@ -87,6 +87,59 @@ class VouchInvitationTests(Base):
         self.assertEqual(self.client.post(url, {"action": "manual_renewal"}).status_code, 403)
         self.assertEqual(self.client.post(url, {"action": "reissue"}).status_code, 403)
 
+    def test_consumed_invite_review_request_is_one_manual_follow_up_until_join(self):
+        application = self.vouch(self.apply(sponsor=False))
+        redeem = reverse("slack-access:redeem", args=[self.token()])
+        self.client.force_login(self.applicant)
+        self.assertRedirects(self.client.post(redeem), ENV_URL, fetch_redirect_response=False)
+        application.refresh_from_db()
+        consumed_at = application.redirect_consumed_at
+        self.assertIsNotNone(consumed_at)
+        digest = application.redirect_digest
+        url = reverse("slack-access:application")
+        for _ in range(2):
+            self.assertEqual(
+                self.client.post(url, {"action": "request_invite_review"}).status_code, 302
+            )
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertEqual(application.redirect_consumed_at, consumed_at)
+        self.assertEqual(application.redirect_digest, digest)
+        self.assertEqual(application.sponsor, self.sponsor)
+        self.assertTrue(application.invite_review_requested)
+        self.assertEqual(
+            Decision.objects.filter(
+                action="request_invite_review", created_at__gte=consumed_at
+            ).count(),
+            1,
+        )
+        self.assertEqual(self.deliveries().count(), 1)
+        self.assertEqual(self.client.post(redeem).status_code, 403)
+        studio = authenticated_studio_client(self.staff)
+        queue = studio.get(reverse("studio:slack-review"))
+        self.assertContains(queue, str(application.public_id))
+        self.assertContains(queue, "Invite review requested")
+        self.assertNotContains(queue, 'name="action" value="approve"')
+        self.assertNotContains(queue, 'name="action" value="reject"')
+        Application.objects.filter(pk=application.pk).update(joined_at=timezone.now())
+        queue = studio.get(reverse("studio:slack-review"))
+        self.assertNotContains(queue, str(application.public_id))
+
+    def test_invite_review_request_is_refused_for_unused_and_banned_applications(self):
+        application = self.vouch(self.apply(sponsor=False))
+        url = reverse("slack-access:application")
+        self.client.force_login(self.applicant)
+        self.assertEqual(
+            self.client.post(url, {"action": "request_invite_review"}).status_code, 403
+        )
+        redeem = reverse("slack-access:redeem", args=[self.token()])
+        self.assertRedirects(self.client.post(redeem), ENV_URL, fetch_redirect_response=False)
+        Application.objects.filter(pk=application.pk).update(state=Application.State.BANNED)
+        self.assertEqual(
+            self.client.post(url, {"action": "request_invite_review"}).status_code, 403
+        )
+        self.assertFalse(Decision.objects.filter(action="request_invite_review").exists())
+
     def approve_in_studio(self, application):
         studio = authenticated_studio_client(self.staff)
         queue = studio.get(reverse("studio:slack-review"))

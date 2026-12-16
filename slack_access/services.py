@@ -1087,6 +1087,35 @@ def reissue(user):
     return application
 
 
+@transaction.atomic
+def request_invite_review(user):
+    """Ask a reviewer to follow up on a consumed invite that did not join.
+
+    The application stays APPROVED with its digest, consumption, sponsor and
+    code reservation untouched: this only records an idempotent audit
+    ``Decision`` under the graph lock. Eligible only for an unbanned, verified
+    owner whose application is approved, not joined, not present in the
+    current roster, and whose invite was actually consumed.
+    """
+
+    _lock()
+    application = _own_application_for_update(user, include_present_member=True)
+    if application.state != Application.State.APPROVED:
+        raise PermissionDenied("Only an approved application can request an invite review.")
+    if application.joined_at or application._present_member:
+        raise PermissionDenied("This applicant has already joined Slack.")
+    if not application.redirect_consumed_at:
+        raise PermissionDenied("Only a used invitation can be reviewed.")
+    if application.invite_review_requested:
+        return application
+    Decision.objects.create(
+        application=application,
+        actor=user,
+        action="request_invite_review",
+    )
+    return application
+
+
 def _consume(application, user, *, digest=None):
     if (
         application.redirect_consumed_at

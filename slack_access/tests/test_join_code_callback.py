@@ -213,6 +213,38 @@ class JoinCodeCallbackTests(TestCase):
 
         self.assertEqual(raised.exception.reason, "full")
 
+    def test_invite_review_request_is_recorded_once_and_never_after_join(self):
+        application, code = self.code_approved("reviewer", max_joins=1)
+        services.redeem_current(application.user)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertIsNotNone(application.redirect_consumed_at)
+        self.assertFalse(application.invite_review_requested)
+
+        services.request_invite_review(application.user)
+        services.request_invite_review(application.user)
+
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertTrue(application.invite_review_requested)
+        self.assertEqual(application.decision_set.filter(action="request_invite_review").count(), 1)
+        code.refresh_from_db()
+        self.assertEqual(code.joined_count, 0)
+        self.assertEqual(self.use_of(application).state, SlackJoinCodeUse.State.RESERVED)
+
+        self.join(application)
+
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.JOINED)
+        code.refresh_from_db()
+        self.assertEqual(code.joined_count, 1)
+        self.assertEqual(self.use_of(application).state, SlackJoinCodeUse.State.JOINED)
+        self.assertEqual(Membership.objects.filter(user=application.user).count(), 1)
+        self.assertFalse(application.invite_review_requested)
+        with self.assertRaises(PermissionDenied):
+            services.request_invite_review(application.user)
+        self.assertEqual(application.decision_set.filter(action="request_invite_review").count(), 1)
+
     # --- never deducts: invite, ambiguous, unapproved, stale, banned ----------
 
     def test_invite_redemption_holds_the_seat_but_deducts_nothing(self):

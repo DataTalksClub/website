@@ -149,3 +149,17 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     assert observed == [302]
     assert application.redirect_consumed_at is not None
     assert not application.redirect_digest
+
+    consumed_at = application.redirect_consumed_at
+    page.set_viewport_size({"width": 390, "height": 900})
+    page.goto(live_server.url + reverse("slack-access:application"))
+    page.get_by_role("button", name="Request invite review", exact=True).click()
+    page.reload()
+    expect(page.get_by_text("The community team has your request", exact=False)).to_be_visible()
+    expect(page.get_by_role("button", name="Request invite review", exact=True)).to_have_count(0)
+    overflow = page.evaluate(
+        "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+    )
+    assert not overflow
+    application.refresh_from_db()
+    assert application.redirect_consumed_at == consumed_at

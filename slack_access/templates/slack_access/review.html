@@ -9,6 +9,12 @@
   <section class="list-row" style="--row-cols: minmax(0, 1fr)">
     <div>
     <h2>Applicant #{{ application.user_id }}</h2>
+    {% if application.state == 'approved' %}
+      {% if not request.GET.state or request.GET.state == 'pending' %}
+        <p><strong>Invite review requested.</strong> Check whether the applicant joined Slack before you preview invite recovery.</p>
+        <dl><dt>Public application id</dt><dd>{{ application.id }}</dd><dt>Source</dt><dd>{{ application.approval_source|default:'—' }}</dd></dl>
+      {% endif %}
+    {% endif %}
     {% if application.state == 'pending' and application.approval_source == 'vouch' %}
       <p><strong>Manual addition requested.</strong> The automatic invitation expired unused. Review the original vouch before issuing a new invitation.</p>
     {% endif %}
@@ -17,6 +23,7 @@
     {% if application.linkedin and application.linkedin.status == 'submitted' %}
       {% include "slack_access/_linkedin_review.html" with evidence=application.linkedin %}
     {% endif %}
+    {% if application.state == 'pending' %}
     <form method="post" action="{% url 'studio:slack-review-action' %}" class="cmp-form">
       {% csrf_token %}
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
@@ -43,6 +50,7 @@
         {% include "core/_button.html" with tag="button" type="submit" name="action" value="reject" label="Decline" variant="subtle" %}
       </div>
     </form>
+    {% endif %}
     </div>
   </section>
 {% empty %}<p>No applications are awaiting review.</p>{% endfor %}

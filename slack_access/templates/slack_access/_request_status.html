@@ -33,11 +33,25 @@
     {% endif %}
   {% elif application.state == 'approved' %}
     {% if invite_status == 'used' %}
-      <p>Your invitation was used. <a href="mailto:{{ contact_email }}">Contact the community team</a> if you could not join.</p>
+      <p>Your invitation was used.</p>
+      {% if not application.joined_at %}
+        {% if application.invite_review_requested %}
+          <p>The community team has your request. You don’t need to submit it again.</p>
+        {% else %}
+          <p>If Slack didn’t open or you couldn’t finish joining, ask the community team to check your invitation.</p>
+          <form method="post" class="cmp-form" action="{% url 'slack-access:application' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="request_invite_review">
+            <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Request invite review" variant="primary" %}</div>
+          </form>
+        {% endif %}
+        <p><a href="mailto:{{ contact_email }}">Contact the community team</a> if you could not join.</p>
+      {% endif %}
     {% elif invite_status == 'active' %}
       <h2>Your invitation is ready</h2>
       <p>We also emailed you this invitation. It works once, only while you are signed in to this account, and expires on {{ application.invite_expires_at|date:"j F Y, H:i e" }}.</p>
-      <form method="post" class="cmp-form">
+      <p>Open this page in an up-to-date browser, outside your email app. Use the same email address when you join Slack.</p>
+      <form method="post" class="cmp-form" action="{% url 'slack-access:application' %}">
         {% csrf_token %}
         <input type="hidden" name="action" value="redeem">
         <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Join DataTalks.Club Slack" variant="primary" %}</div>

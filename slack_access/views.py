@@ -109,6 +109,9 @@ def application(request):
     if action == "manual_renewal":
         services.request_manual_renewal(request.user)
         return redirect("slack-access:application")
+    if action == "request_invite_review":
+        services.request_invite_review(request.user)
+        return redirect("slack-access:application")
     # The page itself (a GET, or a stray POST). Every read, the request row
     # included, sits inside the caught-up block: a request that already wrote
     # re-reads from the standby once it has replayed the write, instead of
