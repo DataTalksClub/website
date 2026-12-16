@@ -1301,6 +1301,33 @@ class ModuleHomeworkReadAndCacheBudgetTests(EmbeddedHomeworkTestCase):
             if 'FROM "accounts_user"' not in sql and 'FROM "django_session"' not in sql
         ]
 
+    def test_cold_intro_defers_hidden_question_markdown_until_its_step(self) -> None:
+        from courses.registration import render_markdown
+        from courses.views.module_homework import _render_question_fragment
+
+        _render_question_fragment.cache_clear()
+        self.addCleanup(_render_question_fragment.cache_clear)
+        self.homework.instructions_markdown = (
+            "Read this intro.\n\n### Question 1: Pick one\n\n"
+            "Visible **prompt**. <script>alert(1)</script>\n\n"
+            "### Question 2: Magic\n\nHidden prompt.\n"
+        )
+        self.homework.save()
+        with mock.patch("courses.registration.render_markdown", wraps=render_markdown) as render:
+            intro = self.client.get(self.homework_page())
+            self.assertContains(intro, "Read this intro.")
+            self.assertFalse(any("prompt" in call.args[0] for call in render.call_args_list))
+            _drop_process_caches()
+            _drop_local_ttl_caches()
+            step = self.client.get(self.homework_step_page(self.key(self.choice)))
+            self.assertContains(step, "Visible <strong>prompt</strong>.")
+            self.assertNotContains(step, "<script>alert(1)</script>")
+            self.assertNotContains(step, FREE_FORM_KEY)
+            self.assertEqual(
+                [call.args[0] for call in render.call_args_list if "prompt" in call.args[0]],
+                ["Visible **prompt**. <script>alert(1)</script>"],
+            )
+
     def test_repeat_anonymous_stepped_module_homework_hits_page_cache_and_invalidates(
         self,
     ) -> None:

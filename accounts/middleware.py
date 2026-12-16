@@ -76,27 +76,43 @@ class DurableAccountSessionMiddleware:
 
 
 def _session_user_authenticated(request: HttpRequest) -> bool:
-    """Resolve the lazy user with the member fields an action POST will read."""
+    """Resolve the lazy user with the member fields the requested view will read."""
 
-    if request.method != "POST" or not request.path_info.startswith(
-        ("/onboarding/", "/courses/register/", "/api/homework-drafts/")
+    if hasattr(request, "_cached_user"):
+        return bool(request.user.is_authenticated)
+    homework = (
+        request.method == "GET"
+        and request.path_info.startswith("/courses/")
+        and request.path_info.endswith("/homework")
+    )
+    if not homework and (
+        request.method != "POST"
+        or not request.path_info.startswith(
+            ("/onboarding/", "/courses/register/", "/api/homework-drafts/")
+        )
     ):
         return bool(request.user.is_authenticated)
     try:
         match = resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
         return bool(request.user.is_authenticated)
-    if match.view_name == "embedded_homework_answer":
-        from accounts.backends import draft_session_member
+    if match.view_name in {
+        "embedded_homework_answer",
+        "onboarding:confirm",
+        "shared_module_homework",
+    }:
+        from accounts.backends import session_member_candidate
         from accounts.session_store import SessionStore
 
         session = request.session
         if isinstance(session, SessionStore):
-            token = draft_session_member.set(session.load_draft_member())
+            token = session_member_candidate.set(
+                session.load_session_member(lean=match.view_name == "embedded_homework_answer")
+            )
             try:
                 return bool(request.user.is_authenticated)
             finally:
-                draft_session_member.reset(token)
+                session_member_candidate.reset(token)
         return bool(request.user.is_authenticated)
     if match.view_name == "registration_campaign":
         # The course POST also reads member_state before taking a seat or

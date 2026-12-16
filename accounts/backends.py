@@ -20,8 +20,10 @@ action_post_member_scope: ContextVar[tuple[str, bool, bool] | None] = ContextVar
 )
 
 
-# Only during Django's lazy auth lookup for this draft POST. Never cross-request.
-draft_session_member: ContextVar[User | None] = ContextVar("draft_session_member", default=None)
+# Only during Django's lazy auth lookup for this request. Never cross-request.
+session_member_candidate: ContextVar[User | None] = ContextVar(
+    "session_member_candidate", default=None
+)
 
 
 class DurableAccountBackend(AuthenticationBackend):
@@ -37,7 +39,7 @@ class DurableAccountBackend(AuthenticationBackend):
         as a separate lookup would.
         """
 
-        candidate = draft_session_member.get()
+        candidate = session_member_candidate.get()
         if candidate is not None and candidate.pk == user_id:
             return candidate if self.user_can_authenticate(candidate) else None
 

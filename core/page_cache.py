@@ -2545,6 +2545,19 @@ def lookup_candidates(
         return None
     from core.middleware import _is_credential_bearing_request, _is_private_surface
 
+    # On a homework GET the cache checks credentials before the durable
+    # account middleware runs. Resolve Django's lazy user with its live join
+    # here so a signed-in request does not pay two separate reads first.
+    if (
+        resolved_view == "courses.views.module_homework.module_homework_view"
+        and getattr(settings, "SESSION_COOKIE_NAME", "sessionid") in request.COOKIES
+        and hasattr(request, "user")
+        and hasattr(request, "session")
+    ):
+        from accounts.middleware import _session_user_authenticated
+
+        _session_user_authenticated(request)
+
     match = getattr(request, "resolver_match", None)
     kwargs = getattr(match, "kwargs", None)
     original_query = request.META.get("QUERY_STRING", "")

@@ -29,6 +29,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -53,6 +54,7 @@ from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.functional import lazy
 from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -173,7 +175,6 @@ class PreparedQuestionMeta:
     prompt_html: str
     prompt_label: str
     lead_html: str
-    options_in_prompt: bool
     closest_match_note: str
     step_url: str
     save_url: str
@@ -260,11 +261,14 @@ class QuestionRow:
     prompt_label: str = ""
     #: Authored text between the previous question and this one.
     lead_html: str = ""
-    #: The authored section already lists every option, so the public view
-    #: draws no second list.
-    options_in_prompt: bool = False
     #: Closest-match guidance shown inline on numerical/float choice questions.
     closest_match_note: str = ""
+
+    @property
+    def options_in_prompt(self) -> bool:
+        return bool(self.prompt_html) and all(
+            escape(option.label) in self.prompt_html for option in self.question.options
+        )
 
 
 @dataclass(frozen=True)
@@ -396,6 +400,20 @@ def _rewrite_bundle_markdown_links(
     return _MARKDOWN_LINK_RE.sub(_replace_link, markdown)
 
 
+@lru_cache(maxsize=256)
+def _render_question_fragment(source: str) -> str:
+    # Only public, rewritten source is memoized. Never cache a learner's answers
+    # or the controls generated from them. Keep the same sanitizer as the intro.
+    from courses.registration import render_markdown
+
+    return render_markdown(source)
+
+
+# Django's string proxy survives shared-cache pickling without evaluating the
+# hidden steps. A lesson can still request several anchored questions at once.
+_question_fragment = lazy(_render_question_fragment, str)
+
+
 def _build_sections_from_rewritten(
     course: Course,
     homework: Homework,
@@ -441,9 +459,9 @@ def _build_sections_from_rewritten(
         key = bound[number - 1].key
         heading, _, body = section.partition("\n")
         labels[key] = heading.lstrip("#").strip()
-        prompts[key] = render_markdown(body.strip()) if body.strip() else ""
+        prompts[key] = _question_fragment(body.strip()) if body.strip() else ""
         if lead:
-            leads[key] = render_markdown(lead)
+            leads[key] = _question_fragment(lead)
     return HomeworkSections(
         intro_html=render_markdown(intro) if intro else "",
         prompts=prompts,
@@ -507,7 +525,7 @@ def _module_homework_bundle(
         course = module.curriculum.course
         rail_modules = tuple(item for item in all_modules if item.retired_at is None)
 
-        placements = tuple(
+        placement_rows = (
             CohortSharedModule.objects.filter(
                 shared_module_id=module.pk,
                 cohort__visible=True,
@@ -523,6 +541,22 @@ def _module_homework_bundle(
             )
             .order_by("-cohort__year", "-cohort__identifier")
         )
+        if _is_postgresql():
+            from django.db.models.functions import JSONObject
+
+            # Fetch the ordered questions alongside their owning homework. The
+            # scored view needs full rows, including the private answer fields.
+            question_fields = tuple(f.attname for f in Question._meta.concrete_fields)
+            question_rows = (
+                Question.objects.filter(homework_id=OuterRef("terminal_homework_id"))
+                .order_by("id")
+                .annotate(payload=JSONObject(**{name: name for name in question_fields}))
+                .values("payload")
+            )
+            placement_rows = placement_rows.annotate(
+                _questions_json=_PgJsonArraySubquery(question_rows)
+            )
+        placements = tuple(placement_rows)
         for placement in placements:
             placement.shared_module = module
             if placement.cohort.course_id == course.pk:
@@ -590,7 +624,17 @@ def _module_homework_bundle(
                 distinct_homeworks[hw.pk] = hw
 
         questions_by_hw: dict[int, list[Question]] = {hid: [] for hid in distinct_homeworks}
-        if distinct_homeworks:
+        if _is_postgresql():
+            for placement in placements:
+                rows = _decode_json_value(placement.__dict__.pop("_questions_json"))
+                assert placement.terminal_homework_id is not None
+                questions_by_hw[placement.terminal_homework_id] = [
+                    Question.from_db(
+                        placement._state.db, question_fields, [row[k] for k in question_fields]
+                    )
+                    for row in rows
+                ]
+        elif distinct_homeworks:
             for q in Question.objects.filter(
                 homework_id__in=list(distinct_homeworks.keys())
             ).order_by("id"):
@@ -615,9 +659,6 @@ def _module_homework_bundle(
                 p_html = sections.prompts.get(pub_q.key, "")
                 p_label = sections.labels.get(pub_q.key, "")
                 l_html = sections.leads.get(pub_q.key, "")
-                opts_in_prompt = bool(p_html) and all(
-                    escape(option.label) in p_html for option in pub_q.options
-                )
                 c_note = CLOSEST_MATCH_NOTE if is_closest_match_question(pub_q) else ""
                 q_meta.append(
                     PreparedQuestionMeta(
@@ -625,7 +666,6 @@ def _module_homework_bundle(
                         prompt_html=p_html,
                         prompt_label=p_label,
                         lead_html=l_html,
-                        options_in_prompt=opts_in_prompt,
                         closest_match_note=c_note,
                         step_url=module_homework_step_path(course, module, pub_q.key),
                         save_url=reverse(
@@ -814,7 +854,6 @@ def _prepared_rows(
                 prompt_html=meta.prompt_html,
                 prompt_label=meta.prompt_label,
                 lead_html=meta.lead_html,
-                options_in_prompt=meta.options_in_prompt,
                 closest_match_note=meta.closest_match_note,
             )
         )
@@ -1198,9 +1237,6 @@ def embedded_homework(
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
         row.prompt_label = found.sections.labels.get(row.question.key, "")
         row.lead_html = found.sections.leads.get(row.question.key, "")
-        row.options_in_prompt = bool(row.prompt_html) and all(
-            escape(option.label) in row.prompt_html for option in row.question.options
-        )
         row.closest_match_note = (
             CLOSEST_MATCH_NOTE if is_closest_match_question(row.question) else ""
         )

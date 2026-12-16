@@ -11,7 +11,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from accounts.backends import draft_session_member
+from accounts.backends import session_member_candidate
 from accounts.models import User, UserSession
 from accounts_ext.models import IdentityState
 from courses.models import Enrollment
@@ -32,8 +32,35 @@ class DraftSessionAuthTests(EmbeddedHomeworkTestCase):
             self.save_url(self.key(self.free_form)),
             {"draft_token": self.token, "revision": str(revision), "answer": str(revision)},
         )
-        self.assertIsNone(draft_session_member.get())
+        self.assertIsNone(session_member_candidate.get())
         return response
+
+    def test_confirm_and_homework_share_one_live_session_and_member_read(self) -> None:
+        for method, path in (
+            (self.client.get, self.homework_page()),
+            (self.client.post, "/onboarding/confirm/invalid-test-token/"),
+        ):
+            with CaptureQueriesContext(connection) as captured:
+                result = method(path)
+            self.assertEqual(result.wsgi_request.user.pk, self.learner.pk)
+            reads = [
+                q["sql"]
+                for q in captured
+                if q["sql"].startswith("SELECT")
+                and (
+                    'FROM "django_session"' in q["sql"] or '"accounts_user"."password"' in q["sql"]
+                )
+            ]
+            self.assertEqual(len(reads), 1, path)
+            self.assertIn('FROM "django_session"', reads[0])
+            self.assertIn('FROM "accounts_user"', reads[0])
+            self.assertIn('JOIN "courses_learnerprofile"', reads[0])
+            self.assertIsNone(session_member_candidate.get())
+
+    def test_homework_rechecks_session_after_revocation(self) -> None:
+        self.assertTrue(self.client.get(self.homework_page()).wsgi_request.user.is_authenticated)
+        Session.objects.filter(session_key=self.session_key).delete()
+        self.assertFalse(self.client.get(self.homework_page()).wsgi_request.user.is_authenticated)
 
     def test_one_live_auth_read_for_create_and_update(self) -> None:
         for revision in (0, 1):
