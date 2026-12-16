@@ -90,6 +90,11 @@ class ModeratorMailTests(Base):
         delivery = self._assert_outcome(
             application, Application.State.PENDING, "linkedin_mismatch", "identity verification"
         )
+        self.assertIn("reviewed your post", delivery.context_data["details"])
+        self.assertEqual(
+            delivery.context_data["outcome"], "We declined your Slack application through LinkedIn"
+        )
+        self.assertIn("Slack member can use to vouch for you", delivery.context_data["next_step"])
         self.assertIn("work-email verification alone", delivery.context_data["next_step"])
 
     def test_rejection_commits_with_outbox_and_leaves_no_invite(self):
