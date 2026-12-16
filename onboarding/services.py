@@ -50,7 +50,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, router, transaction
 from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Subquery, Value, When
-from django.db.models.functions import Upper
+from django.db.models.functions import Lower, Upper
 from django.db.models.lookups import Exact
 from django.urls import reverse
 from django.utils import timezone
@@ -206,6 +206,12 @@ def action_post_user_queryset(
         from core.mail_preflight import mail_annotations
 
         users = users.annotate(**mail_annotations(VERIFY_PURPOSE))
+        if campaign:
+            from .handlers.course import verification_offers
+
+            users = users.annotate(
+                _ob_offer=Subquery(verification_offers(campaign).values("_offer")[:1])
+            )
     return users.annotate(**_action_post_annotations(campaign, newsletter_offer))
 
 
@@ -217,20 +223,26 @@ def _action_post_annotations(campaign: str, newsletter_offer: bool) -> dict[str,
     verification checks still run together on every request.
     """
     email = OuterRef("email")
-    return _member_annotations(
+    annotations = _member_annotations(
         email=email,
-        email_norm=email,
+        email_norm=Lower(email),
         course_campaign=campaign,
         newsletter_history_needed=newsletter_offer,
     )
+    annotations["_ob_normalized_email"] = Lower("email")
+    return annotations
 
 
 def remember_action_post_member(user: Any, *, campaign: str, newsletter_offer: bool) -> None:
     from core.mail_preflight import remember_preflight
 
     remember_preflight(user, VERIFY_PURPOSE)
+    if campaign:
+        from .handlers.course import remember_member_offer
+
+        remember_member_offer(user, campaign)
     email = user.email or ""
-    if not email or not email.isascii() or normalized(email) != email:
+    if not email or not email.isascii() or normalized(email) != user._ob_normalized_email:
         # The regular lookup uses Python's exact address normalization.
         return
     from courses.models.learner_profile import learner_profile_for
@@ -331,7 +343,7 @@ def _needs_newsletter_history(user: Any) -> bool:
 def _member_annotations(
     *,
     email: str | OuterRef,
-    email_norm: str | OuterRef,
+    email_norm: str | OuterRef | Lower,
     course_campaign: str,
     newsletter_history_needed: bool,
     slack_join: Literal["panel", "submit"] | None = None,
@@ -990,7 +1002,10 @@ def action_title(intent: PendingIntent) -> str:
     if handler is None:
         return ""
     if intent.action == "course":
-        _warm_course_context(intent.context)
+        from .handlers.course import verification_offer
+
+        if verification_offer(intent.context or {}) is None:
+            _warm_course_context(intent.context)
     try:
         return handler.describe(intent.context or {})
     except (LookupError, ValueError, TypeError, ValidationError):
@@ -1099,7 +1114,10 @@ def clean_context(
     raw = dict(context or {})
     code = usable_code(raw.pop(PARTNER_CODE_KEY, ""), email)
     if handler.kind == "course":
-        _warm_course_context(raw)
+        from .handlers.course import verification_offer
+
+        if verification_offer(raw) is None:
+            _warm_course_context(raw)
     cleaned = handler.validate(raw)
     if code is not None:
         cleaned[PARTNER_CODE_KEY] = code.code
@@ -1175,6 +1193,10 @@ def start_intent(
     at_once = _completes_at_once(
         handler, user, course_campaign=campaign if isinstance(campaign, str) else ""
     )
+    if not at_once and isinstance(campaign, str) and campaign and pg_writes.is_postgres():
+        from .handlers.course import prepare_verification_offer
+
+        prepare_verification_offer(campaign, user, VERIFY_PURPOSE)
     cleaned_context = clean_context(handler, context, email_normalized)
     fields: dict[str, Any] = {
         "entrance": dict(entrance or {}),

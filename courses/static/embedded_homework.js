@@ -88,6 +88,7 @@
     }
     var queue = Promise.resolve();
     var stopped = false;
+    var acknowledged = new WeakMap();
 
     function save(item) {
       var url = item.getAttribute("data-save-url");
@@ -101,6 +102,13 @@
         if (stopped) {
           return null;
         }
+        // Blur may queue the same text while the debounce save is in flight.
+        // Compare only after its response, so a failed save can be retried.
+        if (typeof answer === "string" && acknowledged.get(item) === answer) {
+          setItemStatus(item, "Saved");
+          return null;
+        }
+        acknowledged.delete(item);
         var body = new FormData();
         body.append("csrfmiddlewaretoken", csrf.value);
         body.append("draft_token", token);
@@ -127,6 +135,9 @@
           .then(function (result) {
             if (result.status === 200 && result.data.saved) {
               revision = result.data.revision;
+              if (typeof answer === "string") {
+                acknowledged.set(item, answer);
+              }
               var field = root.querySelector("input[name=revision]");
               if (field) {
                 field.value = String(revision);
@@ -150,6 +161,7 @@
     var timers = new WeakMap();
     root.querySelectorAll("[data-question-key]").forEach(function (item) {
       item.addEventListener("change", function () {
+        clearTimeout(timers.get(item));
         save(item);
       });
       item.addEventListener("input", function (event) {

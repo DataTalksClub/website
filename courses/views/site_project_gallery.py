@@ -17,12 +17,11 @@ from django import forms
 from django.core.cache.backends.locmem import LocMemCache
 from django.core.paginator import Page, Paginator
 from django.db.models import (
-    Aggregate,
     BigIntegerField,
     Case,
+    Exists,
     F,
     FilteredRelation,
-    JSONField,
     OuterRef,
     Q,
     QuerySet,
@@ -75,7 +74,11 @@ from courses.views.project_submission_listing import (
     project_submissions_page,
     projects_list_context,
 )
-from courses.views.project_submission_viewer import project_viewer_state
+from courses.views.project_submission_viewer import (
+    GalleryJSONAggregate,
+    project_viewer_state,
+    with_project_viewer,
+)
 from courses.views.project_submission_votes import project_vote_response
 
 logger = logging.getLogger(__name__)
@@ -121,6 +124,21 @@ _PROJECT_LIST_SCOPE_CACHE: SharedTTLCache[tuple[str, str, str], tuple[Any, Any, 
         ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
         invalidated_by_labels=frozenset({"courses.course", "courses.cohort", "courses.project"}),
     )
+)
+# Only the public model fields and public choices enter this value.
+_SIGNED_LIST_PUBLIC_CACHE: SharedTTLCache = SharedTTLCache(
+    "courses.project_list_public_scope",
+    ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.course",
+            "courses.cohort",
+            "courses.project",
+            "courses.projectcriteriaset",
+            "courses.projectcriteriaassignment",
+            "courses.reviewcriteria",
+        }
+    ),
 )
 _PROJECT_LIST_FACETS_CACHE: SharedTTLCache[str, list[dict[str, str]]] = SharedTTLCache(
     "courses.project_list_facets",
@@ -201,10 +219,12 @@ def _prefetch_project_list(
         if (cohort_identifier is not None and course_slug)
         else (hint[2] if hint is not None else "")
     )
-    entries: list[tuple[SharedTTLCache[Any, Any], Any]] = [
-        (_PROJECT_LIST_SCOPE_CACHE, _scope_meta_key(course_slug, cohort_identifier, project_slug)),
-    ]
-    if facets_course:
+    entries: list[tuple[SharedTTLCache[Any, Any], Any]] = []
+    scope_cache = (
+        _SIGNED_LIST_PUBLIC_CACHE if request.user.is_authenticated else _PROJECT_LIST_SCOPE_CACHE
+    )
+    entries.append((scope_cache, _scope_meta_key(course_slug, cohort_identifier, project_slug)))
+    if facets_course and not request.user.is_authenticated:
         entries.append((_PROJECT_LIST_FACETS_CACHE, facets_course))
     if hint is not None and hint[1] == ProjectState.COMPLETED.value:
         entries.append((_PROJECT_LIST_MAX_SCORE_CACHE, hint[0]))
@@ -366,18 +386,99 @@ def _scope_objects(course_slug, cohort_identifier, project_slug):
     return family, cohort, project
 
 
+def _project_lookup(course_slug, cohort_identifier, project_slug):
+    lookup: dict[str, object] = {
+        "slug": project_slug,
+        "course__visible": True,
+        "course__course__visible": True,
+    }
+    if cohort_identifier is None:
+        lookup["course__slug"] = course_slug
+    else:
+        lookup["course__course__slug"] = course_slug
+        lookup["course__identifier"] = str(cohort_identifier)
+    return lookup
+
+
+@functools.lru_cache(maxsize=32)
+def _signed_scope_query(user_id: int):
+    """Reuse only unevaluated ORM plans keyed by numeric viewer id.
+
+    Each caller filters a fresh clone. Never hold a user instance, materialized
+    row, visibility decision, or vote in this process cache.
+    """
+    projects = with_project_viewer(
+        _with_rubric_options(Project.objects.select_related("course__course", "criteria_set")),
+        user_id,
+    )
+    # One per visible assignment with public work. An EXISTS keeps an
+    # assignment with hundreds of submissions out of the array more than once.
+    public = site_project_submissions(
+        include_counts=False,
+        include_repo_state=False,
+        select_related_rows=False,
+    ).filter(project_id=OuterRef("pk"))
+    choices = (
+        Project.objects.filter(course__course_id=OuterRef("course__course_id"))
+        .filter(Exists(public))
+        .order_by()
+        .values("course__course_id")
+        .annotate(
+            rows=GalleryJSONAggregate(
+                JSONObject(
+                    cohort="course__identifier",
+                    slug="slug",
+                    title="title",
+                )
+            )
+        )
+        .values("rows")
+    )
+    projects = projects.annotate(choice_rows=Subquery(choices))
+    return projects
+
+
+def _signed_project_scope(user, course_slug, cohort_identifier, project_slug):
+    """Keep the live viewer on the request. Cache only a public projection."""
+    fresh = None
+
+    def load():
+        nonlocal fresh
+        lookup = _project_lookup(course_slug, cohort_identifier, project_slug)
+        project = get_object_or_404(_signed_scope_query(user.pk).all(), **lookup)
+        fresh = project
+        family = project.course.course
+        facets = [
+            {
+                "project__course__course__slug": family.slug,
+                "project__course__course__title": family.title,
+                "project__course__identifier": row["cohort"],
+                "project__slug": row["slug"],
+                "project__title": row["title"],
+            }
+            for row in project.choice_rows or ()
+        ]
+
+        # Construct a new model from concrete public fields; never pickle the
+        # annotated project or any viewer fields in the shared cache.
+        fields = [field.attname for field in Project._meta.concrete_fields]
+        public = Project.from_db(project._state.db, fields, [getattr(project, f) for f in fields])
+        public.course = project.course
+        public.criteria_set = project.criteria_set
+        if project.results_final:
+            vars(public)["_gallery_max_score"] = _assignment_max_score(project)
+        return public, facets
+
+    public, facets = _SIGNED_LIST_PUBLIC_CACHE.get_or_compute(
+        _scope_meta_key(course_slug, cohort_identifier, project_slug), load
+    )
+    project = fresh if fresh is not None else public
+    return project.course.course, project.course, project, facets
+
+
 def _project_scope_objects(course_slug, cohort_identifier, project_slug):
     if course_slug and project_slug:
-        lookup: dict[str, object] = {
-            "slug": project_slug,
-            "course__visible": True,
-            "course__course__visible": True,
-        }
-        if cohort_identifier is None:
-            lookup["course__slug"] = course_slug
-        else:
-            lookup["course__course__slug"] = course_slug
-            lookup["course__identifier"] = str(cohort_identifier)
+        lookup = _project_lookup(course_slug, cohort_identifier, project_slug)
         project = get_object_or_404(Project.objects.select_related("course__course"), **lookup)
         cohort = project.course
         family = cohort.course
@@ -634,27 +735,31 @@ def _criteria_max_score(project: Project) -> int | None:
 def _assignment_max_score(project: Project) -> int | None:
     """One assignment's rubric maximum, computed directly (no cache)."""
 
+    if hasattr(project, "_gallery_max_score"):
+        return project._gallery_max_score
     yaml_criteria = project_yaml_criteria(project)
     if yaml_criteria:
         return sum(max_points(criterion) for criterion in yaml_criteria) or None
+    if hasattr(project, "assigned_options"):
+        return _options_max_score(
+            project.assigned_options or getattr(project, "legacy_options", None) or ()
+        )
     return _criteria_max_score(project)
 
 
-def _build_assignment_max_scores() -> dict[int, int | None]:
-    """Read each rubric's maximum with the set, explicit, legacy precedence."""
-
-    from courses.models.project import ReviewCriteria, normalize_stored_criteria
+def _with_rubric_options(projects):
+    from courses.models.project import ReviewCriteria
 
     def options_for(group: str, **filters) -> Subquery:
         return Subquery(
             ReviewCriteria.objects.filter(**filters)
             .order_by()
             .values(group)
-            .annotate(options_rows=_GalleryJSONAggregate("options"))
+            .annotate(options_rows=GalleryJSONAggregate("options"))
             .values("options_rows")
         )
 
-    projects = Project.objects.annotate(
+    return projects.annotate(
         assigned_options=options_for(
             "project_assignments__project_id", project_assignments__project_id=OuterRef("pk")
         ),
@@ -664,7 +769,15 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
                 then=options_for("course_id", course_id=OuterRef("course_id")),
             )
         ),
-    ).values_list(
+    )
+
+
+def _build_assignment_max_scores() -> dict[int, int | None]:
+    """Read each rubric's maximum with the set, explicit, legacy precedence."""
+
+    from courses.models.project import normalize_stored_criteria
+
+    projects = _with_rubric_options(Project.objects).values_list(
         "id",
         "evaluation_criteria",
         "criteria_set__criteria",
@@ -1674,11 +1787,16 @@ def project_gallery_view(
         return project_vote_response(request, cohort, project)
 
     _prefetch_project_list(request, course_slug, cohort_identifier, project_slug)
-    # Public rows; a 404 raises out of the builder and is never stored.
-    family, cohort, project = _PROJECT_LIST_SCOPE_CACHE.get_or_compute(
-        _scope_meta_key(course_slug, cohort_identifier, project_slug),
-        lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
-    )
+    signed_choices = None
+    if request.user.is_authenticated and course_slug and project_slug:
+        family, cohort, project, signed_choices = _signed_project_scope(
+            request.user, course_slug, cohort_identifier, project_slug
+        )
+    else:
+        family, cohort, project = _PROJECT_LIST_SCOPE_CACHE.get_or_compute(
+            _scope_meta_key(course_slug, cohort_identifier, project_slug),
+            lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
+        )
     if project is not None and family is not None:
         _remember_project_scope_meta(
             course_slug,
@@ -1691,7 +1809,9 @@ def project_gallery_view(
     if cohort is not None:
         request._resolved_cohort = cohort  # type: ignore[attr-defined]
     # A nearest-page variant is never stored (``_shared_cache_policy``).
-    return _shared_cache_policy(request, _render_gallery(request, family, cohort, project))
+    return _shared_cache_policy(
+        request, _render_gallery(request, family, cohort, project, signed_choices=signed_choices)
+    )
 
 
 def _render_gallery(
@@ -1699,6 +1819,8 @@ def _render_gallery(
     family: Course | None = None,
     cohort: Cohort | None = None,
     project: Project | None = None,
+    *,
+    signed_choices=None,
 ):
     """Render a gallery scope through the one filterable gallery template.
 
@@ -1763,6 +1885,8 @@ def _render_gallery(
                 choice_submissions().filter(project__course__course__slug=selected_course)
             ),
         ]
+    elif signed_choices is not None:
+        facet_rows = signed_choices
     else:
         facet_rows = list(
             _PROJECT_LIST_FACETS_CACHE.get_or_compute(
@@ -2284,22 +2408,6 @@ _GALLERY_ROW_FIELDS = (
 )
 
 
-class _GalleryJSONAggregate(Aggregate):
-    function = "JSONB_AGG"
-    output_field = JSONField()
-
-    def as_sqlite(self, compiler, connection, **extra_context):
-        # Mark JSONField text as JSON so SQLite aggregates its values without
-        # turning arrays and objects into strings.
-        return self.as_sql(
-            compiler,
-            connection,
-            function="JSON_GROUP_ARRAY",
-            template="%(function)s(JSON(%(expressions)s))",
-            **extra_context,
-        )
-
-
 def _page_enrichment_payload(keys: set[str]) -> Subquery:
     records = (
         _card_enrichments()
@@ -2308,7 +2416,7 @@ def _page_enrichment_payload(keys: set[str]) -> Subquery:
         .annotate(group=Value(1))
         .values("group")
         .annotate(
-            payload=_GalleryJSONAggregate(
+            payload=GalleryJSONAggregate(
                 JSONObject(
                     **{
                         field: F(field)

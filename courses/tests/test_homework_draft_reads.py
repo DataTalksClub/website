@@ -141,6 +141,24 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertContains(reloaded, 'value="forty-three"')
         self.assertEqual(HomeworkDraft.objects.count(), 1)
 
+    def test_stale_revision_does_not_repeat_the_failed_conditional_update(self) -> None:
+        draft = self._page_draft()
+        self.assertEqual(self._autosave(draft, "first").status_code, 200)
+        self.assertEqual(self._autosave(draft, "latest", revision=1).status_code, 200)
+
+        with CaptureQueriesContext(connection) as captured:
+            refused = self._autosave(draft, "stale", revision=1)
+        self.assertEqual(refused.status_code, 409)
+        updates = [
+            sql
+            for sql in _writes(captured)
+            if '"cb_homework_steps_homeworkdraft"' in sql and sql.startswith("UPDATE")
+        ]
+        self.assertLessEqual(len(updates), 1)
+        row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(row.revision, 2)
+        self.assertEqual(row.answers[self.key(self.free_form)], "latest")
+
     def test_two_tabs_without_a_draft_the_second_is_refused_and_loses_nothing(self) -> None:
         tab_a = self._page_draft()
         tab_b = self._page_draft()

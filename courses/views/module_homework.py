@@ -4501,6 +4501,12 @@ def _save_embedded_answer_impl(
         except ValidationError as error:
             return JsonResponse({"error": " ".join(error.messages)}, status=400)
         draft = _existing_draft(user, assignment.key)
+        # Revisions only increase for a given draft token. Even a lagging
+        # reader that has already seen a higher revision proves this save
+        # is stale. Missing, older or different-token rows still need the
+        # authoritative conditional UPDATE below.
+        if draft is not None and draft.token == token and draft.revision > revision:
+            return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
         if draft is not None and draft.token == token and draft.revision == revision:
             try:
                 draft = save_answer(

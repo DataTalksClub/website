@@ -17,6 +17,7 @@ button) is the one follow-up.  The invite credits its inviter
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -31,6 +32,90 @@ CAMPAIGN_KEY = "campaign"
 INVITE_KEY = "ref"
 #: The cross-sell link source (``courses.services.cross_sell.LINK_SOURCES``).
 SOURCE_KEY = "source"
+
+
+@dataclass(frozen=True)
+class VerificationOffer:
+    """Only the public campaign fields used to validate and name a mail link."""
+
+    slug: str
+    title: str
+    requires_approval: bool
+    current_course_id: int | None
+
+
+def verification_offers(slug: str) -> Any:
+    from django.db.models.functions import Coalesce, JSONObject
+
+    from courses.models.cohort import RegistrationCampaign
+
+    return (
+        RegistrationCampaign.objects.filter(slug=slug, is_active=True)
+        .order_by()
+        .annotate(
+            _offer=JSONObject(
+                slug="slug",
+                title=Coalesce("current_course__course__title", "title"),
+                requires_approval="requires_approval",
+                current_course_id="current_course_id",
+            )
+        )
+    )
+
+
+def remember_member_offer(user: Any, slug: str) -> None:
+    """Keep the campaign projection only in the authenticated request."""
+    from core.request_cache import current_memo
+
+    if not hasattr(user, "_ob_offer"):
+        return
+    offer = user._ob_offer
+    del user._ob_offer
+    memo = current_memo()
+    if memo is not None:
+        memo[(VerificationOffer, user.pk, user._state.db, slug)] = offer
+
+
+def prepare_verification_offer(slug: str, user: Any, purpose: str) -> None:
+    """Keep title and email policy reads together on a guest or member submit."""
+    from django.db import router
+
+    from core.db_router import request_has_written
+    from core.mail_preflight import mail_annotations, remember_preflight
+    from core.request_cache import current_memo
+    from courses.models.cohort import RegistrationCampaign
+
+    memo = current_memo()
+    if memo is None:
+        return
+    if user is None:
+        row = verification_offers(slug).annotate(**mail_annotations(purpose)).only("pk").first()
+        if row is None:
+            raise ValidationError("Registration for this course is closed.")
+        remember_preflight(row, purpose, guest=True)
+        offer = row._offer
+    elif not request_has_written():
+        using = router.db_for_read(RegistrationCampaign)
+        key = (VerificationOffer, user.pk, using, slug)
+        if key not in memo:
+            return
+        offer = memo.pop(key)
+        if offer is None:
+            raise ValidationError("Registration for this course is closed.")
+    else:
+        return
+    if offer and offer["slug"] == slug:
+        memo[(VerificationOffer, slug)] = VerificationOffer(**offer)
+
+
+def verification_offer(context: Mapping[str, Any]) -> VerificationOffer | None:
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    slug = context.get(CAMPAIGN_KEY)
+    if memo is not None and isinstance(slug, str):
+        return memo.get((VerificationOffer, slug))
+    return None
 
 
 def _campaign(context: Mapping[str, Any]) -> Any:
@@ -65,6 +150,8 @@ def _registration_memo_key(campaign: Any, user_id: Any) -> tuple[str, Any, Any]:
 
 
 def _course_title(campaign: Any) -> str:
+    if isinstance(campaign, VerificationOffer):
+        return campaign.title
     cohort = campaign.current_course
     if cohort is not None and cohort.course_id:
         return str(cohort.course.title)
@@ -93,7 +180,7 @@ class CourseHandler(HandlerBase):
     def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
         from courses.services.cross_sell import LINK_SOURCES
 
-        campaign = _campaign(context)
+        campaign = verification_offer(context) or _campaign(context)
         cleaned: dict[str, Any] = {CAMPAIGN_KEY: campaign.slug}
         invite = context.get(INVITE_KEY)
         if isinstance(invite, dict):
@@ -115,7 +202,7 @@ class CourseHandler(HandlerBase):
             notify_only_sign_up,
         )
 
-        campaign = _campaign(context)
+        campaign = verification_offer(context) or _campaign(context)
         if notify_only_sign_up(campaign):
             # MediaGen's next-edition sign-up (intake 86d65727): the one
             # verification mail names the interest, not an application.

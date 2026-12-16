@@ -307,6 +307,57 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
             JobIntent.objects.filter(payload={"delivery_id": str(delivery.pk)}).exists()
         )
 
+    def test_cold_link_post_including_replay_and_commit_position(self) -> None:
+        from core import db_router
+        from core.runtime_config import reset_runtime_settings_cache
+        from core.ttl_cache import clear_all_ttl_caches
+
+        for signed in (True, False):
+            with self.subTest(signed=signed):
+                email = _address("replay-Member" if signed else "replay-visitor")
+                client = Client()
+                if signed:
+                    client.force_login(self.member(email, verified=False))
+                client.post(self.action, self.course_form(email))
+                client.cookies[READ_YOUR_OWN_WRITES_COOKIE] = "16-B374D848"
+                db_router.reset_verified_replay_lsn()
+                clear_all_ttl_caches()
+                reset_runtime_settings_cache()
+                data = dict(ANSWERS) if signed else {"email": email, **ANSWERS}
+                # Running the actual replay query against the test primary returns
+                # NULL, exercising the conservative primary fallback as well.
+                with patch.object(
+                    db_router, "connections", {"default": connection, "replica": connection}
+                ):
+                    response, routed = self.routed(client, "/onboarding/course/", data)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "link_queued")
+                statements = _real([sql for _, sql in routed.statements])
+                self.assertTrue(any("pg_last_wal_replay_lsn" in sql for sql in statements))
+                self.assertTrue(any("pg_current_wal_lsn" in sql for sql in statements))
+                self.assertLessEqual(len(statements), 5, routed.describe())
+                delivery = EmailDelivery.objects.get(
+                    purpose=services.VERIFY_PURPOSE, recipient_email=email.lower()
+                )
+                self.assertEqual(delivery.context_data["action_title"], "register for OBP Zoomcamp")
+
+    def test_changed_campaign_rejected_before_delivery(self) -> None:
+        for signed in (True, False):
+            with self.subTest(signed=signed):
+                email = _address("closed-member" if signed else "closed-visitor")
+                client = Client()
+                if signed:
+                    client.force_login(self.member(email))
+                self.campaign.is_active = True
+                self.campaign.save(update_fields=["is_active"])
+                client.post(self.action, self.course_form(email))
+                self.campaign.is_active = False
+                self.campaign.save(update_fields=["is_active"])
+                data = dict(ANSWERS) if signed else {"email": email, **ANSWERS}
+                response, _ = self.routed(client, "/onboarding/course/", data)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(EmailDelivery.objects.filter(recipient_email=email).exists())
+
     def test_visitor_submit_that_mails_the_link(self) -> None:
         email = _address("visitor-submit")
         response, routed = self.course_submit(Client(), email, member=False)

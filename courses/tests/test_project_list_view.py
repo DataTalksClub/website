@@ -179,6 +179,73 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
             rows = project_submission_row_tuples(self.project)
         self.assertIn("VisibleOnlyByConsent", str(rows))
 
+    def test_signed_cold_list_loads_visible_scope_and_facets_with_viewer(self):
+        import pickle
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models import ProjectState, ProjectVote
+        from courses.views import site_project_gallery as gallery
+
+        self.client.force_login(self.user)
+        url = self.project_list_url()
+        # Warm the global site chrome, then drop every list-specific value.
+        self.client.get(url)
+        for state in (ProjectState.PEER_REVIEWING, ProjectState.COMPLETED):
+            self.project.state = state.value
+            self.project.save(update_fields=["state"])
+            self.submission.project_score = 10
+            self.submission.save(update_fields=["project_score"])
+            gallery._SIGNED_LIST_PUBLIC_CACHE.clear()
+            gallery._PROJECT_LIST_SCOPE_CACHE.clear()
+            gallery._PROJECT_LIST_FACETS_CACHE.clear()
+            gallery._PROJECT_LIST_MAX_SCORE_CACHE.clear()
+            with CaptureQueriesContext(connection) as captured:
+                response = self.client.get(url)
+            self.assert_project_list_response(response)
+            sql = [q["sql"] for q in captured.captured_queries]
+            self.assertLessEqual(len(sql), 5, sql)
+            self.assertTrue(any('AS "choice_rows"' in q and 'AS "viewer_votes"' in q for q in sql))
+
+        key = gallery._scope_meta_key(
+            self.course.course.slug, self.course.identifier, self.project.slug
+        )
+        public = gallery._SIGNED_LIST_PUBLIC_CACHE.get_or_compute(
+            key, lambda: self.fail("missing shared project scope")
+        )
+        # Pickling traverses the loaded family, cohort and criteria relations too.
+        payload = pickle.dumps(public)
+        for private in (b"viewer_id", b"viewer_reviews", b"viewer_votes", b"viewer_submissions"):
+            self.assertNotIn(private, payload)
+
+        ProjectVote.objects.create(voter=self.user, submission=self.other_submission)
+        self.assertIn(
+            self.other_submission.pk, self.client.get(url).context["voted_submission_ids"]
+        )
+        self.client.force_login(self.other_user)
+        self.assertFalse(self.client.get(url).context["voted_submission_ids"])
+        self.course.visible = False
+        self.course.save(update_fields=["visible"])
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_signed_short_list_alias_preserves_scope_and_visibility(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.user)
+        self.client.get(self.project_list_url())
+        url = reverse("project_list", args=[self.course.slug, self.project.slug])
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(url)
+        self.assert_project_list_response(response)
+        self.assertEqual(response.context["project"], self.project)
+        self.assertLessEqual(len(captured), 5, captured.captured_queries)
+        self.course.course.visible = False
+        self.course.course.save(update_fields=["visible"])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(self.project_list_url()).status_code, 404)
+
     def test_authenticated_list_reads_votes_once(self):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
@@ -193,6 +260,7 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         vote_reads = [s for s in sql if '"courses_projectvote" INNER JOIN' in s]
         # Voted ids and per-project counts derive from the same pairs.
         self.assertEqual(len(vote_reads), 1, sql)
+        self.assertEqual(vote_reads[0].count('FROM "courses_projectvote"'), 1, sql)
         self.assertLessEqual(len(captured), 5, sql)
         self.assertLessEqual(calls.total, 8, calls)
 

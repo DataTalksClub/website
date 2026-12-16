@@ -217,3 +217,51 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
     submission.refresh_from_db()
     assert submission.submitted_at == submitted_at
     assert submission.learning_in_public_links == []
+
+
+def test_text_autosave_blur_and_timer_send_one_revision_per_edit(page: Page):
+    page.clock.install()
+    page.set_content("""
+    <form data-embedded-homework data-draft-token="test" data-revision="0">
+      <input name="csrfmiddlewaretoken" value="test">
+      <input name="revision" value="0">
+      <section data-question-key="why" data-question-kind="text" data-save-url="/save">
+        <textarea data-answer-input></textarea><span data-question-status></span>
+      </section>
+    </form>
+    """)
+    page.evaluate("""() => {
+        window.revisions = [];
+        window.fetch = async (_, {body}) => {
+            window.revisions.push(body.get("revision"));
+            return {status: 200, json: async () => ({saved: true, revision: revisions.length})};
+        };
+    }""")
+    page.add_script_tag(path=str(settings.BASE_DIR / "courses/static/embedded_homework.js"))
+    answer = page.locator("textarea")
+    answer.fill("first")
+    answer.blur()
+    page.clock.fast_forward(1000)
+    expect(page.locator("[data-question-status]")).to_have_text("Saved")
+    assert page.evaluate("window.revisions") == ["0"]
+    answer.fill("second")
+    page.clock.fast_forward(1000)
+    answer.blur()
+    expect(page.locator("input[name=revision]")).to_have_value("2")
+    assert page.evaluate("window.revisions") == ["0", "1"]
+
+    # A failed timer save must still allow the blur retry at the same revision.
+    page.evaluate("""() => {
+        const save = window.fetch;
+        window.fetch = async (_, options) => {
+            window.fetch = save;
+            window.revisions.push(options.body.get("revision"));
+            throw new Error("offline");
+        };
+    }""")
+    answer.fill("third")
+    page.clock.fast_forward(1000)
+    expect(page.locator("[data-question-status]")).to_have_text("Not saved: check your connection")
+    answer.blur()
+    expect(page.locator("[data-question-status]")).to_have_text("Saved")
+    assert page.evaluate("window.revisions") == ["0", "1", "2", "2"]

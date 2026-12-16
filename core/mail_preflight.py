@@ -52,7 +52,7 @@ def mail_annotations(purpose: str) -> dict[str, Any]:
     }
 
 
-def remember_preflight(user: Any, purpose: str) -> None:
+def remember_preflight(user: Any, purpose: str, *, guest: bool = False) -> None:
     """Keep the read in its original request only, never on a reusable user."""
     if not hasattr(user, "_mail_dry_run"):
         return
@@ -62,7 +62,7 @@ def remember_preflight(user: Any, purpose: str) -> None:
     memo = current_memo()
     if memo is None:
         return
-    memo[(_Snapshot, user.pk, purpose)] = _Snapshot(
+    memo[(_Snapshot, None if guest else user.pk, purpose)] = _Snapshot(
         user._state.db,
         purpose,
         1 if version is None else version,
@@ -74,10 +74,10 @@ def remember_preflight(user: Any, purpose: str) -> None:
 def use_preflight(user: Any, purpose: str) -> Iterator[None]:
     """Consume only once, before writes, without populating process caches."""
     memo = current_memo()
-    if memo is None or user is None:
+    if memo is None:
         yield
         return
-    snapshot = memo.pop((_Snapshot, user.pk, purpose), None)
+    snapshot = memo.pop((_Snapshot, user.pk if user is not None else None, purpose), None)
     if snapshot is None:
         yield
         return
