@@ -33,7 +33,7 @@ from courses.models.project import (
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
 PROJECT_GUIDE_COHORT = ("production-ai-agents-generative-media", "2026")
-MEDIAGEN_RESEARCH_CRITERIA_SLUG = "mediagen-capstone-research"
+MEDIAGEN_RESEARCH_ATTEMPTS = frozenset({"research-attempt-1", "research-attempt-2"})
 
 
 def has_projects_section(cohort, *, course_slug: str | None = None) -> bool:
@@ -47,11 +47,7 @@ def has_project_guide(project: Project) -> bool:
 
 
 def is_mediagen_research_project(project: Project) -> bool:
-    return (
-        has_project_guide(project)
-        and project.criteria_set is not None
-        and project.criteria_set.slug == MEDIAGEN_RESEARCH_CRITERIA_SLUG
-    )
+    return project.slug in MEDIAGEN_RESEARCH_ATTEMPTS and has_project_guide(project)
 
 
 def project_guide_url(project: Project) -> str:

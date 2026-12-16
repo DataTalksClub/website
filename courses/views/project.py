@@ -399,6 +399,9 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
     if context["project_guide_url"]:
         context["attempt_page"] = SUBMIT_PAGE
         context["is_research_project"] = is_mediagen_research_project(project)
+        context["has_attempt_criteria"] = (
+            context["is_research_project"] or project.criteria_set_operator_managed
+        )
     elif project.shared_module is not None:
         context.update(
             {

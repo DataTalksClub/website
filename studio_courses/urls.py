@@ -10,6 +10,7 @@ from .views import (
     enrollment,
     homework,
     observability,
+    project_criteria,
     projects,
     signup_events,
 )
@@ -36,6 +37,11 @@ ROUTE_DEFINITIONS: tuple[RouteDefinition, ...] = (
         "cloudwatch_dashboard",
     ),
     ("<slug:course_slug>/", course_admin.course_admin, "course"),
+    (
+        "<slug:course_slug>/project-criteria/",
+        project_criteria.project_criteria_settings,
+        "project_criteria",
+    ),
     (
         "<slug:course_slug>/signup-events/",
         signup_events.signup_events,

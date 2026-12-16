@@ -111,7 +111,7 @@
   {% else %}
     <section class="project-section" aria-labelledby="criteria-heading">
       <div class="project-section-head">
-        <h2 id="criteria-heading">{% if is_research_criteria %}Research track{% elif projects_section %}Standard track{% else %}Criteria{% endif %}</h2>
+        <h2 id="criteria-heading">{% if is_research_criteria %}Research track{% elif is_attempt_criteria %}{{ project.title }}{% elif projects_section %}Standard track{% else %}Criteria{% endif %}</h2>
         {% if is_research_criteria %}
           <p>Research is scored {{ project_criteria.totals_label }}.</p>
         {% endif %}
@@ -122,10 +122,6 @@
             <div>
               <h3>{{ forloop.counter }}. {{ criterion.title }}{% if criterion.type == 'checklist' %} <span class="mono-note">(bonus)</span>{% endif %}</h3>
               {% if criterion.description %}<p class="field-hint">{{ criterion.description }}</p>{% endif %}
-              {% if projects_section and criterion.id == "presentation" %}
-                {% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
-                <p><a class="band-link" href="{{ guide_url }}#presentation-and-learning-in-public">Presentation and learning in public</a></p>
-              {% endif %}
               <p class="mono-note">{{ criterion.list_intro }}</p>
               <ul class="criteria-options">
                 {% for option in criterion.options %}
@@ -142,7 +138,7 @@
       </div>
     </section>
   {% endif %}
-  {% if projects_section and not is_project_guide and not is_research_criteria %}
+  {% if projects_section and not is_project_guide and not is_attempt_criteria %}
     {% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
     <section class="project-section" aria-labelledby="research-criteria-heading">
       <div class="project-section-head">

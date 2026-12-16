@@ -279,6 +279,9 @@
   <section class="admin-section" aria-labelledby="projects-heading">
     <div class="admin-section-head">
       <h2 id="projects-heading">Projects</h2>
+      {% if course.course_id %}
+        <p><a class="band-link" href="{% url 'studio_courses_project_criteria' course.slug %}">Project Evaluation Criteria</a></p>
+      {% endif %}
       <p class="mono-note">{{ projects|length }} items</p>
     </div>
     {% if projects %}

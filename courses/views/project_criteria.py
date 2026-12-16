@@ -32,14 +32,10 @@ def project_guide(request, course_slug, cohort_identifier, criteria_only=False):
         research = next(
             (attempt for attempt in attempts if is_mediagen_research_project(attempt)), None
         )
+        standard = [attempt for attempt in attempts if not is_mediagen_research_project(attempt)]
+        standard.sort(key=lambda attempt: attempt.criteria_set_operator_managed)
         criteria = next(
-            (
-                criteria
-                for attempt in attempts
-                if not is_mediagen_research_project(attempt)
-                and (criteria := project_yaml_criteria(attempt))
-            ),
-            [],
+            (criteria for attempt in standard if (criteria := project_yaml_criteria(attempt))), []
         )
         details["project_criteria"] = criteria_summary(criteria) if criteria else None
         details["research_criteria_url"] = criteria_url(research) if research else ""
@@ -74,7 +70,8 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
         course=course,
         slug=project_slug,
     )
-    if is_mediagen_research_project(project):
+    research = is_mediagen_research_project(project)
+    if research or (has_project_guide(project) and project.criteria_set_operator_managed):
         request._resolved_cohort = course
         return render(
             request,
@@ -82,8 +79,10 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
             {
                 "course": course,
                 "course_family": course.course,
+                "project": project,
                 "projects_section": True,
-                "is_research_criteria": True,
+                "is_attempt_criteria": True,
+                "is_research_criteria": research,
                 "project_criteria": criteria_summary(project_yaml_criteria(project)),
             },
         )

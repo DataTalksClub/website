@@ -781,6 +781,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio_courses.views.homework.homework_submission_edit": PRIVATE_DYNAMIC,
     "studio_courses.views.homework.homework_submissions": PRIVATE_DYNAMIC,
     "studio_courses.views.observability.cloudwatch_dashboard": PRIVATE_DYNAMIC,
+    "studio_courses.views.project_criteria.project_criteria_settings": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_assign_reviews": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_extend_deadline": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_score": PRIVATE_DYNAMIC,

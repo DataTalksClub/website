@@ -1,0 +1,91 @@
+{% extends "studio_courses/base.html" %}
+{% load accessibility breadcrumbs %}
+
+{% block title %}Project Evaluation Criteria · Courses · Studio{% endblock %}
+
+{% block breadcrumb_trail %}
+  {% url "studio_courses_course" course.slug as studio_course_url %}
+  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url current="Project Evaluation Criteria" %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Project Evaluation Criteria</h1>
+    <p>Choose one criteria set for each project in {{ course.title }}. You can reuse a set across projects in {{ course.course.title }}.</p>
+  </div>
+{% endblock %}
+
+{% block studio_courses_content %}
+  <section class="admin-section" aria-labelledby="criteria-projects-heading">
+    <div class="admin-section-head"><h2 id="criteria-projects-heading">Project assignments</h2></div>
+    {% if rows %}
+      <div class="row-list">
+        {% for row in rows %}
+          {% with project=row.project %}
+            <article class="list-row">
+              <div>
+                <h3 id="criteria-project-{{ project.pk }}">{{ project.title }}</h3>
+                {% if row.locked or not published_sets %}
+                  <p class="admin-note">{{ project.criteria_set.title|default:"No criteria set assigned" }}</p>
+                {% endif %}
+              </div>
+              {% if row.locked %}
+                <p class="admin-note">Locked after peer review starts.</p>
+              {% elif published_sets %}
+                <form method="post" class="admin-form" aria-labelledby="criteria-project-{{ project.pk }}">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="assign">
+                  <input type="hidden" name="project" value="{{ project.pk }}">
+                  <div class="field">
+                    <label class="field-label" for="criteria-set-{{ project.pk }}">Criteria set</label>
+                    <select class="field-input" id="criteria-set-{{ project.pk }}" name="criteria_set" required>
+                      <option value="">Select a criteria set</option>
+                      {% for item in published_sets %}
+                        <option value="{{ item.criteria_set_id }}"{% if item.criteria_set_id == project.criteria_set_id %} selected{% endif %}>{{ item.criteria_set.title }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Save criteria set" variant="secondary" compact=True %}
+                </form>
+              {% endif %}
+            </article>
+          {% endwith %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">This cohort has no projects.</p>
+    {% endif %}
+  </section>
+
+  <section class="admin-section" aria-labelledby="criteria-sets-heading">
+    <div class="admin-section-head"><h2 id="criteria-sets-heading">Course criteria sets</h2></div>
+    {% if criteria_sets %}
+      <ul class="row-list">
+        {% for item in criteria_sets %}
+          <li class="list-row">
+            <div>
+              <h3>{{ item.criteria_set.title }}</h3>
+              {% if item.criteria_set.description %}<p class="admin-note">{{ item.criteria_set.description }}</p>{% endif %}
+            </div>
+            <p class="admin-note">{{ item.criteria_set.get_status_display }}</p>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="admin-empty">Create a criteria set to assign it to a project.</p>
+    {% endif %}
+  </section>
+
+  <section class="admin-section" aria-labelledby="criteria-create-heading">
+    <div class="admin-section-head"><h2 id="criteria-create-heading">Create a criteria set</h2></div>
+    <form method="post" class="admin-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      {% accessibility_error_summary form %}
+      {% for field in form %}
+        {% include "studio_courses/include/campaign_field.html" with field=field %}
+      {% endfor %}
+      {% include "core/_button.html" with tag="button" type="submit" label="Create criteria set" variant="primary" %}
+    </form>
+  </section>
+{% endblock %}

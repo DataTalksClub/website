@@ -252,9 +252,9 @@
       <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
-  {% if is_research_project %}
+  {% if has_attempt_criteria %}
     <div class="submission-meta-links">
-      <a class="band-link" href="{{ project_criteria_url }}">Research evaluation criteria</a>
+      <a class="band-link" href="{{ project_criteria_url }}">{% if is_research_project %}Research evaluation criteria{% else %}Project Evaluation Criteria{% endif %}</a>
     </div>
   {% elif not project_guide_url and project_instructions_url or not project_guide_url and project_criteria_url %}
     <div class="submission-meta-links">
