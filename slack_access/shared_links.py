@@ -365,10 +365,16 @@ def consent(user: Any) -> None:
             user, application, allow_banned=application.state != Application.State.PENDING
         )
         values = canonical_values(user)
-        Application.objects.filter(pk=application.pk).update(
-            **_profile_fields(values["about_me"], values)
-        )
-        _write_links(application, values, replace_existing=True)
+        if services.combined_writes():
+            # One data-modifying WITH: the request snapshot and its link
+            # rewrite (services._write_consent_record). The consent never
+            # edits the community profile, so no profile row is written.
+            services._write_consent_record(application, values)
+        else:
+            Application.objects.filter(pk=application.pk).update(
+                **_profile_fields(values["about_me"], values)
+            )
+            _write_links(application, values, replace_existing=True)
 
 
 def save_submitted_profile(

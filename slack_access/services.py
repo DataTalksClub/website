@@ -137,31 +137,40 @@ def _save_with_decision(instance, update_fields, *, application, actor, action):
     )
 
 
-def _write_shared_profile(user, application, bio, values):
-    from courses.models.learner_profile import LearnerProfile
+def _write_consent_record(application, values):
+    """The consent record in one statement: the request snapshot and its links.
+
+    On PostgreSQL the request's vouch snapshot update and the ``SharedLink``
+    rewrite are one data-modifying ``WITH``: the DELETE and the INSERT share
+    one snapshot, so a submitted pair that is already stored is neither
+    deleted nor (re)inserted -- the unique constraint is not deferrable and
+    would see the old row. The consent POST spends the graph lock, the locked
+    read and this write -- three primary round trips, as
+    ``BUTTON_PRIMARY_BUDGET`` records. Elsewhere (SQLite tests, local runs)
+    ``consent`` keeps the ordinary ORM sequence. Historical link kinds the
+    vouch page no longer presents stay, and no profile row is written: the
+    consent never edits the community profile.
+    """
 
     from . import shared_links
-    from .application_writes import _profile_writes, _restore_profile
     from .models import SharedLink
 
     alias = connection.alias
     quote = connection.ops.quote_name
-    # An empty slot keeps the stored profile field, as in ``shared_links.save``.
-    profile_values = {field: value for field, value in values.items() if value}
-    profile_sql, profile_params = _profile_writes(user, profile_values)
     update = UpdateQuery(Application)
     update.add_q(Q(pk=application.pk))
-    update.add_update_values(shared_links._profile_fields(bio, values))
+    update.add_update_values(shared_links._profile_fields(values["about_me"], values))
     app_sql, app_params = update.get_compiler(using=alias).as_sql()
     link_table = quote(SharedLink._meta.db_table)
     link_application = quote(SharedLink._meta.get_field("application").column)
     link_kind = quote(SharedLink._meta.get_field("kind").column)
     link_url = quote(SharedLink._meta.get_field("url").column)
-    # Only the kinds the editor shows: older requests' historical kinds stay.
+    # Only the kinds the vouch page shows: older requests' historical kinds stay.
     kinds = [str(kind) for kind in shared_links._LINK_FIELDS.values()]
     links = shared_links.submitted_links(values)
     submitted_sql = link_sql = ""
     keep_sql = ""
+    link_params: list[str] = []
     if links:
         rows = ", ".join(["(%s, %s)"] * len(links))
         # The DELETE and INSERT share one snapshot, so a submitted pair that is
@@ -177,36 +186,23 @@ def _write_shared_profile(user, application, bio, values):
             "SELECT app.id, s.kind, s.url FROM app CROSS JOIN submitted s "
             f"ON CONFLICT ({link_application}, {link_kind}, {link_url}) DO NOTHING)"
         )
-    profile_table = quote(LearnerProfile._meta.db_table)
-    profile_fields = LearnerProfile._meta.concrete_fields
-    profile_columns = ", ".join(f"saved_profile.{quote(field.column)}" for field in profile_fields)
+        link_params = [str(value) for link in links for value in link]
     sql = (
-        "WITH opened AS (SELECT %s AS user_id, "
-        f"EXISTS(SELECT 1 FROM {profile_table} WHERE user_id = %s) AS prior_profile), "
+        "WITH "
         f"{submitted_sql}"
         f"app AS ({app_sql} RETURNING {quote(Application._meta.pk.column)} AS id), "
         f"removed AS (DELETE FROM {link_table} WHERE {link_application} = %s "
-        f"AND {link_kind} IN ({', '.join(['%s'] * len(kinds))}){keep_sql}){link_sql}, "
-        f"{profile_sql}, "
-        "saved_profile AS (SELECT FALSE AS created, updated_profile.* FROM updated_profile "
-        "UNION ALL SELECT TRUE, inserted_profile.* FROM inserted_profile) "
-        f"SELECT opened.prior_profile, saved_profile.created, {profile_columns} "
-        "FROM opened LEFT JOIN saved_profile ON TRUE"
+        f"AND {link_kind} IN ({', '.join(['%s'] * len(kinds))}){keep_sql}){link_sql} "
+        f"SELECT {quote(Application._meta.pk.column)} FROM app"
     )
-    params = [
-        user.pk,
-        user.pk,
-        *[str(value) for link in links for value in link],
-        *app_params,
-        application.pk,
-        *kinds,
-        *profile_params,
-    ]
+    params = [*link_params, *app_params, application.pk, *kinds]
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         row = cursor.fetchone()
-    _restore_profile(user, profile_values, row, [field.attname for field in profile_fields])
-    return len(links)
+    if row is None:
+        # The row is held under the graph lock, so a vanished row matches the
+        # locked read's own None: the caller has already refused this POST.
+        raise DatabaseError("Consent record write did not affect the request row.")
 
 
 def _standing_fields(email):
