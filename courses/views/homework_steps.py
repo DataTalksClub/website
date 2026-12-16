@@ -48,7 +48,10 @@ from courses.registration_wall import registration_wall_blocks_user, require_reg
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.launch_validation import serialize_rows
 from courses.services.learner_state import bump_learner_for_user
-from courses.views.homework_context import homework_detail_build_context_authenticated
+from courses.views.homework_context import (
+    HomeworkDetailContextData,
+    homework_detail_build_context_authenticated,
+)
 from courses.views.homework_submission import (
     HomeworkPostData,
     process_homework_submission,
@@ -88,22 +91,28 @@ def option_key(question, index):
 
 
 def _step_question(question):
+    return _question_descriptor(
+        question_key(question),
+        question.text,
+        question.question_type,
+        tuple(
+            (option_key(question, index), label)
+            for index, label in enumerate(question.get_possible_answers(), start=1)
+        ),
+    )
+
+
+@lru_cache(maxsize=512)
+def _question_descriptor(key, prompt, kind, choices):
+    """Only frozen public fields are shared. Any edit changes the cache key."""
     question_types = {
         QuestionTypes.MULTIPLE_CHOICE.value: "choice",
         QuestionTypes.CHECKBOXES.value: "checkbox",
         QuestionTypes.FREE_FORM.value: "short_text",
         QuestionTypes.FREE_FORM_LONG.value: "long_text",
     }
-    options = tuple(
-        Option(option_key(question, index), label)
-        for index, label in enumerate(question.get_possible_answers(), start=1)
-    )
-    return StepQuestion(
-        key=question_key(question),
-        prompt=question.text,
-        type=question_types[question.question_type],
-        options=options,
-    )
+    options = tuple(Option(value, label) for value, label in choices)
+    return StepQuestion(key=key, prompt=prompt, type=question_types[kind], options=options)
 
 
 def _submitted_answer(question, answer):
@@ -289,12 +298,9 @@ def build_assignment(
     course,
     homework,
     questions,
-    submission=None,
-    submission_loaded: bool = False,
 ):
     """Bind one server-resolved cohort assignment and its current options."""
-    if not submission_loaded:
-        submission = Submission.objects.filter(homework=homework, student=request.user).first()
+    submission = Submission.objects.filter(homework=homework, student=request.user).first()
     enrollment = Enrollment.objects.filter(student=request.user, course=course).first()
     answers = (
         list(Answer.objects.filter(submission=submission, question__homework=homework))
@@ -302,17 +308,13 @@ def build_assignment(
         else []
     )
     context = homework_detail_build_context_authenticated(
-        type(
-            "ContextData",
-            (),
-            {
-                "course": course,
-                "homework": homework,
-                "questions": questions,
-                "submission": submission,
-                "enrollment": enrollment,
-            },
-        )(),
+        HomeworkDetailContextData(
+            course=course,
+            homework=homework,
+            questions=questions,
+            submission=submission,
+            enrollment=enrollment,
+        ),
         answers=answers,
     )
     context["stepper_integer_keys"] = [

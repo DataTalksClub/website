@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from community_base.coursework.deadlines import effective_deadline
-from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -16,9 +15,7 @@ from courses.models.cohort import Cohort, DeliveryMode, Enrollment
 from courses.models.homework import (
     Answer,
     Homework,
-    HomeworkState,
     Question,
-    Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
 from courses.services.course_rail import course_rail
@@ -79,12 +76,6 @@ class HomeworkRequestData:
     course: Cohort
     homework: Homework
     questions: list[Question]
-    #: Rows ``homework_view`` already read while choosing the stepper; the
-    #: ``*_loaded`` flags tell a known ``None`` from "not read yet".
-    submission: Submission | None = None
-    submission_loaded: bool = False
-    draft: HomeworkDraft | None = None
-    draft_loaded: bool = False
     #: The cached page objects this request renders from. Carries the
     #: shared-curriculum placement (``None`` for a flat/legacy cohort), the
     #: module lessons and the solution publication.
@@ -196,47 +187,28 @@ def authenticated_homework_response(data: HomeworkRequestData):
     if data.request.method == "POST":
         return authenticated_homework_post_light(data)
     viewer_state = data.viewer_state
-    if viewer_state is not None:
-        authenticated_context = authenticated_homework_context(
-            user=data.request.user,
-            course=data.course,
-            homework=data.homework,
-            questions=data.questions,
-            submission=viewer_state.submission,
-            submission_loaded=True,
-            enrollment=viewer_state.enrollment,
-            enrollment_loaded=True,
-            answers=viewer_state.answers,
-            wall_context=viewer_state.wall_context,
-            detail=data.detail,
-        )
-        draft = viewer_state.draft
-        draft_loaded = True
-        read_lessons: dict[int, int] | None = viewer_state.read_lessons
-    else:
-        authenticated_context = authenticated_homework_context(
-            user=data.request.user,
-            course=data.course,
-            homework=data.homework,
-            questions=data.questions,
-            submission=data.submission,
-            submission_loaded=data.submission_loaded,
-            detail=data.detail,
-        )
-        # Everything the state needs was read above: one Submission, one
-        # Enrollment, one answers list, one draft and the cached questions.
-        draft = data.draft
-        draft_loaded = data.draft_loaded
-        if not draft_loaded:
-            from courses.services.learner_state import learner_value_active
+    authenticated_context = authenticated_homework_context(
+        user=data.request.user,
+        course=data.course,
+        homework=data.homework,
+        questions=data.questions,
+        submission=viewer_state.submission if viewer_state else None,
+        submission_loaded=viewer_state is not None,
+        enrollment=viewer_state.enrollment if viewer_state else None,
+        enrollment_loaded=viewer_state is not None,
+        answers=viewer_state.answers if viewer_state else None,
+        wall_context=viewer_state.wall_context if viewer_state else None,
+        detail=data.detail,
+    )
+    draft = viewer_state.draft if viewer_state else None
+    draft_loaded = viewer_state is not None
+    if not draft_loaded:
+        from courses.services.learner_state import learner_drafts, learner_value_active
 
-            if learner_value_active():
-                from courses.services.learner_state import learner_drafts
-                from courses.views.homework_steps import assignment_key
-
-                draft = learner_drafts(data.request.user).get(assignment_key(data.homework))
-                draft_loaded = True
-        read_lessons = None
+        if learner_value_active():
+            draft = learner_drafts(data.request.user).get(assignment_key(data.homework))
+            draft_loaded = True
+    read_lessons = viewer_state.read_lessons if viewer_state else None
     authenticated_context.context["homework_state"] = learner_homework_state(
         data.request.user,
         data.homework,
@@ -450,29 +422,6 @@ def authenticated_homework_post_result(
 
     response = render(data.request, "homework/homework.html", post_result)
     return response
-
-
-def stepper_shows_homework(user, homework) -> bool:
-    """Whether this learner reads the homework as the stepper.
-
-    Open homework always does. Closed and scored homework does once there is
-    something of the learner's to show: the accepted submission (read-only,
-    with each question's result once scored) or, for a closed homework, a
-    draft saved while it was open. Otherwise the one-notice classic page
-    stays: DTC parks unpublished homework as closed, so its questions are
-    never previewed, and a scored homework's public answer key lives there.
-    """
-
-    if homework_accepting_submissions(homework):
-        return True
-    if Submission.objects.filter(homework=homework, student=user).exists():
-        return True
-    return (
-        homework.state == HomeworkState.CLOSED.value
-        and HomeworkDraft.objects.filter(
-            user=user, assignment_key=assignment_key(homework)
-        ).exists()
-    )
 
 
 def embedded_homework_destination(
@@ -785,80 +734,30 @@ def _homework_view_impl(
 
     if request.method == "GET" and homework_step is not None:
         return redirect(canonical_hw_url)
-    if course.legacy_workspace and not is_step_post:
-        # A closed shared-curriculum cohort is a legacy workspace: the
-        # classic one-page form only, never the stepper (a bookmarked step
-        # URL lands on the homework page itself).
-        return authenticated_homework_response(
-            HomeworkRequestData(
-                request=request,
-                course=course,
-                homework=homework,
-                questions=questions,
-                detail=detail_objects,
-                viewer_state=viewer_state,
-                canonical_url=canonical_hw_url,
-            )
+    # Bookmarked GETs redirect above. Keep accepting step POSTs from open tabs.
+    if is_step_post and not registration_wall_blocks_user(course, user):
+        assignment = build_assignment(
+            request=request, course=course, homework=homework, questions=questions
         )
-    # The one-page form is the only homework page (owner, 2026-12-09: no step
-    # pills, no "Step N of M", no toggle to an all-in-one form).  A bookmarked
-    # step URL lands on the page itself; a step POST from a tab opened before
-    # this change is still accepted by the stepper handler below.
-    submission = None
-    submission_loaded = False
-    draft = None
-    draft_loaded = False
-    use_stepper = is_step_post
-    request_data = HomeworkRequestData(
-        request=request,
-        course=course,
-        homework=homework,
-        questions=questions,
-        submission=submission,
-        submission_loaded=submission_loaded,
-        draft=draft,
-        draft_loaded=draft_loaded,
-        detail=detail_objects,
-        viewer_state=viewer_state,
-        canonical_url=canonical_hw_url,
+        adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
+        return handle_stepper(
+            request,
+            assignment,
+            adapter,
+            action=request.path,
+            template_name="homework/steps.html",
+            step_param="homework_step",
+            route_step=homework_step,
+            step_url_builder=lambda step: homework_step_url(course, homework, step),
+        )
+    return authenticated_homework_response(
+        HomeworkRequestData(
+            request=request,
+            course=course,
+            homework=homework,
+            questions=questions,
+            detail=detail_objects,
+            viewer_state=viewer_state,
+            canonical_url=canonical_hw_url,
+        )
     )
-    if use_stepper and not registration_wall_blocks_user(course, user):
-        try:
-            assignment = build_assignment(
-                request=request,
-                course=course,
-                homework=homework,
-                questions=questions,
-                submission=submission,
-                submission_loaded=submission_loaded,
-            )
-            adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
-
-            def step_url_builder(step: str) -> str:
-                return homework_step_url(course, homework, step)
-
-            if (
-                request.method == "GET"
-                and homework_step is None
-                and len(request.GET.getlist("homework_step")) == 1
-            ):
-                bookmarked_step = request.GET["homework_step"]
-                valid_steps = {"intro", "review"} | {item.key for item in assignment.questions}
-                if bookmarked_step in valid_steps:
-                    return redirect(step_url_builder(bookmarked_step))
-            return handle_stepper(
-                request,
-                assignment,
-                adapter,
-                action=request.path,
-                template_name="homework/steps.html",
-                step_param="homework_step",
-                route_step=homework_step,
-                step_url_builder=step_url_builder,
-            )
-        except (ValueError, KeyError, IndexError):
-            # An old or malformed question binding keeps the working classic
-            # form available; it cannot attach a draft to the wrong question.
-            if is_step_post:
-                raise
-    return authenticated_homework_response(request_data)
