@@ -30,8 +30,13 @@ from django.db import IntegrityError
 from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
+from accounts.identity_relationship_evidence import (
+    relationship_evidence,
+    relationship_row_identities,
+)
 from accounts.identity_resolution import resolve_durable_user_id
 from accounts.models import (
+    LoginIdentity,
     Token,
     User,
 )
@@ -275,6 +280,40 @@ class ReviewedReconciliationTests(TestCase):
             **kwargs,
         )
         return parse_mapping_document(document)
+
+    def test_login_key_rebuild_preserves_only_equivalent_bindings(self) -> None:
+        social = SocialAccount.objects.create(user=self.source, provider="google", uid="subject")
+        SocialAccount.objects.create(user=self.survivor, provider="github", uid="another")
+        aliases = {self.source.pk: self.survivor.pk}
+        before = relationship_row_identities(alias_overrides=aliases)
+        checksums = relationship_evidence(alias_overrides=aliases)
+        old_pk = LoginIdentity.objects.get(social=social).pk
+        SocialAccount.objects.filter(pk=social.pk).update(user=self.survivor)
+        self.assertNotEqual(LoginIdentity.objects.get(social=social).pk, old_pk)
+        self.assertEqual(relationship_evidence(alias_overrides=aliases), checksums)
+        self.assertEqual(relationship_row_identities(alias_overrides=aliases), before)
+
+        # The source PK and count stay constant, but a different subject
+        # must still trip the strict comparison.
+        SocialAccount.objects.filter(pk=social.pk).update(uid="changed")
+        with self.assertRaises(IntegrityError):
+            _check_relationship_evidence_unchanged(
+                before=before, after=relationship_row_identities(alias_overrides=aliases)
+            )
+
+    def test_disputed_login_key_requires_all_claimants_to_share_an_alias_target(self) -> None:
+        key = "accounts.LoginIdentity.user"
+        email = "learner@example.invalid"
+        aliases = {self.source.pk: self.survivor.pk}
+        self.assertIsNone(LoginIdentity.objects.get(normalized_email=email).user_id)
+        self.assertFalse(relationship_row_identities()[key])
+        self.assertEqual(
+            {owner for _, owner in relationship_row_identities(alias_overrides=aliases)[key]},
+            {self.survivor.pk},
+        )
+        other = User.objects.create(username="unrelated")
+        EmailAddress.objects.create(user=other, email=email.upper(), verified=False)
+        self.assertFalse(relationship_row_identities(alias_overrides=aliases)[key])
 
     def test_apply_reparents_in_progress_homework_draft(self) -> None:
         draft = HomeworkDraft.objects.create(

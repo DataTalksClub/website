@@ -7,7 +7,35 @@ from accounts.identity_relations import (
     ACCOUNT_RELATIONS,
     _extension_join_field,
 )
-from accounts.identity_values import canonical_json, sha256_text
+from accounts.identity_values import canonical_json, normalize_account_email, sha256_text
+
+
+def _disputed_login_owners(emails: set[str], aliases: dict[int, int]) -> dict[str, int]:
+    """Resolve only disputes explained entirely by a reviewed alias.
+
+    Reparenting a verified address leaves the absorbed user's email in
+    place. The trigger correctly blocks login on that key. For offline
+    evidence, compare all three sources using the merge's logical owners.
+    """
+    if not emails or not aliases:
+        return {}
+    claims: dict[str, set[int]] = {email: set() for email in emails}
+    for model, field, owner in (
+        ("accounts.User", "email", "pk"),
+        ("account.EmailAddress", "email", "user_id"),
+        ("accounts_ext.IdentityState", "normalized_email", "user_id"),
+    ):
+        rows = apps.get_model(model)._base_manager.values_list(field, owner)
+        for value, user_id in rows.iterator():
+            email = normalize_account_email(value)
+            if email and email in claims:
+                claims[email].add(user_id)
+    resolved = {}
+    for email, users in claims.items():
+        owners = {aliases.get(user, user) for user in users}
+        if len(users) > 1 and len(owners) == 1:
+            resolved[email] = owners.pop()
+    return resolved
 
 
 def _relation_logical_rows(
@@ -17,6 +45,28 @@ def _relation_logical_rows(
     aliases: dict[int, int],
 ) -> list[list[str | int]]:
     model = apps.get_model(model_label)
+    if model_label == "accounts.LoginIdentity":
+        # Source triggers delete and rebuild these keys on reparenting.
+        # Compare stable bindings, including the original social row, and
+        # order independently of the regenerated PK for checksum stability.
+        keys = model._base_manager.values(
+            "user_id", "normalized_email", "provider", "uid", "social_id", "verified"
+        )
+        disputed = _disputed_login_owners(
+            {key["normalized_email"] for key in keys if key["user_id"] is None}, aliases
+        )
+        bindings: list[list[str | int]] = []
+        for key in keys:
+            owner = key.pop("user_id")
+            if owner is None:
+                owner = disputed.get(key["normalized_email"])
+                if owner is None:
+                    # An unassigned key has no user relationship.
+                    continue
+            else:
+                owner = aliases.get(owner, owner)
+            bindings.append([sha256_text(canonical_json(key)), owner])
+        return sorted(bindings, key=lambda binding: str(binding[0]))
     rows = list(
         model._base_manager.exclude(**{f"{field_name}__isnull": True})
         .order_by("pk")
