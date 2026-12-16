@@ -29,7 +29,7 @@ class SiteContextCacheTests(TestCase):
     def test_public_announcement_caches_and_invalidates_on_write_and_ttl(self) -> None:
         clock = {"now": 100.0}
         with mock.patch.object(ttl_cache, "_monotonic", lambda: clock["now"]):
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(1):
                 self.assertIsNone(public_announcement())
 
             with self.assertNumQueries(0):
@@ -48,14 +48,14 @@ class SiteContextCacheTests(TestCase):
                 idempotency_key="ann-cache-1",
                 actor_ref="user:1",
             )
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(1):
                 self.assertEqual(public_announcement(), {"message": "Maintenance window"})
 
             # Direct ORM write on PackageSetting also invalidates via post_save.
             setting = PackageSetting.objects.get(key=ANNOUNCEMENT_MESSAGE_KEY)
             setting.value = "Updated banner"
             setting.save()
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(1):
                 self.assertEqual(public_announcement(), {"message": "Updated banner"})
 
             # Past TTL, the process-local entry expires and refills from the
