@@ -17,7 +17,11 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
               Python render plus driver work, excluding any wait.
 ``db_n``/``db_ms``    SQL statements and their wall time, all aliases.
 ``dbp_n``/``dbp_ms``  the share on the primary (``default``) alias, which is
-              reached over WireGuard; the rest went to the local replica.
+              timed separately from the replica.
+``db_steps``   confirmation POST and homework GET only. Up to 24 fixed labels
+              and wall times in ms. p/r denotes primary/other. SQL execution
+              includes autocommit. Explicit commits and new connections are
+              separate. No query text or parameters enter the log.
 ``cache_n``/``cache_ms`` Redis round trips (cache, page cache, shared TTL
               cache) and their wall time.
 ``render_ms``  wall time inside the outermost Django template render (any
@@ -91,6 +95,7 @@ class _Phases:
         "db_n",
         "dbp_ms",
         "dbp_n",
+        "db_steps",
         "ext_depth",
         "ext_ms",
         "ext_n",
@@ -104,6 +109,7 @@ class _Phases:
     )
 
     def __init__(self) -> None:
+        self.db_steps: list[str] | None = None
         self.db_n = 0
         self.db_ms = 0.0
         self.dbp_n = 0
@@ -168,6 +174,57 @@ def _take_queue_ms() -> float | None:
     return value
 
 
+def _sql_step(sql: Any) -> str:
+    """Fixed labels only. Never log query text, identifiers or parameters."""
+    if not isinstance(sql, str):
+        return "other"
+    text = sql.lower()
+    verb = text.lstrip().split(None, 1)[0] if text.strip() else ""
+    if verb not in {"select", "update", "insert", "delete", "with", "savepoint", "release"}:
+        verb = "other"
+    for table, label in (
+        ("locked_intent as", "locked-intent"),
+        ("lp_row as", "profile"),
+        ("django_session", "session"),
+        ("onboarding_pendingintent", "intent"),
+        ("accounts_loginidentity", "identity"),
+        ("courses_courseregistration", "registration"),
+        ("accounts_user", "user"),
+        ("courses_enrollment", "enrollment"),
+        ("courses_homework", "homework"),
+        ("auth_user", "user"),
+    ):
+        if table in text:
+            return f"{verb}-{label}"
+    return verb
+
+
+@contextmanager
+def _connection_steps(connection: Any, steps: list[str], method: str) -> Iterator[None]:
+    """Wrap only this request's thread-local connection, preserving outer wrappers."""
+    original = getattr(connection, method)
+    previous = vars(connection).get(method)
+    prefix = "p" if connection.alias == PRIMARY_ALIAS else "r"
+
+    def timed(*args: Any, **kwargs: Any) -> Any:
+        start = time.perf_counter()
+        try:
+            return original(*args, **kwargs)
+        finally:
+            if len(steps) < 24:
+                steps.append(f"{prefix}-{method}:{_fmt((time.perf_counter() - start) * 1000)}")
+
+    setattr(connection, method, timed)
+    try:
+        yield
+    finally:
+        if vars(connection).get(method) is timed:
+            if previous is None:
+                delattr(connection, method)
+            else:
+                setattr(connection, method, previous)
+
+
 def _db_wrapper(alias: str) -> Callable[..., Any]:
     def wrapper(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
@@ -180,6 +237,9 @@ def _db_wrapper(alias: str) -> Callable[..., Any]:
             return execute(sql, params, many, context)
         finally:
             elapsed = (time.perf_counter() - started) * 1000
+            if phases.db_steps is not None and len(phases.db_steps) < 24:
+                prefix = "p" if alias == PRIMARY_ALIAS else "r"
+                phases.db_steps.append(f"{prefix}-{_sql_step(sql)}:{_fmt(elapsed)}")
             phases.db_n += 1
             phases.db_ms += elapsed
             if alias == PRIMARY_ALIAS:
@@ -436,6 +496,11 @@ class RequestPhaseMiddleware:
             inflight = _inflight
             _inflight += 1
         phases = _Phases()
+        path = request.path_info.rstrip("/")
+        if (request.method == "POST" and path.startswith("/onboarding/confirm/")) or (
+            request.method == "GET" and path.startswith("/courses/") and path.endswith("/homework")
+        ):
+            phases.db_steps = []
         token = _current.set(phases)
         started = time.perf_counter()
         cpu_started = time.thread_time()
@@ -444,7 +509,11 @@ class RequestPhaseMiddleware:
         try:
             with ExitStack() as stack:
                 for alias in connections:
-                    stack.enter_context(connections[alias].execute_wrapper(_db_wrapper(alias)))
+                    conn = connections[alias]
+                    if phases.db_steps is not None:
+                        for method in ("connect", "commit"):
+                            stack.enter_context(_connection_steps(conn, phases.db_steps, method))
+                    stack.enter_context(conn.execute_wrapper(_db_wrapper(alias)))
                 return self.get_response(request)
         finally:
             app_ms = (time.perf_counter() - started) * 1000
@@ -457,6 +526,7 @@ class RequestPhaseMiddleware:
             meta[INFLIGHT_KEY] = str(inflight)
             meta[APP_MS_KEY] = _fmt(app_ms)
             meta[CPU_MS_KEY] = _fmt(cpu_ms)
+            meta["dtc.db_steps"] = ",".join(phases.db_steps or ()) or "-"
             meta[DB_N_KEY] = str(phases.db_n)
             meta[DB_MS_KEY] = _fmt(phases.db_ms)
             meta[DBP_N_KEY] = str(phases.dbp_n)

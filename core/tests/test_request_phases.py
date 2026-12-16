@@ -22,6 +22,8 @@ from core.request_phases import (
     INFLIGHT_KEY,
     QUEUE_MS_KEY,
     RequestPhaseMiddleware,
+    _connection_steps,
+    _sql_step,
     install_gthread_queue_timing,
     install_redis_timing,
 )
@@ -40,6 +42,7 @@ PHASE_FIELDS = (
     "db_ms",
     "dbp_n",
     "dbp_ms",
+    "db_steps",
     "cache_n",
     "cache_ms",
     "gc_ms",
@@ -51,6 +54,27 @@ PHASE_FIELDS = (
 
 
 class RequestPhaseMiddlewareTests(TestCase):
+    def test_step_trace_is_bounded_private_and_route_specific(self) -> None:
+        def view(request):  # type: ignore[no-untyped-def]
+            with connection.cursor() as cursor:
+                for _ in range(25):
+                    cursor.execute("SELECT %s AS private_identifier", ["private_value"])
+            return HttpResponse("ok")
+
+        for request in (
+            RequestFactory().post("/onboarding/confirm/private_token/"),
+            RequestFactory().get("/courses/example/module/homework"),
+        ):
+            RequestPhaseMiddleware(view)(request)
+            steps = request.META["dtc.db_steps"].split(",")
+            self.assertEqual(len(steps), 24)
+            for step in steps:
+                self.assertRegex(step, r"^p-select:[0-9]+$")
+            self.assertEqual(request.META[DB_N_KEY], "25")
+        other = RequestFactory().get("/")
+        RequestPhaseMiddleware(view)(other)
+        self.assertEqual(other.META["dtc.db_steps"], "-")
+
     def test_counts_sql_and_cpu(self) -> None:
         def view(request):  # type: ignore[no-untyped-def]
             with connection.cursor() as cursor:
@@ -297,6 +321,21 @@ class OutsideCallTimingTests(SimpleTestCase):
 
 
 class AccessFormatTests(SimpleTestCase):
+    def test_explicit_commit_failure_records_time_and_restores_wrapper(self) -> None:
+        def fail() -> None:
+            raise RuntimeError("private_detail")
+
+        conn = SimpleNamespace(alias="default", commit=fail)
+        steps: list[str] = []
+        with self.assertRaises(RuntimeError), _connection_steps(conn, steps, "commit"):
+            conn.commit()
+        self.assertIs(conn.commit, fail)
+        self.assertRegex(",".join(steps), r"^p-commit:[0-9]+$")
+        self.assertEqual(
+            _sql_step('UPDATE "django_session" SET session_data = %s'), "update-session"
+        )
+        self.assertEqual(_sql_step("private_identifier"), "other")
+
     def test_format_carries_every_phase_field(self) -> None:
         for field in PHASE_FIELDS:
             self.assertRegex(

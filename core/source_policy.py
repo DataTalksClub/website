@@ -18,7 +18,7 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     "queue_ms=%({dtc.queue_ms}e)s inflight=%({dtc.inflight}e)s "
     "app_ms=%({dtc.app_ms}e)s cpu_ms=%({dtc.cpu_ms}e)s "
     "db_n=%({dtc.db_n}e)s db_ms=%({dtc.db_ms}e)s "
-    "dbp_n=%({dtc.dbp_n}e)s dbp_ms=%({dtc.dbp_ms}e)s "
+    "dbp_n=%({dtc.dbp_n}e)s dbp_ms=%({dtc.dbp_ms}e)s db_steps=%({dtc.db_steps}e)s "
     "cache_n=%({dtc.cache_n}e)s cache_ms=%({dtc.cache_ms}e)s "
     "gc_ms=%({dtc.gc_ms}e)s gc2_n=%({dtc.gc2_n}e)s "
     # Template render and outbound HTTP phases (intake 8fe34533).
