@@ -703,3 +703,48 @@ class SlackJoinCodeUse(models.Model):
 
     def __str__(self):
         return f"slack-join-code-use:{self.pk}"
+
+
+class SlackPendingCodeJoin(models.Model):
+    """A code entered before the account step, waiting for its email verification.
+
+    Written only after the typed code validated (never a seat, never an
+    approval): one row per account, holding the code by reference and whether
+    the person ticked the community rules in that same submit. The completing
+    join revalidates the code (``join_code_approval.join_with_code_digest``),
+    so an expiry, a revocation or a full code between the submit and the
+    verification costs nothing. The row is deleted when the join completes, or
+    definitively fails; only a never-verified account leaves one behind.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="slack_pending_code_join",
+    )
+    #: The SHA-256 digest of the validated code (``join_codes``): completion
+    #: resolves the row by it, so a pending join never needs the code back.
+    digest = models.CharField(max_length=64)
+    rules_accepted = models.BooleanField(
+        default=False,
+        help_text="The person ticked the community-rules boxes with this code.",
+    )
+    #: The account owes the shared community profile before its invitation goes
+    #: out. Set only when the row was written at signup time for a newly created
+    #: account (``join_code_pending.persist_signup_intent``): a fresh account
+    #: has no profile yet, so completion waits for the profile step
+    #: (``/accounts/welcome/``) as well as the verified address. An existing
+    #: account keeps ``False`` -- its direct path asks nothing more.
+    profile_required = models.BooleanField(
+        default=False,
+        help_text="Require a community profile before inviting.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+
+    def __str__(self):
+        # Never the label: a label may name the code. Identity only.
+        return f"slack-pending-code-join:{self.pk}"

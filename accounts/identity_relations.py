@@ -23,6 +23,10 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("slack_access.Application", "user", "reparent"),
     AccountRelationSpec("slack_access.Membership", "user", "reparent"),
     AccountRelationSpec("slack_access.RulesAcknowledgement", "user", "reparent"),
+    # The code-first intent waits for its own account's email verification and
+    # is never transferred: a merge leaves it on the absorbed account (which
+    # completes nothing), erasure removes it with the account (OneToOne CASCADE).
+    AccountRelationSpec("slack_access.SlackPendingCodeJoin", "user", "no_handling_required"),
     AccountRelationSpec("slack_access.Application", "approved_by", "provenance_alias"),
     AccountRelationSpec("slack_access.Decision", "actor", "provenance_alias"),
     AccountRelationSpec("slack_access.InviteDestination", "rotated_by", "provenance_alias"),

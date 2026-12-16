@@ -1,3 +1,5 @@
+import copy
+
 from allauth.account import forms as allauth_forms
 from allauth.core import context as allauth_context
 from django import forms
@@ -109,9 +111,29 @@ class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        from accounts.services.code_signup_profile import (
+            PROFILE_FIELD_NAMES,
+            is_code_join_signup,
+        )
         from surveys import respondents
 
         request = allauth_context.request
+        self.code_signup_profile = False
+        if is_code_join_signup(request):
+            # The Slack code-first join's signup: the community profile rides
+            # the account credentials, one field set borrowed from the shared
+            # profile editor and required the way that editor requires it.
+            # The gate is the explicit next to the join-code page plus the
+            # valid pending intent this session carries; any other signup
+            # (a survey claim, a plain signup) sees no profile fields at all.
+            self.code_signup_profile = True
+            self.fields.update(
+                {
+                    name: copy.deepcopy(field)
+                    for name, field in CodeSignupProfileFields.base_fields.items()
+                }
+            )
+            self.order_fields(["email", "password1", "password2", *PROFILE_FIELD_NAMES])
         if respondents.certificate_claim_response(request) is None:
             return
         if respondents.profile_full_name(getattr(request, "user", None)):
@@ -167,6 +189,13 @@ class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
             if not profile.certificate_name:
                 profile.certificate_name = name
                 profile.save(update_fields=["certificate_name"])
+        if self.code_signup_profile:
+            # The asked community profile, written to the account's one
+            # LearnerProfile row before any mail leaves (the confirmation
+            # email is sent by the caller, after this save returns).
+            from accounts.services.code_signup_profile import save_signup_profile
+
+            save_signup_profile(user, self.cleaned_data)
         return user
 
     def validate_unique_email(self, value):
@@ -289,6 +318,54 @@ ABOUT_ME_WIDGET = forms.Textarea(
     }
 )
 DARK_MODE_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
+
+
+class XProfileURLField(forms.CharField):
+    """The X profile URL field: one shared validator, one canonical stored form.
+
+    ``clean`` runs the site's one X-profile rule (``accounts.profile_links
+    .clean_x_url``): only ``https://x.com/<handle>`` links pass, and what is
+    stored is that canonical form.  Carrying the rule on the *field* keeps
+    it intact wherever the field object travels -- including the deep copy
+    the code-first signup injects into allauth's signup form, where a form
+    ``clean_x_url`` method would never run.
+    """
+
+    def clean(self, value):
+        value = super().clean(value)
+        if not value:
+            return ""
+        try:
+            return clean_x_url(value)
+        except ValueError as error:
+            raise forms.ValidationError(str(error)) from None
+
+
+class CodeSignupProfileFields(forms.Form):
+    """The community-profile fields the Slack code-first signup asks on its form.
+
+    The same ``LearnerProfile`` fields the shared profile editor owns,
+    declared here only so the signup form can borrow them (a deep copy per
+    open signup): the community name and the short bio required -- the pair
+    the site's own profile step requires.  The public profile links are not
+    asked on this path; the shared profile editor keeps them.  Nothing here
+    is a second profile: the values are written to the one row the shared
+    editor writes (``code_signup_profile.save_signup_profile``).
+    """
+
+    certificate_name = forms.CharField(
+        label="Name",
+        max_length=255,
+        help_text="Shown to other members, with your posts and requests.",
+        widget=forms.TextInput(attrs={"class": "form-control", "autocomplete": "name"}),
+    )
+    about_me = forms.CharField(
+        label="Short bio",
+        max_length=2000,
+        help_text="What you do, or what you want to learn or discuss in the community.",
+        widget=ABOUT_ME_WIDGET,
+        error_messages={"required": "Add a short bio."},
+    )
 
 
 # The account-level profile fields moved to ``courses.LearnerProfile``

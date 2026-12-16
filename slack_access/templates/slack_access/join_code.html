@@ -3,47 +3,85 @@
 {% comment %}
   The join-code page (slack-access:join-code): the third way into Slack, for
   someone who received a code during a stream or a course session. One primary
-  action per state. Private (no-store): it may carry a code, a CSRF token and
-  the viewer's own account state. The code is typed, never echoed by the server.
+  action per state:
+
+  * join_done: the sign-in itself completed the join -- the invitation is ready.
+  * account_step: a visitor's valid code is applied; a free account is what
+    waits (create, or sign in and come straight back).
+  * resume_rules: a signed-in return to that applied code -- one confirm, the
+    rules asked only when still owed. No GET completes a join.
+  * otherwise the code form: anonymous visitors submit with "Continue" (the
+    rules asked alongside, the acknowledgement belongs to the account the code
+    lands on); members submit with "Send my Slack invitation".
+
+  Private (no-store): it may carry a code digest, a CSRF token and the
+  viewer's own account state. The code is typed once, never echoed or logged.
 {% endcomment %}
 {% block document_title %}<title>Join Slack with a code · DataTalks.Club</title>{% endblock %}
 {% block document_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
 {% block title %}Join DataTalks.Club Slack with a code{% endblock %}
 {% block lede %}
-  {% if user.is_authenticated %}
+  {% if join_done %}
+    Your request is approved and the invitation is ready.
+  {% elif account_step %}
+    Your code is saved. Sign in to get your Slack invitation. If you’re new, create an account, complete your community profile and verify your email first.
+  {% elif resume_rules %}
+    Your code from earlier is applied. Confirm below and your Slack invitation goes out.
+  {% elif user.is_authenticated %}
     Enter the code shared during the event. We'll email you a personal Slack invitation, valid for 24 hours.
   {% else %}
-    Joining starts from your free DataTalks.Club account: the invitation is bound to it. After you create your account or sign in, you come straight back here to enter your code.
+    Enter the code shared during the event. If you already have a free account, you'll sign in; if not, you'll create one next.
   {% endif %}
 {% endblock %}
 {% block content %}
-{% if error %}
-  <section class="a11y-error-summary" role="alert" aria-labelledby="slack-join-code-error-title" tabindex="-1" data-focus-error-summary>
-    <h2 id="slack-join-code-error-title">This code could not be used</h2>
-    <p>{{ error }}</p>
-  </section>
-{% endif %}
-{% if verify_url %}
-  <div class="callout callout-attention" role="note">
-    <p><a href="{{ verify_url }}">Confirm your email address</a>, then enter the code again.</p>
+{% if join_done %}
+  <div class="callout callout-info" role="status">
+    <p>Your invitation is ready. <a href="{% url 'slack-access:application' %}">Open your Slack invitation</a>.</p>
   </div>
-{% endif %}
-{% if user.is_authenticated %}
-  <form method="post" class="cmp-form" novalidate data-join-code>
-    {% csrf_token %}
-    {% include "accessibility/error_summary.html" with form=form error_only_field="code" only %}
-    <div class="cmp-form-fields">
-      {% render_slack_fields form %}
-    </div>
-    <div class="cmp-form-actions">
-      {% include "core/_button.html" with tag="button" type="submit" label="Send my Slack invitation" variant="primary" %}
-    </div>
-  </form>
-{% else %}
+{% elif account_step %}
   <div class="cmp-form-actions">
     {% button "Create a free account" variant="primary" href=signup_url data_join_code_signup=True %}
     <p>Already have an account? <a href="{{ login_url }}" data-join-code-signin>Sign in</a></p>
   </div>
+{% else %}
+  {% if verify_url %}
+    <div class="callout callout-attention" role="note">
+      <p><a href="{{ verify_url }}">Confirm your email address</a>. {{ verify_note }}</p>
+    </div>
+  {% elif error %}
+    <section class="a11y-error-summary" role="alert" aria-labelledby="slack-join-code-error-title" tabindex="-1" data-focus-error-summary>
+      <h2 id="slack-join-code-error-title">This code could not be used</h2>
+      <p>{{ error }}</p>
+    </section>
+  {% endif %}
+  {% if resume_rules %}
+    <form method="post" class="cmp-form" novalidate data-join-code>
+      {% csrf_token %}
+      <input type="hidden" name="resume" value="1">
+      {% include "accessibility/error_summary.html" with form=form only %}
+      {% if ask_rules %}
+        <div class="cmp-form-fields">
+          {% render_slack_fields form %}
+        </div>
+      {% endif %}
+      <div class="cmp-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label=submit_label variant="primary" %}
+      </div>
+    </form>
+  {% else %}
+    <form method="post" class="cmp-form" novalidate data-join-code>
+      {% csrf_token %}
+      {% include "accessibility/error_summary.html" with form=form error_only_field="code" only %}
+      <div class="cmp-form-fields">
+        {% render_slack_fields form %}
+      </div>
+      <div class="cmp-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label=submit_label variant="primary" %}
+      </div>
+    </form>
+  {% endif %}
 {% endif %}
+{% if not join_done and not account_step %}
 <p class="fineprint">No code? <a href="{% url 'slack-access:join' %}">Choose another way to join</a>.</p>
+{% endif %}
 {% endblock %}

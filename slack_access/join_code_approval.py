@@ -20,7 +20,7 @@ from . import join_codes, rules, services
 from .existing_member import current_member
 from .invitation_delivery import issue_invite, mint_invite
 from .join_codes import JoinCodeUnavailable
-from .models import Application, Decision
+from .models import Application, Decision, SlackJoinCode
 
 DECLINED_MESSAGE = (
     "Your Slack request was declined, so a code cannot admit you. "
@@ -28,7 +28,6 @@ DECLINED_MESSAGE = (
 )
 
 
-@transaction.atomic
 def join_with_code(user, *, code, accept_rules=False):
     """Approve ``user``'s request with ``code`` and issue its invitation; return the request.
 
@@ -40,7 +39,30 @@ def join_with_code(user, *, code, accept_rules=False):
     normalized = join_codes.normalize_join_code(code)
     if not normalized:
         raise JoinCodeUnavailable("unknown")
-    join_code = join_codes.usable_join_code(normalized)
+    code_row = join_codes.usable_join_code(normalized)
+    return join_with_code_row(user, code_row, accept_rules=accept_rules)
+
+
+def join_with_code_digest(user, *, digest, accept_rules=False):
+    """The same approval, resolved from the stored digest of a code typed earlier.
+
+    The code-first join keeps only the digest while the person signs in,
+    creates an account or verifies the address; this entry completes it without
+    the code ever returning. The lookup and ``require_usable`` revalidate the
+    code's window and revocation at completion time, and the shared core below
+    re-checks the account and the seat under the graph lock, so nothing that
+    changed since the submit is missed.
+    """
+    row = SlackJoinCode.objects.filter(digest=digest).first()
+    if row is None:
+        raise JoinCodeUnavailable("unknown")
+    join_codes.require_usable(row)
+    return join_with_code_row(user, row, accept_rules=accept_rules)
+
+
+@transaction.atomic
+def join_with_code_row(user, join_code, *, accept_rules=False):
+    """The one approval transaction, entered with the code row already resolved."""
     services._lock()
     standing = services._verified_unbanned(user, include_trusted_membership=True)
     application = (

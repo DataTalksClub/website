@@ -263,3 +263,62 @@ class LapsedInviteTests(JoinCodeBase):
         keys = set(self.deliveries().values_list("idempotency_key", flat=True))
         self.assertEqual(len(keys), 1)
         self.assertTrue(re.fullmatch(r"[\w:-]+", keys.pop()))
+
+
+class DigestTests(JoinCodeBase):
+    """``join_with_code_digest``: the completion entry for a code typed earlier."""
+
+    def complete(self, user=None, *, digest=None):
+        from slack_access.join_code_approval import join_with_code_digest
+
+        return join_with_code_digest(
+            user or self.applicant_person(), digest=digest or self.code_row.digest
+        )
+
+    def applicant_person(self):
+        if not hasattr(self, "_applicant"):
+            self._applicant = self.person("digest-applicant")
+        return self._applicant
+
+    def test_completes_the_join_from_the_digest_alone(self):
+        application = self.complete()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertEqual(application.approval_source, "join_code")
+        self.assertEqual(self.deliveries().count(), 1)
+        self.assertEqual(SlackJoinCodeUse.objects.get(application=application).state, "reserved")
+
+    def test_an_unknown_digest_refuses(self):
+        from slack_access.join_codes import JoinCodeUnavailable
+
+        with self.assertRaises(JoinCodeUnavailable):
+            self.complete(digest="f" * 64)
+        self.assertEqual(Application.objects.count(), 0)
+
+    def test_revalidates_the_code_at_completion_time(self):
+        from slack_access.join_codes import JoinCodeUnavailable
+
+        digest = self.code_row.digest
+        past = timezone.now() - timedelta(seconds=1)
+        self.disable(self.code_row)
+        with self.assertRaises(JoinCodeUnavailable):
+            self.complete(digest=digest)
+        self.code(code="DIGOLD01", expires_at=past, starts_at=past - timedelta(hours=1))
+        with self.assertRaises(JoinCodeUnavailable):
+            self.complete(digest=join_codes.join_code_digest("DIGOLD01"))
+        self.code(max_joins=1, code="DIGFULL1")
+        another = self.person("digest-seat-taker")
+        join_with_code(another, code="DIGFULL1")
+        with self.assertRaises(JoinCodeUnavailable):
+            self.complete(digest=join_codes.join_code_digest("DIGFULL1"))
+        self.assertEqual(Application.objects.filter(user=self.applicant_person()).count(), 0)
+
+    def test_replay_after_completion_is_idempotent(self):
+        first = self.complete()
+        second = self.complete()
+        self.assertEqual(second.pk, first.pk)
+        self.assertEqual(second.state, Application.State.APPROVED)
+        self.assertEqual(self.deliveries().count(), 1)
+        self.assertEqual(
+            SlackJoinCodeUse.objects.filter(application=first).count(),
+            1,
+        )

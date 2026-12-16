@@ -91,10 +91,11 @@ def welcome(request):
     onboarding = (request.POST.get("onboarding") or request.GET.get("onboarding")) == "1"
     # The Slack join pages send the person here to add their bio ("One more
     # step", #670): the same canonical editor, led by the bio, focused, and
-    # returning to the vouch link on save.  On this return the bio is the one
+    # returning to the join page on save.  On this return the bio is the one
     # required field; the course-only registration fields stay optional, and
     # unposted fields keep their stored values (an edit never drops them).
-    slack_return = bool(next_url) and urlsplit(next_url).path == reverse("slack-access:join-vouch")
+    slack_join_paths = {reverse("slack-access:join-vouch"), reverse("slack-access:join-code")}
+    slack_return = bool(next_url) and urlsplit(next_url).path in slack_join_paths
     # The signup step requires opting in to course and community emails
     # (confirmed by an emailed link); an account already receiving them is
     # not asked again.
@@ -139,6 +140,14 @@ def welcome(request):
                 email_signup_already_confirmed(request.user) if subscribe_newsletter else None
             )
             _save_welcome_form(form, request.user)
+            # A code-first Slack join that waited for this profile completes
+            # here when its address is already verified (otherwise its
+            # confirmation completes it, from any browser). Nothing this call
+            # does may break the save, and a profile save unrelated to any
+            # pending join is unaffected.
+            from slack_access.join_code_pending import complete_after_profile_save
+
+            complete_after_profile_save(request)
             if ask_newsletter:
                 previous_send = request.user.newsletter_confirmation_sent_at
                 state = record_signup_email_choice(
