@@ -140,6 +140,12 @@ urlpatterns = [
         name="cohort_project_guide",
     ),
     path(
+        "<slug:course_slug>/<slug:cohort_identifier>/project-criteria",
+        project_criteria.project_guide,
+        {"criteria_only": True},
+        name="cohort_project_section_criteria",
+    ),
+    path(
         "<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>",
         project.project_view,
         name="cohort_project",

@@ -33,16 +33,17 @@ from courses.models.project import (
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
 PROJECT_GUIDE_COHORT = ("production-ai-agents-generative-media", "2026")
-PROJECT_GUIDE_ATTEMPTS = ("project-attempt-1", "project-attempt-2")
+
+
+def has_projects_section(cohort) -> bool:
+    return (
+        cohort.course_id is not None
+        and (cohort.course.slug, cohort.identifier) == PROJECT_GUIDE_COHORT
+    )
 
 
 def has_project_guide(project: Project) -> bool:
-    cohort = project.course
-    return (
-        project.slug in PROJECT_GUIDE_ATTEMPTS
-        and cohort.course_id is not None
-        and (cohort.course.slug, cohort.identifier) == PROJECT_GUIDE_COHORT
-    )
+    return has_projects_section(project.course)
 
 
 def project_guide_url(project: Project) -> str:
@@ -218,6 +219,13 @@ def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
     """What a project page needs to show its module rail, or nothing when unplaced."""
     from courses.models.shared_curriculum import SharedLesson
 
+    guide_url = project_guide_url(project)
+    if guide_url:
+        return {
+            "project_guide_url": guide_url,
+            "attempt_page": page,
+            "current_review_id": current_review_id,
+        }
     module = project.shared_module
     if module is None:
         return {}

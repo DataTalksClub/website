@@ -1,0 +1,34 @@
+{% load attempt_rail %}
+{% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
+{% url "cohort_project_section_criteria" course_family.slug course.identifier as criteria_url %}
+<nav class="module-sidebar module-rail course-rail" aria-labelledby="projects-rail-heading" data-testid="projects-rail">
+  <details class="course-rail-fold" open>
+    <summary class="course-rail-summary">
+      <span class="course-rail-summary-label">Projects</span>
+      <svg class="course-rail-summary-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+        <path d="M4 6l4 4 4-4"></path>
+      </svg>
+    </summary>
+    <div class="course-rail-body">
+      <div class="course-rail-head">
+        <a class="course-rail-back" href="{% url 'cohort' course_family.slug course.identifier %}">
+          <span aria-hidden="true">←</span> {{ course_family.title }}
+        </a>
+        <h2 class="course-rail-title" id="projects-rail-heading">Projects</h2>
+      </div>
+      <ol class="rail-units" aria-label="In Projects">
+        <li class="rail-unit{% if is_project_guide %} is-current{% endif %}">
+          <a class="rail-unit-link" href="{{ guide_url }}"{% if is_project_guide %} aria-current="page"{% endif %}>
+            <span class="rail-unit-title">Project guide</span>
+          </a>
+        </li>
+        <li class="rail-unit{% if projects_section and not is_project_guide %} is-current{% endif %}">
+          <a class="rail-unit-link" href="{{ criteria_url }}"{% if projects_section and not is_project_guide %} aria-current="page"{% endif %}>
+            <span class="rail-unit-title">Project Evaluation Criteria</span>
+          </a>
+        </li>
+        {% rail_attempts None course project_section=True %}
+      </ol>
+    </div>
+  </details>
+</nav>

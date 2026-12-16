@@ -8,26 +8,17 @@
 {% endcomment %}
 
 {% block document_title %}
-  {% if is_project_guide %}Capstone project guide{% else %}Evaluation criteria{% endif %} — {{ course.title }} — DataTalks.Club
+  {% if is_project_guide %}Capstone project guide{% elif projects_section %}Project Evaluation Criteria{% else %}Evaluation criteria{% endif %} — {{ course.title }} — DataTalks.Club
 {% endblock %}
 
 {% block extra_styles %}
+  {% if projects_section %}{% include "courses/_module_rail_styles.html" %}{% endif %}
   {% if is_project_guide %}
-  .project-header-band > .shell,
-  .project-content-band > .shell {
-    max-width: 50rem;
-  }
-
   .project-guide-brief {
     color: var(--body-text);
     overflow-wrap: anywhere;
   }
 
-  .project-guide-attempts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
   {% endif %}
 
   .criteria-row {
@@ -62,7 +53,7 @@
 {% endblock %}
 
 {% block breadcrumb_trail %}
-  {% if is_project_guide %}
+  {% if projects_section %}
     {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
   {% else %}
     {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
@@ -70,7 +61,7 @@
 {% endblock %}
 
 {% block meta_robots %}
-  {% if not project_criteria %}
+  {% if not is_project_guide and not project_criteria %}
     <meta name="robots" content="noindex">
   {% endif %}
 {% endblock %}
@@ -80,14 +71,14 @@
     {% if is_project_guide %}
       <h1>Capstone project guide</h1>
     {% else %}
-      <h1>Evaluation criteria</h1>
+      <h1>{% if projects_section %}Project Evaluation Criteria{% else %}Evaluation criteria{% endif %}</h1>
       {% if project_criteria %}
         <p class="project-lede">
           Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
         </p>
       {% else %}
         <p class="project-lede">
-          The evaluation criteria for {{ project.title }} are not published yet.
+          The evaluation criteria{% if project %} for {{ project.title }}{% endif %} are not published yet.
         </p>
       {% endif %}
       {% if open_project %}
@@ -106,17 +97,8 @@
         <div class="prose project-guide-brief">{{ project_description_html }}</div>
       </section>
     {% endif %}
-    <section class="project-section" aria-labelledby="project-attempts-heading">
-      <div class="project-section-head"><h2 id="project-attempts-heading">Submission attempts</h2></div>
-      <div class="project-guide-attempts">
-        {% for title, url in project_attempt_links %}
-          {% include "core/_button.html" with href=url label=title variant="secondary" %}
-        {% endfor %}
-      </div>
-    </section>
-  {% endif %}
-  {% if not project_criteria %}
-    {% if is_project_guide %}
+  {% elif not project_criteria %}
+    {% if projects_section %}
       {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts." %}
     {% else %}
       {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts. Until then, the project page has the requirements." link_url=project_url link_label="Back to "|add:project.title %}
@@ -124,10 +106,7 @@
   {% else %}
     <section class="project-section" aria-labelledby="criteria-heading">
       <div class="project-section-head">
-        <h2 id="criteria-heading">{% if is_project_guide %}Evaluation criteria{% else %}Criteria{% endif %}</h2>
-        {% if is_project_guide %}
-          <p>Your peers score your project {{ project_criteria.totals_label }}.</p>
-        {% endif %}
+        <h2 id="criteria-heading">{% if projects_section %}Standard track{% else %}Criteria{% endif %}</h2>
       </div>
       <div class="row-list">
         {% for criterion in project_criteria.criteria %}
@@ -150,5 +129,25 @@
         {% endfor %}
       </div>
     </section>
+  {% endif %}
+  {% if projects_section and not is_project_guide %}
+    {% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
+    <section class="project-section" aria-labelledby="research-criteria-heading">
+      <div class="project-section-head">
+        <h2 id="research-criteria-heading">Research track</h2>
+        <p><a class="band-link" href="{{ guide_url }}#research-evaluation-criteria">Research evaluation criteria</a></p>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block page_content %}
+  {% if projects_section %}
+    <div class="module-layout shell-breakout">
+      <div class="module-main">{{ block.super }}</div>
+      {% include "projects/_section_rail.html" %}
+    </div>
+  {% else %}
+    {{ block.super }}
   {% endif %}
 {% endblock %}

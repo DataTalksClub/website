@@ -76,6 +76,7 @@ from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
+from courses.services.attempt_flow import has_projects_section
 from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
 from courses.services.module_numbering import module_number
@@ -561,6 +562,7 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         "cohort_module_steps": cohort_module_steps,
         "cohort_homework_steps": cohort_homework_steps,
         "cohort_project_steps": cohort_project_steps,
+        "has_projects_section": has_projects_section(data.course),
         "is_module_curriculum": is_module_curriculum,
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,

@@ -392,7 +392,9 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
         context["practice_notice"] = notice
     if objects.criteria_url:
         context["project_criteria_url"] = objects.criteria_url
-    if project.shared_module is not None:
+    if context["project_guide_url"]:
+        context["attempt_page"] = SUBMIT_PAGE
+    elif project.shared_module is not None:
         context.update(
             {
                 "shared_project_module": project.shared_module,

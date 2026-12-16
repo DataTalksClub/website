@@ -239,6 +239,7 @@ class AttemptRailTests(TestCase):
 
 
 class MediaGenProjectGuideTests(TestCase):
+    early: Project
     first: Project
     second: Project
     user: User
@@ -252,10 +253,21 @@ class MediaGenProjectGuideTests(TestCase):
         family.save(update_fields=["slug"])
         cls.first.description = (
             "# Production Multimodal Agent\n\n"
-            "Build a multimodal agent. Attempt 1 closes on 15 January."
+            "Build a multimodal agent. Attempt 1 closes on 15 January.\n\n"
+            "[Research evaluation criteria](#research-evaluation-criteria)\n\n"
+            "## Research evaluation criteria\n\nReport comparison results."
         )
         cls.first.submission_due_date = timezone.now() + timedelta(days=7)
         cls.first.save(update_fields=["description", "submission_due_date"])
+        cls.early = Project.objects.create(
+            course=cls.first.course,
+            slug="capstone0",
+            title="Capstone Project, Attempt 0",
+            description=cls.first.description,
+            criteria_set=cls.first.criteria_set,
+            submission_due_date=cls.first.submission_due_date - timedelta(days=3),
+            peer_review_due_date=cls.first.submission_due_date + timedelta(days=2),
+        )
         cls.second = Project.objects.create(
             course=cls.first.course,
             shared_module=cls.first.shared_module,
@@ -268,28 +280,42 @@ class MediaGenProjectGuideTests(TestCase):
         )
         cls.user = get_user_model().objects.create_user("mediagen-learner")
 
-    def test_both_attempts_link_to_one_guide_with_requirements_and_rubric(self):
-        url = project_guide_url(self.first)
-        response = self.client.get(url)
-        self.assertContains(response, "<h2>Production Multimodal Agent</h2>", html=True)
-        self.assertContains(response, "Attempt 1 closes on 15 January.")
-        self.assertContains(response, 'data-criterion="problem"')
-        self.assertNotContains(response, "data-project-submission-form")
-        for attempt in (self.first, self.second):
+    def test_guide_and_criteria_have_distinct_content_and_the_same_projects_rail(self):
+        guide_url = project_guide_url(self.first)
+        criteria = reverse(
+            "cohort_project_section_criteria",
+            args=[self.first.course.course.slug, self.first.course.identifier],
+        )
+        guide_page = self.client.get(guide_url)
+        criteria_page = self.client.get(criteria)
+        self.assertContains(guide_page, "<h2>Production Multimodal Agent</h2>", html=True)
+        self.assertContains(guide_page, 'id="research-evaluation-criteria"')
+        self.assertNotContains(guide_page, 'data-criterion="problem"')
+        self.assertContains(criteria_page, 'data-criterion="problem"')
+        self.assertContains(criteria_page, f'href="{guide_url}#research-evaluation-criteria"')
+        self.assertNotContains(criteria_page, "Build a multimodal agent.")
+        for attempt in (self.early, self.first, self.second):
             with self.subTest(attempt=attempt.slug):
-                self.assertContains(response, f'href="{submit_url(attempt)}"')
-                self.assertRedirects(self.client.get(criteria_url(attempt)), url)
+                self.assertContains(guide_page, f'href="{submit_url(attempt)}"')
+                self.assertContains(criteria_page, f'href="{submit_url(attempt)}"')
+                self.assertRedirects(self.client.get(criteria_url(attempt)), criteria)
 
     def test_attempt_pages_show_form_and_flat_rail(self):
         self.client.force_login(self.user)
-        for attempt in (self.first, self.second):
+        for attempt in (self.early, self.first, self.second):
             with self.subTest(attempt=attempt.slug):
                 response = self.client.get(submit_url(attempt))
                 self.assertContains(response, 'data-project-editable="true"')
                 self.assertContains(response, f'href="{project_guide_url(attempt)}"')
                 self.assertNotContains(response, "Build a multimodal agent.")
-                self.assertContains(response, 'data-attempt="project-attempt-1"')
-                self.assertContains(response, 'data-attempt="project-attempt-2"')
+                self.assertContains(response, 'data-testid="projects-rail"')
+                self.assertNotContains(response, 'aria-label="In this module"')
+                content = response.content.decode()
+                positions = [
+                    content.index(f'data-attempt="{slug}"')
+                    for slug in ("capstone0", "project-attempt-1", "project-attempt-2")
+                ]
+                self.assertEqual(positions, sorted(positions))
                 self.assertNotContains(response, 'data-attempt-status="open"')
                 self.assertNotContains(response, 'data-testid="attempt-rail-steps"')
 

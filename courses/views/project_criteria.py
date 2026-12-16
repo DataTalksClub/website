@@ -7,32 +7,33 @@ from django.views.decorators.http import require_safe
 
 from courses.models.project import Project, project_yaml_criteria
 from courses.services.attempt_flow import (
-    PROJECT_GUIDE_ATTEMPTS,
     PROJECT_GUIDE_COHORT,
     criteria_page,
-    project_guide_url,
+    has_project_guide,
+    read_cohort_projects,
     submit_url,
 )
 from courses.services.project_description import project_description_html
-from courses.views.url_utils import get_cohort_or_404
+from courses.views.url_utils import cohort_url, get_cohort_or_404
 
 
 @require_safe
-def project_guide(request, course_slug, cohort_identifier):
+def project_guide(request, course_slug, cohort_identifier, criteria_only=False):
     if (course_slug, cohort_identifier) != PROJECT_GUIDE_COHORT:
         raise Http404
     course = get_cohort_or_404(course_slug, cohort_identifier)
-    attempts = list(
-        Project.objects.filter(course=course, slug__in=PROJECT_GUIDE_ATTEMPTS)
-        .select_related("course__course", "criteria_set")
-        .order_by("slug")
-    )
+    attempts = read_cohort_projects(course)
     if not attempts:
         raise Http404
-    project = next((attempt for attempt in attempts if attempt.description), attempts[0])
-    criteria = next(
-        (criteria for attempt in attempts if (criteria := project_yaml_criteria(attempt))), []
-    )
+    details = {}
+    if criteria_only:
+        criteria = next(
+            (criteria for attempt in attempts if (criteria := project_yaml_criteria(attempt))), []
+        )
+        details["project_criteria"] = criteria_summary(criteria) if criteria else None
+    else:
+        project = next((attempt for attempt in attempts if attempt.description), attempts[0])
+        details["project_description_html"] = project_description_html(project)
     request._resolved_cohort = course
     return render(
         request,
@@ -40,10 +41,9 @@ def project_guide(request, course_slug, cohort_identifier):
         {
             "course": course,
             "course_family": course.course,
-            "is_project_guide": True,
-            "project_description_html": project_description_html(project),
-            "project_criteria": criteria_summary(criteria) if criteria else None,
-            "project_attempt_links": [(attempt.title, submit_url(attempt)) for attempt in attempts],
+            "projects_section": True,
+            "is_project_guide": not criteria_only,
+            **details,
         },
     )
 
@@ -60,9 +60,8 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
     project = get_object_or_404(
         Project.objects.select_related("course__course"), course=course, slug=project_slug
     )
-    guide_url = project_guide_url(project)
-    if guide_url:
-        return redirect(guide_url)
+    if has_project_guide(project):
+        return redirect(cohort_url(course, "cohort_project_section_criteria"))
     page = criteria_page(request.user, course)
     own_criteria = project_yaml_criteria(project)
     if own_criteria:

@@ -12,6 +12,7 @@ from courses.services.attempt_flow import (
     attempt_steps,
     cohort_projects,
     has_project_guide,
+    has_projects_section,
     learner_attempts,
     read_cohort_projects,
 )
@@ -127,7 +128,7 @@ def _filter_attempts(attempts: LearnerAttempts, module, *, unplaced: bool) -> Le
 
 
 @register.inclusion_tag("courses/_rail_attempts.html", takes_context=True)
-def rail_attempts(context, module, cohort, unplaced=False):
+def rail_attempts(context, module, cohort, unplaced=False, project_section=False):
     """Rail rows for the cohort's attempts placed in ``module``; the open one expands.
 
     ``unplaced=True`` lists the cohort's attempts no module carries instead,
@@ -140,17 +141,16 @@ def rail_attempts(context, module, cohort, unplaced=False):
         current_project = None
     page = context.get("attempt_page") or ""
     current_review_id = context.get("current_review_id")
-    if cohort is None or (module is None and not unplaced):
+    if cohort is None:
         return {"rows": []}
     request = context.get("request")
     user = getattr(request, "user", None)
-    attempts = module_attempts_for_request(
-        request,
-        user,
-        cohort,
-        module,
-        unplaced=unplaced,
-    )
+    if project_section:
+        attempts = cohort_attempts_for_request(request, user, cohort)
+    elif has_projects_section(cohort) or (module is None and not unplaced):
+        return {"rows": []}
+    else:
+        attempts = module_attempts_for_request(request, user, cohort, module, unplaced=unplaced)
     rows = []
     is_authenticated = getattr(user, "is_authenticated", False)
     for row in attempt_rows(attempts):

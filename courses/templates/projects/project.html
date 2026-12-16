@@ -16,7 +16,7 @@
 {% endblock %}
 
 {% block extra_styles %}
-  {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}
+  {% if project_guide_url or shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}
   .project-description {
     color: var(--body-text);
     max-width: 46rem;
@@ -48,12 +48,6 @@
   .project-note {
     color: var(--body-text);
     font-size: 0.85rem;
-  }
-
-  .project-guide-link {
-    align-items: center;
-    display: inline-flex;
-    min-height: 2.75rem;
   }
 
   .project-toolbar {
@@ -258,11 +252,7 @@
       <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
-  {% if project_guide_url %}
-    <div class="submission-meta-links">
-      <a class="band-link project-guide-link" href="{{ project_guide_url }}">Project guide and evaluation criteria</a>
-    </div>
-  {% elif project_instructions_url or project_criteria_url %}
+  {% if not project_guide_url and project_instructions_url or not project_guide_url and project_criteria_url %}
     <div class="submission-meta-links">
       {% if project_instructions_url %}
         {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
@@ -377,7 +367,12 @@
 {% endblock %}
 
 {% block page_content %}
-  {% if shared_project_module and legacy_workspace %}
+  {% if project_guide_url %}
+    <div class="module-layout shell-breakout">
+      <div class="module-main">{{ block.super }}</div>
+      {% include "projects/_section_rail.html" with current_project=project %}
+    </div>
+  {% elif shared_project_module and legacy_workspace %}
     {% comment %}
       A closed shared-curriculum cohort is a legacy workspace
       (Cohort.legacy_workspace): no current-edition rail, one link
