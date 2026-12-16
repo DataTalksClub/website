@@ -29,12 +29,20 @@ from courses.models.pending_registration import PendingCourseRegistration
 from onboarding.tests.helpers import answered_member
 from slack_access.models import Application
 
-#: The Slack request is the profile step on /slack (intake 2955fb98), and so
-#: is the questionnaire the course form continues to.
-SLACK_JOIN = "/slack?join=1"
+#: The About you questionnaire's Slack questions, which the course form
+#: continues to (intake 2955fb98): the bio, the sharing consent and the three
+#: community-rules boxes. The join method pages (#670) ask the rules, and the
+#: vouch page the consent, on their own forms.
 SLACK_PROFILE = {
     "about_me": "Study data",
     "public_profile_consent": "on",
+    "rules_guidelines": "on",
+    "rules_asking": "on",
+    "rules_promotion": "on",
+}
+#: A join method page's own form: the three community-rules boxes. The
+#: LinkedIn method page opens a request with these alone.
+SLACK_RULES = {
     "rules_guidelines": "on",
     "rules_asking": "on",
     "rules_promotion": "on",
@@ -191,8 +199,10 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", done)
         self.assertIn("Go to the course", done)
         # Course registration never approves Slack access (#670): the request
-        # waits for the ordinary staff review.
-        slack = other_device.post(SLACK_JOIN, SLACK_PROFILE)
+        # waits for the ordinary staff review. The join method pages own the
+        # request opening; the retired /slack?join=1 panel only redirects to
+        # the chooser now, so the method's own form is what opens it.
+        slack = other_device.post(reverse("slack-access:join-linkedin"), SLACK_RULES)
         self.assertEqual(slack.status_code, 302)
         self.assertEqual(Application.objects.get(user=account).state, Application.State.PENDING)
 
@@ -319,7 +329,9 @@ class MemberTests(RegistrationFlowBase):
         self.assertIn("Check your inbox to finish registering", pending_page)
 
         slack_url = reverse("slack-access:application")
-        self.assertEqual(self.client.post(SLACK_JOIN, SLACK_PROFILE).status_code, 302)
+        self.assertEqual(
+            self.client.post(reverse("slack-access:join-linkedin"), SLACK_RULES).status_code, 302
+        )
         application = Application.objects.get(user=account)
         self.assertEqual(application.state, Application.State.PENDING)
 
