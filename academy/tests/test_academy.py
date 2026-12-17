@@ -315,6 +315,18 @@ class AcademyPageTests(TestCase):
         self.assertEqual(header.count('<li class="list-row">'), 3)
         self.assertEqual(body.count('class="list-row academy-session"'), 3)
 
+    def test_the_key_facts_are_two_rows_of_three_on_every_wide_screen(self) -> None:
+        # The title block is the content column at every desktop width: one
+        # row of six left each value a 121px column ("Format" on five lines).
+        styles = (REPOSITORY_ROOT / "academy/templates/academy/_styles.html").read_text(
+            encoding="utf-8"
+        )
+        facts = styles[styles.index(".academy-facts {") : styles.index(".academy-facts dt {")]
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", facts)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", facts)
+        self.assertNotIn("repeat(6", facts)
+        self.assertEqual(facts.count("@media"), 1)
+
     def test_a_session_without_a_linked_event_offers_no_link(self) -> None:
         body = self.client.get("/academy/sessions/").content.decode()
         self.assertNotIn("Register for this session", body)
