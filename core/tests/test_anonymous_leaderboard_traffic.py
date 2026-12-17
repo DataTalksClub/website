@@ -203,6 +203,21 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
 class LeaderboardEntryRouteBudgetTests(LeaderboardFixture):
     """One budget for the whole breakdown route, whatever the address (intake 2a615bbd)."""
 
+    def setUp(self) -> None:
+        super().setUp()
+        from functools import partial
+        from unittest.mock import patch
+
+        from core.anonymous_rate_limit import admit_request
+
+        # Keep the HTTP assertions within one fixed rate-limit window.
+        self.enterContext(
+            patch(
+                "core.anonymous_rate_limit.admit_request",
+                side_effect=partial(admit_request, now=1001.0),
+            )
+        )
+
     def _viewer(self, n: int) -> dict[str, Any]:
         # A different visitor each time, and behind CloudFront only the edge hop.
         return {"HTTP_X_FORWARDED_FOR": f"198.51.100.{n}"}
