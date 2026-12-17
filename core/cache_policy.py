@@ -143,6 +143,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.studio_views.destination_rotate": PRIVATE_DYNAMIC,
     "slack_access.reconciliation_views.review": PRIVATE_DYNAMIC,
     "slack_access.reconciliation_views.confirm": PRIVATE_DYNAMIC,
+    "slack_access.invite_recovery_views.preview": PRIVATE_DYNAMIC,
+    "slack_access.invite_recovery_views.apply": PRIVATE_DYNAMIC,
     "slack_access.reconciliation_api.collection": PRIVATE_DYNAMIC,
     "slack_access.invite_recovery_api.collection": PRIVATE_DYNAMIC,
     "slack_access.admin_api.application_list": PRIVATE_DYNAMIC,
