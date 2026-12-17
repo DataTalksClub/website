@@ -292,7 +292,11 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
     when = program.locator(".steps-module .steps-when").first
     if dated:
         expect(program.locator("h2")).to_have_text("Program and schedule")
-        expect(program.locator(".status-pill-live")).to_have_count(1)
+        expect(program.locator(".status-pill-live")).to_have_count(0)
+        expect(program.locator(".is-next .steps-when-date .sr-only").first).to_contain_text(
+            "Next deadline"
+        )
+        expect(program.locator(".is-next .steps-next")).to_have_count(0)
         expect(program.locator(".is-next .steps-title")).to_have_text(
             "Kubernetes and TensorFlow Serving"
         )
@@ -314,6 +318,7 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
         expect(program.locator(".steps-when")).to_have_count(0)
         expect(program.locator(".steps-attempt")).to_have_count(0)
         expect(program.locator(".status-pill-live")).to_have_count(0)
+        expect(program.locator(".steps-next")).to_have_count(0)
         expect(program.locator(".steps-project")).to_have_count(1)
     # An unnumbered badge (a milestone, a project) is the module's own lavender
     # disc with a dot, not a blank on the card colour (owner, 2026-12-11).
@@ -328,8 +333,7 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
             const title = item.querySelector('.steps-title');
             const body = item.querySelector('.steps-body');
             const next = body && body.nextElementSibling;
-            const gapEl = next && (next.classList.contains('steps-next') ||
-                next.classList.contains('steps-when')) ? next : null;
+            const gapEl = next && next.classList.contains('steps-when') ? next : null;
             const badgeRect = badge ? badge.getBoundingClientRect() : null;
             const textEl = link || title;
             let textRect = null;

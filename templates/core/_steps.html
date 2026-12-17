@@ -16,9 +16,9 @@
   courses.course_page_content.ProgramScheduleRow): a module row's badge is its
   own number, while projects, milestones and unnumbered homeworks wear the same
   lavender with one ink dot in place of the digit; each row may carry a
-  secondary homework link, a "Next deadline"
-  or learner status pill, and its date (under the title on a phone, right-
-  aligned in a date column from 36rem).  It never goes abreast.
+  secondary homework link, a learner status pill, and its date (under the
+  title on a phone, right-aligned in a date column from 36rem).  It never goes
+  abreast.
 {% endcomment %}
 {% if variant == "schedule" %}
 <div class="steps-frame">
@@ -35,15 +35,12 @@
             {% if step.secondary_url %}<a href="{{ step.secondary_url }}">{{ step.secondary_title }}</a>{% else %}<span>{{ step.secondary_title }}</span>{% endif %}
           </p>
         {% endif %}
-        {% if step.is_next %}
-          <p class="steps-next"><span class="status-pill status-pill-live">Next deadline</span></p>
-        {% endif %}
         {% if step.status_label %}
           <p class="steps-status"><span class="status-pill {{ step.status_pill }}">{{ step.status_label }}</span></p>
         {% endif %}
         {% if step.when %}
           <p class="steps-when{% if step.when.past %} is-past{% endif %}">
-            <span class="steps-when-date"><span class="sr-only">{% if step.when.is_range %}Dates:{% else %}Deadline:{% endif %}</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{% if step.when.timestamp_iso %}<time datetime="{{ step.when.timestamp_iso }}" data-local-deadline="schedule"{% if step.when.timezone_label %} title="{{ step.when.timezone_label }}"{% endif %}>{{ step.when.text }}</time>{% else %}{{ step.when.text }}{% endif %}</span>
+            <span class="steps-when-date"><span class="sr-only">{% if step.when.is_range %}Dates:{% elif step.is_next %}Next deadline:{% else %}Deadline:{% endif %}</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{% if step.when.timestamp_iso %}<time datetime="{{ step.when.timestamp_iso }}" data-local-deadline="schedule"{% if step.when.timezone_label %} title="{{ step.when.timezone_label }}"{% endif %}>{{ step.when.text }}</time>{% else %}{{ step.when.text }}{% endif %}</span>
             {% if step.when.note %}
               <span class="steps-when-note">· {{ step.when.note }}</span>
             {% endif %}

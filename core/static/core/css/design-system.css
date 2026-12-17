@@ -4802,8 +4802,8 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
    dot in place of the digit.
    Each row's date sits under the title on a phone and right-aligned in a date
    column once the frame is 36rem.  The one "Next deadline" row takes the mint
-   ground and the live outline pill; a past row keeps its title and body at
-   full contrast and mutes only its date. */
+   ground; a past row keeps its title and body at full contrast and mutes only
+   its date. */
 .steps-schedule {
   --steps-gap: var(--space-1);
 }
@@ -4842,7 +4842,6 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 }
 
 .steps-secondary,
-.steps-next,
 .steps-status,
 .steps-when {
   grid-column: 2;
@@ -4874,7 +4873,7 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 }
 
 @container steps (width < 36rem) {
-  .steps-schedule .steps-body + :is(.steps-next, .steps-when) {
+  .steps-schedule .steps-body + .steps-when {
     margin-block-start: var(--space-1);
   }
 }

@@ -2447,7 +2447,7 @@ def _handle_module_homework_post_postgresql(
             request.user,
             meta,
             include_used_links=include_used_links,
-            include_submission_answers=(intent != "submit"),
+            include_submission_answers=True,
             using="default" if attempt > 0 else None,
         )
         homework = state.homework
@@ -2479,9 +2479,9 @@ def _handle_module_homework_post_postgresql(
                 state.placement,
                 homework,
                 questions,
-                state.existing_submission if intent != "submit" else None,
+                state.existing_submission,
                 state.enrollment if not state.new_enrollment else None,
-                answers=state.existing_submission_answers if intent != "submit" else [],
+                answers=state.existing_submission_answers,
             )
 
         had_existing_draft = state.draft is not None
@@ -2567,6 +2567,7 @@ def _handle_module_homework_post_postgresql(
             draft=state.draft,
             wall_clear=state.wall_clear,
             used_links=state.used_links,
+            prior_answers=state.existing_submission_answers,
         )
         try:
             if cohort.delivery_mode != DeliveryMode.LIVE or not homework_accepting_submissions(
@@ -3020,7 +3021,12 @@ def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpRes
                     raise ValidationError("Registration approval is required.")
                 found.placement.cohort = homework.course
                 assignment = _live_assignment(
-                    found.placement, homework, questions, None, inputs.enrollment
+                    found.placement,
+                    homework,
+                    questions,
+                    inputs.submission if inputs.is_update else None,
+                    inputs.enrollment,
+                    inputs.prior_answers,
                 )
                 draft = inputs.draft
                 if draft is None:

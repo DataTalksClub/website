@@ -804,6 +804,7 @@ class SubmissionInputs:
     draft: HomeworkDraft | None
     wall_clear: bool
     used_links: set[str]
+    prior_answers: list[Answer]
 
 
 # Only form-owned columns are replaced on a re-submit. Scoring and the
@@ -867,6 +868,17 @@ def load_module_submission_inputs(
             Subquery(submissions.values("pk")[:1]),
             _next_id(Submission),
             output_field=BigIntegerField(),
+        ),
+        "_prior_answers": _PgJsonArraySubquery(
+            Answer.objects.filter(submission_id=Subquery(submissions.values("pk")[:1]))
+            .order_by()
+            .annotate(
+                payload=JSONObject(
+                    question_id="question_id",
+                    answer_text="answer_text",
+                )
+            )
+            .values("payload")
         ),
         "_enrollment_id": Coalesce(
             Subquery(enrollments.values("pk")[:1]),
@@ -972,6 +984,8 @@ def load_module_submission_inputs(
         ),
     )
     used_links_raw = getattr(locked, "_used_links", None) or ()
+    prior_answers_raw = getattr(locked, "_prior_answers", None) or ()
+    prior_answers = [Answer(**row) for row in prior_answers_raw]
     return locked, SubmissionInputs(
         submission=submission,
         is_update=previous is not None,
@@ -980,6 +994,7 @@ def load_module_submission_inputs(
         draft=draft,
         wall_clear=not needs_approval or bool(getattr(locked, "_approved", False)),
         used_links={link for links in used_links_raw for link in (links or ())},
+        prior_answers=prior_answers,
     )
 
 

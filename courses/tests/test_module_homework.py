@@ -1206,6 +1206,33 @@ class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
         self.assertIn("Share here.", review_content)
         self.assertIn("Submit homework", review_content)
 
+    def test_live_submit_keeps_existing_answers_and_does_not_create_draft(self) -> None:
+        enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=enrollment,
+            homework_link="https://github.com/example/hw1",
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        Answer.objects.create(submission=submission, question=self.free_form, answer_text="42")
+        self.client.force_login(self.learner)
+
+        page = self.client.get(self.homework_step_page("review"))
+        draft = page.context["embedded_draft"]
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+        response = self.client.post(
+            self.homework_step_page("review"),
+            {"draft_token": str(draft.token), "intent": "submit"},
+        )
+        assert response.status_code == 302
+        answers = dict(
+            Answer.objects.filter(submission=submission).values_list("question_id", "answer_text")
+        )
+        self.assertEqual(answers[self.choice.id], "2")
+        self.assertEqual(answers[self.free_form.id], "42")
+        self.assertEqual(Submission.objects.filter(student=self.learner).count(), 1)
+
     def test_live_existing_submission_shows_confirmation_banner_and_prefilled_answers(self) -> None:
         enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         submission = Submission.objects.create(
