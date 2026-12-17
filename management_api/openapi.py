@@ -475,13 +475,64 @@ def _privacy_erasure_schemas() -> dict[str, Any]:
             "required": ["email", "mode"],
             "properties": {"email": email, "mode": {"enum": ["preview", "verify"]}},
         },
+        "PrivacyErasureExport": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["email"],
+            "properties": {"email": email},
+        },
+        "PrivacyRecipientExport": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "scope",
+                "counts",
+                "records",
+                "exclusions",
+                "unsupported_sources",
+                "redactions",
+                "export_token",
+            ],
+            "properties": {
+                "scope": scope,
+                "counts": counts,
+                "records": {
+                    "type": "object",
+                    "description": "Approved fields per source label.",
+                    "additionalProperties": {"type": "array", "items": {"type": "object"}},
+                },
+                "exclusions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["source", "count", "reason"],
+                        "properties": {
+                            "source": {"type": "string"},
+                            "count": {"type": "integer", "minimum": 1},
+                            "reason": {"type": "string"},
+                        },
+                    },
+                },
+                "unsupported_sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["source", "reason"],
+                        "properties": {"source": {"type": "string"}, "reason": {"type": "string"}},
+                    },
+                },
+                "redactions": {"type": "object"},
+                "export_token": {"type": "string", "minLength": 1, "maxLength": 1024},
+            },
+        },
         "PrivacyErasureApply": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["email", "preview_token", "confirmed"],
+            "required": ["email", "preview_token", "export_token", "confirmed"],
             "properties": {
                 "email": email,
                 "preview_token": token,
+                "export_token": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "confirmed": {"const": True},
                 "certificates_handled": {"type": "boolean", "default": False},
             },

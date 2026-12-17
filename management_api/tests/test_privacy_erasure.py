@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from uuid import uuid4
 
@@ -5,13 +6,20 @@ from allauth.account.models import EmailAddress
 from community_base.events.models import EventRegistration, EventReminder
 from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
+from django.apps import apps
 from django.contrib.auth.models import Permission
+from django.db.models import F
 from django.test import TestCase
 from django.utils import timezone
 
 from academy.models import AcademySignup
 from accounts.models import CmpLearnerClaim, User
-from accounts.privacy_capabilities import ERASURE_APPLY, ERASURE_INSPECT, ERASURE_PERMISSION
+from accounts.privacy_capabilities import (
+    ERASURE_APPLY,
+    ERASURE_EXPORT,
+    ERASURE_INSPECT,
+    ERASURE_PERMISSION,
+)
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent, PendingNewsletterSignup
 from courses.models import (
@@ -32,12 +40,14 @@ EMAIL = "learner@example.test"
 PATH = "/api/v1/admin/privacy/erasure"
 
 
-class PrivacyErasureTests(TestCase):
+class PrivacyOperatorCase(TestCase):
     def setUp(self):
         self.permission = Permission.objects.get(
             content_type__app_label="accounts", codename="erase_website_records"
         )
-        self.token = self.make_operator("privacy-operator", (ERASURE_INSPECT, ERASURE_APPLY))
+        self.token = self.make_operator(
+            "privacy-operator", (ERASURE_INSPECT, ERASURE_EXPORT, ERASURE_APPLY)
+        )
 
     def make_operator(self, name, scopes):
         principal = create_principal(
@@ -74,11 +84,26 @@ class PrivacyErasureTests(TestCase):
         self.assertNotContains(response, EMAIL)
         return response.json()
 
-    def erase(self, token, **extra):
+    def export(self, email=EMAIL):
+        response = self.post("export", {"email": email})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        return response.json()
+
+    def erase(self, token, export_token=None, **extra):
         return self.post(
-            "apply", {"email": EMAIL, "preview_token": token, "confirmed": True, **extra}
+            "apply",
+            {
+                "email": EMAIL,
+                "preview_token": token,
+                "export_token": export_token or self.export()["export_token"],
+                "confirmed": True,
+                **extra,
+            },
         )
 
+
+class PrivacyErasureTests(PrivacyOperatorCase):
     def test_exact_email_erasure_covers_guest_and_account_records(self):
         user = User.objects.create_user(username="synthetic", email=EMAIL)
         other = User.objects.create_user(username="unrelated", email="learner+extra@example.test")
@@ -174,14 +199,17 @@ class PrivacyErasureTests(TestCase):
 
         denied = self.erase(preview["preview_token"], confirmed="true")
         self.assertEqual(denied.status_code, 403)
-        response = self.erase(preview["preview_token"])
+        exported = self.export()["export_token"]
+        response = self.erase(preview["preview_token"], exported)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertNotContains(response, EMAIL)
         self.assertEqual(response.json()["deleted_counts"]["accounts.User"], 1)
         self.assertFalse(response.json()["replayed"])
-        self.assertTrue(self.erase(preview["preview_token"]).json()["replayed"])
+        self.assertTrue(self.erase(preview["preview_token"], exported).json()["replayed"])
         self.assertEqual(
-            self.erase(preview["preview_token"], email=other.email).json()["error"]["code"],
+            self.erase(preview["preview_token"], exported, email=other.email).json()["error"][
+                "code"
+            ],
             "idempotency_conflict",
         )
         self.assertEqual(
@@ -206,7 +234,12 @@ class PrivacyErasureTests(TestCase):
     def test_scope_and_current_permission_are_required(self):
         inspect_token = self.make_operator("inspect-only", (ERASURE_INSPECT,))
         preview = self.inspect()
-        payload = {"email": EMAIL, "preview_token": preview["preview_token"], "confirmed": True}
+        payload = {
+            "email": EMAIL,
+            "preview_token": preview["preview_token"],
+            "export_token": self.export()["export_token"],
+            "confirmed": True,
+        }
         self.assertEqual(self.post("apply", payload, token="").status_code, 401)
         self.assertEqual(self.post("apply", payload, token=inspect_token).status_code, 403)
         self.assertEqual(
@@ -282,3 +315,167 @@ class PrivacyErasureTests(TestCase):
         self.assertEqual(
             self.erase(preview["preview_token"], certificates_handled=True).status_code, 200
         )
+
+
+class PrivacyExportTests(PrivacyOperatorCase):
+    """Synthetic fixtures only. Inherits the operator and request helpers."""
+
+    def test_export_returns_only_approved_fields_and_reports_the_rest(self):
+        user = User.objects.create_user(
+            username="synthetic", email=EMAIL, first_name="Synthetic", password="Secret-pw-1"
+        )
+        EmailAddress.objects.create(user=user, email=EMAIL, verified=True, primary=True)
+        # A verified alias on another address links to the same account.
+        EmailAddress.objects.create(
+            user=user, email="alias@example.test", verified=True, primary=False
+        )
+        now = timezone.now()
+        PendingIntent.objects.create(
+            email=EMAIL,
+            email_normalized=EMAIL,
+            action="course",
+            answers={"note": "write to stranger@example.test and " + EMAIL},
+            expires_at=now,
+            token_hash="a" * 64,
+        )
+        AcademySignup.objects.create(
+            original_email=EMAIL,
+            normalized_email=EMAIL,
+            kind="waitlist",
+            confirmation_token_digest="d" * 64,
+        )
+        EmailDelivery.objects.create(
+            recipient_email=EMAIL,
+            purpose="test",
+            idempotency_key="synthetic-delivery",
+            context_data={"body": "private third party text"},
+        )
+        result = self.export()
+
+        self.assertEqual(result["scope"], "website_database")
+        users = result["records"]["accounts.User"]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]["first_name"], "Synthetic")
+        self.assertNotIn("password", users[0])
+        # Guest records and the account's alias are both found.
+        self.assertEqual(result["counts"]["account.EmailAddress"], 2)
+        self.assertEqual(result["counts"]["academy.AcademySignup"], 1)
+        text = json.dumps(result)
+        for secret in ("Secret-pw-1", "a" * 64, "d" * 64, "private third party text"):
+            self.assertNotIn(secret, text)
+        answers = result["records"]["onboarding.PendingIntent"][0]["answers"]["note"]
+        self.assertNotIn("stranger@example.test", answers)
+        self.assertIn(EMAIL, answers)
+        self.assertEqual(result["redactions"]["other_addresses_in_text"], 1)
+        excluded = {row["source"]: row for row in result["exclusions"]}
+        self.assertEqual(excluded, {})
+        self.assertTrue(
+            {row["source"] for row in result["unsupported_sources"]} >= {"cmp_database"}
+        )
+        self.assertTrue(User.objects.filter(pk=user.pk).exists())
+        self.assertEqual(AuditEvent.objects.filter(action="privacy.export.create").count(), 1)
+
+    def test_exclusions_are_reported_for_unexported_plan_sources(self):
+        user = User.objects.create_user(username="synthetic", email=EMAIL)
+        newsletter = PendingNewsletterSignup.objects.create(
+            normalized_email=EMAIL, queued_at=timezone.now()
+        )
+        JobIntent.objects.create(
+            handler="core.newsletter.subscribe",
+            payload={"signup_id": newsletter.pk},
+            key_hash="x" * 64,
+            payload_hash="y" * 64,
+            available_at=timezone.now(),
+        )
+        CmpLearnerClaim.objects.create(source_id=7, user_id=user.pk)
+        result = self.export()
+        excluded = {row["source"]: row for row in result["exclusions"]}
+        self.assertEqual(excluded["cb_jobs.JobIntent"]["count"], 1)
+        self.assertEqual(excluded["accounts.CmpLearnerClaim"]["count"], 1)
+        self.assertNotIn("cb_jobs.JobIntent", result["records"])
+        self.assertNotIn("signup_id", json.dumps(result))
+
+    def test_export_rejects_privileged_ambiguous_and_invalid_subjects(self):
+        User.objects.create_user(username="staff", email=EMAIL, is_staff=True)
+        response = self.post("export", {"email": EMAIL})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "protected_account")
+        self.assertNotContains(response, EMAIL, status_code=409)
+        for bad in ("*@example.test", "a@example.test,b@example.test", ["x@example.test"]):
+            self.assertEqual(self.post("export", {"email": bad}).status_code, 400)
+
+    def test_export_ambiguous_ownership_is_refused(self):
+        User.objects.create_user(username="one", email=EMAIL)
+        two = User.objects.create_user(username="two", email="two@example.test")
+        EmailAddress.objects.create(user=two, email=EMAIL, verified=True)
+        response = self.post("export", {"email": EMAIL})
+        self.assertEqual(response.json()["error"]["code"], "ambiguous_account")
+
+    def test_export_requires_its_own_scope(self):
+        inspect_only = self.make_operator("no-export", (ERASURE_INSPECT, ERASURE_APPLY))
+        self.assertEqual(self.post("export", {"email": EMAIL}, token=inspect_only).status_code, 403)
+        self.assertEqual(self.post("export", {"email": EMAIL}, token="").status_code, 401)
+
+    def test_apply_requires_an_export_matching_selection_and_content(self):
+        user = User.objects.create_user(username="synthetic", email=EMAIL, first_name="Before")
+        preview = self.inspect()["preview_token"]
+        exported = self.export()["export_token"]
+
+        missing = self.post("apply", {"email": EMAIL, "preview_token": preview, "confirmed": True})
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(
+            self.erase(preview, export_token="forged").json()["error"]["code"], "export_required"
+        )
+        # A value changed after export: same rows, different content.
+        User.objects.filter(pk=user.pk).update(first_name="After")
+        stale = self.erase(preview, export_token=exported)
+        self.assertEqual(stale.json()["error"]["code"], "stale_export")
+        self.assertTrue(User.objects.filter(pk=user.pk).exists())
+        # A new matching row after export.
+        fresh = self.export()["export_token"]
+        AcademySignup.objects.create(original_email=EMAIL, normalized_email=EMAIL, kind="waitlist")
+        preview = self.inspect()["preview_token"]
+        self.assertEqual(
+            self.erase(preview, export_token=fresh).json()["error"]["code"], "stale_export"
+        )
+        self.assertTrue(User.objects.filter(pk=user.pk).exists())
+        self.assertEqual(
+            self.erase(preview, export_token=self.export()["export_token"]).status_code, 200
+        )
+        self.assertFalse(User.objects.filter(pk=user.pk).exists())
+
+    def test_export_is_bound_to_the_operator_who_exported(self):
+        User.objects.create_user(username="synthetic", email=EMAIL)
+        preview = self.inspect()["preview_token"]
+        other = self.make_operator("other-operator", (ERASURE_EXPORT,))
+        foreign = self.post("export", {"email": EMAIL}, token=other).json()["export_token"]
+        self.assertEqual(
+            self.erase(preview, export_token=foreign).json()["error"]["code"], "stale_export"
+        )
+
+
+class ExportContractTests(TestCase):
+    def test_every_plan_source_is_exported_or_explicitly_excluded(self):
+        from accounts.services import privacy_erasure as erasure
+        from accounts.services.privacy_export import APPROVED_FIELDS, EXCLUDED_SOURCES
+
+        plan_labels = {
+            *(label for label, *_ in erasure._EMAIL_RECORDS),
+            *(label for label, _ in erasure._ACCOUNT_RECORDS),
+            "accounts.User",
+        }
+        self.assertFalse(plan_labels - set(APPROVED_FIELDS) - set(EXCLUDED_SOURCES))
+        self.assertFalse(set(APPROVED_FIELDS) & set(EXCLUDED_SOURCES))
+
+    def test_approved_fields_resolve_and_never_name_credentials(self):
+        from accounts.services.privacy_export import APPROVED_FIELDS
+
+        banned = ("password", "token", "hash", "digest", "secret", "lease", "session_key")
+        for label, fields in APPROVED_FIELDS.items():
+            model = apps.get_model(label)
+            self.assertTrue(fields, label)
+            for spec in fields:
+                alias, _, path = spec.partition("=")
+                self.assertFalse(any(word in alias for word in banned), (label, spec))
+                query = model._base_manager.filter(pk__in=[])
+                list(query.values(**{alias: F(path)}) if path else query.values(alias))

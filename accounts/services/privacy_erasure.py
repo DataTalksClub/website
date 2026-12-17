@@ -371,8 +371,15 @@ def _delete(plan: ErasurePlan) -> dict[str, int]:
 
 
 def apply_erasure(
-    *, email: str, preview_token: str, certificates_handled: bool, context: AuditWriteContext
+    *,
+    email: str,
+    preview_token: str,
+    export_token: str,
+    certificates_handled: bool,
+    context: AuditWriteContext,
 ) -> dict[str, Any]:
+    from .privacy_export import require_matching_export
+
     try:
         fingerprint = signing.loads(preview_token, salt=_PREVIEW_SALT, max_age=PREVIEW_MAX_AGE)
     except signing.BadSignature:
@@ -384,6 +391,9 @@ def apply_erasure(
                 fingerprint, plan.fingerprint(email, str(context.api_principal_id))
             ):
                 raise ErasureError("stale_preview", "The matches changed. Run preview again.")
+            # Erase only what was handed over: the export must cover this exact
+            # selection and its current content.
+            require_matching_export(plan, email, export_token, str(context.api_principal_id))
             if plan.certificate_references and not certificates_handled:
                 raise ErasureError(
                     "certificate_storage_pending",

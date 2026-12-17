@@ -10,10 +10,12 @@ from core.capabilities import (
 from management_auth.policies import CREDENTIAL_CONFIRMATION_POLICY
 
 from .services.privacy_erasure import apply_erasure, inspect_erasure
+from .services.privacy_export import export_recipient
 
 ERASURE_PERMISSION = "accounts.erase_website_records"
 ERASURE_INSPECT = "privacy.erasure.inspect"
 ERASURE_APPLY = "privacy.erasure.apply"
+ERASURE_EXPORT = "privacy.erasure.export"
 
 
 def _capability(
@@ -45,7 +47,15 @@ def _capability(
         idempotency=IdempotencyPolicy.REQUIRED if apply else IdempotencyPolicy.OPTIONAL,
         concurrency=ConcurrencyPolicy.NONE,
         audit_action=key,
-        redacted_fields=("authorization", "cookie", "email", "preview_token", "request_body"),
+        redacted_fields=(
+            "authorization",
+            "cookie",
+            "email",
+            "preview_token",
+            "export_token",
+            "request_body",
+            "records",
+        ),
         test_factory=lambda: {"scope": "website_database"},
         field_policy=lambda principal, field: field in fields,
         high_risk_policy=CREDENTIAL_CONFIRMATION_POLICY if apply else None,
@@ -63,11 +73,20 @@ PRIVACY_ERASURE_CAPABILITIES = (
         result_schema="PrivacyErasureInspection",
     ),
     _capability(
+        key=ERASURE_EXPORT,
+        route="export",
+        description="Export one exact address's approved website records before erasure",
+        service=export_recipient,
+        fields=("email",),
+        request_schema="PrivacyErasureExport",
+        result_schema="PrivacyRecipientExport",
+    ),
+    _capability(
         key=ERASURE_APPLY,
         route="apply",
         description="Erase one address's website records after preview and confirmation",
         service=apply_erasure,
-        fields=("email", "preview_token", "confirmed", "certificates_handled"),
+        fields=("email", "preview_token", "export_token", "confirmed", "certificates_handled"),
         request_schema="PrivacyErasureApply",
         result_schema="PrivacyErasureResult",
         apply=True,

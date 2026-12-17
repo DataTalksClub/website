@@ -1,6 +1,7 @@
 """Exact-email erasure commands for operators with the privacy scopes.
 
-``dtc privacy erasure`` erases website records through the management API.
+``dtc privacy erasure`` exports, then erases, website records through the
+management API.
 ``dtc privacy cmp`` erases the same person from the retained legacy CMP
 database. ``dtc privacy backup`` takes the fresh, verified backup that every
 ``apply`` requires first.
@@ -10,8 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from functools import wraps
+from pathlib import Path
 from typing import Any
 
 import click
@@ -32,6 +35,12 @@ _preview_token_option = click.option(
     prompt="Preview token",
     hide_input=True,
     help="Token from preview. Omit to enter it without echo.",
+)
+_export_token_option = click.option(
+    "--export-token",
+    prompt="Export token",
+    hide_input=True,
+    help="Token from `erasure export`. Omit to enter it without echo.",
 )
 _backup_option = click.option(
     "--backup-manifest",
@@ -87,9 +96,53 @@ def preview(email: str) -> None:
     )
 
 
+def _write_private(path: Path, data: bytes) -> None:
+    """Create ``path`` exclusively with owner-only permissions."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+@erasure.command("export")
+@_email_option
+@click.option(
+    "--output",
+    "output",
+    required=True,
+    type=click.Path(dir_okay=False, writable=True, path_type=Path),
+    help="New file (mode 0600) for the person's records. Never printed to stdout.",
+)
+def export_records(email: str, output: Path) -> None:
+    """Write the person's approved website records to a file.
+
+    Stdout shows only counts, exclusions, unsupported sources, the file's
+    SHA-256 and the export token that `erasure apply` requires.
+    """
+    if output.exists():
+        raise click.UsageError(f"{output} exists; choose a new file.")
+    result = get_client().post(f"{_ERASURE_API}/export", json_body={"email": email})
+    token = result.pop("export_token")
+    data = json.dumps(result, indent=2, sort_keys=True).encode()
+    _write_private(output, data)
+    emit(
+        {
+            "scope": result["scope"],
+            "output": str(output),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "counts": result["counts"],
+            "exclusions": result["exclusions"],
+            "unsupported_sources": result["unsupported_sources"],
+            "redactions": result["redactions"],
+            "export_token": token,
+        },
+        "json",
+    )
+
+
 @erasure.command()
 @_email_option
 @_preview_token_option
+@_export_token_option
 @click.option("--confirm", is_flag=True, help="Confirm the approved erasure.")
 @click.option(
     "--certificates-handled",
@@ -101,11 +154,12 @@ def preview(email: str) -> None:
 def apply(
     email: str,
     preview_token: str,
+    export_token: str,
     confirm: bool,
     certificates_handled: bool,
     backup_manifest: str,
 ) -> None:
-    """Erase the records covered by a current preview."""
+    """Erase the records covered by a current preview and export."""
     if not confirm:
         raise click.UsageError("Apply requires --confirm.")
     privacy_backup.check_manifest(backup_manifest, "website")
@@ -114,10 +168,11 @@ def apply(
         json_body={
             "email": email,
             "preview_token": preview_token,
+            "export_token": export_token,
             "confirmed": confirm,
             "certificates_handled": certificates_handled,
         },
-        idempotency_key=hashlib.sha256(preview_token.encode()).hexdigest(),
+        idempotency_key=hashlib.sha256((preview_token + export_token).encode()).hexdigest(),
     )
     emit(result, "json")
 

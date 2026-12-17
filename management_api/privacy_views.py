@@ -6,7 +6,7 @@ from django.db import DatabaseError
 from django.http import HttpRequest, JsonResponse
 from django.utils.crypto import salted_hmac
 
-from accounts.privacy_capabilities import ERASURE_APPLY, ERASURE_INSPECT
+from accounts.privacy_capabilities import ERASURE_APPLY, ERASURE_EXPORT, ERASURE_INSPECT
 from accounts.services.privacy_erasure import ErasureError, exact_email
 from core.audit import AuditWriteContext
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress, execute_idempotent
@@ -58,13 +58,29 @@ def erasure_inspect(request: HttpRequest) -> JsonResponse:
     return _response(result)
 
 
+@admin_capability(ERASURE_EXPORT)
+def erasure_export(request: HttpRequest) -> JsonResponse:
+    payload = parse_json_object(request)
+    _enforce_fields(request, payload, required=frozenset({"email"}))
+    capability = request.management_capability  # type: ignore[attr-defined]
+    try:
+        result = capability.service(email=exact_email(payload["email"]), context=_context(request))
+    except ErasureError as error:
+        raise APIError(error.status, error.code, str(error)) from None
+    except DatabaseError:
+        raise APIError(
+            503, "erasure_database_error", "Website records could not be exported."
+        ) from None
+    return _response(result)
+
+
 @admin_capability(ERASURE_APPLY)
 def erasure_apply(request: HttpRequest) -> JsonResponse:
     payload = parse_json_object(request)
     _enforce_fields(
         request,
         payload,
-        required=frozenset({"email", "preview_token", "confirmed"}),
+        required=frozenset({"email", "preview_token", "export_token", "confirmed"}),
         optional=frozenset({"certificates_handled"}),
     )
     capability = request.management_capability  # type: ignore[attr-defined]
@@ -74,11 +90,15 @@ def erasure_apply(request: HttpRequest) -> JsonResponse:
     ):
         raise APIError(403, "confirmation_required", "Confirm the erasure explicitly.")
     token = payload["preview_token"]
+    export_token = payload["export_token"]
     certificates_handled = payload.get("certificates_handled", False)
     if (
         not isinstance(token, str)
         or not 1 <= len(token) <= 256
         or not token.isascii()
+        or not isinstance(export_token, str)
+        or not 1 <= len(export_token) <= 1024
+        or not export_token.isascii()
         or not isinstance(certificates_handled, bool)
     ):
         raise APIError(400, "invalid_fields", "The request fields are invalid.")
@@ -94,6 +114,7 @@ def erasure_apply(request: HttpRequest) -> JsonResponse:
         return capability.service(
             email=email,
             preview_token=token,
+            export_token=export_token,
             certificates_handled=certificates_handled,
             context=_context(request),
         )
@@ -106,6 +127,7 @@ def erasure_apply(request: HttpRequest) -> JsonResponse:
             key=_idempotency_key(request),
             request={
                 "preview": sha256(token.encode()).hexdigest(),
+                "export": sha256(export_token.encode()).hexdigest(),
                 "subject": salted_hmac(
                     "dtc.privacy.erasure.replay", email, algorithm="sha256"
                 ).hexdigest(),

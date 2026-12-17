@@ -47,13 +47,14 @@ requires `privacy.erasure.apply`. Use a short-lived credential and check the
 selected `dtc` origin before entering the address.
 
 ```bash
+dtc privacy erasure export --output ~/.local/state/dtc/privacy-exports/<case-id>.json
 dtc privacy erasure preview
 dtc privacy erasure apply --confirm --backup-manifest ~/.local/state/dtc/privacy-backups/website-<stamp>.manifest.json
 dtc privacy erasure verify
 ```
 
 The commands prompt without echo for the exact email. Apply also prompts for the
-preview token. Enter the same address each time and apply within 15 minutes using
+preview token and the export token. Enter the same address each time and apply within 15 minutes using
 the same operator principal. Preview counts the records selected for erasure.
 Django also deletes dependent records, such as social sign-in tokens and peer
 reviews of deleted submissions. Apply reports the actual deletion counts and
@@ -66,6 +67,48 @@ at most one account. Account-linked records follow that account. Guest records
 match only the requested address. Conflicting account ownership and privileged
 accounts require manual review. If the records change or a mail job is running,
 follow the CLI error and obtain a fresh preview before applying.
+
+## Export the person's data first
+
+`dtc privacy erasure export --output <new file>` (scope
+`privacy.erasure.export`, same permission as erasure) returns the person's
+operator-approved website records. It selects them with the erasure rules:
+exact address, verified aliases, the one linked account, guest records and
+source records. A privileged, conflicting or ambiguous identity is refused
+with the erasure error codes (`protected_account`, `ownership_conflict`,
+`ambiguous_account`) and nothing is exported.
+
+The records go to a new file created with mode 0600 (an existing file is never
+overwritten) under the restricted case storage. Stdout carries only counts,
+exclusions, unsupported sources, the file's SHA-256 and the export token. The
+file lists the approved fields per source (`APPROVED_FIELDS` in
+`accounts/services/privacy_export.py`). It never contains passwords, token
+hashes, session or job data, other accounts' rows or staff decisions. Other
+email addresses in free text and JSON answers are replaced with
+`[redacted-other-address]`, and their count is reported. Review free text for
+other people's names before releasing the file; the redaction only recognises
+addresses.
+
+The output names what it did not hand over: `exclusions` lists every selected
+source that is not exported and why (sessions, queued job data, identity-merge
+and CMP import mappings, broadcast bookkeeping, staff moderation decisions), and
+`unsupported_sources` lists what the website export cannot reach (the retained
+CMP database, the DynamoDB archive, certificate files, the newsletter provider,
+Slack archives, the security audit log, backups, unlinked editorial content).
+Cover those through their own procedures and record the result in the case.
+
+`apply` requires the export token. The token binds the export to the exact
+deletion selection (same operator principal and row set) and to the exported
+content. Apply recomputes both under the erasure lock and refuses with
+`export_required` or `stale_export` when the token is missing, forged, older
+than 24 hours, or the rows or values changed since the export. Export again,
+deliver the new file, then take a new preview. Order: export, preview, apply.
+
+DataOps (intake 899cc17d) contract: `dtc privacy erasure export --email ...
+--output F` prints JSON with `scope`, `output`, `sha256`, `counts`,
+`exclusions`, `unsupported_sources`, `redactions` and `export_token`; exit 0
+on success and non-zero with `{"error": {...}}` on refusal. Pass the token to
+`apply --export-token`. Never copy the output file into Hub, Git or logs.
 
 ## What the website erasure covers
 
