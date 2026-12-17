@@ -28,3 +28,12 @@ class SharedSheetVisibleDefectTests(SimpleTestCase):
             "gap: var(--space-1)",
             declarations_for(DESIGN_SYSTEM, ".site-footer .footer-version"),
         )
+
+    def test_a_text_page_draws_one_seam_above_the_footer(self) -> None:
+        # The text page and the 404 wrap their bands in one <article>, so the
+        # last band is not main's own child; it still must not add a second
+        # dashed line to the footer's.
+        self.assertIn(
+            "border-bottom: 0",
+            declarations_for(DESIGN_SYSTEM, "main > article:last-child > .band:last-child"),
+        )
