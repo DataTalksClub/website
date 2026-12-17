@@ -102,7 +102,11 @@ file may not exceed its count, and when a file improves the test fails until its
 entry is lowered, so the gain is kept. A new file never gets an entry.
 
 - **Need a colour?** Add a token to `:root` *and* `body.dark-mode` in
-  `design-system.css`, document it in the token tables above, and use `var()`.
+  `design-system.css` with a trailing purpose comment, rebuild `tokens.md`
+  (`uv run python scripts/build_design_tokens_reference.py`), and use `var()`.
+- **Need a size, weight, layer, duration or width?** The same: look it up in
+  [`tokens.md`](tokens.md); if no step fits, add the token there and in the CSS in
+  one change ("Token library" below).
 - **A sheet must grow?** Raise its `BUNDLE_BUDGETS` entry in the same change and say
   why in the commit; the budgets sit about 2% above the size at the time they were set.
 - **A page needs CSS?** Prefer an existing primitive; if the rule is page-specific,
@@ -168,67 +172,102 @@ struck its hero). It keeps a visually hidden `h1`. No other page uses
 
 Enforced by `courses/tests/test_content_page_shell.py`.
 
+## Token library
+
+**One lookup: [`_docs/design/tokens.md`](tokens.md).** It lists every token of the
+library — colour, type, spacing, widths, sizes, borders, radius, shadow, layers,
+motion, opacity — with its light value, dark value, purpose and use count, plus the
+fixed breakpoints. It is generated from the token blocks of
+`core/static/core/css/design-system.css` by
+`scripts/build_design_tokens_reference.py`, so it cannot drift from the CSS.
+
+The rule:
+
+1. **Consult `tokens.md` before styling anything.** If the value you need is there,
+   use its token.
+2. **A missing token is added to the library, never written inline.** Add it to the
+   `:root` block of `design-system.css` with a trailing `/* purpose */` comment (and
+   to `body.dark-mode` when it is a colour), then run
+   `uv run python scripts/build_design_tokens_reference.py` and commit the rebuilt
+   reference in the same change. A page's own `<style>` never declares a token and
+   never carries the raw value.
+3. **Pick the nearest existing step before proposing a new one.** A new step needs a
+   reason the existing ones cannot carry; "0.02rem off" is not one.
+
+The sections below explain how each family is used. The values live in `tokens.md`;
+where this guide repeats a value in a table, a test keeps the two equal.
+
+Enforced by `core/tests/test_design_token_library.py`: the committed reference must
+match the CSS; every `var(--name)` in a stylesheet or template must resolve to a
+declared custom property (a fallback does not make a token exist; the reviewed lists
+are properties a script sets at run time and documented unset hooks); and no file may
+gain a raw `font-size` — today's raw sizes are a per-file ratchet that only goes down
+as pages move to the `--text-*` steps. The scanners for the other families without a
+guard yet (weight, line height, letter spacing, `z-index`, motion, sizes, edges,
+opacity, offsets) are `css_audit.RAW_VALUE_FAMILIES`; their ratchets arrive with each
+family's migration.
+
 ## Colour tokens
 
 **Every colour goes through a token.** Tokens are defined on `:root` and mirrored on
 `body.dark-mode` in the partial. If the colour you need is not here, add a token —
-never an inline hex in a page. The only sanctioned literals are the fixed `#ffffff`
-text on green surfaces and the few `body.dark-mode` counterparts (`#14172a` on bright
-green, the `#0d0f1c` ink band), which exist because those pairings must not flip with
-the theme.
+never an inline hex in a page. Pairings that must not flip with the theme have their
+own tokens (`--on-green`, `--on-ink`, `--on-ink-muted`, `--band-ink-bg`); no rule
+carries a literal for them.
 
-A colour one page needs is added as a token in that page's own style block rather
-than in the shared partial. A page that implements a designer comp names the comp's
-one-off colours there — the catalogue's comp palette, the family landing's
-`--band-green` family — as a page-local `:root` block mirrored in `body.dark-mode`
-(a comp ground deepens in dark rather than flipping), so no rule carries a
-light-only literal. The rule the page cannot escape is the one above: hexes live in
-the token block, never inline in a rule, and every text pair that sits on a
-page-local colour holds 4.5:1 in both themes.
+A new colour is added to the shared library, not to the page that first needs it
+(see "Token library" above). A few older pages still carry a page-local `:root`
+palette mirrored in `body.dark-mode` (the cohort dashboard's timing ramp, the
+certificate sheet's `--cert-*`); those are debt to fold into the library, not a
+pattern to copy. Wherever a colour is declared, the rule it cannot escape is the one
+above: hexes live in a token block, never inline in a rule, and every text pair
+holds 4.5:1 in both themes.
 
 ### Core tokens
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `--cream` | `#fdfaf3` | `#14172a` | page/band background, "paper" |
-| `--lavender` | `#eff1fc` | `#191d33` | content band, tinted panels |
-| `--mint` | `#eff5ea` | `#15251d` | events band, "build" panels |
-| `--card` | `#ffffff` | `#1e2338` | card and control surfaces |
-| `--ink` | `#1e2136` | `#f2f1ec` | headings, borders, the dark band |
-| `--body-text` | `#4c5066` | `#c6cad9` | body copy |
-| `--muted` | `#5c6076` | `#a4a9bd` | secondary copy, metadata |
-| `--line` | `#1e2136` | `#454b6b` | ink edge of `--border-strong` (buttons, drawn marks) |
-| `--line-soft` | `#d6d9e8` | `#333855` | soft frames, rules and seams |
-| `--green` | `#2b7a35` | `#4cb85a` | primary action, hub accents |
-| `--green-bright` | `#3ea94b` | `#4cb85a` | live markers, progress fill |
-| `--green-deep` | `#41704e` | `#8fd39c` | quiet green notes |
-| `--indigo` | `#5a62c4` | `#a6adf0` | links, time marks |
-| `--indigo-soft` | `#c9cdf2` | `#3b4270` | soft indigo fills, avatars |
-| `--shadow-soft` | `rgba(30,33,54,.16)` | `rgba(0,0,0,.45)` | the popover blur |
-| `--focus` | `#1e2136` | `#f2f1ec` | focus outline |
-| `--page` | `var(--cream)` | `#14172a` | body background |
+| `--cream` | `#fdfaf3` | `#222530` | page/band background, "paper" |
+| `--lavender` | `#eff1fc` | `#1b1f2d` | content band, tinted panels |
+| `--mint` | `#eff5ea` | `#1c2d26` | events band, "build" panels |
+| `--card` | `#ffffff` | `#2a2f40` | card and control surfaces |
+| `--ink` | `#1e2136` | `#f4f1ea` | headings, borders, the dark band |
+| `--body-text` | `#4c5066` | `#cbd0de` | body copy |
+| `--muted` | `#5c6076` | `#aab0c4` | secondary copy, metadata |
+| `--line` | `#1e2136` | `#767f9c` | ink edge of `--border-strong` (buttons, drawn marks) |
+| `--line-soft` | `#d6d9e8` | `rgba(203, 208, 222, 0.24)` | soft frames, rules and seams |
+| `--green` | `#2b7a35` | `#2d7d38` | primary action, hub accents |
+| `--green-bright` | `#3ea94b` | `#42b350` | live markers, progress fill |
+| `--green-deep` | `#41704e` | `#96d9a2` | quiet green notes |
+| `--indigo` | `#5a62c4` | `#b5bdf8` | links, time marks |
+| `--indigo-soft` | `#c9cdf2` | `#38405c` | soft indigo fills, avatars |
+| `--shadow-soft` | `rgba(30, 33, 54, 0.16)` | `rgba(10, 12, 20, 0.42)` | the popover blur |
+| `--focus` | `#1e2136` | `#f4f1ea` | focus outline |
+| `--page` | `var(--cream)` | `var(--page-dark)` | body background |
 
 ### Extended tokens
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
-| `--lavender-deep` | `#dfe2f7` | `#2d3565` | status pills, player stripes |
-| `--sand` | `#f3f0e8` | `#2a2740` | waitlist/past pills, readonly fields |
-| `--olive` | `#6b6034` | `#cbb98a` | text on `--sand` |
-| `--green-ship` | `#1f6b2c` | `#93c7a5` | "you'll ship" lines, mint-pill text |
+| `--lavender-deep` | `#dfe2f7` | `#333a54` | status pills, player stripes |
+| `--sand` | `#f3f0e8` | `#33302b` | waitlist/past pills, readonly fields |
+| `--olive` | `#6b6034` | `#e2d3a6` | text on `--sand` |
+| `--green-ship` | `#1f6b2c` | `#96d9a2` | "you'll ship" lines, mint-pill text |
 | `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text (`.a11y-error`); dakit danger status, ≥ 5.3:1 on `--card` in both themes |
-| `--bubble` | `#b9bff0` | same | brand bubble: play discs, number discs |
-| `--on-bubble` | `#1e2136` | same | glyphs and digits on `--bubble` |
+| `--bubble` | `#b9bff0` | `#3c4463` | brand bubble: play discs, number discs |
+| `--on-bubble` | `#1e2136` | `#f4f1ea` | glyphs and digits on `--bubble` |
 | `--clay` | `#e0847a` | same | YouTube platform dot |
 | `--gold` | `#e2c67a` | same | RSS platform dot |
 | `--graph-edge` | `#b9bfd8` | same | drawn edges of a knowledge graph |
-| `--on-ink` / `--on-ink-muted` | `#ffffff` / `#d7d9e6` | same | heading and subline text on the ink closing band (`.tour-cta`, the homepage close, Wrapped) |
+| `--on-ink` | `#ffffff` | `#ffffff` | heading text on the ink closing band (`.tour-cta`, the homepage close, Wrapped) |
+| `--on-ink-muted` | `#d7d9e6` | `#d7d9e6` | the quieter subline on the ink closing band |
 
-Most extended tokens are surfaces and marks that the dark grounds already carry, so
-they do not restate themselves in dark. `--green-ship` does, because it is the one
-extended token used as *text*. **When a page first needs `--sand` or
-`--lavender-deep` as a text pairing in dark, move that token and its text partner
-together — never one of the pair alone.**
+The fixed marks (`--clay`, `--gold`, `--graph-edge`, the text on the ink band) are
+one value in both themes; every surface and text token restates itself in dark.
+**A surface and its text partner (`--sand` with `--olive`, `--bubble` with
+`--on-bubble`) change together — never one of the pair alone.** The chart, event
+art and code syntax tokens, and every non-colour family, are listed in
+[`tokens.md`](tokens.md).
 
 ### Event art tokens
 
@@ -305,27 +344,39 @@ chasing a pixel match.**
 
 The scale (16px root; computed size at 1440px in brackets):
 
-| Level | Rule | Notes |
-| --- | --- | --- |
-| Page h1 | `clamp(2.1rem, 4.9vw, 3.4rem)` [54.4px] | hero/index titles; `letter-spacing: -0.03em` |
-| Featured h3 | `clamp(1.6rem, 3.2vw, 2.35rem)` [37.6px] | featured-card course title |
-| Band h2 | `clamp(1.4rem, 3vw, 1.87rem)` [29.9px] | `.band-head h2` |
-| Card h3 | `1.05–1.15rem` | card titles |
-| Stat number | `1.6rem` | `.stat-tile strong` |
-| Body | `1rem / 1.6`, weight 500 | the base |
-| Lede | `clamp(0.95rem, 1.5vw, 1.05rem)` | hero/lede paragraphs |
-| Prose h2 / h3 | `1.35rem` / `1.1rem` | headings inside `.prose` |
-| Prose h4 / h5 / h6 | `1.05rem` / `0.9rem` uppercase | deeper source headings |
-| Reading body | `1.05rem / 1.75` | `.prose-reading` — a page read end to end |
-| Prose lede | `clamp(1.05rem, 2vw, 1.2rem)` | `.prose-lede`, the standfirst |
-| Meta | `0.85–0.92rem` | sublines, notes, fineprint |
-| Chip | `0.72rem` | uppercase, letter-spaced |
-| Status pill / mono label | `0.66rem` | body face, weight 700, uppercase, `letter-spacing: 0.09–0.1em` |
+| Level | Token | Rule | Notes |
+| --- | --- | --- | --- |
+| Page h1 | `--text-h1` | `clamp(2.1rem, 4.9vw, 3.4rem)` [54.4px] | hero/index titles; `--tracking-display` |
+| Detail h1 | `--text-h1-detail` | `clamp(1.9rem, 4.2vw, 2.75rem)` | article, event and episode titles |
+| Compact title | `--text-title` | `clamp(1.7rem, 3.4vw, 2.5rem)` | account, dashboard and entrance titles |
+| Band h2 | `--text-h2` | `clamp(1.4rem, 3vw, 1.87rem)` [29.9px] | `.band-head h2` |
+| Section h3 | `--text-h3` | `clamp(1.15rem, 2.4vw, 1.55rem)` | sub-headings of a band |
+| Card h3 | `--text-lg` / `--text-xl` | `1.05rem` / `1.1rem` | card titles |
+| Stat number | `--text-3xl` | `1.6rem` | `.stat-tile strong` |
+| Body | `--text-base` | `1rem / 1.6`, weight 500 | the base (`--leading-body`, `--weight-body`) |
+| Lede | `--text-lede` | `clamp(0.95rem, 1.5vw, 1.05rem)` | hero/lede paragraphs |
+| Prose h2 / h3 | `--text-2xl` / `--text-xl` | `1.35rem` / `1.1rem` | headings inside `.prose` |
+| Prose h4 | `--text-lg` | `1.05rem` | deeper source headings |
+| Prose h5 / h6 | `--text-md` | `0.95rem` today, natural case, bold | the deepest source headings; never uppercase |
+| Reading body | `--text-lg` | `1.05rem / 1.75` | `.prose-reading` — a page read end to end (`--leading-reading`) |
+| Prose lede | `--text-lede-lg` | `clamp(1.05rem, 2vw, 1.2rem)` | `.prose-lede`, the standfirst |
+| Meta | `--text-sm` / `--text-md` | `0.85rem` / `0.92rem` | sublines, notes, fineprint |
+| Chip | `--text-xs` | `0.8rem` | natural case, normal letter spacing |
+| Status pill | `--text-xs` | `0.78rem` today, weight 700 | natural case, normal letter spacing |
 
-Headings are weight 800, `letter-spacing: -0.015em`, `line-height 1.12` (tighter at
-the biggest sizes). The prose rows apply **only inside `.prose`**. A body's own
-headings stay below the band `h2`, so a section of prose never competes with the
-heading of the band it sits in.
+The Token column is the step each level belongs to. The type tokens were added on
+2026-12-17 (design token audit); pages still write most sizes as literals, and where
+a literal is a hair off its step ("today") the migration snaps it to the token. New
+CSS uses the token. All steps, with the weight, line-height and letter-spacing
+tokens: [`tokens.md`](tokens.md).
+
+Headings are bold, `letter-spacing: -0.015em` (`--tracking-heading`),
+`line-height 1.12` (`--leading-heading`; tighter at the biggest sizes). The sheets
+still write `font-weight: 800` in places: Quicksand is a 300–700 face and 800 renders
+exactly as 700 (measured in Chromium: identical advance widths and pixels), so
+`--weight-bold` (`700`) is the heaviest step and 800 is not a separate weight. The
+prose rows apply **only inside `.prose`**. A body's own headings stay below the band
+`h2`, so a section of prose never competes with the heading of the band it sits in.
 
 ## Spacing
 
@@ -554,6 +605,13 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | `--radius-pill` | `999px` | pills, chips, round buttons, portraits (drawn discs use `--drawn-circle*`) |
 | `--shadow-popover` | `0 0.75rem 1.75rem var(--shadow-soft)` | the one shadow: the blur under menus, popovers, the consent dialog, sticky save bar |
 | `--outline-focus` | `3px solid var(--focus)` | every focus ring (with `outline-offset: 2px`) |
+
+**The event-art shadows are approved artwork (owner decision, 2026-12-17).** The
+three hard-offset shadows inside the drawn event cover (`--art-shadow`, in
+`core/static/core/css/event-art.css`: the portrait and the kind pill) stay. The
+2026-12-16 ban on raised shadows covers controls — buttons, pills, play discs,
+cards, anything you press — not the drawing. `--art-shadow` is for that artwork
+only; it is never a way to give a control a shadow.
 
 The hard offset `--shadow-cta*` shadows are **retired** (owner 2026-12-16):
 no button, pill, play disc or consent choice carries a shadow, at rest or on
@@ -1732,6 +1790,11 @@ exception:
   changes no route, gate or rate limit.
 
 ## Responsive rules
+
+Breakpoints are a fixed list — `36rem`, `40rem`, `48rem`, `62rem`, `69rem` — written
+as literals because `@media` cannot read a custom property; the list and the exact
+spelling of each bound are in [`tokens.md`](tokens.md#breakpoints). A component that
+must change at its own width uses a `@container` query, not a new viewport bound.
 
 The site has three tiers. Phone (390px) and desktop (1366px) are the tuned
 references; the tablet tier between them is laid out on purpose, not left to

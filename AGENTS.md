@@ -100,6 +100,8 @@ run order, and what `scripts/production_data.py` does — is in
 
 ## Design tokens and controls
 
+Before styling anything, consult `_docs/design/tokens.md` (every token: value, purpose, use count); if the value you need is missing, add the token to `core/static/core/css/design-system.css` and rebuild the reference (`uv run python scripts/build_design_tokens_reference.py`) in the same change — never write it inline.
+
 Approved tokens only: every value a page needs comes from the canonical
 library `core/static/core/css/design-system.css` plus the shared controls it
 defines (`.cta` via `{% button %}` / `core/_button.html`, search row, copy

@@ -41,6 +41,21 @@ KNOWN_UNRESOLVED: dict[tuple[str, str], str] = {
     "cards have no fill and the ticks do not draw.",
 }
 
+#: Families whose every name mentioned in the guide must be a declared token (the
+#: guide also names page-local and component properties, which are not tokens).
+GUIDE_TOKEN_FAMILIES = (
+    "--text-",
+    "--weight-",
+    "--leading-",
+    "--tracking-",
+    "--space-",
+    "--radius-",
+    "--border-",
+    "--z-",
+    "--motion-",
+    "--ease-",
+)
+
 #: Raw ``font-size`` declarations (and ``font`` shorthands carrying a size) per
 #: file.  Seeded by running ``css_audit.raw_family_counts("font-size")``, never by
 #: hand.  A count only goes down: replace the literal with a ``--text-*`` token
@@ -169,6 +184,24 @@ class TokenReferenceTests(SimpleTestCase):
         self.assertGreater(len(declared), 150)
         self.assertEqual(sorted(declared - documented), [])
         self.assertEqual(sorted(documented - declared), [])
+
+    def test_the_guide_repeats_no_stale_value(self) -> None:
+        """The design guide's Light/Dark token tables say what the CSS says."""
+
+        tokens = {token.name: token for token in reference.tokens()}
+        guide = (css_audit.ROOT / "_docs/design/design-system.md").read_text(encoding="utf-8")
+        rows = re.findall(r"^\| `(--[a-z0-9-]+)` \| `([^`]+)` \| (`[^`]+`|same) \|", guide, re.M)
+        self.assertGreater(len(rows), 25)
+        for name, light, dark in rows:
+            with self.subTest(token=name):
+                self.assertIn(name, tokens, "the guide documents a token the CSS does not declare")
+                token = tokens[name]
+                self.assertEqual(light, token.light)
+                self.assertEqual(dark, "same" if token.dark is None else f"`{token.dark}`")
+        for name in sorted(set(re.findall(r"`(--[a-z][a-z0-9-]*)`", guide))):
+            if name.startswith(GUIDE_TOKEN_FAMILIES):
+                with self.subTest(mentioned=name):
+                    self.assertIn(name, tokens, "the guide names a token the CSS does not declare")
 
     def test_every_token_states_its_purpose(self) -> None:
         for token in reference.tokens():
