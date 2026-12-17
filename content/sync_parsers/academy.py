@@ -193,6 +193,7 @@ LAYOUTS: dict[str, dict[str, Any]] = {
     },
     "program": {
         "program": {"slug": "key", "name": "text", "label": "text", "survey_option": "text"},
+        "planned_updates": Optional("path"),
         # The three short lines the home page's program card shows; the two
         # programs' cards mirror each other, so each line is about one line.
         "highlights": Optional(["text"]),
@@ -929,8 +930,17 @@ class AcademyPageParser:
             )
         if items and SHARED_FILE not in files:
             base.fail("academy pages need the shared copy", SHARED_FILE)
+        by_path = {item.key: item.data["record"] for item in items}
         for item in items:
             record = item.data["record"]
+            if record["layout"] == "program" and (path := record["data"].get("planned_updates")):
+                destination = by_path.get(path)
+                if (
+                    not destination
+                    or destination["layout"] != "program_updates"
+                    or destination["data"]["track"] != record["data"]["program"]["slug"]
+                ):
+                    base.fail("academy program updates must target the same program", item.path)
             if record["layout"] == "guide":
                 for program in record["data"]["programs"]["items"]:
                     if program["slug"] not in programs:

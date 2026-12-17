@@ -26,6 +26,7 @@ from functools import lru_cache
 from xml.sax.saxutils import escape
 
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
+from django.http.response import HttpResponseRedirect
 from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
@@ -68,6 +69,9 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     record = catalogue.academy_page(f"{ACADEMY_ROOT}{path}", pages)
     if record is None:
         raise Http404
+    if record["layout"] == "program" and (updates := record["data"].get("planned_updates")):
+        query = request.GET.urlencode()
+        return _private(HttpResponseRedirect(f"{updates}?{query}" if query else updates))
     shared = _shared_or_404()
     try:
         context = presentation.page_context(record, shared, pages)

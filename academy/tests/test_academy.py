@@ -1368,6 +1368,23 @@ class AcademyProgramFocusTests(TestCase):
             },
             "",
         )
+        agentic, _ = next(
+            page
+            for page in pages.values()
+            if page[0]["layout"] == "program"
+            and page[0]["program"]["slug"] == "agentic-engineering"
+        )
+        agentic_updates = "/academy/program-updates/agentic-engineering/"
+        agentic.update(planned_updates=agentic_updates, noindex=True)
+        pages["agentic-updates"] = (
+            {
+                **pages["part-time"][0],
+                "path": agentic_updates,
+                "track": "agentic-engineering",
+                "interest": "agentic-engineering",
+            },
+            "",
+        )
         fixture.publish(fixture.academy_tree(pages))
         home_response = self.client.get("/academy/")
         self.assertContains(home_response, 'data-track="ai-engineering"')
@@ -1377,6 +1394,14 @@ class AcademyProgramFocusTests(TestCase):
         self.assertContains(planned_response, 'data-track="ai-engineering"')
         self.assertContains(planned_response, 'data-planned-interest="ai-engineering-part-time"')
         self.assertNotContains(planned_response, 'name="payment_plan"')
+        self.assertRedirects(
+            self.client.get("/academy/agentic-engineering/?utm_source=guide"),
+            f"{agentic_updates}?utm_source=guide",
+        )
+        self.assertNotContains(
+            self.client.get("/academy/sitemap.xml"),
+            "<loc>https://datatalks.club/academy/agentic-engineering/</loc>",
+        )
 
 
 class AcademySyncTests(TestCase):
