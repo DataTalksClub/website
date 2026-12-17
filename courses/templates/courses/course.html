@@ -407,7 +407,7 @@
               {% if course.first_homework_scored %}
                 <p class="course-score">
                   <span class="mono-label">Total score</span>
-                  <strong>{{ total_score|default:"N/A" }}</strong>
+                  <strong>{{ total_score|default_if_none:"N/A" }}</strong>
                 </p>
               {% endif %}
               {% if submission_progress %}
