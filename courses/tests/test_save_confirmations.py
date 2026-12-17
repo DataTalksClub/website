@@ -52,9 +52,7 @@ class LeaderboardConfirmationTests(CourseLeaderboardViewTestBase):
             self.toggle_url(), {"display_public_profile": "false"}, follow=True
         )
 
-        self.assertEqual(
-            response.redirect_chain[-1][0], self.leaderboard_score_breakdown_url()
-        )
+        self.assertEqual(response.redirect_chain[-1][0], self.leaderboard_score_breakdown_url())
         self.assertContains(response, STATUS_CALLOUT)
         self.assertContains(response, "Your leaderboard record is back to anonymous.")
 

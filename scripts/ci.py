@@ -673,6 +673,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # The shared deadline line (courses/_deadline.html) and where it is drawn
     # (audit 2026-12-17, Hub intake ef987a46).
     "courses/tests/test_deadline_line.py",
+    # Course learner-journey bug fixes: required review criteria, save
+    # confirmations and the zero total score (audit 2026-12-17, intake ef987a46).
+    "courses/tests/test_project_eval_required_criteria.py",
+    "courses/tests/test_save_confirmations.py",
+    "courses/tests/test_course_total_score_line.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
