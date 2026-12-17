@@ -268,6 +268,35 @@ class AccountSettingsProfileViewTestCase(AccountSettingsViewTestBase):
         self.assertRedirects(response, account_settings_url)
         self.assert_profile_update_saved()
 
+    def test_account_settings_save_is_confirmed_at_the_top_of_the_page(self):
+        self.client.force_login(self.user)
+        account_settings_url = reverse("account_settings")
+
+        response = self.client.post(
+            account_settings_url, self.account_settings_profile_payload(), follow=True
+        )
+
+        body = response.content.decode()
+        confirmation = (
+            '<div class="callout callout-info flash-message" role="status">'
+        )
+        self.assertEqual(body.count(confirmation), 1)
+        self.assertIn("Your account settings are saved.", body)
+        # Above the form the member just saved, not down in sign-in methods.
+        self.assertLess(body.index(confirmation), body.index('<form method="post">'))
+        again = self.client.get(account_settings_url).content.decode()
+        self.assertNotIn("Your account settings are saved.", again)
+
+    def test_invalid_account_settings_save_is_not_confirmed(self):
+        self.client.force_login(self.user)
+        payload = self.account_settings_profile_payload()
+        payload["github_url"] = "not a url"
+
+        response = self.client.post(reverse("account_settings"), payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Your account settings are saved.")
+
     def test_account_settings_profile_save_preserves_dark_mode_toggle(self):
         LearnerProfile.objects.update_or_create(user=self.user, defaults={"dark_mode": True})
         self.client.force_login(self.user)
@@ -514,7 +543,7 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
         body = self.client.get(reverse("account_settings")).content.decode()
 
         self.assertNotIn("Successfully signed in", body)
-        self.assertNotIn('class="settings-messages"', body)
+        self.assertNotIn('class="callout callout-info flash-message"', body)
 
     def test_a_change_the_member_just_made_is_still_reported(self):
         from django.contrib.messages import SUCCESS, get_messages
@@ -588,6 +617,12 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(SocialAccount.objects.filter(pk=connection.pk).exists())
         self.assertContains(response, "password")
+        # The refusal is an error, drawn by the shared messages partial inside
+        # the section the redirect returns to.
+        body = response.content.decode()
+        refusal = '<div class="callout callout-attention flash-message" role="alert">'
+        self.assertEqual(body.count(refusal), 1)
+        self.assertGreater(body.index(refusal), body.index('id="sign-in-methods"'))
 
     def test_disconnect_ignores_a_primary_key_that_is_not_this_account(self):
         other = get_user_model().objects.create_user(

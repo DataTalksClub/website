@@ -1,0 +1,27 @@
+{% comment %}
+  The page's flash messages (django.contrib.messages), one shared callout each.
+  Each carries the `flash-message` hook; the including page owns the space
+  around it (a grid gap, or one page rule).
+
+  A confirmation belongs on the page the visitor lands on after the action; a
+  page that redirects to itself or to a sibling includes this once, near the
+  top of what the visitor sees first.  Errors and warnings take the attention
+  tone and interrupt (role="alert"); success and info take the info tone and
+  are announced politely (role="status").
+
+  Optional: `only_tag` renders just the messages carrying that extra tag and
+  `skip_tag` leaves those out, for a page that reports two different actions
+  in two places (account settings: the profile save at the top, the sign-in
+  method outcome in its own section).
+{% endcomment %}
+{% for message in messages %}
+  {% if not only_tag or only_tag in message.tags %}
+    {% if not skip_tag or skip_tag not in message.tags %}
+      {% if message.level_tag == "error" or message.level_tag == "warning" %}
+        {% include "core/_callout.html" with tone="attention" role="alert" classes="flash-message" message=message only %}
+      {% else %}
+        {% include "core/_callout.html" with tone="info" role="status" classes="flash-message" message=message only %}
+      {% endif %}
+    {% endif %}
+  {% endif %}
+{% endfor %}

@@ -46,7 +46,7 @@ RADIUS_LITERALS: dict[str, int] = {
     "core/static/core/css/event-art.css": 1,
     "core/templates/accessibility/email.html": 2,
     "course_platform_templates/account/logout.html": 1,
-    "course_platform_templates/accounts/account_settings.html": 6,
+    "course_platform_templates/accounts/account_settings.html": 5,
     "course_platform_templates/socialaccount/authentication_error.html": 1,
     "course_platform_templates/socialaccount/connections.html": 1,
     "courses/static/courses.css": 30,

@@ -113,15 +113,9 @@ class EnrollmentErrorContractTest(CourseDetailViewTestBase):
         self.enrollment.refresh_from_db()
         self.assertNotEqual(self.enrollment.display_name, LONG_NAME)
 
-        cohort_url = reverse(
-            "cohort",
-            kwargs={
-                "course_slug": self.course.course.slug,
-                "cohort_identifier": self.course.identifier,
-            },
-        )
+        # A saved course profile returns to its own form, which confirms it.
         saved = self._post(display_name="Ada Lovelace")
-        self.assertRedirects(saved, cohort_url, fetch_redirect_response=False)
+        self.assertRedirects(saved, self.url, fetch_redirect_response=False)
 
         again = self.client.get(self.url)
         self.assertNotContains(again, "data-focus-error-summary")

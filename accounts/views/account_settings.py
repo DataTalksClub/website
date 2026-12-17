@@ -1,3 +1,4 @@
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import DateTimeField, Q, Value
 from django.db.models.functions import JSONObject
@@ -17,6 +18,9 @@ from course_management.mail_payloads import normalized_user_email
 from courses.models import CourseRegistration, Enrollment
 
 
+SETTINGS_SAVED_TAG = "settings-saved"
+
+
 @login_required
 def account_settings(request):
     user = request.user
@@ -24,6 +28,13 @@ def account_settings(request):
 
     if request.method == "POST" and form.is_valid():
         form.save()
+        # Tagged so the page reports it at the top, where the reload lands,
+        # and not with the sign-in method outcomes further down.
+        messages.success(
+            request,
+            "Your account settings are saved.",
+            extra_tags=SETTINGS_SAVED_TAG,
+        )
         response = redirect("account_settings")
         return response
 

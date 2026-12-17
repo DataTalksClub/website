@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -188,8 +189,14 @@ def _handle_enrollment_post(request, course, enrollment):
                 "enrollment_id": enrollment.id,
             },
         )
-        response = redirect("cohort", **canonical_cohort_url_kwargs(course))
-        return response
+        if created:
+            # Joining the cohort: the cohort page, now in its member view,
+            # is the confirmation.
+            return redirect("cohort", **canonical_cohort_url_kwargs(course))
+        # Editing an existing course profile returns to the form, which
+        # confirms the save; the cohort page draws no messages.
+        messages.success(request, "Your course profile is saved.")
+        return redirect("cohort_enrollment", **canonical_cohort_url_kwargs(course))
 
     return _render_enrollment_form(request, course, enrollment, form)
 

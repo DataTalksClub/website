@@ -48,6 +48,11 @@
         margin-top: var(--space-stack);
       }
 
+      /* The save confirmation (core/_messages.html) under the lede. */
+      .enrollment-hero .flash-message {
+        margin-top: var(--space-stack);
+      }
+
       .enrollment-fields {
         display: grid;
         gap: var(--space-5);
@@ -234,9 +239,10 @@
           <h1 id="enrollment-heading">Edit enrollment details</h1>
           <p class="enrollment-lede">
             Update how your profile appears on the leaderboard and public score breakdown.
-            Certificate name is managed in account settings.
           </p>
         </div>
+        {# The outcome of "Save changes", which returns to this page. #}
+        {% include "core/_messages.html" %}
 {% endblock %}
 
 {% block page_content %}

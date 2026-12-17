@@ -60,14 +60,13 @@ class EnrollmentProfileTestCase(AccountCourseTestCase):
     def test_enrollment_certificate_name_saves_to_user_profile(self):
         self.client.force_login(self.user)
         account_settings_url = reverse("account_settings")
-        course_url = reverse("cohort", kwargs=canonical_cohort_url_kwargs(self.course))
         enrollment_url = reverse("cohort_enrollment", kwargs=canonical_cohort_url_kwargs(self.course))
         payload = self.enrollment_payload(display_public_profile=True)
         payload["certificate_name"] = "Enrollment Certificate"
 
         response = self.client.post(enrollment_url, payload)
 
-        self.assertRedirects(response, course_url)
+        self.assertRedirects(response, enrollment_url)
         self.user.refresh_from_db()
         self.enrollment.refresh_from_db()
         self.assertEqual(
@@ -87,13 +86,12 @@ class EnrollmentProfileTestCase(AccountCourseTestCase):
 
     def test_enrollment_public_profile_flag_saves_enabled(self):
         self.client.force_login(self.user)
-        course_url = reverse("cohort", kwargs=canonical_cohort_url_kwargs(self.course))
         enrollment_url = reverse("cohort_enrollment", kwargs=canonical_cohort_url_kwargs(self.course))
         payload = self.enrollment_payload(display_public_profile=True)
 
         response = self.client.post(enrollment_url, payload)
 
-        self.assertRedirects(response, course_url)
+        self.assertRedirects(response, enrollment_url)
         self.enrollment.refresh_from_db()
         self.assertTrue(self.enrollment.display_public_profile)
 
@@ -126,13 +124,12 @@ class EnrollmentProfileTestCase(AccountCourseTestCase):
         self.enrollment.display_public_profile = True
         self.enrollment.save()
         self.client.force_login(self.user)
-        course_url = reverse("cohort", kwargs=canonical_cohort_url_kwargs(self.course))
         enrollment_url = reverse("cohort_enrollment", kwargs=canonical_cohort_url_kwargs(self.course))
         payload = self.enrollment_payload()
 
         response = self.client.post(enrollment_url, payload)
 
-        self.assertRedirects(response, course_url)
+        self.assertRedirects(response, enrollment_url)
         self.enrollment.refresh_from_db()
         self.assertFalse(self.enrollment.display_public_profile)
 

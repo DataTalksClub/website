@@ -84,7 +84,7 @@ RAW_FONT_SIZES: dict[str, int] = {
     "core/static/core/css/wiki-finder.css": 7,
     "core/templates/accessibility/email.html": 2,
     "course_platform_templates/account/logout.html": 3,
-    "course_platform_templates/accounts/account_settings.html": 10,
+    "course_platform_templates/accounts/account_settings.html": 9,
     "course_platform_templates/socialaccount/authentication_error.html": 3,
     "course_platform_templates/socialaccount/connections.html": 4,
     "course_platform_templates/socialaccount/identity_conflict.html": 2,

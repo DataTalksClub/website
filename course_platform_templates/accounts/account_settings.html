@@ -257,21 +257,10 @@
         width: 1.25rem;
       }
 
-      /* The outcome of a disconnect, in the same sand/ink treatment the field
-         errors use: this system carries no red, and the words carry meaning. */
-      .settings-messages {
-        display: grid;
-        gap: 0.5rem;
-        margin-bottom: 1.25rem;
-      }
-
-      .settings-message {
-        background: var(--sand);
-        border: 2px solid var(--line);
-        border-radius: 0.5rem;
-        color: var(--ink);
-        font-size: 0.92rem;
-        padding: 0.6rem 0.8rem;
+      /* A save or sign-in method outcome (core/_messages.html), above the
+         content it reports on. */
+      .settings-shell .flash-message {
+        margin-bottom: var(--space-4);
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -331,6 +320,8 @@
         id="account-settings-content"
       >
         <div class="shell settings-shell">
+          {# The outcome of "Save changes": the save reloads the page at its top. #}
+          {% include "core/_messages.html" with only_tag="settings-saved" %}
           <form method="post">
             {% csrf_token %}
             {% accessibility_error_summary form %}
@@ -638,13 +629,7 @@
               <p>The ways you can sign in to DataTalks.Club.</p>
             </div>
           </div>
-          {% if messages %}
-            <div class="settings-messages" role="status" aria-live="polite">
-              {% for message in messages %}
-                <p class="settings-message">{{ message }}</p>
-              {% endfor %}
-            </div>
-          {% endif %}
+          {% include "core/_messages.html" with skip_tag="settings-saved" %}
           {% comment %}
             The email + password row comes first.  An account without a usable
             password (social-only, or created by a one-click event

@@ -254,6 +254,10 @@
         {% url 'cohort' course_family.slug course.identifier as cohort_url %}
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
         <div class="leaderboard-hero-inner">
+          {# The outcome of the profile-visibility switch, on the page it returns to. Signed-in only: the anonymous page stays in the page cache and never reads the session. #}
+          {% if user.is_authenticated %}
+            {% include "core/_messages.html" %}
+          {% endif %}
           <h1 id="leaderboard-heading">Leaderboard</h1>
           {% if leaderboard_started %}
             <p class="leaderboard-lede">
