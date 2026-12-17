@@ -151,6 +151,10 @@ def test_oauth_first_layout_and_prefilled_member_flow(
     page.goto(course_url)
     expect(page.locator("#registration-form-heading")).to_contain_text("You are already registered")
     expect(page.locator("#register a", has_text="Go to the course")).to_be_visible()
+    expect(page.locator("[data-registration-done]")).to_contain_text(
+        "We’ll email you course updates."
+    )
+    expect(page.locator("[data-registration-done]")).not_to_contain_text(oauth_user.email)
 
 
 def test_secondary_email_only_path_end_to_end(page: Page, live_server) -> None:

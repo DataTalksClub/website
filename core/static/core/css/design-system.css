@@ -4675,10 +4675,17 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 
 /* Desktop (48rem+): three equal-height cards side by side; top media
    areas share one fixed height so dividers and headings align across
-   the row. */
+   the row.  Subgrid rows keep media, heading and paragraph aligned
+   across the three cards even when a heading or description wraps. */
 @media (min-width: 48rem) {
   .card-grid-3:has(> .stage-card) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .stage-card {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
   }
 }
 

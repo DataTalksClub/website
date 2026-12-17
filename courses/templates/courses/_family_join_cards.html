@@ -3,9 +3,10 @@
   (courses/course_state.py): two plain cards of equal height, each a short
   title, one fact line, three bullets that differ between the two ways, and
   one action at the card foot.  The live-cohort card is not drawn for a
-  self-paced-only course.  A registered reader sees the one status pill the
-  hero draws where the registration action would be.  An application course
-  keeps its curated cards (course_family.html).
+  self-paced-only course.  A registered reader sees no status pill here (the
+  hero already carries the state); the self-paced card's Start module 1
+  becomes a plain text link.  An application course keeps its curated cards
+  (course_family.html).
 {% endcomment %}
 {% with state=family_course_state %}
 <section class="family-chapter family-register" aria-labelledby="register-heading">
@@ -31,15 +32,15 @@
           {% endif %}
           <li>Cohort Slack channel for questions, on request</li>
         </ul>
-        <div class="featured-actions family-card-actions">
-          {% if family_action.kind == "registered" %}
-            <span class="status-pill status-pill-mint" role="status">You're registered</span>
-          {% elif state.is_between %}
-            {% include "core/_button.html" with href=family_register_notify_href|default:family_registration_href label=state.secondary_label variant="secondary" %}
-          {% else %}
-            {% include "core/_button.html" with href=family_registration_href label=state.primary_label variant="primary" %}
-          {% endif %}
-        </div>
+        {% if family_action.kind != "registered" %}
+          <div class="featured-actions family-card-actions">
+            {% if state.is_between %}
+              {% include "core/_button.html" with href=family_register_notify_href|default:family_registration_href label=state.secondary_label variant="secondary" %}
+            {% else %}
+              {% include "core/_button.html" with href=family_registration_href label=state.primary_label variant="primary" %}
+            {% endif %}
+          </div>
+        {% endif %}
       </article>
     {% endif %}
     <article class="card family-materials-card family-way-card">
@@ -58,9 +59,17 @@
           {% endcomment %}
           {% include "core/_button.html" with href=family_register_self_paced_href|default:family_registration_href label=state.primary_label variant="primary" %}
         {% elif self_paced_cohort and family_self_paced_url %}
-          {% include "core/_button.html" with href=family_self_paced_url label="Start module 1" variant="secondary" %}
+          {% if family_action.kind == "registered" %}
+            <a href="{{ family_self_paced_url }}">Start module 1</a>
+          {% else %}
+            {% include "core/_button.html" with href=family_self_paced_url label="Start module 1" variant="secondary" %}
+          {% endif %}
         {% elif materials_on_platform %}
-          {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
+          {% if family_action.kind == "registered" %}
+            <a href="{{ materials_url }}">Start module 1</a>
+          {% else %}
+            {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
+          {% endif %}
         {% elif materials_url %}
           {% include "core/_button.html" with href=materials_url label="Open on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
         {% endif %}

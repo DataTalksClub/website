@@ -58,21 +58,29 @@
   width: 100%;
 }
 
+/* Leave four white modules on each side of the 37-module QR code. */
 .certificate-preview-qr {
-  height: 9.2cqw;
+  /* 37px intrinsic minimum ensures one pixel per QR module at the smallest size. */
+  --certificate-qr-size: max(37px, 9.2cqw);
+  background-color: var(--cert-paper);
+  box-sizing: border-box;
+  height: calc(var(--certificate-qr-size) * 45 / 37);
+  padding: calc(var(--certificate-qr-size) * 4 / 37);
   position: absolute;
-  right: 3.96cqw;
-  top: 3.65cqw;
-  width: 9.2cqw;
+  right: calc(3.96cqw - var(--certificate-qr-size) * 4 / 37);
+  top: calc(3.65cqw - var(--certificate-qr-size) * 4 / 37);
+  width: calc(var(--certificate-qr-size) * 45 / 37);
 }
 
 .certificate-preview-qr-img {
-  height: 100%;
-  width: 100%;
+  display: block;
+  height: var(--certificate-qr-size);
+  image-rendering: pixelated;
+  width: var(--certificate-qr-size);
 }
 
 .certificate-preview-qr-overlay {
-  height: 36%;
+  height: calc(var(--certificate-qr-size) * 0.36);
   left: 50%;
   position: absolute;
   top: 50%;
@@ -571,8 +579,20 @@
 
 /* --- documentation links -------------------------------------------- */
 
-/* The docs hub is two link cards (general logistics, this course's own
-   pages) sharing the band's card grid, each a plain list of page links. */
+/* The docs hub is two stacked, flat groups (this course's own pages, then
+   the general logistics pages), each a plain list of page links under a
+   thin rule.  Links lay out in a responsive grid: three equal columns on
+   wide screens, two on tablet, one on phone. */
+.family-docs-groups {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.family-docs-group {
+  border-top: var(--seam);
+  padding-top: var(--space-3);
+}
+
 .family-docs-group h3 {
   font-size: 1rem;
   margin: 0;
@@ -580,10 +600,23 @@
 
 .family-docs-links {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   list-style: none;
   margin: var(--space-2) 0 0;
   padding: 0;
+}
+
+@media (width < 48rem) {
+  .family-docs-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width < 36rem) {
+  .family-docs-links {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* --- what people say ------------------------------------------------ */

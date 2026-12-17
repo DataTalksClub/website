@@ -60,7 +60,7 @@
     </p>
   {% else %}
     <p class="registration-note">
-      {% if registration_start_date %}The course starts on {% if registration_requires_approval %}{{ registration_start_date|date:"F j, Y" }}{% else %}{{ registration_start_date|course_date }}{% endif %}. {% endif %}We will send course updates to {{ registration.email_normalized }}.
+      {% if registration_start_date %}The course starts on {% if registration_requires_approval %}{{ registration_start_date|date:"F j, Y" }}{% else %}{{ registration_start_date|course_date }}{% endif %}. {% endif %}We’ll email you course updates.
     </p>
   {% endif %}
   {% if registration_signed_in_elsewhere %}

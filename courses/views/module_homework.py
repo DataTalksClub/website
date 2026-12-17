@@ -2821,9 +2821,8 @@ def _module_homework_for_write(
         if token is None:
             draft = _unsaved_draft(user, assignment)
         elif _post_intent(request) == "submit":
-            # Defer the first INSERT until _save_posted so an unseeded submit
-            # creates and populates the draft in one statement instead of
-            # INSERT + UPDATE.
+            submission = Submission.objects.filter(homework=homework, student=user).first()
+            assignment = _live_assignment(placement, homework, full, submission, enrollment)
             draft = HomeworkDraft(
                 user=user,
                 assignment_key=assignment.key,

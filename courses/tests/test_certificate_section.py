@@ -73,6 +73,23 @@ class CertificateSectionContractTests(SimpleTestCase):
         self.assertIn("Rick Astley", source)
         self.assertNotIn("Your Name", source)
 
+    def test_certificate_qr_overlay_xlink_hrefs_resolve(self) -> None:
+        """Every xlink:href in the QR overlay must point at an id in the file."""
+
+        import xml.etree.ElementTree as ET
+
+        path = STATIC_DIR / "certificate-qr-overlay.svg"
+        root = ET.parse(path).getroot()
+        ids = {element.get("id") for element in root.iter() if element.get("id")}
+        xlink = "{http://www.w3.org/1999/xlink}href"
+        for element in root.iter():
+            href = element.get(xlink)
+            if href is None:
+                continue
+            with self.subTest(href=href):
+                self.assertTrue(href.startswith("#"), f"non-local href: {href!r}")
+                self.assertIn(href[1:], ids, f"unresolved href: {href!r}")
+
     def test_certificate_colours_live_in_the_token_block(self) -> None:
         source = STYLES.read_text()
         start = source.index(":root {")
