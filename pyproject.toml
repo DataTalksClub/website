@@ -295,6 +295,7 @@ module = [
     "accounts.tests.test_code_signup_profile",
     "accounts.privacy_capabilities",
     "accounts.services.privacy_erasure",
+    "accounts.services.privacy_export",
     "courses.services.historical_certificate_import",
     "courses.services.historical_registration_import",
     "courses.services.mailchimp_course_tag_import",
