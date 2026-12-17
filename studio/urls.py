@@ -3,6 +3,7 @@ from django.urls import path
 from event_qna import studio_views as qna_views
 from partners import studio_views as partner_views
 from slack_access import appeal_views as slack_appeal_views
+from slack_access import invite_recovery_views
 from slack_access import join_studio_views as slack_join_views
 from slack_access import reconciliation_views as slack_reconciliation_views
 from slack_access import studio_join_codes as slack_join_code_views
@@ -28,6 +29,12 @@ app_name = "studio"
 urlpatterns = [
     path("slack/applications/", slack_views.review, name="slack-review"),
     path("slack/applications/review/", slack_views.review_action, name="slack-review-action"),
+    path("slack/recovery/invites/", invite_recovery_views.preview, name="slack-invite-recovery"),
+    path(
+        "slack/recovery/invites/apply/",
+        invite_recovery_views.apply,
+        name="slack-invite-recovery-apply",
+    ),
     path(
         "slack/applications/linkedin-review/",
         slack_views.linkedin_review_action,

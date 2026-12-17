@@ -379,9 +379,11 @@ When the upstream Slack destination fails, approved applicants redeem their DTC
 invite and land on a dead Slack link: the invite is then `used`, and neither
 `reissue` nor the vouch manual renewal (both applicant-initiated, and both
 refuse a consumed invite) can help. `slack_access/invite_recovery.py` lets an
-operator send exactly one fresh invite to exactly one such applicant. The bearer
-API (`/api/v1/admin/slack/recovery/invites`) and `dtc slack recover` are the
-only adapters; there is no Studio page.
+operator send one fresh invite to one such applicant. In Studio, open
+**Slack applications** and choose **Preview invite recovery** on the applicant
+in the follow-up queue or **Approved applications**. The bearer API
+(`/api/v1/admin/slack/recovery/invites`) and `dtc slack recover` use the same
+eligibility checks and transactional email.
 
 - `slack.invite_recovery.preview` (GET, read-only): the destination's `source`,
   `usable` flag and `rotated_at` (never its value), `eligible_count`, aggregate
@@ -411,7 +413,9 @@ untouched. Results and audits carry no token, destination or email address.
 
 ### Operator handoff (invite recovery)
 
-Engineering never applies this to real applicants. After deployment:
+Engineering never applies this to real applicants. A Slack reviewer can
+verify the destination and send the invitation from the Studio preview.
+The CLI is also available:
 
 An authorized Slack reviewer runs `dtc slack recover login --url https://datatalks.club`
 and approves the **DTC Slack invite recovery** device in Studio. The credential has the two

@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from core.models import AuditEvent
@@ -133,6 +134,60 @@ class InviteRecoveryTests(TestCase):
         }
 
     # --- tests --------------------------------------------------------------------
+
+    def test_studio_recovers_one_invite_with_the_review_permission_and_confirmation(self):
+        used = self.consumed("recover-studio")
+        other = self.consumed("recover-other")
+        Application.objects.filter(pk=used.pk).update(redirect_consumed_at=timezone.now())
+        used.user.first_name = "Controlled Applicant"
+        used.user.save(update_fields=["first_name"])
+        self.staff.user_permissions.add(
+            Permission.objects.get(content_type__app_label="core", codename="access_studio")
+        )
+        self.client.force_login(self.staff)
+        url = reverse("studio:slack-invite-recovery")
+        params = {"application_id": str(used.public_id)}
+        blocked = self.client.get(url, params)
+        self.assertContains(blocked, "Ask a staff member who manages the upstream Slack invite")
+        self.assertNotContains(blocked, "Send fresh invitation")
+        self.assertNotContains(blocked, "Manage the upstream Slack invite")
+        self.rotate()
+        response = self.client.get(url, params)
+        self.assertContains(response, "Send fresh invitation")
+        self.assertContains(response, f"Controlled Applicant #{used.user_id}")
+        self.assertNotContains(response, NEW_URL)
+        self.assertNotContains(response, used.user.email)
+        form = {
+            "application_id": str(used.public_id),
+            "scope_token": response.context["row"]["scope_token"],
+            "idempotency_key": str(response.context["idempotency_key"]),
+        }
+        apply_url = reverse("studio:slack-invite-recovery-apply")
+        self.assertContains(
+            self.client.post(apply_url, form), "Confirm the previewed scope.", status_code=400
+        )
+        self.assertContains(
+            self.client.post(
+                apply_url, {**form, "application_id": str(other.public_id), "confirmed": "true"}
+            ),
+            "preview it again",
+            status_code=409,
+        )
+        for expected in ("email is queued", "already issued"):
+            sent = self.client.post(apply_url, {**form, "confirmed": "true"})
+            self.assertContains(sent, expected)
+            self.assertContains(sent, f"Controlled Applicant #{used.user_id}")
+        readback = self.client.get(url, params)
+        self.assertContains(readback, "already has a current invitation")
+        self.assertContains(readback, f"Controlled Applicant #{used.user_id}")
+        self.assertEqual(Decision.objects.filter(action="invite_recovery").count(), 1)
+        other.refresh_from_db()
+        self.assertEqual(other.invite_status(), "used")
+        self.client.force_login(used.user)
+        self.assertEqual(self.client.get(url, params).status_code, 403)
+        self.assertEqual(
+            self.client.post(apply_url, {**form, "confirmed": "true"}).status_code, 403
+        )
 
     def test_preview_is_read_only_and_reports_every_exclusion(self):
         used = self.consumed("recover-used", linkedin=True)

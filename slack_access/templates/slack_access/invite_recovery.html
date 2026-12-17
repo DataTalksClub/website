@@ -1,0 +1,51 @@
+{% extends "public/text_page.html" %}
+{% load breadcrumbs %}
+{% block breadcrumbs %}{% url 'studio:slack-review' as review_url %}{% breadcrumbs "Slack applications" review_url %}{% endblock %}
+{% block title %}Recover a Slack invitation{% endblock %}
+{% block content %}
+  {% if user_id %}
+    <p><strong>{% if applicant_name %}{{ applicant_name }}{% else %}Applicant{% endif %} #{{ user_id }}</strong></p>
+  {% endif %}
+  <p>Application ID {{ application_id }}</p>
+  {% if result %}
+    {% if result.replayed %}
+      <p role="status">This invitation was already issued.</p>
+    {% else %}
+      <p role="status">A fresh invitation is active and its email is queued.</p>
+    {% endif %}
+    <p><a href="{% url 'studio:slack-invite-recovery' %}?application_id={{ result.application_id }}">Check invitation status</a></p>
+  {% else %}
+    {% for reason in reasons %}
+      <p>{{ reason }}</p>
+    {% endfor %}
+    {% if not destination.usable %}
+      <p>Set a working Slack destination before sending a fresh invitation.</p>
+    {% endif %}
+    {% if destination_needs_attention %}
+      {% if can_manage_destination %}
+        <p><a href="{% url 'studio:slack-destination' %}">Manage the upstream Slack invite</a></p>
+      {% else %}
+        <p>Ask a staff member who manages the upstream Slack invite to check the destination.</p>
+      {% endif %}
+    {% endif %}
+    {% if row and destination.usable %}
+      <form method="post" class="cmp-form" action="{% url 'studio:slack-invite-recovery-apply' %}">
+        {% csrf_token %}
+        <input type="hidden" name="application_id" value="{{ row.id }}">
+        <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+        <input type="hidden" name="scope_token" value="{{ row.scope_token }}">
+        <div class="cmp-form-fields">
+          <div class="field">
+            <div class="form-check">
+              <input class="form-check-input" id="slack-recovery-confirmed" type="checkbox" name="confirmed" value="true" required>
+              <label class="form-check-label" for="slack-recovery-confirmed">I verified the Slack destination and want to email this applicant a fresh invitation.</label>
+            </div>
+          </div>
+        </div>
+        <div class="cmp-form-actions">
+          {% include "core/_button.html" with tag="button" type="submit" label="Send fresh invitation" variant="primary" %}
+        </div>
+      </form>
+    {% endif %}
+  {% endif %}
+{% endblock %}

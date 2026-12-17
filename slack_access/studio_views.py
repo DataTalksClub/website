@@ -49,6 +49,8 @@ def _invoke(request, key, payload):
             allowed |= {"slack_user_id", "slack_state", "moderator_ref"}
         elif key == "slack.destination.rotate":
             allowed |= {"invite_url"}
+        elif key == "slack.invite_recovery.apply":
+            allowed |= {"application_id", "confirmed", "scope_token"}
         if set(request.POST) - allowed:
             raise SlackManagementError(400, "invalid_request", "Unsupported form field.")
     context = ServiceContext.from_current(

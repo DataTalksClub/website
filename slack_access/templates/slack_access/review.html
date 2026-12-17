@@ -4,6 +4,11 @@
 {% block title %}Slack applications{% endblock %}
 {% block content %}
 <p><a href="{% url 'studio:slack-report' %}">Slack join monitoring report</a> · <a href="{% url 'studio:slack-moderation' %}">Moderate access</a> · <a href="{% url 'studio:slack-destination' %}">Upstream Slack invite</a> · <a href="{% url 'studio:slack-reconciliation' %}">Reconcile existing members</a> · <a href="{% url 'studio:slack-join-codes' %}">Join codes</a></p>
+{% if request.GET.state == 'approved' %}
+  <p><a href="{% url 'studio:slack-review' %}">Applications awaiting review</a></p>
+{% else %}
+  <p><a href="{% url 'studio:slack-review' %}?state=approved">Approved applications</a></p>
+{% endif %}
 {% if applications %}<div class="row-list">{% endif %}
 {% for application in applications %}
   <section class="list-row" style="--row-cols: minmax(0, 1fr)">
@@ -14,6 +19,7 @@
         <p><strong>Invite review requested.</strong> Check whether the applicant joined Slack before you preview invite recovery.</p>
         <dl><dt>Public application id</dt><dd>{{ application.id }}</dd><dt>Source</dt><dd>{{ application.approval_source|default:'—' }}</dd></dl>
       {% endif %}
+      <p><a href="{% url 'studio:slack-invite-recovery' %}?application_id={{ application.id }}">Preview invite recovery for applicant #{{ application.user_id }}</a></p>
     {% endif %}
     {% if application.state == 'pending' and application.approval_source == 'vouch' %}
       <p><strong>Manual addition requested.</strong> The automatic invitation expired unused. Review the original vouch before issuing a new invitation.</p>
@@ -53,7 +59,10 @@
     {% endif %}
     </div>
   </section>
-{% empty %}<p>No applications are awaiting review.</p>{% endfor %}
+{% empty %}
+  {% if request.GET.state == 'approved' %}<p>No approved applications.</p>
+  {% else %}<p>No applications are awaiting review.</p>{% endif %}
+{% endfor %}
 {% if applications %}</div>{% endif %}
-{% if next_after %}<p><a href="?after={{ next_after }}">More applications</a></p>{% endif %}
+{% if next_after %}<p><a href="?state={{ request.GET.state|default:'pending'|urlencode }}&amp;after={{ next_after }}">More applications</a></p>{% endif %}
 {% endblock %}
