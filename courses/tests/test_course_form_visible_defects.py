@@ -17,6 +17,13 @@ def _source(name: str) -> str:
 
 
 class CoursePageVisibleDefectTests(SimpleTestCase):
+    def test_a_project_notice_is_one_flowing_paragraph(self) -> None:
+        # As a grid, "Please <a>log in</a> to see your project results." broke
+        # into three rows: the text before the link, the link, the text after.
+        notice = declarations_for(_source("projects/_base.html"), ".notice")
+        self.assertIn("padding:", notice)
+        self.assertNotIn("display:", notice)
+
     def test_the_time_spent_group_drops_the_browser_fieldset_frame(self) -> None:
         self.assertIn('<fieldset class="field-group">', _source("homework/_submission_form.html"))
         group = declarations_for(_source("homework/homework.html"), ".field-group")

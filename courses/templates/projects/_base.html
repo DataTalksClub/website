@@ -172,14 +172,14 @@
        * classes are Django's own level tags, which is what {{ message.tags }}
        * already renders, and every notice carries its state in words: the
        * surface is only reinforcement.  The system has no danger colour, so
-       * warning and error share the attention surface. */
+       * warning and error share the attention surface.  A notice is one
+       * paragraph, so it stays a block: as a grid its text and the link in
+       * the middle of the sentence each became a row of their own. */
       .notice {
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-card);
         color: var(--body-text);
-        display: grid;
-        gap: var(--space-1);
         padding: var(--space-4) var(--space-4);
       }
 
