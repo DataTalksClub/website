@@ -1,0 +1,43 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  Too many requests.  core.anonymous_rate_limit answers a browser over a rate
+  limit with this page instead of one line of bare text: a reader can be
+  refused through no fault of their own (one budget is shared by every
+  anonymous visitor), and they still need the site around them and a way on.
+
+  Like the page-not-found page it is the shared text page with a heading, one
+  sentence and a way back, and it is rendered before sessions, auth and the
+  context processors run, so it reads nothing a refused request may not have
+  supplied.  It states its own title and carries no canonical, description or
+  social card: a refusal is not a destination.
+
+  The way back is resolved as an "as" assignment behind a conditional, as the
+  shared shell does it, so a route that cannot be reversed drops out of the
+  page rather than turn a 429 into a 500.
+{% endcomment %}
+
+{% block document_title %}
+  <title>Too many requests — DataTalks.Club</title>
+{% endblock %}
+
+{% block document_meta %}
+  {% comment %}
+    Deliberately empty: a refusal claims no canonical, no description and no
+    social card.
+  {% endcomment %}
+{% endblock %}
+
+{% block title %}
+  Too many requests
+{% endblock %}
+
+{% block lede %}
+  This page is getting more requests than it can answer right now. Wait a minute, then open it again.
+{% endblock %}
+
+{% block actions %}
+  {% url 'home' as site_home_url %}
+  {% if site_home_url %}
+    {% include "core/_button.html" with href=site_home_url label="Return home" variant="primary" %}
+  {% endif %}
+{% endblock %}

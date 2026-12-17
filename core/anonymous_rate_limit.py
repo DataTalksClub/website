@@ -6,7 +6,9 @@ in bursts of several per second, ignoring ``robots.txt``; another walked the
 same URLs without the trailing slash and collected hundreds of 404s an hour.
 Each first visit is a cold render.  This middleware caps how many anonymous
 leaderboard requests one client may make per window and answers the rest with
-``429 Too Many Requests`` and ``Retry-After``.
+``429 Too Many Requests`` and ``Retry-After``: the site's error page
+(``templates/429.html``) for a browser, one line of plain text for anything
+that does not ask for HTML.
 
 Who is never limited: any request carrying a session cookie, a credential
 header or a non-anonymous cookie (``core.middleware._is_credential_bearing_request``),
@@ -325,12 +327,39 @@ def admit_request(*, identity: str, count_entry: bool, now: float | None = None)
     return None
 
 
-def too_many_requests(retry_after: int) -> HttpResponse:
-    response = HttpResponse(
-        "Too many requests. Please slow down.\n",
-        status=429,
-        content_type="text/plain; charset=utf-8",
-    )
+def _page_body(request: HttpRequest | None) -> str | None:
+    """The 429 page in the site shell for a browser; ``None`` means plain text.
+
+    A reader can be refused through no fault of their own (the route-wide
+    entry budget is shared by every anonymous visitor), so a browser gets the
+    site's error page with the way back, not bare text.  Anything that does
+    not ask for HTML keeps the tiny plain-text reply, and so does a failed
+    render: a refusal never turns into a 500.
+    """
+
+    if request is None or request.method != "GET":
+        return None
+    if "text/html" not in request.META.get("HTTP_ACCEPT", ""):
+        return None
+    try:
+        from core.views import too_many_requests_body
+
+        return too_many_requests_body(request)
+    except Exception:
+        logger.warning("429 page render failed", exc_info=True)
+        return None
+
+
+def too_many_requests(retry_after: int, request: HttpRequest | None = None) -> HttpResponse:
+    body = _page_body(request)
+    if body is not None:
+        response = HttpResponse(body, status=429, content_type="text/html; charset=utf-8")
+    else:
+        response = HttpResponse(
+            "Too many requests. Please slow down.\n",
+            status=429,
+            content_type="text/plain; charset=utf-8",
+        )
     response["Retry-After"] = str(retry_after)
     response["Cache-Control"] = "no-store"
     return response
@@ -357,5 +386,5 @@ class AnonymousLeaderboardRateLimitMiddleware:
                 # Refused before the page cache runs; label it so the access log
                 # never shows a routed anonymous request without a pcache value.
                 request.META[PAGE_CACHE_ENVIRON_KEY] = "limited"
-                return too_many_requests(retry_after)
+                return too_many_requests(retry_after, request)
         return self.get_response(request)

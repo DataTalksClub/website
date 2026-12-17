@@ -1035,6 +1035,52 @@ def _cached_anonymous_404_body(request: HttpRequest) -> str | None:
 
 
 def _render_404(request: HttpRequest) -> HttpResponse:
+    body = render_to_string("404.html", _error_page_context(request))
+    response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
+
+
+#: The 429 page, as the anonymous 404 above: one render per process, release
+#: and chrome for a sentinel path, each request swapping its own ``next=`` in.
+#: It answers a client that is already over a rate limit, so it must cost a
+#: string replace, never a template render per refusal.
+_too_many_requests_memo: tuple[tuple[Any, ...], float, str, str] | None = None
+
+
+def too_many_requests_body(request: HttpRequest) -> str | None:
+    """The site-shell 429 page for a browser, or ``None`` to answer in plain text.
+
+    ``core.anonymous_rate_limit`` refuses a request before sessions, auth and
+    the context processors have anything to say, so the page is drawn the way
+    the 404 is: the cached navigation and release metadata only.
+    """
+
+    global _too_many_requests_memo
+    try:
+        chrome: tuple[Any, ...] = (public_primary_navigation(), public_announcement())
+    except (DatabaseError, InvalidOperationalSetting):
+        return None
+    key = (settings.VERSION, settings.SOURCE_SHA, *chrome)
+    now = time.monotonic()
+    memo = _too_many_requests_memo
+    if memo is None or memo[0] != key or now - memo[1] > _ANONYMOUS_404_TTL_SECONDS:
+        import copy
+
+        sentinel = copy.copy(request)
+        sentinel.path = sentinel.path_info = _ANONYMOUS_404_SENTINEL_PATH
+        body = render_to_string("429.html", _error_page_context(sentinel))
+        marker = _next_query(_ANONYMOUS_404_SENTINEL_PATH)
+        if marker not in body:
+            return None
+        memo = (key, now, body, marker)
+        _too_many_requests_memo = memo
+    return memo[2].replace(memo[3], _next_query(safe_next_path(request)))
+
+
+def _error_page_context(request: HttpRequest) -> dict[str, Any]:
+    """What the shared shell needs on an error page, without context processors."""
+
     try:
         primary_navigation = public_primary_navigation()
     except DatabaseError:
@@ -1046,7 +1092,7 @@ def _render_404(request: HttpRequest) -> HttpResponse:
     primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
         primary_navigation, ""
     )
-    context: dict[str, Any] = {
+    return {
         "brand_name": settings.SITE_NAME,
         "VERSION": settings.VERSION,
         "version_source_url": (
@@ -1065,7 +1111,3 @@ def _render_404(request: HttpRequest) -> HttpResponse:
         "account_login_url": login_url_for_path(safe_next_path(request)),
         "account_entry": AccountEntry(request),
     }
-    body = render_to_string("404.html", context)
-    response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")
-    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
-    return response

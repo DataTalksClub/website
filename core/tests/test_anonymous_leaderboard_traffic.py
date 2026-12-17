@@ -175,6 +175,67 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
         other: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
         self.assertEqual(self.client.get(self.breakdown, **other).status_code, 200)
 
+    def test_a_refused_browser_gets_the_site_error_page(self) -> None:
+        from core import views
+
+        views._too_many_requests_memo = None
+        browser: dict[str, Any] = {**VIEWER, "HTTP_ACCEPT": "text/html,application/xhtml+xml"}
+        for _ in range(5):
+            self.client.get(self.breakdown, **browser)
+        refused = self.client.get(self.breakdown, **browser)
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused["Content-Type"], "text/html; charset=utf-8")
+        self.assertGreaterEqual(int(refused["Retry-After"]), 1)
+        self.assertEqual(refused["Cache-Control"], "no-store")
+        body = refused.content.decode()
+        # The shared text page in the site shell, like the page-not-found page.
+        self.assertIn("<title>Too many requests — DataTalks.Club</title>", body)
+        self.assertRegex(body, r'<h1\s+id="text-page-heading"\s*>\s*Too many requests\s*</h1>')
+        self.assertIn('id="site-navigation-links"', body)
+        self.assertIn('class="site-footer"', body)
+        self.assertIn(f'href="{reverse("home")}"', body)
+        self.assertIn(">Return home</a>", body)
+        self.assertNotIn('rel="canonical"', body)
+        for token in ("{%", "%}", "{{", "}}"):
+            self.assertNotIn(token, body)
+        # The page is rendered once per process: the next refusal costs no
+        # database statement and no template render.
+        from unittest.mock import patch
+
+        with (
+            CaptureQueriesContext(connection) as queries,
+            patch("core.views.render_to_string") as render,
+        ):
+            again = self.client.get(self.breakdown, **browser)
+        render.assert_not_called()
+        self.assertEqual(again.status_code, 429)
+        self.assertEqual(len(queries), 0)
+        self.assertEqual(again.content, refused.content)
+
+    def test_a_refused_client_that_asks_for_no_html_keeps_the_plain_reply(self) -> None:
+        for _ in range(5):
+            self.client.get(self.breakdown, **VIEWER)
+        api: dict[str, Any] = {**VIEWER, "HTTP_ACCEPT": "application/json"}
+        for headers in (VIEWER, api):
+            refused = self.client.get(self.breakdown, **headers)
+            self.assertEqual(refused.status_code, 429)
+            self.assertEqual(refused["Content-Type"], "text/plain; charset=utf-8")
+            self.assertEqual(refused.content, b"Too many requests. Please slow down.\n")
+
+    def test_a_failed_page_render_falls_back_to_the_plain_reply(self) -> None:
+        from unittest.mock import patch
+
+        browser: dict[str, Any] = {**VIEWER, "HTTP_ACCEPT": "text/html"}
+        for _ in range(5):
+            self.client.get(self.breakdown, **browser)
+        with (
+            patch("core.views.too_many_requests_body", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.anonymous_rate_limit", level="WARNING"),
+        ):
+            refused = self.client.get(self.breakdown, **browser)
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused["Content-Type"], "text/plain; charset=utf-8")
+
     def test_a_refused_path_no_route_serves_is_labelled_limited_too(self) -> None:
         """Intake 14588913: every 429 is logged ``pcache=limited``, routed or not."""
         slashless = self.breakdown.rstrip("/")
