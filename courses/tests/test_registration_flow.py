@@ -303,6 +303,33 @@ class NewVisitorTests(RegistrationFlowBase):
 
 
 class MemberTests(RegistrationFlowBase):
+    def test_member_form_promises_a_confirmation_link_only_for_an_unconfirmed_address(self):
+        """A confirmed address registers at once, so no email follows (audit bug 7).
+
+        The warm family page may read nothing but the session and the user, so
+        the page cannot tell a confirmed address from an unconfirmed one; the
+        sentence states the condition instead of promising every member a link.
+        """
+        from courses.services import email_verification
+
+        account = self.member(newsletter_subscribed=True)
+        email_verification.confirm_address(account.email, method="registration_link")
+        self.client.force_login(account)
+
+        response = self.client.get(self.page)
+
+        self.assertEqual(response.context["registration_state"], "member")
+        self.assertContains(
+            response,
+            "If member@example.com is not confirmed yet, we will email a "
+            "confirmation link after you submit.",
+        )
+        self.assertNotContains(response, "We will email a confirmation link to")
+        # The confirmed member is indeed registered at once.
+        self.client.post(self.action, {"page": self.page})
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertTrue(registration.email_confirmed)
+
     def test_complete_profile_with_a_decision_registers_and_requires_email_confirmation(self):
         account = self.member(newsletter_subscribed=True)
         self.client.force_login(account)
