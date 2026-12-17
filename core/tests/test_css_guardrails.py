@@ -196,8 +196,13 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # rule covering the disabled marker.  Owner t4431u dc52b337 adds
     # .cta-status + catalogue flex-facts above (+382 B); this change moves
     # the phone editions grid here as one shared rule for the cohort and
-    # family pages (+~300 B; measured 88093 B / 16611 B gz).
-    "design-system.css": (88_400, 16_700),
+    # family pages (+~300 B; measured 88093 B / 16611 B gz).  The token library's
+    # missing families -- type steps, weights, leading, tracking, layers,
+    # motion, sizes, measures, edges, opacity and offsets (design token audit
+    # 2026-12-17, intake ef987a46: 68 declarations on :root, +1399 B minified,
+    # +590 B gzipped; measured 89492 B / 17201 B gz).  The migrations that
+    # replace repeated literals with these tokens win part of it back.
+    "design-system.css": (89_800, 17_300),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

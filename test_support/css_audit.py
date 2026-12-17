@@ -21,6 +21,7 @@ import hashlib
 import re
 import subprocess
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -507,3 +508,281 @@ def bundle_sizes() -> dict[str, tuple[int, int]]:
         minified = minify_css(sheet.read_text(encoding="utf-8")).encode("utf-8")
         sizes[sheet.name] = (len(minified), len(gzip.compress(minified, 9, mtime=0)))
     return sizes
+
+
+# --------------------------------------------------------------------------- #
+# Token library: custom properties and raw values of the token families
+# --------------------------------------------------------------------------- #
+
+#: The sheet that owns the token library, and the only selectors whose custom
+#: properties are tokens (the same set as ``TOKEN_BLOCKS``).
+TOKEN_SHEET = "core/static/core/css/design-system.css"
+_ANY_STYLE_BLOCK = re.compile(r"\{% block [a-z_]*styles %\}(.*?)\{% endblock", re.S)
+_VAR_USE = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)\s*([,)])")
+_CUSTOM_PROPERTY = re.compile(r"(?<![\w-])(--[a-zA-Z0-9_-]+)\s*:")
+
+
+def token_scan_text(path: str) -> str:
+    """All CSS a file contributes: every ``*styles`` block, ``art_styles`` included."""
+
+    text = (ROOT / path).read_text(encoding="utf-8", errors="ignore")
+    if path.endswith(".css"):
+        return _COMMENT.sub("", text)
+    text = _TEMPLATE_COMMENT.sub("", text)
+    if is_style_partial(path):
+        css = text
+    else:
+        css = "\n".join(_STYLE_ELEMENT.findall(text) + _ANY_STYLE_BLOCK.findall(text))
+    return _COMMENT.sub("", _TEMPLATE_TAG.sub("", css))
+
+
+def token_scan_sources() -> list[str]:
+    """Every tracked sheet, and every template with a style block or a ``style=""``."""
+
+    sheets = list(tracked("*.css"))
+    templates = [
+        path
+        for path in tracked("*.html")
+        if token_scan_text(path).strip() or inline_style_attributes(path)
+    ]
+    return sheets + templates
+
+
+def _all_declarations(path: str) -> list[tuple[str, str, str]]:
+    """``(selector, property, value)`` for a file's rules and inline ``style=""``."""
+
+    found = []
+    for rule in rules(token_scan_text(path)):
+        if rule.selector.startswith("@font-face"):
+            continue
+        found += [(rule.selector, name, value) for name, value in declarations(rule.body)]
+    if path.endswith(".html"):
+        for attribute in inline_style_attributes(path):
+            found += [('style=""', name, value) for name, value in declarations(attribute)]
+    return found
+
+
+def custom_properties_declared(path: str) -> set[str]:
+    """Every ``--name`` a file declares, in a rule or an inline ``style=""``."""
+
+    declared = {name for _selector, name, _value in _all_declarations(path) if name[:2] == "--"}
+    if path.endswith(".html"):
+        for attribute in inline_style_attributes(path):
+            declared.update(_CUSTOM_PROPERTY.findall(attribute))
+    return declared
+
+
+_TOKEN_ONLY = r"var\(--{prefix}[a-z0-9-]*\)"
+_KEYWORDS = frozenset({"inherit", "initial", "unset", "revert", "revert-layer"})
+_NUMBER = re.compile(r"(?<![\w.#-])-?\d*\.?\d+")
+_LENGTH = re.compile(
+    r"(?<![\w.#-])-?\d*\.?\d+(?:rem|px|em|ch|vw|vh|cqw|cqh|svh|dvh|pt|ex|lh)\b", re.I
+)
+_PLAIN_VAR = re.compile(r"var\(--[a-zA-Z0-9_-]+\)")
+_TIME = re.compile(r"(?<![\w.#-])\d*\.?\d+m?s\b")
+_EASING = re.compile(
+    r"\b(?:ease(?:-in)?(?:-out)?|linear|step-(?:start|end))\b|cubic-bezier\(|steps\("
+)
+_SIZE_PROPERTIES = frozenset(
+    {
+        "width",
+        "min-width",
+        "max-width",
+        "height",
+        "min-height",
+        "max-height",
+        "inline-size",
+        "min-inline-size",
+        "max-inline-size",
+        "block-size",
+        "min-block-size",
+        "max-block-size",
+        "flex-basis",
+    }
+)
+_EDGE_PROPERTIES = re.compile(
+    r"^(?:border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?"
+    r"|outline(?:-width)?|column-rule(?:-width)?)$"
+)
+
+
+def _is_token(value: str, *prefixes: str) -> bool:
+    return any(re.fullmatch(_TOKEN_ONLY.format(prefix=prefix), value) for prefix in prefixes)
+
+
+def _raw_font_size(name: str, value: str) -> bool:
+    if name == "font":
+        return bool(_LENGTH.search(_PLAIN_VAR.sub("", value)))
+    if name != "font-size" or value in _KEYWORDS or value == "0" or _is_token(value, "text-"):
+        return False
+    # Drawn art sets its lettering in units of the picture, not of the page:
+    # the event art's ``--art-u`` and the certificate sheet's ``cqw``.
+    if "var(--art-u)" in value:
+        return False
+    lengths = _LENGTH.findall(value)
+    return not (lengths and all(length.lower().endswith("cqw") for length in lengths))
+
+
+def _raw_keyword_or_number(prefix: str, *idle: str) -> Callable[[str, str], bool]:
+    def check(_name: str, value: str) -> bool:
+        return not (value in _KEYWORDS or value in idle or _is_token(value, prefix))
+
+    return check
+
+
+def _raw_motion(_name: str, value: str) -> bool:
+    rest = _PLAIN_VAR.sub("", value)
+    return bool(_TIME.search(rest) or _EASING.search(rest))
+
+
+def _raw_length(_name: str, value: str) -> bool:
+    return bool(_LENGTH.search(_PLAIN_VAR.sub("", value)))
+
+
+def _raw_opacity(_name: str, value: str) -> bool:
+    return not (value in _KEYWORDS or value in {"0", "1"} or _is_token(value, "opacity-"))
+
+
+#: The token families without a raw-value guard yet, as ``property test -> is the
+#: value raw``.  A value is raw when it writes a literal where the library has (or
+#: will have) a token; the drawn-art units and the idle keywords are not raw.
+RAW_VALUE_FAMILIES: dict[
+    str, tuple[frozenset[str] | re.Pattern[str], Callable[[str, str], bool]]
+] = {
+    # --text-*: fixed and fluid type steps.
+    "font-size": (frozenset({"font-size", "font"}), _raw_font_size),
+    # --weight-*
+    "font-weight": (frozenset({"font-weight"}), _raw_keyword_or_number("weight-")),
+    # --leading-*
+    "line-height": (frozenset({"line-height"}), _raw_keyword_or_number("leading-", "normal")),
+    # --tracking-*
+    "letter-spacing": (
+        frozenset({"letter-spacing"}),
+        _raw_keyword_or_number("tracking-", "normal"),
+    ),
+    # --z-*
+    "z-index": (frozenset({"z-index"}), _raw_keyword_or_number("z-", "auto")),
+    # --motion-* durations and --ease-* curves.
+    "motion": (
+        frozenset(
+            {
+                "transition",
+                "transition-duration",
+                "transition-delay",
+                "transition-timing-function",
+                "animation",
+                "animation-duration",
+                "animation-delay",
+                "animation-timing-function",
+            }
+        ),
+        _raw_motion,
+    ),
+    # --control-height*, --icon-*, --dot-size, --disc-*, --avatar-*, the measures
+    # and the panel widths.
+    "size": (_SIZE_PROPERTIES, _raw_length),
+    # --edge-thin / --edge-thick (the --border-* shorthands already carry theirs).
+    "edge": (_EDGE_PROPERTIES, _raw_length),
+    # --opacity-*; 0 and 1 are states, not steps.
+    "opacity": (frozenset({"opacity"}), _raw_opacity),
+    # --underline-offset
+    "underline-offset": (frozenset({"text-underline-offset"}), _raw_length),
+    # --focus-offset*
+    "focus-offset": (frozenset({"outline-offset"}), _raw_length),
+}
+
+
+def raw_family_values(path: str, family: str) -> list[str]:
+    """Raw declarations of one token family in a file, as ``selector { property: value }``."""
+
+    properties, is_raw = RAW_VALUE_FAMILIES[family]
+    found = []
+    for selector, name, value in _all_declarations(path):
+        if selector in TOKEN_BLOCKS and name.startswith("--"):
+            continue
+        if isinstance(properties, frozenset):
+            matches = name in properties
+        else:
+            matches = bool(properties.match(name))
+        if matches and is_raw(name, value):
+            found.append(f"{selector} {{ {name}: {value} }}")
+    return found
+
+
+def raw_family_counts(family: str) -> dict[str, int]:
+    """Per file, how many raw declarations of one token family it carries."""
+
+    counts = {path: len(raw_family_values(path, family)) for path in token_scan_sources()}
+    return {path: count for path, count in counts.items() if count}
+
+
+#: Custom properties the stylesheets read but never declare, because a script
+#: sets them on the element at run time: name -> the file that writes it.
+RUNTIME_PROPERTIES: dict[str, str] = {
+    # The scrubber's filled share and the thumb's position.
+    "--progress": "templates/public/_podcast_player_script.html",
+    "--progress-left": "templates/public/_podcast_player_script.html",
+    # The height the analytics banner covers, so the page can pad past it.
+    "--consent-banner-space": "core/static/core/analytics_preferences.js",
+    # A graph node's or edge's place in the staggered entrance.
+    "--i": "core/static/core/home_graph.js",
+}
+
+#: Documented component hooks: read with a fallback and deliberately never set
+#: by the shared sheets, so one page can override the default.
+UNSET_HOOKS: dict[str, str] = {
+    "--media-split-art": "the picture track of `.media-split`; defaults to 22rem",
+}
+
+#: Sheets with a vocabulary of their own, loaded apart from the design system:
+#: a property declared only there does not exist on a design-system page.
+SEPARATE_VOCABULARIES: tuple[tuple[str, ...], ...] = (
+    # The FAQ site's own theme.
+    ("content/faq_assets/",),
+    # The adopted course-platform shell's sheets.
+    ("courses/static/courses.css", "core/static/core/accessibility.css"),
+)
+
+
+def _vocabulary(path: str) -> tuple[str, ...] | None:
+    for group in SEPARATE_VOCABULARIES:
+        if path.startswith(group):
+            return group
+    return None
+
+
+def _var_scan_text(path: str) -> str:
+    """Where a ``var()`` can sit: a whole sheet, or a whole template (SVG attributes too)."""
+
+    text = (ROOT / path).read_text(encoding="utf-8", errors="ignore")
+    if not path.endswith(".css"):
+        text = _TEMPLATE_COMMENT.sub("", text)
+    return _COMMENT.sub("", text)
+
+
+@cache
+def unresolved_custom_properties() -> tuple[tuple[str, str, bool], ...]:
+    """``(path, name, has_fallback)`` for each ``var(--name)`` no stylesheet declares.
+
+    A use resolves against the design-system vocabulary (every sheet and template
+    outside ``SEPARATE_VOCABULARIES``) plus, inside a separate sheet, that sheet's
+    own declarations.
+    """
+
+    shared: set[str] = set()
+    separate: dict[tuple[str, ...], set[str]] = defaultdict(set)
+    for path in token_scan_sources():
+        group = _vocabulary(path)
+        declared = custom_properties_declared(path)
+        if group is None:
+            shared |= declared
+        else:
+            separate[group] |= declared
+    found = set()
+    for path in (*tracked("*.css"), *tracked("*.html")):
+        group = _vocabulary(path)
+        known = shared | separate[group] if group else shared
+        for name, tail in _VAR_USE.findall(_var_scan_text(path)):
+            if name not in known:
+                found.add((path, name, tail == ","))
+    return tuple(sorted(found))

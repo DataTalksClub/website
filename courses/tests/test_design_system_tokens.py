@@ -74,6 +74,30 @@ THEME_NEUTRAL_TOKENS = {
     # One date-column width for every timeline: a measure, not a colour.
     "--timeline-day-col",
 }
+# The scale families carry no colour, so the dark palette never restates them:
+# type steps, weights, leading, tracking, layers, motion, sizes, measures,
+# edge widths, opacity and offsets (_docs/design/tokens.md lists each one).
+THEME_NEUTRAL_FAMILIES = (
+    "--text-",
+    "--weight-",
+    "--leading-",
+    "--tracking-",
+    "--z-",
+    "--motion-",
+    "--ease-",
+    "--control-height",
+    "--icon-",
+    "--dot-size",
+    "--disc-",
+    "--avatar-",
+    "--measure-",
+    "--entrance-width",
+    "--panel-width",
+    "--edge-",
+    "--opacity-",
+    "--underline-offset",
+    "--focus-offset",
+)
 LITERAL_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 DECLARED_TOKEN = re.compile(r"(--[a-z0-9-]+)\s*:")
 
@@ -164,7 +188,10 @@ class DesignSystemTokenTests(SimpleTestCase):
         dark = _palette(stylesheet, "body.dark-mode")
 
         self.assertTrue(light)
-        self.assertEqual(light - dark, THEME_NEUTRAL_TOKENS)
+        neutral = {
+            token for token in light - dark if not token.startswith(THEME_NEUTRAL_FAMILIES)
+        }
+        self.assertEqual(neutral, THEME_NEUTRAL_TOKENS)
         self.assertEqual(dark - light, set())
         for token in ("--card", "--ink", "--line", "--muted", "--sand", "--focus", "--olive"):
             with self.subTest(token=token):
