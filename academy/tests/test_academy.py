@@ -1398,6 +1398,9 @@ class AcademyProgramFocusTests(TestCase):
             self.client.get("/academy/agentic-engineering/?utm_source=guide"),
             f"{agentic_updates}?utm_source=guide",
         )
+        guide = self.client.get("/academy/bildungsgutschein/")
+        self.assertContains(guide, "/academy/ai-engineering/overview-de.pdf")
+        self.assertNotContains(guide, "/academy/agentic-engineering/overview-de.pdf")
         self.assertNotContains(
             self.client.get("/academy/sitemap.xml"),
             "<loc>https://datatalks.club/academy/agentic-engineering/</loc>",

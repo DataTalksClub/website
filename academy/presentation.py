@@ -184,6 +184,8 @@ def guide_downloads(pages: Sequence[Record], shared: Record, lang: str) -> list[
     label = shared["downloads"]["overview"]["label"][lang]
     held = []
     for record in program_pages(pages):
+        if record["data"].get("planned_updates"):
+            continue
         slug = record["data"]["program"]["slug"]
         held.append(
             {
