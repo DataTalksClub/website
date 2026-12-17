@@ -226,15 +226,21 @@
     <div class="submission-notices">
       {% include "core/_callout.html" with tone="info" message="Score the submission against each criterion." %}
     </div>
+    {% if error_summary_items %}
+      {% include "forms/_error_summary.html" with heading_id="review-error-summary-title" title=error_summary_title items=error_summary_items %}
+    {% endif %}
     <form method="post" class="needs-validation cmp-form review-form submission-form" novalidate{% if evaluation_form and project.state == 'PR' and review.state == 'TR' %} data-peer-review-autosave data-autosave-url="{{ request.path }}"{% endif %}>
       {% csrf_token %}
       <div class="cmp-form-fields">
         {% if evaluation_form %}
           {% for row in evaluation_form.rows %}
-            <fieldset class="criteria-question">
+            <fieldset class="criteria-question"{% if row.missing %} aria-describedby="criterion-{{ row.id }}-error"{% endif %}>
               <legend>{{ row.number }}. {{ row.title }}{% if row.is_bonus %} <span class="mono-note">(bonus)</span>{% endif %}</legend>
               {% if row.description %}
                 <p class="field-hint">{{ row.description }}</p>
+              {% endif %}
+              {% if row.missing %}
+                {% include "forms/_field_error.html" with error_id="criterion-"|add:row.id|add:"-error" message="Choose one option." %}
               {% endif %}
               <div class="criteria-options">
                 {% for option in row.options %}
@@ -259,8 +265,13 @@
           {% endfor %}
         {% else %}
           {% for criteria, response in criteria_response_pairs %}
-            <fieldset class="criteria-question">
+            <fieldset class="criteria-question"{% if criteria.missing %} aria-describedby="radio-{{ criteria.id }}-error"{% endif %}>
               <legend>{{ forloop.counter }}. {{ criteria.description }}</legend>
+              {% if criteria.missing %}
+                {% with criteria_id=criteria.id|stringformat:"s" %}
+                  {% include "forms/_field_error.html" with error_id="radio-"|add:criteria_id|add:"-error" message="Choose one option." %}
+                {% endwith %}
+              {% endif %}
               <div class="criteria-options">
                 {% for option in criteria.options %}
                   <div class="form-check">

@@ -33,6 +33,31 @@ class ProjectCriteriaValidationError(ValidationError):
     """A safe, atomic rejection of criteria outside the current project."""
 
 
+class ProjectReviewIncompleteError(ValidationError):
+    """A submit that leaves a required criterion unanswered.
+
+    A single-choice criterion (a scale: radio buttons) needs exactly one
+    option.  A checklist (checkboxes, the bonus rows) is any subset, the empty
+    one included, so it is never missing.  The view re-renders the form with
+    the learner's picks and one error beside each missing criterion; nothing
+    is saved and the review stays "to review".
+    """
+
+    def __init__(
+        self,
+        missing_titles,
+        *,
+        missing_criteria_ids=(),
+        answers_by_field=None,
+        evaluation_form=None,
+    ):
+        super().__init__(missing_criteria_message(missing_titles))
+        self.missing_titles = list(missing_titles)
+        self.missing_criteria_ids = frozenset(missing_criteria_ids)
+        self.answers_by_field = answers_by_field
+        self.evaluation_form = evaluation_form
+
+
 POSTED_ANSWER_INDEX_PATTERN = re.compile(r"[1-9][0-9]*")
 
 
@@ -85,7 +110,12 @@ def _save_yaml_criteria_review(
             return result
         form_data, complete = save_review(review, yaml_criteria, request.POST)
         if not complete:
-            raise ValidationError(missing_criteria_message(form_data["missing_titles"]))
+            # Raising inside the transaction rolls back the draft that
+            # ``save_review`` stored on the way: a rejected submit saves nothing.
+            raise ProjectReviewIncompleteError(
+                form_data["missing_titles"],
+                evaluation_form=form_data,
+            )
         review.save(
             update_fields=[
                 "learning_in_public_links",
@@ -130,11 +160,9 @@ def project_eval_post_submission(
 
     with transaction.atomic():
         project = locked_peer_reviewing_project(project)
-        save_project_eval_criteria_responses(
-            review,
-            review_criteria,
-            answers_by_field,
-        )
+        # The review fields are read first so a rejected submit re-renders
+        # with what the learner typed; the rollback keeps them out of the
+        # database.
         apply_review_learning_in_public_links(request, project, review)
         apply_review_time_spent(request, project, review)
         if project.problems_comments_field:
@@ -143,6 +171,13 @@ def project_eval_post_submission(
 
         note_to_peer = request.POST.get("note_to_peer", "")
         review.note_to_peer = note_to_peer.strip()
+
+        require_answered_criteria(review_criteria, answers_by_field)
+        save_project_eval_criteria_responses(
+            review,
+            review_criteria,
+            answers_by_field,
+        )
 
         review.submitted_at = timezone.now()
         review.state = PeerReviewState.SUBMITTED.value
@@ -203,13 +238,30 @@ def validate_project_criteria_answers(review_criteria, answers_by_field):
         )
 
 
+def require_answered_criteria(review_criteria, answers_by_field):
+    """Refuse a submit that leaves a single-choice criterion unanswered."""
+
+    missing = [
+        criteria
+        for criteria in review_criteria
+        if criteria.review_criteria_type == ReviewCriteriaTypes.RADIO_BUTTONS.value
+        and not answers_by_field.get(f"answer_{criteria.id}")
+    ]
+    if missing:
+        raise ProjectReviewIncompleteError(
+            [criteria.description for criteria in missing],
+            missing_criteria_ids=[criteria.id for criteria in missing],
+            answers_by_field=answers_by_field,
+        )
+
+
 def validate_criteria_answer_value(criteria, raw_answer):
     """Validate one posted answer against its criterion definition.
 
     Values must be canonical 1-based option indexes without repeats; a radio
     criterion takes exactly one choice, a checkbox criterion any distinct
-    subset. An empty or absent value means "not answered" and stays allowed
-    for optional answers.
+    subset. An empty or absent value means "not answered"; whether that is
+    allowed is ``require_answered_criteria``'s decision, not this one's.
     """
 
     indexes = _posted_answer_indexes(criteria, raw_answer)

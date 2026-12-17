@@ -17,6 +17,7 @@ from courses.views.project_eval_submit_context import (
 )
 from courses.views.project_eval_submit_save import (
     ProjectCriteriaValidationError,
+    ProjectReviewIncompleteError,
     project_eval_post_submission,
 )
 from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
@@ -88,6 +89,20 @@ def project_eval_validation_error_response(
     return response
 
 
+def project_eval_incomplete_response(
+    request,
+    page: ProjectEvalSubmitPage,
+    error: ProjectReviewIncompleteError,
+):
+    """Show the form again with an error beside each unanswered criterion.
+
+    Nothing was saved and the review is still "to review"; the page carries
+    the error summary and the field errors, so no flash message is added.
+    """
+    context = project_eval_submit_context(request, page, incomplete=error)
+    return render(request, "projects/eval_submit.html", context)
+
+
 def _is_autosave(request) -> bool:
     return (
         request.POST.get("action") == "draft"
@@ -126,6 +141,8 @@ def project_eval_submission_response(
         return HttpResponseBadRequest(
             "The review criteria do not belong to this project."
         )
+    except ProjectReviewIncompleteError as error:
+        return project_eval_incomplete_response(request, page, error)
     except ValidationError as error:
         return project_eval_validation_error_response(
             request,

@@ -32,7 +32,17 @@ class ProjectEvalSubmitPage:
     review_criteria: Iterable[ReviewCriteria]
 
 
-def project_eval_submit_context(request: HttpRequest, page: ProjectEvalSubmitPage):
+def project_eval_submit_context(
+    request: HttpRequest,
+    page: ProjectEvalSubmitPage,
+    incomplete=None,
+):
+    """The review page; ``incomplete`` is a rejected submit to show again.
+
+    ``incomplete`` is the ``ProjectReviewIncompleteError`` of a submit that
+    left a required criterion unanswered: the form then keeps the posted
+    picks, marks each missing criterion and lists them in the error summary.
+    """
     # Read-only by contract (audit BE-07): building the review page must not
     # create an enrollment.  The resolved review already carries the
     # authoritative participation relations; a missing enrollment renders
@@ -46,6 +56,7 @@ def project_eval_submit_context(request: HttpRequest, page: ProjectEvalSubmitPag
         page.review,
         page.review_criteria,
         enrollment,
+        incomplete,
     )
     context.update(
         project_rail_context(page.project, page=REVIEW_PAGE, current_review_id=page.review.pk)
@@ -61,6 +72,7 @@ def project_eval_build_context(
     review: PeerReview,
     review_criteria: Iterable[ReviewCriteria],
     enrollment: Enrollment | None = None,
+    incomplete=None,
 ):
     submission = review.submission_under_evaluation
     review_context = project_eval_review_context(
@@ -68,6 +80,7 @@ def project_eval_build_context(
         review,
         review_criteria,
         enrollment,
+        incomplete,
     )
 
     context = {
@@ -85,24 +98,42 @@ def project_eval_review_context(
     review,
     review_criteria,
     enrollment,
+    incomplete=None,
 ):
     accepting_submissions = project_eval_accepting_submissions(project)
     disabled = not accepting_submissions
     yaml_criteria = project_yaml_criteria(project)
+    error_summary_items = []
     if yaml_criteria:
         criteria_response_pairs = []
-        yaml_form = evaluation_form(
-            yaml_criteria,
-            review.criteria_scores or {},
-            readonly=disabled,
-        )
+        if incomplete is not None and incomplete.evaluation_form:
+            # The rejected submit's own form: the posted picks, with the
+            # unanswered criteria flagged.
+            yaml_form = incomplete.evaluation_form
+            error_summary_items = [
+                _missing_criterion_item(f"criterion-{row['id']}-0", row["title"])
+                for row in yaml_form["rows"]
+                if row["missing"]
+            ]
+        else:
+            yaml_form = evaluation_form(
+                yaml_criteria,
+                review.criteria_scores or {},
+                readonly=disabled,
+            )
     else:
         responses_by_criteria_id = project_eval_responses_by_criteria_id(review)
         criteria_response_pairs = project_eval_criteria_response_pairs(
             review_criteria,
             responses_by_criteria_id,
+            incomplete,
         )
         yaml_form = None
+        error_summary_items = [
+            _missing_criterion_item(f"radio-{criteria.id}-1", criteria.description)
+            for criteria, _response in criteria_response_pairs
+            if criteria.missing
+        ]
     disable_learning_in_public = project_eval_disable_learning_in_public(enrollment)
     submission = review.submission_under_evaluation
 
@@ -115,8 +146,19 @@ def project_eval_review_context(
         "disabled": disabled,
         "disable_learning_in_public": disable_learning_in_public,
     }
+    if error_summary_items:
+        count = len(error_summary_items)
+        context["error_summary_items"] = error_summary_items
+        context["error_summary_title"] = (
+            "Your review was not submitted \u2014 "
+            f"{count} criteri{'on' if count == 1 else 'a'} to score"
+        )
 
     return context
+
+
+def _missing_criterion_item(field_id: str, title: str) -> dict[str, str]:
+    return {"field": field_id, "message": f"Choose an option for \u201c{title}\u201d."}
 
 
 def add_project_eval_vote_context(request, page, context):
@@ -138,11 +180,20 @@ def add_project_eval_vote_context(request, page, context):
 def project_eval_criteria_response_pairs(
     review_criteria,
     responses_by_criteria_id,
+    incomplete=None,
 ):
     criteria_response_pairs = []
     for criteria in review_criteria:
         response = responses_by_criteria_id.get(criteria.id)
-        selected_indexes = criteria_response_answer_indexes(response)
+        if incomplete is None:
+            selected_indexes = criteria_response_answer_indexes(response)
+            criteria.missing = False
+        else:
+            # A rejected submit shows what was posted, not what is stored.
+            selected_indexes = posted_answer_indexes(
+                (incomplete.answers_by_field or {}).get(f"answer_{criteria.id}")
+            )
+            criteria.missing = criteria.id in incomplete.missing_criteria_ids
         annotate_criteria_options(criteria, selected_indexes)
         criteria_response_pair = (criteria, response)
         criteria_response_pairs.append(criteria_response_pair)
@@ -183,6 +234,11 @@ def criteria_response_answer_indexes(response):
             continue
         answer_indexes.add(answer_index)
     return answer_indexes
+
+
+def posted_answer_indexes(raw_answer: str | None) -> set[int]:
+    """The option numbers of one posted answer ("1,3"), already validated."""
+    return {int(token) for token in (raw_answer or "").split(",") if token.isdigit()}
 
 
 def annotate_criteria_options(criteria, selected_indexes):
