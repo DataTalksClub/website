@@ -37,3 +37,9 @@ class SharedSheetVisibleDefectTests(SimpleTestCase):
             "border-bottom: 0",
             declarations_for(DESIGN_SYSTEM, "main > article:last-child > .band:last-child"),
         )
+
+    def test_an_empty_choice_control_is_drawn_for_the_dark_theme(self) -> None:
+        self.assertIn(
+            "color-scheme: dark",
+            declarations_for(DESIGN_SYSTEM, "body.dark-mode .form-check-input"),
+        )

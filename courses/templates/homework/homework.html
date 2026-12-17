@@ -553,15 +553,22 @@
     flex: none;
   }
 
+  /* A fieldset, so the browser's own groove border, padding and
+     min-content width are taken off: the legend and the hint group it. */
   .field-group {
+    border: 0;
     display: grid;
     gap: var(--space-2);
+    margin: 0;
+    min-width: 0;
+    padding: 0;
   }
 
   .field-group-legend {
     color: var(--ink);
     font-size: 0.95rem;
     font-weight: 700;
+    padding: 0;
   }
 
   .field-pair {

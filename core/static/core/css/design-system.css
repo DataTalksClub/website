@@ -5238,6 +5238,15 @@ select.form-control.is-invalid {
   width: 1.25rem;
 }
 
+/* The page declares no colour scheme, so a native radio or checkbox is
+   painted for a light page in both themes: on the dark theme an empty
+   control was a solid light disc that read as selected.  Asking for the
+   dark rendering of the control itself gives the empty one a dark well
+   and a light ring; the checked one keeps the green accent. */
+body.dark-mode .form-check-input {
+  color-scheme: dark;
+}
+
 .form-check-label {
   color: var(--body-text);
 }
