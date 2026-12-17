@@ -144,13 +144,29 @@ LAYOUTS: dict[str, dict[str, Any]] = {
     "home": {
         # ``links`` is no longer drawn: the free sessions and the funding
         # guide have chapters of their own (_docs/design/landing-pages.md).
-        "hero": {"eyebrow": "text", "headline": "text", "lead": "text", "links": Optional([LINK])},
+        "hero": {
+            "eyebrow": "text",
+            "headline": "text",
+            "lead": "text",
+            "links": Optional([LINK]),
+            "funding": Optional("text"),
+        },
         # ``compare`` is the link to the page comparing the two programs.
         "tracks": {
             "label": "text",
             "button_prefix": "text",
             "outcomes": ["int"],
             "compare": Optional(LINK),
+            "primary": Optional("key"),
+            "overview": Optional(["text"]),
+            "curriculum": Optional(LINK),
+            "planned": Optional(
+                {
+                    "heading": "text",
+                    "link_label": "text",
+                    "items": [{**LINK, "description": "text"}],
+                }
+            ),
         },
         "funding": Optional(
             {
@@ -415,6 +431,12 @@ LAYOUTS: dict[str, dict[str, Any]] = {
     # content.article_components), the pages it points on to, and one
     # closing action.  A page that is not a dated piece of writing (the
     # German Bildungsgutschein page) names no author or date.
+    "program_updates": {
+        "heading": "text",
+        "lead": "text",
+        "track": "key",
+        "interest": "key",
+    },
     "article": {
         "eyebrow": "text",
         "heading": "text",
@@ -917,6 +939,11 @@ class AcademyPageParser:
                 courses = record["data"]["schema"].get("courses") or []
                 if len(set(courses)) != len(courses) or not set(courses) <= programs:
                     base.fail("academy course list names an unknown program", item.path)
+                primary = record["data"]["tracks"].get("primary")
+                if primary and primary not in programs:
+                    base.fail("academy home names an unknown primary program", item.path)
+            if record["layout"] == "program_updates" and record["data"]["track"] not in programs:
+                base.fail("academy waitlist names an unknown program", item.path)
         return sorted(items, key=lambda item: item.key)
 
     def upsert(self, item, source, media):

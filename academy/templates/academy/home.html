@@ -46,6 +46,9 @@
       <div class="academy-hero-copy">
         <h1 id="academy-heading">{{ data.hero.headline }}</h1>
         <p class="academy-lede">{{ data.hero.lead }}</p>
+        {% if data.hero.funding %}
+          <p class="academy-note">{{ data.hero.funding }}</p>
+        {% endif %}
         <div class="academy-actions">
           {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
         </div>
@@ -70,23 +73,36 @@
         <h2 id="tracks-heading">{{ data.tracks.label }}</h2>
       </div>
     </div>
-    <div class="card-grid card-grid-2" data-tracks>
-      {% for track in tracks %}
-        <article class="card academy-track-card interactive-card interactive-lift">
-          <div class="academy-track-head">
-            <h3>
-              <a href="{{ track.path }}">{{ track.name }}</a>
-            </h3>
-            <p class="academy-track-tagline">{{ track.headline }}</p>
-          </div>
-          <ul class="academy-checks">
-            {% for outcome in track.highlights %}
-              <li>{{ outcome }}</li>
-            {% endfor %}
-          </ul>
-        </article>
-      {% endfor %}
-    </div>
+    {% if data.tracks.overview %}
+      <div class="prose">
+        {% for paragraph in data.tracks.overview %}
+          <p>{{ paragraph }}</p>
+        {% endfor %}
+      </div>
+      {% if data.tracks.curriculum %}
+        <p class="band-more">
+          <a class="band-link" href="{{ data.tracks.curriculum.href }}">{{ data.tracks.curriculum.label }} →</a>
+        </p>
+      {% endif %}
+    {% else %}
+      <div class="card-grid card-grid-2" data-tracks>
+        {% for track in tracks %}
+          <article class="card academy-track-card interactive-card interactive-lift">
+            <div class="academy-track-head">
+              <h3>
+                <a href="{{ track.path }}">{{ track.name }}</a>
+              </h3>
+              <p class="academy-track-tagline">{{ track.headline }}</p>
+            </div>
+            <ul class="academy-checks">
+              {% for outcome in track.highlights %}
+                <li>{{ outcome }}</li>
+              {% endfor %}
+            </ul>
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
     {% if data.tracks.compare %}
       <p class="band-more">
         <a class="band-link" href="{{ data.tracks.compare.href }}">{{ data.tracks.compare.label }} →</a>
@@ -121,6 +137,23 @@
       </div>
     {% endif %}
   </section>
+
+  {% if data.tracks.planned %}
+    <section class="academy-section academy-band band-lavender" id="planned-programs" aria-labelledby="planned-heading">
+      <div class="band-head">
+        <h2 id="planned-heading">{{ data.tracks.planned.heading }}</h2>
+      </div>
+      <div class="card-grid card-grid-2">
+        {% for item in data.tracks.planned.items %}
+          <article class="card academy-track-card">
+            <h3>{{ item.label }}</h3>
+            <p>{{ item.description }}</p>
+            <a class="band-link" href="{{ item.href }}" aria-label="{{ data.tracks.planned.link_label }} for {{ item.label }}">{{ data.tracks.planned.link_label }} →</a>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
 
   {% if data.sessions and home_sessions %}
     <section class="academy-section academy-band band-cream" id="sessions" aria-labelledby="sessions-heading">
@@ -185,7 +218,11 @@
 
   {% include "academy/_admission.html" with band="band-lavender" %}
 
-  {% include "academy/_join.html" with choose_program=True band=True %}
+  {% if program %}
+    {% include "academy/_join.html" with band=True %}
+  {% else %}
+    {% include "academy/_join.html" with choose_program=True band=True %}
+  {% endif %}
 {% endblock %}
 
 {% block page_scripts %}

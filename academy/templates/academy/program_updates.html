@@ -1,0 +1,29 @@
+{% extends "core/content_page.html" %}
+{% load static %}
+
+{% block document_title %}
+  {{ page.title }}
+{% endblock %}
+
+{% block metadata %}
+  {% include "academy/_metadata.html" %}
+{% endblock %}
+
+{% block page_styles %}
+  {% include "academy/_styles.html" %}
+{% endblock %}
+
+{% block page_header %}
+  <h1>{{ data.heading }}</h1>
+  <p class="academy-lede">{{ data.lead }}</p>
+{% endblock %}
+
+{% block page_content %}
+  <section class="academy-section" aria-label="{{ shared.waitlist_button }}">
+    {% include "academy/_signup_card.html" with form_id="hero" %}
+  </section>
+{% endblock %}
+
+{% block page_scripts %}
+  <script src="{% static 'academy/academy.js' %}" defer></script>
+{% endblock %}

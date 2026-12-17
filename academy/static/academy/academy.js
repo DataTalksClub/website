@@ -239,6 +239,7 @@
         { email: address, name: nameInput ? nameInput.value.trim() : '', track: track, payment_plan: plan },
         utm()
       );
+      if (card.dataset.plannedInterest) body.utm_content = card.dataset.plannedInterest;
       assign(body, {
         referrer: referrer(),
         page: pagePath(),

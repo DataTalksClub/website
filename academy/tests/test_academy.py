@@ -549,7 +549,7 @@ class AcademyPageTests(TestCase):
         self.assertIn("Synthetic guide action", closing)
         self.assertNotIn('id="faq-heading"', body)
 
-    def test_the_articles_index_and_the_home_list_every_article_newest_first(self) -> None:
+    def test_the_articles_index_lists_recaps_and_home_guides_omit_them(self) -> None:
         index = self.client.get("/academy/guides/").content.decode()
         self.assertIn("Synthetic articles index", index)
         self.assertLess(
@@ -562,7 +562,7 @@ class AcademyPageTests(TestCase):
         articles = articles[: articles.index("</section>")]
         self.assertIn('href="/academy/guides/">Synthetic all articles →</a>', articles)
         self.assertIn("Synthetic guide heading", articles)
-        self.assertIn("Synthetic recap heading", articles)
+        self.assertNotIn("Synthetic recap heading", articles)
 
     def test_german_and_english_guides_declare_each_other(self) -> None:
         guide = self.client.get("/academy/bildungsgutschein/").content.decode()
@@ -1331,6 +1331,52 @@ class AcademyParserTests(TestCase):
         self.assertEqual(
             SyncedDocument.objects.filter(content_kind="academy_page").count(), len(ALL_PAGES)
         )
+
+
+class AcademyProgramFocusTests(TestCase):
+    def test_primary_waitlist_and_link_to_planned_program(self) -> None:
+        _clear_academy()
+        pages = fixture.pages_copy()
+        home, _ = next(page for page in pages.values() if page[0]["layout"] == "home")
+        path = "/academy/program-updates/ai-engineering-part-time/"
+        home["tracks"].update(
+            primary="ai-engineering",
+            overview=["Build and evaluate an LLM application."],
+            planned={
+                "heading": "Planned programs",
+                "link_label": "Join the waitlist",
+                "items": [
+                    {
+                        "label": "AI Engineering (Part-Time)",
+                        "href": path,
+                        "description": "A program for employed developers.",
+                    }
+                ],
+            },
+        )
+        pages["part-time"] = (
+            {
+                "layout": "program_updates",
+                "path": path,
+                "title": "AI Engineering (Part-Time) waitlist",
+                "description": "Updates on a planned program.",
+                "heading": "AI Engineering (Part-Time)",
+                "lead": "Join the waitlist for updates.",
+                "track": "ai-engineering",
+                "interest": "ai-engineering-part-time",
+                "noindex": True,
+            },
+            "",
+        )
+        fixture.publish(fixture.academy_tree(pages))
+        home_response = self.client.get("/academy/")
+        self.assertContains(home_response, 'data-track="ai-engineering"')
+        self.assertNotContains(home_response, 'name="program"')
+        self.assertContains(home_response, f'href="{path}"')
+        planned_response = self.client.get(path)
+        self.assertContains(planned_response, 'data-track="ai-engineering"')
+        self.assertContains(planned_response, 'data-planned-interest="ai-engineering-part-time"')
+        self.assertNotContains(planned_response, 'name="payment_plan"')
 
 
 class AcademySyncTests(TestCase):

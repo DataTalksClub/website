@@ -10,7 +10,11 @@
   data.slides: the deck's PDF below images/academy/.
 {% endcomment %}
 <section class="academy-session-media" aria-labelledby="session-media-heading" data-session-media>
-  <h2 id="session-media-heading">Recording and slides</h2>
+  {% if data.slides %}
+    <h2 id="session-media-heading">Recording and slides</h2>
+  {% else %}
+    <h2 id="session-media-heading">Recording</h2>
+  {% endif %}
   {% if page.video %}
     <div
       class="player-frame academy-recording"

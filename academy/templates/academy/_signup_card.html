@@ -20,7 +20,11 @@
   program         the page's own program, when the page belongs to one
 {% endcomment %}
 {% with copy=shared.signup %}
-  <div class="card academy-join" id="signup-{{ form_id }}" data-academy-signup data-api="{{ api_base }}" data-consent-version="{{ consent_version }}" data-track="{{ program.slug|default:'' }}" data-survey-option="{{ program.survey_option|default:'' }}" data-survey-url="{{ copy.success.survey_url }}">
+  <div class="card academy-join" id="signup-{{ form_id }}" data-academy-signup data-api="{{ api_base }}" data-consent-version="{{ consent_version }}" data-track="{{ program.slug|default:'' }}" data-survey-option="{{ program.survey_option|default:'' }}" data-survey-url="{{ copy.success.survey_url }}"
+    {% if planned_interest %}
+      data-planned-interest="{{ planned_interest }}"
+    {% endif %}
+  >
     <form class="cmp-form academy-join-form" novalidate>
       <div class="academy-fields">
         {% if choose_program %}
@@ -37,16 +41,18 @@
           <label class="field-label" for="name-{{ form_id }}">{{ copy.name_label }}</label>
           <input class="field-input" id="name-{{ form_id }}" type="text" name="name" autocomplete="name" maxlength="60" placeholder="{{ copy.name_placeholder }}">
         </div>
-        <div class="field">
-          <label class="field-label" for="payment-plan-{{ form_id }}">{{ copy.payment_label }}</label>
-          <select class="field-input" id="payment-plan-{{ form_id }}" name="payment_plan" required aria-describedby="payment-err-{{ form_id }}">
-            <option value="" selected disabled>{{ copy.payment_placeholder }}</option>
-            {% for option in copy.payment_options %}
-              <option value="{{ option }}">{{ option }}</option>
-            {% endfor %}
-          </select>
-          <p class="a11y-error" id="payment-err-{{ form_id }}" data-error="payment_plan" hidden>{{ copy.payment_error }}</p>
-        </div>
+        {% if not planned_interest %}
+          <div class="field">
+            <label class="field-label" for="payment-plan-{{ form_id }}">{{ copy.payment_label }}</label>
+            <select class="field-input" id="payment-plan-{{ form_id }}" name="payment_plan" required aria-describedby="payment-err-{{ form_id }}">
+              <option value="" selected disabled>{{ copy.payment_placeholder }}</option>
+              {% for option in copy.payment_options %}
+                <option value="{{ option }}">{{ option }}</option>
+              {% endfor %}
+            </select>
+            <p class="a11y-error" id="payment-err-{{ form_id }}" data-error="payment_plan" hidden>{{ copy.payment_error }}</p>
+          </div>
+        {% endif %}
         <div class="field">
           <label class="field-label" for="email-{{ form_id }}">{{ copy.email_label }}</label>
           <input class="field-input" id="email-{{ form_id }}" type="email" name="email" required autocomplete="email" inputmode="email" placeholder="{{ copy.email_placeholder }}" aria-describedby="email-err-{{ form_id }} email-micro-{{ form_id }}">
@@ -72,20 +78,22 @@
       <h3 tabindex="-1" data-success-title>{{ copy.success.title }}</h3>
       <p>{{ copy.success.text }}</p>
       {% include "academy/_confirm_notice.html" %}
-      <h4>{{ copy.success.questions_label }}</h4>
-      {% for question in copy.success.questions %}
-        <div class="academy-question">
-          <p id="question-{{ form_id }}-{{ question.key }}">{{ question.question }}</p>
-          <div class="filter-pills" role="group" aria-labelledby="question-{{ form_id }}-{{ question.key }}">
-            {% for option in question.options %}
-              <button class="filter-pill" type="button" data-group="{{ question.key }}" data-value="{{ option.value }}" aria-pressed="false">{{ option.label }}</button>
-            {% endfor %}
+      {% if not planned_interest %}
+        <h4>{{ copy.success.questions_label }}</h4>
+        {% for question in copy.success.questions %}
+          <div class="academy-question">
+            <p id="question-{{ form_id }}-{{ question.key }}">{{ question.question }}</p>
+            <div class="filter-pills" role="group" aria-labelledby="question-{{ form_id }}-{{ question.key }}">
+              {% for option in question.options %}
+                <button class="filter-pill" type="button" data-group="{{ question.key }}" data-value="{{ option.value }}" aria-pressed="false">{{ option.label }}</button>
+              {% endfor %}
+            </div>
           </div>
-        </div>
-      {% endfor %}
-      <p class="a11y-error" data-error="answers" role="alert" hidden>{{ copy.success.answers_error }}</p>
-      <p>{{ copy.success.survey_text }}</p>
-      {% button label=copy.success.survey_button variant="secondary" compact=True href=copy.success.survey_url target="_blank" rel="noopener" data_survey=True %}
+        {% endfor %}
+        <p class="a11y-error" data-error="answers" role="alert" hidden>{{ copy.success.answers_error }}</p>
+        <p>{{ copy.success.survey_text }}</p>
+        {% button label=copy.success.survey_button variant="secondary" compact=True href=copy.success.survey_url target="_blank" rel="noopener" data_survey=True %}
+      {% endif %}
     </div>
   </div>
 {% endwith %}

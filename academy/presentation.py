@@ -601,6 +601,8 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         schema.append(academy_organization())
         if data["schema"].get("courses"):
             schema.append(course_list(data["schema"]["courses"], pages))
+        primary = data["tracks"].get("primary")
+        context["program"] = next((item for item in all_programs if item["slug"] == primary), None)
         picks = data["tracks"]["outcomes"]
         context["tracks"] = [
             {
@@ -614,10 +616,13 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "button": f"{data['tracks']['button_prefix']} {program['name']}",
             }
             for program in all_programs
+            if not primary or program["slug"] == primary
         ]
-        context["articles"] = [item for item in articles(pages) if item["published"]][
-            :HOME_ARTICLES
-        ]
+        context["articles"] = [
+            item
+            for item in articles(pages)
+            if item["published"] and item["path"].startswith(f"{ACADEMY_ROOT}guides/")
+        ][:HOME_ARTICLES]
         sessions_page = sessions_page_of(pages)
         if data.get("sessions") and sessions_page is not None:
             context["home_sessions"] = sessions_context(sessions_page)["sessions"]
@@ -633,6 +638,10 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "faq",
             )
             context["faq_path"] = faq_page["public_path"]
+
+    elif layout == "program_updates":
+        context["program"] = next(item for item in all_programs if item["slug"] == data["track"])
+        context["planned_interest"] = data["interest"]
 
     elif layout == "program":
         program = data["program"]
