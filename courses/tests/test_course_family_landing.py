@@ -212,7 +212,7 @@ class CourseFamilyLandingTests(TestCase):
         section = self.journey_section(response)
 
         self.assertNotIn('class="journey-proof"', section)
-        self.assertNotIn("Good fit if", section)
+        self.assertNotIn("Prerequisites", section)
         self.assertNotIn(self.family.prerequisites, section)
         self.assertNotIn('href="#syllabus-heading"', section)
         self.assertNotIn("Peer-reviewed", section)
@@ -233,7 +233,7 @@ class CourseFamilyLandingTests(TestCase):
                 "</section>", body.index('id="audience-heading"')
             )
         ]
-        self.assertIn("Good fit if", audience)
+        self.assertIn("Prerequisites", audience)
         self.assertIn(self.family.prerequisites, audience)
         self.assertIn(self.family.starting_point, audience)
         # Owner (2026-12): the facts strip under the hero is gone entirely --
@@ -241,7 +241,7 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotIn("family-facts", body)
         self.assertNotIn('aria-label="Course facts"', body)
         self.assertNotIn(self.family.weekly_commitment, body)
-        self.assertNotIn("Good fit if", self.journey_section(response))
+        self.assertNotIn("Prerequisites", self.journey_section(response))
 
     def test_unpublished_retired_and_other_course_skills_are_not_promoted(self):
         modules = list(self.curriculum.modules.order_by("position"))
@@ -305,7 +305,7 @@ class CourseFamilyLandingTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         for marker in (
-            "Your starting point",
+            "Starting point",
             'id="register-heading"',
             'id="certificate-heading"',
             'id="stories-heading"',
@@ -359,7 +359,7 @@ class CourseFamilyLandingTests(TestCase):
 
         self.assertNotContains(response, 'id="starting-point-heading"')
         self.assertNotContains(response, 'id="fit-heading"')
-        self.assertNotContains(response, "Good fit if")
+        self.assertNotContains(response, "Prerequisites")
 
     def test_repository_prerequisites_and_starting_point_render_in_separate_sections(self):
         response = self.client.get(self.url)

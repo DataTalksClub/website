@@ -710,6 +710,23 @@ def _rail_delivery(
     return RailDelivery(placement, self_paced=not live)
 
 
+def _archive_notice(panel: dict[str, object], delivery: RailDelivery) -> None:
+    """Keep the reader's archive notice only when no current placement is on the page.
+
+    ``_delivery_panel`` names the reader's cohort an archive as soon as it is a
+    ``github_archive`` one, whatever the page shows.  An archive cohort never
+    places a shared module, so the rail then falls through to the newest
+    current cohort's placement: the reader is on today's module with today's
+    homework, and a notice calling it an older delivery was false (owner
+    2026-12-17).  The notice stays for the one case it is true in -- no
+    current cohort places this module -- and never moves the homework the
+    rail selected.
+    """
+
+    if delivery.placement is not None:
+        panel["archive_cohort"] = None
+
+
 def _homework_url(course: Course, module: SharedModule, delivery: RailDelivery) -> str:
     """Where the module's homework opens: its own page, or a running cohort's."""
 
@@ -846,6 +863,7 @@ def shared_module_view(
         else None
     )
     delivery = _rail_delivery(course, module, panel)
+    _archive_notice(panel, delivery)
     rail_cohort = delivery.cohort
     homework = delivery.homework
     homework_url = _homework_url(course, module, delivery)
@@ -967,6 +985,7 @@ def shared_lesson_view(
     delivery = _rail_delivery(
         course, module, panel, default_placement=bundle.default_rail_placement
     )
+    _archive_notice(panel, delivery)
     rail_homework = delivery.homework
     preloaded_questions = (
         bundle.homework_questions_by_hw_id.get(rail_homework.pk)

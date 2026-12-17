@@ -5,23 +5,23 @@ Precedence (courses/services/course_context.py): sole enrollment, session
 cohort, newest own cohort.  The notice never changes the lesson body or the
 canonical path.
 
-It is drawn for the one case that does real work: an archived delivery whose
-lessons live on GitHub, which the reader should be warned off.  There is no
-"choose your delivery" step any more -- the course rail shows the reader's own
-cohort's homework, or the newest cohort's (courses.services.course_rail), so a
-reader never has to pick a cohort before they can see an assignment.
+It is drawn for the one case that does real work (courses.views.shared_course
+._archive_notice): the reader is enrolled in a GitHub archive cohort and no
+current cohort places this module, so the notice is the way to their own
+year's lessons and code.  While a current placement is on the page the reader
+is on today's course and the notice stays out.  There is no "choose your
+delivery" step any more -- the course rail shows the reader's own cohort's
+homework, or the newest cohort's (courses.services.course_rail), so a reader
+never has to pick a cohort before they can see an assignment.
 {% endcomment %}
 {% if archive_cohort %}
   <section class="card delivery-panel" aria-labelledby="delivery-heading">
-    <h2 id="delivery-heading">This is an older delivery</h2>
+    <h2 id="delivery-heading">{{ archive_cohort.year }} course materials</h2>
     <p class="delivery-note">
-      <strong>Older curriculum.</strong>
-      The {{ archive_cohort.identifier }} lessons, code, and assets are in the
-      <a href="{{ archive_cohort.archive_url }}" target="_blank" rel="noopener noreferrer">{{ archive_cohort.identifier }} archive</a>
-      on GitHub. This site doesn't show them.
+      <a href="{{ archive_cohort.archive_url }}" target="_blank" rel="noopener noreferrer">Lessons and code on GitHub</a>
     </p>
     <p>
-      <a href="{% url 'cohort' course_family.slug archive_cohort.identifier %}">View {{ archive_cohort.identifier }} cohort details →</a>
+      <a href="{% url 'cohort' course_family.slug archive_cohort.identifier %}">View cohort details →</a>
     </p>
   </section>
 {% endif %}

@@ -3038,12 +3038,17 @@ html.js .scroller-controls {
   padding-block: var(--space-4) var(--space-2);
 }
 
-.site-footer-main {
+.site-footer-main,
+.site-footer-aside,
+.site-footer-base {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-5);
   justify-content: space-between;
+}
+
+.site-footer-main {
   padding-bottom: var(--space-2);
 }
 
@@ -3069,17 +3074,18 @@ html.js .scroller-controls {
 }
 
 .site-footer-aside {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
   gap: 0 var(--space-5);
-  justify-content: space-between;
   min-width: 0;
 }
 
-.site-footer-nav {
+.site-footer-nav,
+.site-footer-legal,
+.site-footer-social {
   display: flex;
   flex-wrap: wrap;
+}
+
+.site-footer-nav {
   gap: 0 var(--space-4);
 }
 
@@ -3087,73 +3093,57 @@ html.js .scroller-controls {
    margin pushes the last target out so the drawn mark, not its
    invisible box, lines up with the version on the base line. */
 .site-footer-social {
-  display: flex;
-  flex-wrap: wrap;
   margin-inline-end: calc((var(--footer-mark) - var(--footer-target)) / 2);
 }
 
-.site-footer .site-footer-nav-link {
+.site-footer .site-footer-nav-link,
+.site-footer .site-footer-legal-control,
+.footer-version {
   align-items: center;
-  color: var(--ink);
   display: inline-flex;
-  font-size: 0.95rem;
-  font-weight: 600;
   min-height: 2.75rem;
   text-decoration: none;
 }
 
-.site-footer .site-footer-nav-link:hover,
-.site-footer .site-footer-nav-link:focus-visible {
+.site-footer .site-footer-nav-link {
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.site-footer .site-footer-nav-link:is(:hover, :focus-visible) {
   color: var(--indigo);
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
-@media (max-width: 47.99rem) {
-  .site-footer-aside {
-    width: 100%;
-  }
-}
-
 /* The base line: legal links on the left, the version on the right,
    under the footer's one rule. */
 .site-footer-base {
-  align-items: center;
   border-top: var(--rule);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  justify-content: space-between;
   padding-top: var(--space-3);
 }
 
 .site-footer-legal {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
   font-size: 0.85rem;
   gap: 0 var(--space-3);
   margin-inline: calc(var(--space-2) * -1);
 }
 
 .site-footer .site-footer-legal-control {
-  align-items: center;
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);
   color: var(--muted);
-  display: inline-flex;
   font: inherit;
   line-height: 1.3;
   margin: 0;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2);
   text-align: left;
-  text-decoration: none;
 }
 
-.site-footer .site-footer-legal-control:hover,
-.site-footer .site-footer-legal-control:focus-visible {
+.site-footer :is(.site-footer-legal-control, .footer-version):is(:hover, :focus-visible) {
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 0.2em;
@@ -3166,28 +3156,16 @@ html.js .scroller-controls {
 /* The version is the link to the code that built this page: the exact
    commit for a release, the repository for a local build. */
 /* Same face, size and weight as the legal links it shares a line with. */
-.footer-version {
-  align-items: center;
+.site-footer .footer-version {
   color: var(--muted);
-  display: inline-flex;
   font: inherit;
   font-size: 0.85rem;
   line-height: 1.3;
-  min-height: 2.75rem;
   min-width: 0;
-  position: relative;
   overflow-wrap: anywhere;
-  text-decoration: none;
 }
 
-.site-footer .footer-version:hover,
-.site-footer .footer-version:focus-visible {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.site-footer-icon {
+.site-footer .site-footer-icon {
   align-items: center;
   border-radius: var(--radius-sm);
   color: var(--muted);
@@ -3207,13 +3185,7 @@ html.js .scroller-controls {
   text-decoration: none;
 }
 
-.site-footer .site-footer-icon,
-.site-footer .footer-version {
-  color: var(--muted);
-}
-
-.site-footer .site-footer-icon:hover,
-.site-footer .site-footer-icon:focus-visible {
+.site-footer .site-footer-icon:is(:hover, :focus-visible) {
   color: var(--ink);
 }
 
@@ -3222,6 +3194,59 @@ html.js .scroller-controls {
   fill: currentColor;
   height: var(--footer-mark);
   width: var(--footer-mark);
+}
+
+@media (max-width: 47.99rem) {
+  .site-footer-main,
+  .site-footer-nav {
+    justify-content: center;
+  }
+
+  .site-footer-aside {
+    width: 100%;
+  }
+
+  .site-footer-identity {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .site-footer-aside,
+  .site-footer-base {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .site-footer-inner {
+    container-type: inline-size;
+  }
+
+  .site-footer-social {
+    margin-inline: 0;
+  }
+
+  .site-footer-legal {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-inline: 0;
+    width: 100%;
+    gap: 0;
+  }
+
+  .site-footer .site-footer-legal-control {
+    justify-content: center;
+    text-align: center;
+  }
+
+  .footer-version {
+    gap: var(--space-1);
+  }
+}
+
+@container (width < 22rem) {
+  .site-footer-social {
+    width: 11rem;
+  }
 }
 
 /* The analytics choice is one dialog in two states.  Undecided, it is a
@@ -4780,11 +4805,9 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
    ground and the live outline pill; a past row keeps its title and body at
    full contrast and mutes only its date. */
 .steps-schedule {
-  --steps-gap: 0;
+  --steps-gap: var(--space-1);
 }
 
-/* No rule between rows: the badges and the spacing carry the rhythm
-   (owner: "too many stripes"). */
 .steps-schedule > .steps-item {
   border-radius: var(--radius-sm);
   padding: var(--space-3) var(--space-2);
@@ -4794,30 +4817,26 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
   background: var(--mint);
 }
 
-/* An unnumbered badge is the module's own disc -- the same lavender and ink
-   outline -- with a dot the height of the digit it stands in for: a point on
-   the timeline, not a step.  Left blank on the card colour it read as a
-   number that had failed to load (owner, 2026-12-11). */
 .steps-schedule .steps-badge:empty::before {
   background: currentColor;
   border-radius: 50%;
   content: "";
-  height: 0.6rem;
-  width: 0.6rem;
+  height: calc(var(--space-3) / 2);
+  width: calc(var(--space-3) / 2);
 }
 
 .steps-schedule .steps-title a {
-  align-items: center;
   color: var(--ink);
-  display: inline-flex;
+  display: block;
+  /* Balanced offset keeps the first line centered in the tap target. */
+  margin-block-start: calc((1lh - 2.75rem) / 2);
   min-height: 2.75rem;
+  padding-block-start: calc((2.75rem - 1lh) / 2);
   text-decoration: none;
+  width: fit-content;
 }
 
-.steps-schedule .steps-title a:hover,
-.steps-schedule .steps-title a:focus-visible,
-.steps-secondary a:hover,
-.steps-secondary a:focus-visible {
+:is(.steps-schedule .steps-title a, .steps-secondary a):is(:hover, :focus-visible) {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -4848,21 +4867,15 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
   color: var(--body-text);
 }
 
-.steps-status {
-  padding-top: var(--space-1);
+@media (min-width: 48rem) {
+  .steps-status {
+    padding-top: var(--space-1);
+  }
 }
 
-/* On a phone the schedule packs tighter: the 44px title/secondary tap
-   targets carry the touch floor, so row padding and status air shrink
-   instead of stretching archived timelines down the page (Neon P2#5). */
-@media (max-width: 47.99rem) {
-  .steps-schedule > .steps-item {
-    padding: var(--space-2) var(--space-2);
-    row-gap: 0;
-  }
-
-  .steps-schedule .steps-status {
-    padding-top: 0;
+@container steps (width < 36rem) {
+  .steps-schedule .steps-body + :is(.steps-next, .steps-when) {
+    margin-block-start: var(--space-1);
   }
 }
 

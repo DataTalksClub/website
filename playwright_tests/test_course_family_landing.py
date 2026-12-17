@@ -100,7 +100,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # The prerequisites answer "who it's for" in their own chapter,
         # after what the course teaches -- not a stage-card fact.
         expect(page.locator("#audience-heading")).to_have_text("Who it's for")
-        expect(page.locator(".family-audience")).to_contain_text("Good fit if")
+        expect(page.locator(".family-audience")).to_contain_text("Prerequisites")
         expect(page.locator(".family-audience")).to_contain_text(family.prerequisites)
         expect(page.locator(".family-prerequisites")).to_have_count(0)
         # The journey uses the shared three-stage cards include
@@ -321,6 +321,42 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
         "badges => badges.map((badge) => getComputedStyle(badge).backgroundColor)"
     )
     assert len(set(fills)) == 1
+    rows = program.locator(".steps-item").evaluate_all(
+        """items => items.map((item) => {
+            const badge = item.querySelector('.steps-badge');
+            const link = item.querySelector('.steps-title a');
+            const title = item.querySelector('.steps-title');
+            const body = item.querySelector('.steps-body');
+            const next = body && body.nextElementSibling;
+            const gapEl = next && (next.classList.contains('steps-next') ||
+                next.classList.contains('steps-when')) ? next : null;
+            const badgeRect = badge ? badge.getBoundingClientRect() : null;
+            const textEl = link || title;
+            let textRect = null;
+            if (textEl) {
+                const range = document.createRange();
+                range.selectNodeContents(textEl);
+                const rects = range.getClientRects();
+                textRect = rects.length ? rects[0] : textEl.getBoundingClientRect();
+            }
+            const delta = badgeRect && textRect ?
+                (badgeRect.top + badgeRect.height / 2) -
+                (textRect.top + textRect.height / 2) : null;
+            const linkHeight = link ? link.getBoundingClientRect().height : 44;
+            const dot = badge && badge.textContent.trim() === '' ?
+                parseFloat(getComputedStyle(badge, '::before').width) : null;
+            const gap = gapEl && body ?
+                gapEl.getBoundingClientRect().top - body.getBoundingClientRect().bottom : null;
+            return [delta, linkHeight, dot, gap];
+        })"""
+    )
+    for delta, link_height, dot, gap in rows:
+        assert abs(delta) < 3, f"badge/text centre delta {delta}"
+        assert link_height >= 44, f"link height {link_height}"
+        if dot is not None:
+            assert 0 < dot <= 7, f"dot width {dot}"
+        if width == 360 and gap is not None:
+            assert gap >= 7, f"gap {gap}"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     for row in range(program.locator(".steps-item").count()):
         box = program.locator(".steps-item").nth(row).bounding_box()

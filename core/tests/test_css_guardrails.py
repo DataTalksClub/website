@@ -67,13 +67,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "academy/templates/academy/_styles.html": 8,
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
-    # Mobile audit ad47e827 (2026-12-14): the schedule title link takes the
-    # same 44px tap-target block the family edition-row title link wears.
-    "core/static/core/css/course-family.css": 6,
+    "core/static/core/css/course-family.css": 5,
     "core/static/core/css/course-registration.css": 4,
-    # Mobile audit ad47e827 (2026-12-14): section-footer links and the
-    # schedule title link join the shared 44px inline-flex tap-target block.
-    "core/static/core/css/design-system.css": 37,
+    "core/static/core/css/design-system.css": 36,
     "core/static/core/css/embedded-homework.css": 4,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,

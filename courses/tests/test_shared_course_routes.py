@@ -29,6 +29,7 @@ from courses.services.course_context import (
 
 SHA = "a" * 40
 CHECKSUM = "b" * 64
+ARCHIVE_SHA = "c" * 40
 
 
 def provenance(content_id: str, path: str) -> dict[str, str]:
@@ -520,9 +521,19 @@ class LessonExternalLinkTests(SharedWorldTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, '<div class="lesson-video-block">')
 
-    def test_archived_delivery_notice_links_to_github_in_a_new_tab(self) -> None:
-        archive_sha = "c" * 40
-        archive_cohort = Cohort.objects.create(
+
+class ArchiveNoticeTests(SharedWorldTestCase):
+    """The archive notice follows what the page shows, not the enrollment alone.
+
+    A reader whose enrollment is a GitHub archive cohort reads today's module
+    like anyone else: the rail picks the newest current cohort's placement
+    for them, and the notice used to call that page an older delivery
+    (owner 2026-12-17).
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.archive_cohort = Cohort.objects.create(
             course=self.course,
             slug="llm-zoomcamp-2024",
             title="LLM Zoomcamp 2024",
@@ -535,23 +546,60 @@ class LessonExternalLinkTests(SharedWorldTestCase):
             archive_notice_path="cohorts/2024/README.md",
             archive_url=(
                 "https://github.com/DataTalksClub/llm-zoomcamp/blob/"
-                + archive_sha
+                + ARCHIVE_SHA
                 + "/cohorts/2024/README.md"
             ),
-            archive_commit_sha=archive_sha,
+            archive_commit_sha=ARCHIVE_SHA,
         )
-
         user = get_user_model().objects.create_user(username="archive-alumnus")
-        Enrollment.objects.create(student=user, course=archive_cohort)
+        Enrollment.objects.create(student=user, course=self.archive_cohort)
         self.client.force_login(user)
-        response = self.client.get(self.lesson_url())
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'href="' + archive_cohort.archive_url + '"')
-        self.assertContains(
-            response,
-            ('href="' + archive_cohort.archive_url + '" target="_blank" rel="noopener noreferrer"'),
-        )
+    def test_a_current_placement_on_the_page_leaves_no_archive_notice(self) -> None:
+        """The 2026 cohort places this module: the reader is on today's course."""
+
+        for url in (self.module_url(), self.lesson_url()):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["delivery_cohort"], self.archive_cohort)
+                # The homework the rail selects is the current cohort's, as for anyone.
+                self.assertEqual(response.context["rail_cohort"], self.cohort_2026)
+                self.assertEqual(response.context["rail_homework"], self.homework)
+                self.assertIsNone(response.context["archive_cohort"])
+                self.assertNotContains(response, 'id="delivery-heading"')
+                self.assertNotContains(response, self.archive_cohort.archive_url)
+
+    def test_without_a_current_placement_the_notice_keeps_the_archive_reachable(self) -> None:
+        """No current cohort places this module: the reader's archive is the way on."""
+
+        CohortSharedModule.objects.filter(cohort=self.cohort_2026).delete()
+        details_url = reverse("cohort", args=[self.course.slug, self.archive_cohort.identifier])
+
+        for url in (self.module_url(), self.lesson_url()):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                body = response.content.decode()
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(response.context["rail_cohort"])
+                self.assertEqual(response.context["archive_cohort"], self.archive_cohort)
+                self.assertContains(
+                    response, '<h2 id="delivery-heading">2024 course materials</h2>'
+                )
+                # One link to the year's lessons and code, in a new tab.
+                self.assertContains(
+                    response,
+                    (
+                        f'href="{self.archive_cohort.archive_url}" target="_blank" '
+                        'rel="noopener noreferrer">Lessons and code on GitHub</a>'
+                    ),
+                )
+                self.assertEqual(body.count(self.archive_cohort.archive_url), 1)
+                self.assertContains(response, f'href="{details_url}"')
+                self.assertNotIn("older delivery", body.lower())
+                self.assertNotIn("older curriculum", body.lower())
 
 
 class ModulePageCourseRailTests(SharedWorldTestCase):
