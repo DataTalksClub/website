@@ -143,9 +143,10 @@ always open and its summary is not drawn.
                   {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
                 {% endif %}
                 {% if rail_hw.due_date %}
-                  <span class="rail-unit-due">{% if rail_hw.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ rail_hw.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ rail_hw.due_date|user_timezone:request }}">{{ rail_hw.due_date|user_deadline:request }}</time></span>
-                  {% if rail_hw.state == "OP" and not rail_hw.is_scored %}
-                    <span class="time-left" data-deadline="{{ rail_hw.due_date|date:'c' }}" data-past-tone="muted"></span>
+                  {% if rail_hw.state == "OP" %}
+                    {% deadline rail_hw.due_date "due" stamp_class="rail-unit-due" countdown=True past_tone="muted" done=rail_hw.is_scored %}
+                  {% else %}
+                    {% deadline rail_hw.due_date "closed" stamp_class="rail-unit-due" %}
                   {% endif %}
                 {% endif %}
               </p>

@@ -8,7 +8,11 @@ from django.utils.html import escape
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime, format_user_timezone
+from accounts.services.timezones import (
+    SCHEDULE_DATETIME_FORMAT,
+    format_user_datetime,
+    format_user_timezone,
+)
 
 register = template.Library()
 
@@ -76,7 +80,45 @@ def user_deadline(value, user):
     "Mon 8 Nov 2021, 00:59": the cohort page's compact assignment rows put it
     on a quiet line under the title, in the viewer's timezone.
     """
-    return format_user_datetime(value, user, fmt="%a %-d %b %Y, %H:%M")
+    return format_user_datetime(value, user, fmt=SCHEDULE_DATETIME_FORMAT)
+
+
+@register.inclusion_tag("courses/_deadline.html", takes_context=True)
+def deadline(
+    context,
+    due=None,
+    label="",
+    *,
+    stamp_class="",
+    countdown=False,
+    done=False,
+    inline=False,
+    past_tone="",
+    note=False,
+    note_class="",
+    part="",
+):
+    """Draw one deadline line with the shared ``courses/_deadline.html`` partial.
+
+    ``{% deadline homework.due_date "Due" countdown=True %}`` writes the date in
+    the schedule form, in the viewer's timezone, with the live countdown; the
+    partial documents every option.  ``part="note"`` and ``part="note_line"``
+    write only the timezone note and take no date.
+    """
+
+    return {
+        "request": context.get("request"),
+        "due": due,
+        "label": label,
+        "stamp_class": stamp_class,
+        "countdown": countdown,
+        "done": done,
+        "inline": inline,
+        "past_tone": past_tone,
+        "note": note,
+        "note_class": note_class,
+        "part": part,
+    }
 
 
 @register.filter

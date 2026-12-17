@@ -7,6 +7,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from courses.course_state import course_date
 from courses.models import Cohort, CourseRegistration, Enrollment, RegistrationCampaign
 from courses.registration_confirmation import confirm_registration_by_token
 from courses.services import cross_sell
@@ -139,6 +140,18 @@ class SuccessPageTests(CrossSellBase):
         self.assertNotContains(response, "What to do next")
         names = [call.args[0] for call in event.call_args_list]
         self.assertIn("cross_sell.impression", names)
+
+    def test_success_page_writes_start_dates_in_the_course_date_form(self):
+        """The done screen writes dates the way the course pages do ("Mon 18 Jan 2027")."""
+        own_start = timezone.localdate() + datetime.timedelta(days=45)
+        Cohort.objects.filter(pk=self.course.pk).update(start_date=own_start)
+
+        self.register()
+        CourseRegistration.objects.filter(campaign=self.campaign).update(email_confirmed=True)
+        response = self.client.get(self.campaign_url())
+
+        self.assertContains(response, f"The course starts on {course_date(own_start)}.")
+        self.assertContains(response, f"(starts {course_date(self.ml.current_course.start_date)})")
 
     def test_application_courses_are_not_listed(self):
         RegistrationCampaign.objects.filter(pk=self.ml.pk).update(requires_approval=True)

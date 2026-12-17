@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs project_gallery %}
+{% load breadcrumbs project_gallery static custom_filters %}
 {% block document_title %}
   {{ project.title }} statistics — {{ course.title }} — DataTalks.Club
 {% endblock %}
@@ -240,7 +240,7 @@
     <h1 id="project-stats-heading">{{ project.title }} statistics</h1>
     <div class="stats-meta">
       <span class="status-pill status-pill-mint">Completed project</span>
-      <span class="mono-note">Updated <span class="local-date" data-timestamp="{{ stats.last_calculated|date:'U' }}">{{ stats.last_calculated|date:"j F Y, H:i" }}</span></span>
+      <span class="mono-note">Updated <time datetime="{{ stats.last_calculated|date:'c' }}" data-local-deadline="schedule" title="{{ stats.last_calculated|user_timezone:request }}">{{ stats.last_calculated|user_deadline:request }}</time></span>
     </div>
     <div class="stats-actions">
       {% url 'cohort_project' course.course.slug course.identifier project.slug as stats_project_url %}
@@ -332,4 +332,9 @@
       {% endfor %}
     </div>
   </section>
+{% endblock %}
+
+{% block extra_js %}
+  {# Repaints the "Updated" time in the reader's own timezone, like every deadline. #}
+  <script src="{% static 'time_left.js' %}"></script>
 {% endblock %}

@@ -1,0 +1,33 @@
+{% load custom_filters %}{% comment %}
+  One deadline line, the same on every page a learner reads a deadline on:
+
+      Due Tue 15 Dec 2026, 00:59 · 3 days left   in your account timezone
+
+  The instant is written once, in the schedule form ("Tue 15 Dec 2026, 00:59",
+  `user_deadline`) and in the viewer's timezone; `time_left.js` repaints it in
+  the browser's zone when the account has none saved, and fills the countdown.
+  The page loads `time_left.js` itself.
+
+  Pages draw it with the `deadline` tag (`custom_filters`), which passes
+  exactly these values and nothing else of the page's context:
+
+      deadline homework.due_date "Due" countdown=True done=homework.is_scored
+
+  due              the deadline (an aware datetime); required for the stamp
+  label            the word before the date ("Due", "Closed", "Peer review due")
+  stamp_class      the stamp's class (default "deadline-stamp")
+  countdown        True adds the live "N days left" node after the stamp
+  done             with countdown: a truthy value (a scored homework) drops it
+  inline           True draws the countdown on the stamp's line ("time-left--inline")
+  past_tone        "muted": a passed deadline reads quiet, not bold
+  note             True adds the short "in your account timezone" note, linking a
+                   signed-in learner to the setting that changes it
+  note_class       the note's class
+  part             "note": only that short note (a page that puts its status
+                   pill between the date and the note);
+                   "note_line": the sentence "Deadlines are shown in your
+                   account timezone." under a list of deadlines
+
+  Nothing is written before the first tag or between the pieces, so the line
+  can sit inside a sentence.
+{% endcomment %}{% if part == "note_line" %}<p class="schedule-timezone-note" data-deadline-timezone-note>{% if request.user.is_authenticated %}Deadlines are shown in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.{% else %}Deadlines are shown in your timezone.{% endif %}</p>{% else %}{% if part != "note" %}<span class="{{ stamp_class|default:'deadline-stamp' }}">{% if label %}{{ label }} {% endif %}<time datetime="{{ due|date:'c' }}" data-local-deadline="schedule" title="{{ due|user_timezone:request }}">{{ due|user_deadline:request }}<span class="sr-only"> ({{ due|user_timezone:request }})</span></time></span>{% if countdown and not done %} <span class="time-left{% if inline %} time-left--inline{% endif %}" data-deadline="{{ due|date:'c' }}"{% if past_tone %} data-past-tone="{{ past_tone }}"{% endif %}></span>{% endif %}{% endif %}{% if note or part == "note" %}{% if part != "note" %} {% endif %}{% if request.user.is_authenticated %}<span{% if note_class %} class="{{ note_class }}"{% endif %} title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>{% else %}<span{% if note_class %} class="{{ note_class }}"{% endif %} title="Deadlines are shown in your timezone.">in your timezone</span>{% endif %}{% endif %}{% endif %}

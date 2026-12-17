@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs custom_filters %}
+{% load breadcrumbs custom_filters static %}
 {% comment %}
   The peer evaluations a learner owes for one project, on the design system
   (issue #179).
@@ -39,6 +39,21 @@
     color: var(--ink);
     font-size: 1.6rem;
   }
+
+  /* The peer-review deadline under the title: the date in ink, the countdown
+     and the timezone note beside it, wrapping as one line of facts. */
+  .review-deadline {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .review-deadline .deadline-stamp {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
 {% endblock %}
 
 {% block breadcrumb_trail %}
@@ -50,6 +65,20 @@
   <div class="project-head">
     <h1>{{ project.title }} peer reviews</h1>
     <p class="project-lede">{{ course_family.title }} · {{ course.identifier }}</p>
+    {% comment %}
+      The date the reviews are due, where the learner picks which one to do
+      next; it was only inside each review form.  Past the deadline it stays
+      as the date the window closed, without a countdown.
+    {% endcomment %}
+    {% if project.state == "PR" %}
+      <p class="project-lede review-deadline" data-testid="review-deadline">
+        {% if eval_closed %}
+          {% deadline project.peer_review_due_date "Peer review closed" note=True note_class="mono-note" %}
+        {% else %}
+          {% deadline project.peer_review_due_date "Peer review due" countdown=True inline=True note=True note_class="mono-note" %}
+        {% endif %}
+      </p>
+    {% endif %}
     <div class="project-toolbar">
       {% if user.is_staff %}
       {% url 'cohort_project_submissions' course.course.slug course.identifier project.slug as eval_submissions_url %}
@@ -166,4 +195,8 @@
       </section>
     {% endif %}
   {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{% static 'time_left.js' %}"></script>
 {% endblock %}

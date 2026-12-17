@@ -60,7 +60,7 @@
     </p>
   {% else %}
     <p class="registration-note">
-      {% if registration_start_date %}The course starts on {% if registration_requires_approval %}{{ registration_start_date|date:"F j, Y" }}{% else %}{{ registration_start_date|course_date }}{% endif %}. {% endif %}We’ll email you course updates.
+      {% if registration_start_date %}The course starts on {{ registration_start_date|course_date }}. {% endif %}We’ll email you course updates.
     </p>
   {% endif %}
   {% if registration_signed_in_elsewhere %}
@@ -99,7 +99,7 @@
   {% if registration_also_open %}
     <p class="registration-fineprint registration-also-open" data-registration-also-open>
       Also open for registration:
-      {% for item in registration_also_open %}<a href="{{ item.url }}">{{ item.campaign.title }}</a> (starts {{ item.start_date|date:"M j" }}){% if not forloop.last %} · {% endif %}{% endfor %}
+      {% for item in registration_also_open %}<a href="{{ item.url }}">{{ item.campaign.title }}</a> (starts {{ item.start_date|course_date }}){% if not forloop.last %} · {% endif %}{% endfor %}
     </p>
   {% endif %}
 </div>

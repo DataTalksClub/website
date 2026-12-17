@@ -312,8 +312,13 @@
         {% include "core/_member_home_events.html" %}
       {% elif member_home_state == "state_2" %}
         {% include "core/_member_home_unconfirmed.html" %}
-        {% include "core/_member_home_your_courses.html" %}
+        {% comment %}
+          What is due leads the member's courses (audit 2026-12-17: on a phone
+          "Due soon" started two screens down, under the whole course list).
+          The section renders only when something is due in the next 14 days.
+        {% endcomment %}
         {% include "core/_member_home_due_soon.html" %}
+        {% include "core/_member_home_your_courses.html" %}
         {% if checklist_complete %}
           {% include "core/_member_home_checklist.html" %}
         {% endif %}

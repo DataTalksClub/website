@@ -1926,6 +1926,18 @@ line, three bullets, one action. Past cohorts are one row of year
 component. Course pages write dates one way, "Mon 18 Jan 2027" (`course_dates`
 template filters `course_date` and `intcomma`).
 
+A deadline is written one way too, "Tue 15 Dec 2026, 00:59", in the viewer's
+timezone, and drawn by one partial: `courses/_deadline.html` through the
+`{% deadline %}` tag (`custom_filters`), e.g.
+`{% deadline homework.due_date "Due" countdown=True %}`. It writes the label, the
+date, the live "N days left" (`time_left.js`, loaded by the page) and, with
+`note=True`, the "in your account timezone" note that links to the setting;
+`{% deadline part="note_line" %}` is the sentence form under a list of deadlines.
+A learner page never formats a deadline with `|date` or `user_datetime`, and never
+hand-writes the `<time data-local-deadline>` markup. A project in peer review
+shows the peer-review deadline (project hero and review list), not the passed
+submission deadline.
+
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
 application pills as plain `.chip`, the registered count, the one state line and the

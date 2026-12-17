@@ -235,12 +235,17 @@
     The homework page's facts line, word for word: the deadline in the site's
     schedule voice, the live countdown, the learner's status pill and the
     timezone note on one line; the instructions and criteria as small links
-    below it.
+    below it.  The date is the one the learner can still act on: the
+    submission deadline, and the peer-review deadline once the project is in
+    peer review (the closed notice below keeps the submission date).
   {% endcomment %}
   <p class="submission-meta" data-testid="project-meta">
-    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}" data-local-deadline="schedule" title="{{ project.submission_due_date|user_timezone:request }}">{{ project.submission_due_date|user_deadline:request }}<span class="sr-only"> ({{ project.submission_due_date|user_timezone:request }})</span></time></span>
-    {% if project.state == "CS" %}
-      <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
+    {% if project.state == "PR" %}
+      {% deadline project.peer_review_due_date "Peer review due" stamp_class="submission-meta-due" countdown=True %}
+    {% elif project.state == "CS" %}
+      {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" countdown=True %}
+    {% else %}
+      {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" %}
     {% endif %}
     {% if is_authenticated %}
       {% if has_submission %}
@@ -248,10 +253,8 @@
       {% else %}
         <span class="status-pill status-pill-wait">Not submitted</span>
       {% endif %}
-      <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
-    {% else %}
-      <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
+    {% deadline part="note" note_class="submission-meta-note" %}
   </p>
   {% if has_attempt_criteria %}
     <div class="submission-meta-links">
@@ -281,8 +284,14 @@
     <div class="project-toolbar">
       {% if course.course %}
         {% url 'cohort_project_statistics' course.course.slug course.identifier project.slug as project_statistics_url %}
+        {% url 'cohort_project_results' course.course.slug course.identifier project.slug as project_results_url %}
       {% else %}
         {% url 'cohort_project_statistics' course.slug project.slug as project_statistics_url %}
+        {% url 'project_results' course.slug project.slug as project_results_url %}
+      {% endif %}
+      {% comment %}A learner who submitted came back for the outcome: their results lead, the cohort statistics follow.{% endcomment %}
+      {% if has_submission %}
+        {% include "core/_button.html" with href=project_results_url label="See your results" variant="primary" compact=True %}
       {% endif %}
       {% include "core/_button.html" with href=project_statistics_url label="Project statistics" variant="subtle" compact=True %}
     </div>

@@ -7,7 +7,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.utils import timezone
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime
+from accounts.services.timezones import SCHEDULE_DATETIME_FORMAT, format_user_datetime
 from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign, User
 from courses.models.project import (
@@ -143,7 +143,8 @@ def project_timing_context(project: Project, request) -> dict[str, bool | str]:
     deadline_passed = project.submission_due_date <= now
     not_open_yet = project.state == ProjectState.CLOSED.value and not deadline_passed
     closed_title = (
-        f"Submissions closed on {format_user_datetime(closing_time, request)}"
+        "Submissions closed on "
+        + format_user_datetime(closing_time, request, fmt=SCHEDULE_DATETIME_FORMAT)
         if closing_time <= now
         else "Submissions are closed"
     )

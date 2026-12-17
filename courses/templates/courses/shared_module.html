@@ -303,7 +303,7 @@
                 · {{ syllabus.total_minutes|minutes_label }}
               {% endif %}
               {% if rail_homework and rail_homework.due_date and not rail_self_paced %}
-                · <span class="deadline-stamp">homework {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ rail_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ rail_homework.due_date|user_timezone:request }}">{{ rail_homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ rail_homework.due_date|user_timezone:request }})</span></time></span>{% if rail_homework.state == "OP" and not rail_homework.is_scored %} <span class="time-left time-left--inline" data-deadline="{{ rail_homework.due_date|date:'c' }}"></span>{% endif %}
+                · {% if rail_homework.state == "OP" %}{% deadline rail_homework.due_date "homework due" countdown=True inline=True done=rail_homework.is_scored %}{% else %}{% deadline rail_homework.due_date "homework closed" %}{% endif %}
               {% endif %}
             </p>
             {% if user.is_authenticated and lessons %}
@@ -437,7 +437,7 @@
                         <span class="status-pill status-pill-wait">Closed</span>
                       {% endif %}
                       <p class="mono-note">
-                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · <span class="deadline-stamp">{% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ rail_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ rail_homework.due_date|user_timezone:request }}">{{ rail_homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ rail_homework.due_date|user_timezone:request }})</span></time></span>{% if rail_homework.state == "OP" and not rail_homework.is_scored %} <span class="time-left time-left--inline" data-deadline="{{ rail_homework.due_date|date:'c' }}"></span>{% endif %}{% endif %}
+                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · {% if rail_homework.state == "OP" %}{% deadline rail_homework.due_date "due" countdown=True inline=True done=rail_homework.is_scored %}{% else %}{% deadline rail_homework.due_date "closed" %}{% endif %}{% endif %}
                       </p>
                     {% endif %}
                   </article>
@@ -449,22 +449,16 @@
                       <span class="status-pill {{ row.pill }}">{{ row.status }}</span>
                     {% endif %}
                     {% if row.project.state == "PR" and row.project.peer_review_due_date %}
-                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · <span class="deadline-stamp">peer review due <time datetime="{{ row.project.peer_review_due_date|date:'c' }}" data-local-deadline="schedule" title="{{ row.project.peer_review_due_date|user_timezone:request }}">{{ row.project.peer_review_due_date|user_deadline:request }}<span class="sr-only"> ({{ row.project.peer_review_due_date|user_timezone:request }})</span></time></span> <span class="time-left time-left--inline" data-deadline="{{ row.project.peer_review_due_date|date:'c' }}"></span></p>
+                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · {% deadline row.project.peer_review_due_date "peer review due" countdown=True inline=True %}</p>
                     {% elif row.project.submission_due_date %}
-                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · <span class="deadline-stamp">{% if row.project.state == "CO" %}closed{% else %}submit by{% endif %} <time datetime="{{ row.project.submission_due_date|date:'c' }}" data-local-deadline="schedule" title="{{ row.project.submission_due_date|user_timezone:request }}">{{ row.project.submission_due_date|user_deadline:request }}<span class="sr-only"> ({{ row.project.submission_due_date|user_timezone:request }})</span></time></span>{% if row.project.state == "CS" %} <span class="time-left time-left--inline" data-deadline="{{ row.project.submission_due_date|date:'c' }}"></span>{% endif %}</p>
+                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · {% if row.project.state == "CS" %}{% deadline row.project.submission_due_date "submit by" countdown=True inline=True %}{% elif row.project.state == "CO" %}{% deadline row.project.submission_due_date "closed" %}{% else %}{% deadline row.project.submission_due_date "submit by" %}{% endif %}</p>
                     {% endif %}
                   </article>
                 {% endfor %}
               </div>
               {% if not rail_self_paced %}
                 {% if rail_homework and rail_homework.due_date or project_rows %}
-                  <p class="schedule-timezone-note">
-                    {% if user.is_authenticated %}
-                      Deadlines are shown in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
-                    {% else %}
-                      Deadlines are shown in your timezone.
-                    {% endif %}
-                  </p>
+                  {% deadline part="note_line" %}
                 {% endif %}
               {% endif %}
             </section>

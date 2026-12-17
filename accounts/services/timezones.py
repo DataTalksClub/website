@@ -10,6 +10,8 @@ from django.utils import timezone
 
 DEFAULT_TIMEZONE = "UTC"
 DEFAULT_USER_DATETIME_FORMAT = "%-d %B %Y (%a), %H:%M"
+#: The one form a deadline is written in on the site: "Tue 15 Dec 2026, 00:59".
+SCHEDULE_DATETIME_FORMAT = "%a %-d %b %Y, %H:%M"
 EMAIL_DEADLINE_DATETIME_FORMAT = "%A, %-d %B %Y, %H:%M"
 
 

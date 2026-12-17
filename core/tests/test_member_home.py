@@ -17,7 +17,9 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.services.timezones import SCHEDULE_DATETIME_FORMAT, format_user_datetime
 from courses.course_page_content import course_modules, submission_progress
+from courses.course_state import course_date
 from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
@@ -286,6 +288,87 @@ class MemberHomeStateTests(TestCase):
         body = self.client.get(reverse("home")).content.decode()
         self.assertNotIn("Next deadline", body)
 
+    def _two_active_cohorts_with_deadlines(self, *, first_due, second_due):
+        self.member.preferred_timezone = "Europe/Berlin"
+        self.member.save(update_fields=["preferred_timezone"])
+        for slug, title, due in (
+            ("ml-zoomcamp", "ML Zoomcamp", first_due),
+            ("de-zoomcamp", "DE Zoomcamp", second_due),
+        ):
+            cohort = _module_cohort(slug=slug, year=2026, title=title)
+            Enrollment.objects.create(student=self.member, course=cohort)
+            Homework.objects.filter(course=cohort).update(
+                state=HomeworkState.OPEN.value, due_date=due
+            )
+
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
+    def test_deadlines_are_written_in_the_schedule_form_in_the_members_timezone(self):
+        """One instant, one form: the home writes a deadline the way the course pages do."""
+        now = timezone.now().replace(minute=0, second=0, microsecond=0)
+        due = now + timedelta(days=3)
+        self._two_active_cohorts_with_deadlines(first_due=due, second_due=due)
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        expected = format_user_datetime(due, self.member, fmt=SCHEDULE_DATETIME_FORMAT)
+        self.assertIn("Due soon", body)
+        # Both the "Due soon" rows and the course rows' "Next deadline".
+        self.assertGreaterEqual(body.count(f">{expected}<"), 4)
+        self.assertIn('<span class="deadline-stamp">Next deadline <time datetime="', body)
+        self.assertIn('title="GMT+01:00 Europe/Berlin"', body)
+        self.assertIn('data-local-deadline="schedule"', body)
+        # The long form ("20 December 2026 (Sun), 21:00") is gone from the page.
+        self.assertNotIn('data-local-deadline="datetime"', body)
+        self.assertNotIn(format_user_datetime(due, self.member), body)
+
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
+    def test_due_soon_leads_the_course_list_and_names_the_timezone_once(self):
+        due = timezone.now() + timedelta(days=3)
+        self._two_active_cohorts_with_deadlines(first_due=due, second_due=due)
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        self.assertLess(
+            body.index('id="due-soon-heading"'), body.index('id="your-courses-heading"')
+        )
+        self.assertEqual(body.count("data-deadline-timezone-note"), 1)
+        note = body.index("data-deadline-timezone-note")
+        self.assertLess(note, body.index('id="your-courses-heading"'))
+        self.assertIn(
+            'Deadlines are shown in your <a class="band-link" '
+            'href="/accounts/settings/#display-preferences-section">account timezone</a>.',
+            body,
+        )
+
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
+    def test_one_course_names_the_timezone_under_the_course_list(self):
+        """With one active cohort there is no "Due soon"; the row's deadline still
+        says which timezone it is in."""
+        cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        Homework.objects.filter(course=cohort).update(
+            state=HomeworkState.OPEN.value, due_date=timezone.now() + timedelta(days=3)
+        )
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        self.assertNotIn("Due soon", body)
+        self.assertIn("Next deadline", body)
+        self.assertEqual(body.count("data-deadline-timezone-note"), 1)
+        self.assertGreater(
+            body.index("data-deadline-timezone-note"), body.index('id="your-courses-heading"')
+        )
+
+    def test_no_deadline_means_no_timezone_note(self):
+        cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        Homework.objects.filter(course=cohort).update(state=HomeworkState.CLOSED.value)
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        self.assertIn("Your courses", body)
+        self.assertNotIn("data-deadline-timezone-note", body)
+
     def test_course_rows_are_list_rows_that_do_not_move_on_hover(self):
         """A course row is a list row, not a card: the whole row stays a link
         with its arrow, but hover never shifts or lifts it, and the countdown
@@ -344,7 +427,9 @@ class MemberHomeStateTests(TestCase):
         body = self.client.get(reverse("home")).content.decode()
 
         self.assertIn("Sooner Zoomcamp", body)
-        self.assertIn(f"Starts {date_filter(sooner.start_date)}", body)
+        # The course pages' one date form ("Mon 18 Jan 2027"), not the locale default.
+        self.assertIn(f"Starts {course_date(sooner.start_date)}", body)
+        self.assertNotIn(f"Starts {date_filter(sooner.start_date)}", body)
         self.assertNotIn("modules submitted", body)
         self.assertNotIn("Next deadline", body)
 

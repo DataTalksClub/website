@@ -2159,6 +2159,11 @@ def _member_context(request) -> dict:
         "course_applications": applications,
         "due_soon": due_soon,
         "show_due_soon": len(active_cards) >= 2,
+        # A course row that prints a "Next deadline" needs the timezone named
+        # once under the list, unless the "Due soon" section already says it.
+        "course_deadline_note": any(
+            card.next_deadline and not card.self_paced for card in active_cards
+        ),
         "discover_cards": discover,
         "discover_heading": (
             "Courses you can join today" if state == "state_1" else "More free courses"

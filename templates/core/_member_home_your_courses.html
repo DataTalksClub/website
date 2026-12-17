@@ -1,4 +1,4 @@
-{% load custom_filters %}
+{% load custom_filters course_dates %}
 {% comment %}
   "Your courses" (§5, state 2): one full-width row per active or upcoming
   cohort, between the row-list's rules.  The whole row is the link (the
@@ -67,17 +67,19 @@
               {% endif %}
             {% elif card.kind == "upcoming" %}
               <p class="mono-note">
-                Starts {{ card.cohort.start_date|date }} · Materials aren't published yet. We'll email you when the course opens.
+                Starts {{ card.cohort.start_date|course_date }} · Materials aren't published yet. We'll email you when the course opens.
               </p>
             {% elif card.progress or card.next_deadline %}
               <p class="mono-note">
-                {% if card.progress %}{{ card.progress.submitted }} of {{ card.progress.total }} modules submitted{% endif %}{% if card.progress and card.next_deadline %} · {% endif %}{% if card.next_deadline %}<span class="deadline-stamp">Next deadline <time datetime="{{ card.next_deadline.due|date:'c' }}" data-local-deadline="datetime" title="{{ card.next_deadline.due|user_timezone:request }}">{{ card.next_deadline.due|user_datetime:request }}</time></span> <span class="time-left time-left--inline" data-deadline="{{ card.next_deadline.due|date:"c" }}" data-past-tone="muted"></span>{% endif %}
+                {% if card.progress %}{{ card.progress.submitted }} of {{ card.progress.total }} modules submitted{% endif %}{% if card.progress and card.next_deadline %} · {% endif %}{% if card.next_deadline %}{% deadline card.next_deadline.due "Next deadline" countdown=True inline=True past_tone="muted" %}{% endif %}
               </p>
             {% endif %}
           </div>
         </article>
       {% endfor %}
     </div>
+    {% comment %}The timezone of the rows' "Next deadline", said once on the page: here unless "Due soon" above says it.{% endcomment %}
+    {% if course_deadline_note %}{% if not show_due_soon or not due_soon %}{% deadline part="note_line" %}{% endif %}{% endif %}
     {% endif %}
     {% if course_applications %}
       <h3 class="your-application-heading" id="your-applications-heading">Applications</h3>

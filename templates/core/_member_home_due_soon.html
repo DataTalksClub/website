@@ -2,7 +2,8 @@
 {% comment %}
   "Due soon" (§5, state 2): every actionable deadline in the next 14 days
   across active cohorts, only shown with two or more active cohorts —
-  with one, the card's own deadline row already says it.
+  with one, the card's own deadline row already says it.  It sits above
+  "Your courses", and names the timezone its dates are in once, under the list.
 {% endcomment %}
 {% if show_due_soon and due_soon %}
   <section class="member-home-section" aria-labelledby="due-soon-heading">
@@ -19,11 +20,11 @@
             <p class="mono-note">{{ item.cohort_title }}</p>
           </div>
           <div>
-            <span class="deadline-stamp"><time datetime="{{ item.due|date:'c' }}" data-local-deadline="datetime" title="{{ item.due|user_timezone:request }}">{{ item.due|user_datetime:request }}</time></span>
-            <span class="time-left time-left--inline" data-deadline="{{ item.due|date:"c" }}" data-past-tone="muted"></span>
+            {% deadline item.due countdown=True inline=True past_tone="muted" %}
           </div>
         </div>
       {% endfor %}
     </div>
+    {% deadline part="note_line" %}
   </section>
 {% endif %}

@@ -204,7 +204,7 @@
                   <h3>{{ module.terminal_homework.title }}</h3>
                   {% if module.terminal_homework.due_date %}
                     <p>
-                      <span class="deadline-stamp">{% if module.terminal_homework.state == "OP" %}Due{% else %}Closed{% endif %} <time datetime="{{ module.terminal_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ module.terminal_homework.due_date|user_timezone:request }}">{{ module.terminal_homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ module.terminal_homework.due_date|user_timezone:request }})</span></time></span>{% if module.terminal_homework.state == "OP" and not module.terminal_homework.is_scored %} <span class="time-left time-left--inline" data-deadline="{{ module.terminal_homework.due_date|date:'c' }}"></span>{% endif %}
+                      {% if module.terminal_homework.state == "OP" %}{% deadline module.terminal_homework.due_date "Due" countdown=True inline=True done=module.terminal_homework.is_scored %}{% else %}{% deadline module.terminal_homework.due_date "Closed" %}{% endif %}
                     </p>
                   {% else %}
                     <p>Complete the homework after working through the lessons.</p>

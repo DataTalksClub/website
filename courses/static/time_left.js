@@ -366,6 +366,14 @@
 
   function init() {
     var timezoneName = resolveViewerTimezone();
+    // The shared project form (community-base package) has no viewer timezone
+    // and prints its "Last saved at" time in UTC.  Its <time> carries the
+    // instant, so it is repainted here like a deadline, in the viewer's zone.
+    document.querySelectorAll('[data-project-status] time[datetime]').forEach(function(el) {
+      if (!el.hasAttribute('data-local-deadline')) {
+        el.setAttribute('data-local-deadline', 'schedule');
+      }
+    });
     var localDeadlines = document.querySelectorAll('[data-local-deadline]');
     localDeadlines.forEach(function(el) {
       renderLocalDeadline(el, timezoneName);
