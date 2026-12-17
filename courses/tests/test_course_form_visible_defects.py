@@ -29,3 +29,16 @@ class CoursePageVisibleDefectTests(SimpleTestCase):
         group = declarations_for(_source("homework/homework.html"), ".field-group")
         for declaration in ("border: 0", "margin: 0", "min-width: 0", "padding: 0"):
             self.assertIn(declaration, group)
+
+    def test_the_statistics_tables_fit_a_phone_column(self) -> None:
+        source = _source("homework/stats.html")
+        narrow = source[source.index("@media (max-width: 47.99rem)") :]
+        narrow = narrow[: narrow.index("{% endblock %}")]
+        # Tighter column gaps and a wrapping metric name keep all seven columns
+        # in view; the keyboard-reachable scroll frame stays as the fallback.
+        self.assertRegex(
+            narrow,
+            r"\.stats-table th,\s*\.stats-table td \{\s*padding-inline-end: var\(--space-1\);",
+        )
+        self.assertRegex(narrow, r"\.stats-table tbody th \{\s*white-space: normal;")
+        self.assertEqual(len(re.findall(r'class="stats-scroll"\s+tabindex="0"', source)), 3)

@@ -239,10 +239,27 @@
 
       /* Reshape rather than reflow: the headline tiles keep two columns with a
          full-width odd tile via `.stat-tiles-row`, and the option share drops
-         its trailing count column under the bar. */
+         its trailing count column under the bar.  The distribution tables
+         close their column gaps and let the metric name wrap, so all seven
+         columns sit inside a phone's column: before, Average, Q3 and Max were
+         cut off with nothing to say the frame scrolls.  The scroll frame
+         stays as the fallback for a narrower screen or a longer figure. */
       @media (max-width: 47.99rem) {
         .stats-table-card {
           padding: var(--space-2) var(--space-3);
+        }
+
+        .stats-table {
+          font-size: var(--text-sm);
+        }
+
+        .stats-table th,
+        .stats-table td {
+          padding-inline-end: var(--space-1);
+        }
+
+        .stats-table tbody th {
+          white-space: normal;
         }
 
         .stats-option-share {
