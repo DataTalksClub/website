@@ -2,8 +2,8 @@
 
 Every ``dtc slack`` command goes through here. ``applications`` and ``whoami``
 pick their credential (an explicit ``DTC_TOKEN``, then the Slack reviewer
-profile, then the default profile); ``recover`` and ``reconcile`` keep the
-credential of the other ``dtc`` commands. All of them turn the server's exact
+profile, then the default profile); ``recover`` uses its own profile and
+``reconcile`` uses the ordinary CLI profile. All turn the server's exact
 ``permission_denied`` into the authorized way forward. A network or edge
 failure is never read as an authorization answer.
 """
@@ -33,6 +33,7 @@ from dtc_cli.config import (
     SLACK_REVIEWER_PURPOSE,
     ConfigError,
     profile_path,
+    read_profile,
     read_slack_profiles,
     resolve_credentials,
     slack_origin,
@@ -50,7 +51,11 @@ LIST_SCOPE = "slack.applications.list"
 LIST_PATH = "/api/v1/admin/slack/applications"
 REVIEW_PERMISSION = "slack_access.review_applications"
 STUDIO_ACCESS = "core.access_studio"
-_KIND_LABEL = {"reviewer": " (Slack reviewer profile)", "default": " (default profile)"}
+_KIND_LABEL = {
+    "reviewer": " (Slack reviewer profile)",
+    "recovery": " (Slack recovery profile)",
+    "default": " (default profile)",
+}
 _NOT_A_DECISION = (
     "This is a network or edge (CloudFront/WAF) failure, not an authorization "
     "decision: do not change credentials for it. Retry, or set DTC_URL if this "
@@ -107,9 +112,10 @@ def _fits(data: dict[str, str], origin: str) -> bool:
 
 def _select(url: str | None) -> SlackProfile:
     default_path, reviewer_path = profile_path(), slack_reviewer_profile_path()
-    default, reviewer = read_slack_profiles()
-    origin = slack_origin(url, default, reviewer)
     token = os.getenv("DTC_TOKEN")
+    default = read_profile()
+    reviewer = {} if token else read_profile(reviewer_path)
+    origin = slack_origin(url, reviewer, default)
     if token:
         return SlackProfile(Credential(origin, "DTC_TOKEN", "token"), DtcClient(origin, token))
     if _fits(reviewer, origin):
@@ -140,7 +146,7 @@ def slack_profile(url: str | None = None) -> SlackProfile:
 
 
 def operator_profile(url: str | None = None) -> SlackProfile:
-    """The credential ``recover`` and ``reconcile`` use.
+    """The credential ``reconcile`` uses.
 
     It is the one every other ``dtc`` command uses.
     """
@@ -162,15 +168,7 @@ def _sign_in(scope: str, credential: Credential) -> list[str]:
     if credential.kind == "token":
         lines.append("DTC_TOKEN is set and is used before any saved profile; unset it to use one.")
     if scope.startswith("slack.invite_recovery."):
-        lines.append(
-            "The recovery credential comes from its own device, saved to its own file: "
-            f"DTC_PROFILE_PATH=<recovery file> dtc login --url {origin} "
-            f'--label "{RECOVERY_DEVICE_LABEL}"'
-        )
-        lines.append(
-            "Approve that device in the browser, then run this command with "
-            "DTC_PROFILE_PATH=<recovery file>."
-        )
+        lines.append(f"To sign in for invite recovery: dtc slack recover login --url {origin}")
     elif scope.startswith("slack.reconciliation."):
         lines.append(
             f"No device login carries {scope}. Sign in with a credential issued for it, "
@@ -245,7 +243,12 @@ def describe_refusal(
     else:
         lines = [line]
     if unsaved:
-        lines.append("Nothing was saved; run 'dtc slack login' again once this is resolved.")
+        command = (
+            "dtc slack recover login"
+            if scope.startswith("slack.invite_recovery.")
+            else "dtc slack login"
+        )
+        lines.append(f"Nothing was saved; run '{command}' again once this is resolved.")
     return "\n".join(lines)
 
 
@@ -300,7 +303,7 @@ def _same_file(left: Path, right: Path) -> bool:
 def _sign_in_target(url: str | None) -> tuple[str, Path]:
     """The origin to sign in to and the separate file the credential is saved to."""
     default, reviewer = read_slack_profiles()
-    origin = slack_origin(url, default, reviewer)
+    origin = slack_origin(url, reviewer, default)
     path = slack_reviewer_profile_path()
     if _same_file(path, profile_path()):
         raise ConfigError(

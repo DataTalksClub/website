@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from dtc_cli.config import ConfigError, resolve_credentials
+from dtc_cli.config import DEFAULT_URL, ConfigError, resolve_credentials
 
 
 class APIError(RuntimeError):
@@ -23,11 +23,13 @@ class APIError(RuntimeError):
         status_code: int | None = None,
         code: str = "",
         request_id: str = "",
+        detail: str = "",
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.request_id = request_id
+        self.detail = detail
 
 
 class EdgeBlockedError(APIError):
@@ -42,11 +44,12 @@ class PermissionDeniedError(APIError):
     """The server's exact ``permission_denied``: a scope or a permission is missing."""
 
 
-def _error(response: httpx.Response, message: str, *, code: str, request_id: str = "") -> APIError:
+def _error(
+    response: httpx.Response, message: str, *, code: str, request_id: str = "", detail: str = ""
+) -> APIError:
     status = response.status_code
-    if status == 403 and code == "permission_denied":
-        return PermissionDeniedError(message, status_code=status, code=code, request_id=request_id)
-    return APIError(message, status_code=status, code=code, request_id=request_id)
+    cls = PermissionDeniedError if status == 403 and code == "permission_denied" else APIError
+    return cls(message, status_code=status, code=code, request_id=request_id, detail=detail)
 
 
 def _is_cloudfront_block(response: httpx.Response) -> bool:
@@ -62,17 +65,46 @@ def _is_cloudfront_block(response: httpx.Response) -> bool:
 def _make_http_client(
     base_url: str, token: str, *, timeout: float, force_ipv4: bool
 ) -> httpx.Client:
-    transport = httpx.HTTPTransport(local_address="0.0.0.0") if force_ipv4 else None
-    return httpx.Client(
-        base_url=base_url,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        },
+    return make_http_client(
+        base_url,
         timeout=timeout,
-        follow_redirects=False,
-        transport=transport,
+        force_ipv4=force_ipv4,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
     )
+
+
+def _enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes"}
+
+
+def make_http_client(
+    base_url: str,
+    *,
+    timeout: float = 30.0,
+    force_ipv4: bool = False,
+    headers: dict[str, str] | None = None,
+) -> httpx.Client:
+    force_ipv4 = force_ipv4 or _enabled("DTC_FORCE_IPV4")
+    # An explicit transport excludes ambient proxy mounts while still honoring TLS CA settings.
+    try:
+        direct = force_ipv4 or (
+            httpx.URL(base_url) == httpx.URL(DEFAULT_URL) and not _enabled("DTC_USE_ENV_PROXY")
+        )
+        transport = (
+            httpx.HTTPTransport(local_address="0.0.0.0" if force_ipv4 else None) if direct else None
+        )
+        return httpx.Client(
+            base_url=base_url,
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=False,
+            transport=transport,
+        )
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise TransportError(
+            f"Cannot configure HTTP for {base_url}. Check the URL and proxy settings "
+            "(HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY)."
+        ) from exc
 
 
 def gzip_body(body: dict[str, Any]) -> bytes:
@@ -89,11 +121,7 @@ class DtcClient:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self._timeout = timeout
-        self._force_ipv4 = os.environ.get("DTC_FORCE_IPV4", "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-        }
+        self._force_ipv4 = _enabled("DTC_FORCE_IPV4")
         self._http = _make_http_client(
             self.base_url,
             self.token,
@@ -153,9 +181,11 @@ class DtcClient:
                         f"{code}: {message}{suffix}",
                         code=code if isinstance(code, str) else "",
                         request_id=req_id if isinstance(req_id, str) else "",
+                        detail=str(message),
                     )
                 if isinstance(err, str):
-                    raise _error(response, f"{err}: {body.get('message', response.text)}", code=err)
+                    message = str(body.get("message", response.text))
+                    raise _error(response, f"{err}: {message}", code=err, detail=message)
             if _is_cloudfront_block(response):
                 cf_id = response.headers.get("x-amz-cf-id", "")
                 suffix = f" (cf_id={cf_id})" if cf_id else ""

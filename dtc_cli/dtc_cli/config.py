@@ -323,6 +323,7 @@ def profile_path() -> Path:
 #: Written inside the Slack reviewer profile. ``dtc slack login`` replaces only
 #: a file that carries it, never one that holds some other credential.
 SLACK_REVIEWER_PURPOSE = "slack-reviewer"
+SLACK_RECOVERY_PURPOSE = "slack-recovery"
 
 
 def slack_reviewer_profile_path() -> Path:
@@ -333,6 +334,11 @@ def slack_reviewer_profile_path() -> Path:
     """
     default = profile_path()
     return default.with_name(f"{default.stem}-slack-reviewer{default.suffix}")
+
+
+def slack_recovery_profile_path() -> Path:
+    default = profile_path()
+    return default.with_name(f"{default.stem}-slack-recovery{default.suffix}")
 
 
 def read_profile(path: Path | None = None) -> dict[str, str]:
@@ -389,6 +395,17 @@ def clear_slack_reviewer_profile() -> Path | None:
     return None
 
 
+def clear_slack_recovery_profile() -> Path | None:
+    path = slack_recovery_profile_path()
+    try:
+        if read_profile(path).get("purpose") != SLACK_RECOVERY_PURPOSE:
+            return None
+    except ConfigError:
+        return None
+    path.unlink(missing_ok=True)
+    return path
+
+
 def _validated_origin(base: str) -> str:
     parsed = urlsplit(base)
     if (
@@ -404,6 +421,11 @@ def _validated_origin(base: str) -> str:
         parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
     ):
         raise ConfigError("Use HTTPS, or HTTP on localhost.")
+    if parsed.hostname == "prod.datatalks.club":
+        raise ConfigError(
+            "prod.datatalks.club is retired. Sign in at https://datatalks.club using "
+            "'dtc login --url https://datatalks.club' or the relevant 'dtc slack' login command."
+        )
     return base
 
 
@@ -419,14 +441,14 @@ def read_slack_profiles() -> tuple[dict[str, str], dict[str, str]]:
 
 
 def slack_origin(
-    url: str | None, default_profile: dict[str, str], reviewer_profile: dict[str, str]
+    url: str | None, first_profile: dict[str, str], second_profile: dict[str, str]
 ) -> str:
     """The origin every ``dtc slack`` command signs in to or talks to."""
     base = (
         url
         or os.getenv("DTC_URL")
-        or default_profile.get("url")
-        or reviewer_profile.get("url")
+        or first_profile.get("url")
+        or second_profile.get("url")
         or DEFAULT_URL
     ).rstrip("/")
     return _validated_origin(base)

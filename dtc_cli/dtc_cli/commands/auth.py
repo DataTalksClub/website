@@ -7,14 +7,14 @@ import sys
 from typing import Any
 
 import click
-import httpx
 from community_base.device_login import DeviceLoginError, device_login
 
-from dtc_cli.client import get_client
+from dtc_cli.client import get_client, make_http_client
 from dtc_cli.config import (
     DEFAULT_URL,
     ConfigError,
     clear_profile,
+    clear_slack_recovery_profile,
     clear_slack_reviewer_profile,
     profile_path,
     read_profile,
@@ -30,7 +30,7 @@ def device_credential(base_url: str, label: str) -> dict:
     The label is shown on the approval page, and the approving server may mint
     a narrower credential for a label it knows (``dtc slack login``).
     """
-    with httpx.Client(timeout=30.0, follow_redirects=False) as http:
+    with make_http_client(base_url) as http:
         return device_login(
             base_url,
             label=label,
@@ -74,12 +74,15 @@ def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:
 
 @click.command("logout")
 def logout_cmd() -> None:
-    """Remove saved credentials from the local profiles (the default and the Slack reviewer one)."""
+    """Remove saved credentials from the default, Slack reviewer and recovery profiles."""
     clear_profile()
     slack_profile = clear_slack_reviewer_profile()
     result: dict[str, object] = {"status": "logged_out", "profile": str(profile_path())}
     if slack_profile is not None:
         result["slack_profile"] = str(slack_profile)
+    recovery_profile = clear_slack_recovery_profile()
+    if recovery_profile is not None:
+        result["slack_recovery_profile"] = str(recovery_profile)
     emit(result)
 
 

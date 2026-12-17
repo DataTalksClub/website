@@ -1,8 +1,8 @@
 # Review Slack applications with dtc
 
 Install the CLI from the website repository using the same distribution path
-as the event CLI. The Slack commands first appeared in dtc 0.3.0, and
-`dtc slack login` and `dtc slack whoami` in dtc 0.6.0.
+as the event CLI. The application reviewer sign-in requires dtc 0.6.0 or
+later. Invite recovery has its own sign-in starting in 0.7.1.
 
 ```sh
 uv tool install --reinstall 'git+https://github.com/DataTalksClub/website#subdirectory=dtc_cli'
@@ -54,17 +54,15 @@ takes its credential from the first of these that fits the origin:
 2. The Slack reviewer profile.
 3. The default profile.
 
-The origin is `--url` on `login` and `whoami`, then `DTC_URL`, then the default
-profile's origin, then the Slack reviewer profile's, then
-`https://datatalks.club`. A reviewer profile signed in to another origin is
-never sent to this one; a refusal names it with the `DTC_URL` that selects it.
+The origin is `--url` on `login` and `whoami`, then `DTC_URL`, then the Slack
+reviewer profile's origin, then the default profile's, then
+`https://datatalks.club`. With `DTC_TOKEN`, origin selection skips the Slack
+reviewer profile. A saved profile only supplies a credential for its own origin.
 `dtc slack whoami` repeats the list-scope proof and prints which credential is
 in use.
 
-`dtc slack recover` and `dtc slack reconcile` are not reviewer commands: they
-keep the credential of the other `dtc` commands (`DTC_TOKEN`, else the
-`DTC_PROFILE_PATH` profile). `dtc logout` removes the default profile and the
-Slack reviewer profile.
+`dtc slack reconcile` uses `DTC_TOKEN` or the default profile. `dtc logout`
+removes the default, Slack reviewer and Slack recovery profiles.
 
 An existing authorized reviewer credential takes the same path without the
 browser:
@@ -73,8 +71,31 @@ browser:
 <approved credential provider> | dtc slack login --token-stdin --url https://datatalks.club
 ```
 
-Keep credentials, queue results and evidence in the authorized operator
-session.
+Keep credentials, queue results and evidence in the authorized operator session.
+
+## Sign in for invite recovery
+
+```sh
+dtc slack recover login --url https://datatalks.club
+dtc slack recover whoami
+```
+
+Approve the **DTC Slack invite recovery** device in Studio. The approval
+requires active staff with Studio access and `slack_access.review_applications`.
+The device credential has separate preview and apply scopes. The CLI proves
+preview access before saving it in `credentials-slack-recovery.json` beside
+the default profile. To save an existing recovery credential, run the same
+login command with `--token-stdin`. The `whoami` command proves preview access
+and prints the credential source. Applicant details and scope tokens stay out
+of its output.
+
+Recovery commands use `DTC_TOKEN` first, then the saved recovery profile and
+then the default profile for the selected origin. With a saved recovery profile,
+its origin takes precedence over the default profile unless you set `DTC_TOKEN`,
+`DTC_URL` or pass `--url`. An existing recovery
+credential managed through `DTC_PROFILE_PATH` still works. See the [operator
+handoff](../../slack_access/README.md#operator-handoff-invite-recovery) for
+destination rotation and per-applicant recovery.
 
 ## When a command answers permission_denied
 
@@ -101,20 +122,16 @@ scope and for an account without the permission. A refused command is therefore
 not retried with another profile, and a permission revoked after sign-in takes
 effect on the next request.
 
-A network failure or a CloudFront/WAF block is not an authorization decision.
-The command says so and offers no sign-in; retry it. When a profile points at a
-retired host, set `DTC_URL` to the right origin or sign in again with `--url`.
+The CLI connects directly to `https://datatalks.club` by default, including
+during device sign-in.
+Set `DTC_USE_ENV_PROXY=1` if your network requires an
+environment-configured proxy. If the proxy itself speaks plain HTTP, use an
+`http://` proxy URL even for HTTPS destinations. `DTC_FORCE_IPV4=1` forces
+a direct IPv4 connection. For profiles targeting a retired host, set
+`DTC_URL` to the intended origin or sign in again with `--url`.
 
-`dtc slack recover` and `dtc slack reconcile` use the default profile, and a
-refusal names the sign-in for each:
-
-- `recover` uses the separately approved recovery device: set `DTC_PROFILE_PATH`
-  to a new file, run `dtc login --label "DTC Slack invite recovery"` and approve
-  that device.
-- `reconcile` has no device login. Use a credential issued with
-  `slack.reconciliation.preview` and `slack.reconciliation.apply`.
-
-Keep `DTC_PROFILE_PATH` on that file for those commands.
+For reconciliation, use a credential issued with
+`slack.reconciliation.preview` and `slack.reconciliation.apply`.
 
 ## Read and review the queue
 

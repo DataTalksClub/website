@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 from dtc_cli.cli import cli
 from dtc_cli.config import ConfigError, resolve_origin
@@ -319,8 +320,9 @@ def _patched_httpx(transport):
     import httpx
     from dtc_cli.commands import auth
 
-    real_client = httpx.Client
-    return patch.object(auth.httpx, "Client", lambda **kw: real_client(transport=transport, **kw))
+    return patch.object(
+        auth, "make_http_client", lambda url: httpx.Client(base_url=url, transport=transport)
+    )
 
 
 def test_device_login_runs_the_shared_community_base_loop() -> None:
@@ -1384,3 +1386,27 @@ def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> 
         "/api/registration-campaigns/de-zoomcamp/registrations/move-to-waitlist/",
         json_body={"rollover": True, "dry_run": True, "from_cohort": "de-zoomcamp-2026"},
     )
+
+
+def test_production_client_ignores_invalid_ambient_proxy_configuration(monkeypatch) -> None:
+    from dtc_cli.client import TransportError, make_http_client
+
+    for key in ("no_proxy", "all_proxy", "https_proxy", "http_proxy", "DTC_FORCE_IPV4"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("DTC_USE_ENV_PROXY", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "https://proxy.invalid:8080")
+    monkeypatch.setenv("NO_PROXY", "fc00::/7,::1")
+    origin = "https://datatalks.club"
+    with make_http_client(origin) as client:
+        assert client._mounts == {}
+    monkeypatch.setenv("DTC_USE_ENV_PROXY", "1")
+    with pytest.raises(TransportError, match="Check the URL and proxy settings"):
+        make_http_client(origin)
+    monkeypatch.setenv("DTC_FORCE_IPV4", "1")
+    with make_http_client(origin) as client:
+        assert client._mounts == {}
+
+
+def test_retired_production_origin_points_to_current_sign_in() -> None:
+    with pytest.raises(ConfigError, match="dtc login --url https://datatalks.club"):
+        resolve_origin("https://prod.datatalks.club")

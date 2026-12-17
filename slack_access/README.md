@@ -413,11 +413,10 @@ untouched. Results and audits carry no token, destination or email address.
 
 Engineering never applies this to real applicants. After deployment:
 
-Set `DTC_PROFILE_PATH` to a separate file for the recovery credential. An
-authorized Slack reviewer can run `dtc login --label "DTC Slack invite recovery"`
-and approve that device in Studio. The resulting credential grants only the
-two recovery scopes and `studio.home.read`, which the CLI needs for its
-health check.
+An authorized Slack reviewer runs `dtc slack recover login --url https://datatalks.club`
+and approves the **DTC Slack invite recovery** device in Studio. The credential has the two
+recovery scopes and `studio.home.read`. Use `dtc slack recover whoami` to
+verify that the CLI can preview recovery with the saved credential.
 
 1. Rotate the destination at `/studio/slack/destination/` to a working Slack
    link and open it once in a private window to confirm it joins the workspace.

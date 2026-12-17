@@ -237,7 +237,7 @@ def test_a_hung_server_is_a_transport_error(serve):
 
 
 def test_slack_commands_use_the_reviewer_profile_and_leave_the_default_one_alone(profiles, serve):
-    config.write_profile({"url": ORIGIN, "token": "ordinary-token"}, profiles.default)
+    config.write_profile({"url": OTHER_ORIGIN, "token": "ordinary-token"}, profiles.default)
     config.write_profile({"url": ORIGIN, "token": "reviewer-token"}, profiles.reviewer)
     seen = serve(lambda request: httpx.Response(200, json={"applications": [], "next_after": None}))
 
@@ -247,7 +247,8 @@ def test_slack_commands_use_the_reviewer_profile_and_leave_the_default_one_alone
     assert [request.headers["authorization"] for request in seen] == ["Bearer reviewer-token"]
     assert json.loads(result.stdout) == {"applications": [], "next_after": None}
     # The other commands keep the default profile: the general login is unchanged.
-    assert config.resolve_credentials() == (ORIGIN, "ordinary-token")
+    assert str(seen[0].url).startswith(ORIGIN)
+    assert config.resolve_credentials() == (OTHER_ORIGIN, "ordinary-token")
 
 
 def test_slack_commands_fall_back_to_the_default_profile_without_a_reviewer_one(profiles, serve):
@@ -268,7 +269,7 @@ def test_slack_commands_fall_back_to_the_default_profile_without_a_reviewer_one(
 
 
 def test_an_explicit_token_is_used_before_any_saved_profile(profiles, serve, monkeypatch):
-    config.write_profile({"url": ORIGIN, "token": "reviewer-token"}, profiles.reviewer)
+    config.write_profile({"url": OTHER_ORIGIN, "token": "reviewer-token"}, profiles.reviewer)
     monkeypatch.setenv("DTC_TOKEN", "environment-token")
     seen = serve(lambda request: _page())
 
@@ -276,13 +277,15 @@ def test_an_explicit_token_is_used_before_any_saved_profile(profiles, serve, mon
 
     assert result.exit_code == 0, result.output
     assert [request.headers["authorization"] for request in seen] == ["Bearer environment-token"]
+    assert str(seen[0].url).startswith(ORIGIN)
     assert json.loads(result.stdout)["profile"] is None
     assert json.loads(result.stdout)["profile_kind"] == "token"
 
 
-def test_a_reviewer_profile_for_another_origin_is_not_sent_anywhere(profiles, serve):
+def test_a_reviewer_profile_for_another_origin_is_not_sent_anywhere(profiles, serve, monkeypatch):
     config.write_profile({"url": "https://retired.example", "token": "old-token"}, profiles.default)
     config.write_profile({"url": ORIGIN, "token": "reviewer-token"}, profiles.reviewer)
+    monkeypatch.setenv("DTC_URL", "https://retired.example")
 
     def handler(request):
         raise httpx.ConnectError("no such host")
@@ -290,7 +293,7 @@ def test_a_reviewer_profile_for_another_origin_is_not_sent_anywhere(profiles, se
     seen = serve(handler)
     result = run("slack", "applications", "list")
 
-    # The default profile decides the origin, so it is the one used and named.
+    # The explicit origin selects the default profile.
     assert [request.headers["authorization"] for request in seen] == ["Bearer old-token"]
     assert result.exit_code == 1
     assert result.output.splitlines() == [
@@ -321,9 +324,12 @@ def test_a_reviewer_profile_for_the_command_origin_is_chosen_over_the_default_on
     assert json.loads(result.output) == {"applications": [], "next_after": None}
 
 
-def test_a_denied_default_profile_names_a_reviewer_profile_signed_in_elsewhere(profiles, serve):
+def test_a_denied_default_profile_names_a_reviewer_profile_signed_in_elsewhere(
+    profiles, serve, monkeypatch
+):
     config.write_profile({"url": OTHER_ORIGIN, "token": "ordinary-token"}, profiles.default)
     config.write_profile({"url": ORIGIN, "token": "reviewer-token", **PURPOSE}, profiles.reviewer)
+    monkeypatch.setenv("DTC_URL", OTHER_ORIGIN)
     serve(lambda request: _denied())
 
     result = run("slack", "applications", "list")
@@ -552,12 +558,11 @@ def test_slack_login_sends_the_reviewer_device_label_through_the_shared_loop(
         assert request.url.path == "/api/auth/device/token"
         return httpx.Response(200, json={"token": "minted-reviewer-token"})
 
-    class DeviceHttp:
-        @staticmethod
-        def Client(**kwargs):
-            return httpx.Client(transport=httpx.MockTransport(device_handler), **kwargs)
-
-    monkeypatch.setattr(auth, "httpx", DeviceHttp)
+    monkeypatch.setattr(
+        auth,
+        "make_http_client",
+        lambda url: httpx.Client(transport=httpx.MockTransport(device_handler)),
+    )
     seen = serve(lambda request: _page())
 
     result = run("slack", "login")
@@ -844,11 +849,7 @@ def test_the_same_answer_without_the_edge_signature_is_not_a_permission_denial(p
 
 
 RECOVERY_SIGN_IN = [
-    "The recovery credential comes from its own device, saved to its own file: "
-    'DTC_PROFILE_PATH=<recovery file> dtc login --url https://datatalks.club --label "DTC '
-    'Slack invite recovery"',
-    "Approve that device in the browser, then run this command with "
-    "DTC_PROFILE_PATH=<recovery file>.",
+    "To sign in for invite recovery: dtc slack recover login --url https://datatalks.club",
 ]
 RECONCILE_SIGN_IN = [
     "No device login carries slack.reconciliation.preview. Sign in with a credential issued "
