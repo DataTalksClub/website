@@ -633,11 +633,45 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertContains(classic, "Your submission has been graded.")
 
 
+class ActivePracticeTests(EmbeddedHomeworkTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+
+    def test_active_practice_shows_no_banner_or_archive_or_submit(self) -> None:
+        page = self.client.get(self.homework_page())
+        self.assertEqual(page.context["embedded_mode"], "practice")
+        self.assertFalse(page.context["rail_self_paced"])
+        self.assertNotContains(page, "practice-banner")
+        self.assertNotContains(page, "archive-link")
+        self.assertNotContains(page, "Submit homework")
+        self.assertIn("embedded_draft", page.context)
+
+        review = self.client.get(self.homework_step_page("review"))
+        self.assertEqual(review.context["embedded_mode"], "practice")
+        self.assertFalse(review.context["rail_self_paced"])
+        self.assertNotContains(review, "practice-banner")
+        self.assertNotContains(review, "archive-link")
+        self.assertNotContains(review, "Submit homework")
+        self.assertIn("embedded_draft", review.context)
+
+
 class PracticeModeTests(EmbeddedHomeworkTestCase):
     def setUp(self) -> None:
         super().setUp()
         Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
         self.client.force_login(self.learner)
+
+    def test_running_cohort_learner_practices_without_practice_banner(self) -> None:
+        self.run_cohort()
+        page = self.client.get(self.homework_page())
+        self.assertEqual(page.context["embedded_mode"], "practice")
+        self.assertNotContains(page, "Practice mode.")
 
     def test_self_paced_learner_practices_without_a_submission(self) -> None:
         page = self.client.get(self.homework_page())

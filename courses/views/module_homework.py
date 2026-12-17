@@ -63,7 +63,12 @@ from core.db_router import _wrote_in_request, request_has_written
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from course_management.observability import record_event
-from courses.course_state import cohort_last_deadlines, homework_is_live, live_cohort_is_running
+from courses.course_state import (
+    cohort_last_deadlines,
+    cohort_runs_today,
+    homework_is_live,
+    live_cohort_is_running,
+)
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -1665,6 +1670,7 @@ def _render_module_homework_get(
             "review_rows": _review_rows(found, step_urls) if active_step.kind == "review" else [],
             "rail_homework_state": None,
             "rail_self_paced": self_paced,
+            "show_practice_banner": found.mode == PRACTICE and not cohort_runs_today(found.cohort),
             "homework": homework,
             "homework_github_url": item.github_url,
             "submission_recorded_message": submission_recorded_message,

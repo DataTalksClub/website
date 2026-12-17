@@ -64,7 +64,7 @@
               {% else %}
                 {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to practice" button_variant="primary" %}
               {% endif %}
-            {% elif embedded_mode == "practice" %}
+            {% elif show_practice_banner %}
               <div class="callout callout-info" role="status" data-testid="practice-banner">
                 <strong>Practice mode.</strong>
                 <p>
