@@ -285,7 +285,7 @@ class MainHomepageRoutingTests(TestCase):
         self.assertContains(response, "Three stages of a course")
         self.assertContains(
             response,
-            "Upskil yourself for free in AI and data. "
+            "Upskill yourself for free in AI and data. "
             "Learn by doing with the supportive community.",
         )
         self.assertContains(response, "Pick an area to learn")
