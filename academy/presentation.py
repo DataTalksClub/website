@@ -919,6 +919,9 @@ def sessions_context(page: Record) -> dict[str, Any]:
         "sessions_page": page,
         "sessions_data": data,
         "sessions": sessions,
+        # Whether any session still takes registrations: with none, the page
+        # offers no "Choose my sessions" action and no registration slab.
+        "sessions_open": any(not session["past"] for session in sessions),
         "session_ids": " ".join(session["id"] for session in sessions),
         "calendar_all_path": f"{page['public_path']}{data['series']['calendar_slug']}.ics",
     }

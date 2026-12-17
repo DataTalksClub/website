@@ -11,6 +11,9 @@
   sessions are ordinary site events, so registration is each upcoming
   session's "Register for this session" button to its event page (the registration card, the registered
   count and the private Zoom link live there); this page holds no form.
+  Once every session has ended there is nothing to choose: the hero drops
+  its action and the first chapter is one information callout saying so,
+  never an empty slab.
   The calendars /academy/sessions/<id>.ics are drawn from the same session
   list.  Copy: academy/sessions.md.
 {% endcomment %}
@@ -40,9 +43,11 @@
   <div class="academy-hero-copy">
     <h1 id="academy-heading">{{ data.hero.headline }}</h1>
     <p class="academy-lede">{{ data.hero.lead }}</p>
-    <div class="academy-actions">
-      {% include "core/_button.html" with href="#register" label=data.hero.button variant="primary" %}
-    </div>
+    {% if sessions_open %}
+      <div class="academy-actions">
+        {% include "core/_button.html" with href="#register" label=data.hero.button variant="primary" %}
+      </div>
+    {% endif %}
   </div>
   <ol class="row-list academy-hero-sessions">
     {% for session in sessions %}
@@ -60,6 +65,7 @@
 {% endblock %}
 
 {% block page_content %}
+  {% if sessions_open %}
   <section class="academy-section" id="join" aria-labelledby="final-heading">
     <div class="band-head">
       <div>
@@ -85,6 +91,13 @@
       </ol>
     </div>
   </section>
+  {% else %}
+  <section class="academy-section" id="join" aria-label="Registration">
+    <div id="register">
+      {% include "core/_callout.html" with tone="info" title="No sessions are scheduled right now" message="Every session in this series has taken place. The schedule on this page shows what each one covered." only %}
+    </div>
+  </section>
+  {% endif %}
 
   <section class="academy-section" aria-labelledby="audience-heading">
     <div class="band-head">

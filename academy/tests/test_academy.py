@@ -25,6 +25,8 @@ from content.sync_parsers.base import ContentParserError
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 #: Before the synthetic sessions (21 to 23 November 2026), so all three are upcoming.
 BEFORE_SESSIONS = datetime(2026, 11, 1, tzinfo=UTC)
+#: After the last synthetic session has ended, so none is upcoming.
+AFTER_SESSIONS = datetime(2026, 12, 1, tzinfo=UTC)
 #: The forms' endpoints on this site (``academy.api``).
 API = "/academy/api"
 
@@ -278,6 +280,7 @@ class AcademyPageTests(TestCase):
             self.assertIn(f'href="{path}"', first)
         self.assertEqual(first.count(">Register for this session</a>"), 3)
         self.assertEqual(first.count("cta cta-primary cta-compact"), 3)
+        self.assertNotIn("No sessions are scheduled right now", body)
         # No form of its own any more, and nothing posts to the signup backend.
         self.assertEqual(body.count("data-academy-sessions"), 0)
         self.assertNotIn("<form", body)
@@ -289,6 +292,28 @@ class AcademyPageTests(TestCase):
         sessions = sessions[: sessions.index("</section>")]
         for path in paths.values():
             self.assertIn(f'href="{path}">Register for this session →</a>', sessions)
+
+    @mock.patch("academy.presentation.timezone.now", return_value=AFTER_SESSIONS)
+    def test_the_sessions_page_says_so_when_no_session_is_left(self, _now: mock.Mock) -> None:
+        _session_events()
+        body = self.client.get("/academy/sessions/").content.decode()
+        # Nothing to choose: no "Choose my sessions" action and no empty slab.
+        self.assertNotIn('href="#register"', body)
+        self.assertNotIn('class="featured academy-join academy-register"', body)
+        self.assertNotIn('id="final-heading"', body)
+        self.assertNotIn("Register for this session", body)
+        # The first chapter is the shared information callout instead; it keeps
+        # the anchors older links point to.
+        content = body[body.index("content-page-content") :]
+        first = content[: content.index("</section>")]
+        self.assertIn('id="join"', first)
+        self.assertIn('id="register"', first)
+        self.assertIn('<div class="callout callout-info">', first)
+        self.assertIn("<strong>No sessions are scheduled right now</strong>", first)
+        # The sessions themselves are still listed, in the header and below.
+        header = body[: body.index("content-page-content")]
+        self.assertEqual(header.count('<li class="list-row">'), 3)
+        self.assertEqual(body.count('class="list-row academy-session"'), 3)
 
     def test_a_session_without_a_linked_event_offers_no_link(self) -> None:
         body = self.client.get("/academy/sessions/").content.decode()
