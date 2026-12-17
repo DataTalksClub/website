@@ -119,12 +119,40 @@ answers each with one 301 (308 for a POST, so the form and its query survive). U
 on CMP: `/api/…`, `/accounts/…` (OAuth), `/admin/…`, `/register/confirm|resend-confirmation|fix-email`
 (links already mailed carry CMP-issued tokens) and any unknown path. The site's
 `LEGACY_COURSES_HOST_ROUTING_ENABLED` (default **off**) adds the same root rule inside the
-application. Tests: `courses/tests/test_courses_host_routing.py`. Not verified here: the file has
-not been loaded by a Traefik instance (the `PathRegexp` and `Method` matchers need a Traefik
-dry-run on contabo-a), and the site's Traefik service name is an operator-supplied argument.
+application. Tests: `courses/tests/test_courses_host_routing.py`. The `PathRegexp` and `Method`
+matchers were loaded by a throwaway `traefik:v3.7` on 2026-12-17 (§3a.1); the site's Traefik
+service name is an operator-supplied argument.
 
 Excluded cohorts keep live access until their **served native destination is proven**; lifting
 the pin is a reviewed change to `SKIPPED_COHORTS`, never an edit of the generated file.
+
+#### 3a.1 After the 2026-12-16 move the proxy cannot reach the site
+
+The proxy that answers `courses.datatalks.club` is no longer on the old web host. The legacy IP
+(`169.58.119.163`, now the CI machine) forwards `:80` and `:443` through a host-level haproxy to
+the Coolify proxy on the control node `contabo-ci-2` (`10.100.0.5`, PROXY protocol), and the
+site's web runs on `contabo-c`. The dynamic directory was copied as it was, so
+`courses-migrated-to-website` still named the site's Docker service from the old host, which does
+not exist there: every migrated path answered Traefik's 503 from the move until 2026-12-17 05:30
+UTC (Hub intake `04297173`).
+
+The installed file is therefore rendered **without** `--website-service`.
+`courses-migrated-to-website` keeps its allowlist and priority and, through `noop@internal` and
+the `courses-migrated-to-apex` redirect, answers each migrated path with one permanent redirect
+to the same path and query on the apex; the apex answers that with its own redirect to the
+canonical page (one hop more). Traefik 3.7 gives a POST a 308, so the method survives both hops;
+verified by loading the file in a throwaway `traefik:v3.7` and by live probes. Forwarding to the
+site is not available on that node: `contabo-c` has no WireGuard peer for `10.100.0.5`. Re-render
+the installed file from a current database with:
+
+    uv run --frozen python scripts/render_courses_host_routing.py \
+        --database <sqlite snapshot> > courses-host-website.yml
+
+Rollback: restore `courses-host-website.yml.bak-20261217-hub04297173` from the same directory
+(that form returns every migrated path to 503). Still naming services of the old host on the
+control node, and inert only because their hostnames no longer resolve to the legacy IP:
+`origin-enforce.yml` and `origin-verify-canary.yml` (`…-web-2567@docker`) and `qna-socket.yml`
+(`rolling-retry@docker`); the proxy reports them as missing on every reload.
 
 ### 3b. Sign-in continuity is a readiness gate (OAuth)
 

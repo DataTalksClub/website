@@ -7,6 +7,9 @@ writes text to stdout. It changes nothing and installs nothing; see
 
     uv run --frozen python scripts/render_courses_host_routing.py \\
         --database .tmp/local.sqlite3 --website-service <traefik-service>@docker
+
+Omit ``--website-service`` for a proxy that has no route to the site: the migrated paths are
+then answered with a permanent redirect to the same path and query on the apex.
 """
 
 from __future__ import annotations
@@ -28,7 +31,10 @@ DEFAULT_CMP_SERVICE = "https-0-9gqubsq4lxubaxm27v1mtq9uv3-web-2567@docker"
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_target_arguments(parser)
-    parser.add_argument("--website-service", required=True, help="Traefik service of the site")
+    parser.add_argument(
+        "--website-service",
+        help="Traefik service of the site, when the proxy can reach it; omitted: redirect to apex",
+    )
     parser.add_argument("--cmp-service", default=DEFAULT_CMP_SERVICE)
     parser.add_argument("--apex-origin", default="https://datatalks.club")
     args = parser.parse_args(argv)

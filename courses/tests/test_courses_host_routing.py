@@ -26,13 +26,14 @@ def render(
     cohort_slugs: Sequence[str] = ("de-zoomcamp-2026", "llm-zoomcamp-2026"),
     family_slugs: Sequence[str] = ("de-zoomcamp", "llm-zoomcamp"),
     campaign_slugs: Sequence[str] = ("de-zoomcamp",),
+    website_service: str | None = SITE,
 ) -> str:
     return render_traefik_config(
         cohort_slugs=cohort_slugs,
         family_slugs=family_slugs,
         campaign_slugs=campaign_slugs,
         cmp_service=CMP,
-        website_service=SITE,
+        website_service=website_service,
     )
 
 
@@ -149,9 +150,13 @@ class RoutingFileTests(TestCase):
         self.assertIsNone(re.match(redirect["regex"], "https://courses.datatalks.club/accounts/"))
 
     def test_a_d25_slug_can_never_be_routed_to_the_site(self) -> None:
-        for kind in ("cohort_slugs", "family_slugs"):
+        renders = {
+            "cohort": lambda: render(cohort_slugs=["ai-hero-2025"]),
+            "family": lambda: render(family_slugs=["ai-hero-2025"]),
+        }
+        for kind, render_d25 in renders.items():
             with self.subTest(kind=kind), self.assertRaises(CoursesHostRoutingError):
-                render(**{kind: ["ai-hero-2025"]})
+                render_d25()
 
     def test_confirmation_paths_and_an_empty_allowlist_are_refused(self) -> None:
         with self.assertRaises(CoursesHostRoutingError):
@@ -166,6 +171,82 @@ class RoutingFileTests(TestCase):
         self.assertIn("ROLLBACK = delete the file", text)
         self.assertEqual(set(self.config), {"http"})
         self.assertEqual(set(self.config["http"]), {"middlewares", "routers"})
+
+
+class ApexRedirectRoutingFileTests(TestCase):
+    """A proxy that has no route to the site answers the migrated paths itself.
+
+    Verified on Traefik 3.7: a POST gets 308 and so keeps its method.
+    """
+
+    def setUp(self) -> None:
+        self.text = render(website_service=None)
+        self.config = yaml.safe_load(self.text)
+        router = self.config["http"]["routers"]["courses-migrated-to-website"]
+        self.redirect = self.config["http"]["middlewares"][router["middlewares"][0]][
+            "redirectRegex"
+        ]
+
+    def test_each_migrated_path_redirects_to_the_same_apex_path_and_query(self) -> None:
+        router = self.config["http"]["routers"]["courses-migrated-to-website"]
+        self.assertEqual(router["service"], "noop@internal")
+        self.assertEqual(router["middlewares"], ["courses-migrated-to-apex"])
+        # Above Coolify's own routers (110), below the root and the settings redirects.
+        self.assertGreater(router["priority"], 110)
+        settings = self.config["http"]["routers"]["courses-accounts-settings-to-apex"]
+        self.assertLess(router["priority"], settings["priority"])
+        self.assertTrue(self.redirect["permanent"])
+        for url, expected in {
+            "https://courses.datatalks.club/register/de-zoomcamp/": (
+                "https://datatalks.club/register/de-zoomcamp/"
+            ),
+            "https://courses.datatalks.club/register/de-zoomcamp": (
+                "https://datatalks.club/register/de-zoomcamp"
+            ),
+            "https://courses.datatalks.club/de-zoomcamp-2026/leaderboard?utm_source=x": (
+                "https://datatalks.club/de-zoomcamp-2026/leaderboard?utm_source=x"
+            ),
+            "https://courses.datatalks.club/de-zoomcamp/2026/homework/hw%201?a=1&b=2": (
+                "https://datatalks.club/de-zoomcamp/2026/homework/hw%201?a=1&b=2"
+            ),
+            "https://courses.datatalks.club/wrapped/2025/42/": (
+                "https://datatalks.club/wrapped/2025/42/"
+            ),
+        }.items():
+            match = re.match(self.redirect["regex"], url)
+            assert match is not None, url
+            self.assertEqual(self.redirect["replacement"].replace("${1}", match.group(1)), expected)
+
+    def test_another_host_is_never_rewritten(self) -> None:
+        for url in (
+            "https://dev.courses.datatalks.club/register/de-zoomcamp/",
+            "https://datatalks.club/register/de-zoomcamp/",
+        ):
+            self.assertIsNone(re.match(self.redirect["regex"], url), url)
+
+    def test_only_the_transport_differs_from_a_proxy_that_forwards(self) -> None:
+        forward = yaml.safe_load(render())
+        del self.config["http"]["middlewares"]["courses-migrated-to-apex"]
+        for config in (forward, self.config):
+            migrated = config["http"]["routers"]["courses-migrated-to-website"]
+            for key in ("service", "middlewares"):
+                migrated.pop(key, None)
+        self.assertEqual(self.config, forward)
+
+    def test_the_apex_of_the_call_is_used_and_an_empty_site_service_is_refused(self) -> None:
+        config = yaml.safe_load(
+            render_traefik_config(
+                cohort_slugs=["de-zoomcamp-2026"],
+                family_slugs=["de-zoomcamp"],
+                campaign_slugs=["de-zoomcamp"],
+                cmp_service=CMP,
+                apex_origin="https://example.test/",
+            )
+        )
+        redirect = config["http"]["middlewares"]["courses-migrated-to-apex"]["redirectRegex"]
+        self.assertEqual(redirect["replacement"], "https://example.test/${1}")
+        with self.assertRaises(CoursesHostRoutingError):
+            render(website_service="")
 
 
 class RenderCommandTests(TestCase):
@@ -225,6 +306,18 @@ class RenderCommandTests(TestCase):
         self.assertTrue(pattern.match("/register/waitlist-only/"))
         self.assertFalse(pattern.match("/register/closed-campaign/"))
         self.assertFalse(pattern.match("/register/hero-stays/"))
+
+    def test_without_a_site_service_the_command_renders_the_apex_redirect(self) -> None:
+        Cohort.objects.create(title="DE 2026", slug="de-zoomcamp-2026", visible=True)
+        RegistrationCampaign.objects.create(slug="de-zoomcamp", title="DE")
+        out = StringIO()
+        with contextlib.redirect_stdout(out):
+            with mock.patch("scripts.render_courses_host_routing.configure_target"):
+                render_script.main(["--database", "x.sqlite3"])
+
+        router = yaml.safe_load(out.getvalue())["http"]["routers"]["courses-migrated-to-website"]
+        self.assertEqual(router["service"], "noop@internal")
+        self.assertEqual(router["middlewares"], ["courses-migrated-to-apex"])
 
 
 class LegacyHostMiddlewareTests(TestCase):
