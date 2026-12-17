@@ -15,13 +15,58 @@ context; plus the purpose-specific context declared per template below. The depl
 it finds, minus the file's `optional_context` frontmatter list (keys the send
 may legitimately leave empty — Relay rejects an empty string for any required
 key), upserts the draft into the Relay catalog and publishes a new
-version when the draft changed — a deploy with unchanged templates touches
-nothing.
+version when the file changed since the last mirror — a deploy with unchanged
+templates touches nothing, including edits published with the Relay CLI.
 
 These purposes were previously written inside the Datamailer service; this
 directory replaced that copy as the thing to edit, and D1.2ca retired the
-service itself. Relay mirrors produced by
-the deploy step are never edited by hand.
+service itself.
+
+## Editing a body with the Relay CLI (no release)
+
+A file here is the starting copy of its purpose. The text can also be changed
+in Relay with the Relay CLI, with no website or Relay release (owner,
+intake 3aed1d2b). Use the operator connection and the `dtc-website` client
+id (`relay whoami` on that client's own connection prints it):
+
+```bash
+relay operator templates show --client-id "$DTC_WEBSITE_CLIENT" --key deadline-reminder > draft.json
+# keep name, subject, markdown_body and required_context; edit subject/markdown_body
+relay operator templates edit --client-id "$DTC_WEBSITE_CLIENT" --key deadline-reminder --data-file draft.json
+relay operator templates preview --client-id "$DTC_WEBSITE_CLIENT" --key deadline-reminder --data-file context.json
+relay operator templates publish --client-id "$DTC_WEBSITE_CLIENT" --key deadline-reminder --confirm
+relay operator templates versions --client-id "$DTC_WEBSITE_CLIENT" --key deadline-reminder
+```
+
+Within five minutes the worker's `core.mail-template-versions` schedule pins
+the published version for every **new** delivery of that purpose (run
+`manage.py refresh_mail_template_versions` to apply it at once and list the
+purposes that use a CLI version). Then:
+
+- **Pending mail is unchanged.** A delivery stores its version when it is
+  queued; it, its retries and an idempotent replay render that same,
+  immutable Relay version.
+- **Context must stay compatible.** A published version is used only when its
+  `required_context` names nothing beyond the file's own list (the table
+  below). One that needs more would fail every send, so it is skipped with a
+  `mail_template_version_incompatible` warning and new sends keep the newest
+  compatible version. Removing a name is fine.
+- **A deploy keeps the edit.** `import_mail_templates` publishes a file only
+  when it changed since the last mirror (`core.MailTemplatePublication`
+  records its digest and the version carrying it), so a release that does
+  not touch the file leaves Relay's draft and versions alone. A release that
+  changes the file publishes it over the CLI text, which is how required
+  context changes ship; CLI versions older than that are never pinned again.
+  Copy a CLI edit you want to keep into the file in that release.
+- **Rollback.** Publish the earlier text again with the CLI (versions are
+  immutable, so this makes a new version), or return to the shipped file with
+  `manage.py import_mail_templates --restore <key>`.
+- An unpublished CLI draft is never sent and a deploy does not overwrite it.
+- `slack-pending-reminder` previews and approves the file's copy, so edit
+  that one here rather than with the CLI.
+
+The shared layout around every body is a separate Relay layout row, edited
+with `relay layout` (Relay `docs/email-layouts.md`).
 
 **Call-to-action button.** A line of its own written as
 `[Confirm your email]({{ confirm_url }}){: .button}` becomes the one shared,

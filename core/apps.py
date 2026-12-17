@@ -35,7 +35,13 @@ class CoreConfig(AppConfig):
 
         from django.db.models.signals import post_delete, post_save
 
-        from core import newsletter, operational_settings, site_settings  # noqa: F401
+        # mail_template_jobs registers the worker's mail version refresh.
+        from core import (  # noqa: F401
+            mail_template_jobs,
+            newsletter,
+            operational_settings,
+            site_settings,
+        )
         from core.home_auth_cache import connect_home_auth_invalidation
         from core.page_cache import _handle_model_write
         from core.relay_diagnostics import install_relay_diagnostics

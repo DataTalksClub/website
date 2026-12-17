@@ -646,7 +646,18 @@ class MailTemplatePublication(models.Model):
     """
 
     key = models.CharField(max_length=128, unique=True)
+    #: The version new deliveries pin. Starts at ``source_version`` and moves
+    #: up to a newer version published outside the deploy (the Relay CLI)
+    #: when its required context is one the site already sends
+    #: (``core.mail_template_versions``).
     version = models.PositiveIntegerField()
+    #: sha256 of the repository draft the deploy last mirrored and saw
+    #: published. Equal to the shipped file's digest means the repository
+    #: copy has not changed since, so a deploy leaves Relay's content alone.
+    source_digest = models.CharField(max_length=64, blank=True, default="")
+    #: The Relay version that carries that repository draft: the floor below
+    #: which no CLI-published version is ever pinned.
+    source_version = models.PositiveIntegerField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

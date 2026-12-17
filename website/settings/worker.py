@@ -65,6 +65,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # its own schedule, so a break in the reconcile schedule entry
             # cannot silence it (intake 9bd73a78).
             "events.livestream-stall-check,"
+            # Pins a mail body published with the Relay CLI for new DTC
+            # deliveries without a release (intake 3aed1d2b).
+            "core.mail-template-versions,"
             "coursework.close_due_deadlines,"
             "coursework.queue_deadline_reminders,"
             "slack_access.rate-limit-purge,"

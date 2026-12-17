@@ -359,11 +359,34 @@ class ImportMailTemplatesTests(TestCase):
         for template in mail_templates.load_templates():
             self.assertIn(f"unchanged: {template.key}", output)
 
-    def test_a_drifted_remote_draft_is_republished(self):
+    def test_a_drifted_remote_draft_over_an_unchanged_file_is_left_alone(self):
+        # The file has not changed since the last mirror, so a different
+        # Relay draft is an edit made with the Relay CLI (intake 3aed1d2b):
+        # the deploy neither overwrites it nor publishes, and sends keep the
+        # recorded version until such an edit is published.
+        client, transport = self._client()
+        self._run(client)
+        self._seed_published_content(client, transport)
+        transport.templates["slack-access"]["subject"] = "edited subject"
+        puts_after_first = [call for call in transport.calls if call[0] == "PUT"]
+
+        output = self._run(client)
+
+        self.assertIn("unchanged: slack-access", output)
+        self.assertEqual([call for call in transport.calls if call[0] == "PUT"], puts_after_first)
+        stored = {template["key"]: template for template in client.templates()}
+        self.assertEqual(stored["slack-access"]["subject"], "edited subject")
+        self.assertEqual(
+            {row.key: row.version for row in MailTemplatePublication.objects.all()}["slack-access"],
+            1,
+        )
+
+    def test_a_drifted_remote_draft_is_republished_when_the_file_changed(self):
         client, transport = self._client()
         self._run(client)
         self._seed_published_content(client, transport)
         transport.templates["slack-access"]["subject"] = "stale subject"
+        MailTemplatePublication.objects.filter(key="slack-access").update(source_digest="0" * 64)
 
         output = self._run(client)
 
@@ -405,6 +428,9 @@ class ImportMailTemplatesTests(TestCase):
             "start_date",
             "verify_email_prompt",
         ]
+        # Rows written before the source record existed, so the run has to
+        # judge the published snapshot itself.
+        MailTemplatePublication.objects.update(source_digest="", source_version=None)
 
         output = self._run(client)
 

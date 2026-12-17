@@ -10,6 +10,8 @@ through this module.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,6 +149,12 @@ class MailTemplate:
             "required_context": list(self.required_context),
         }
 
+    def source_digest(self) -> str:
+        """sha256 of the draft this file mirrors; changes with any field the deploy pushes."""
+
+        canonical = json.dumps(self.draft(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode()).hexdigest()
+
 
 def template_dir() -> Path:
     return Path(settings.COMMUNITY_BASE["MAIL_TEMPLATE_DIR"])
@@ -255,8 +263,11 @@ def published_version(template_key: str) -> int:
     """``MAIL_TEMPLATE_VERSION_RESOLVER``: the catalog version to pin.
 
     ``import_mail_templates`` records what Relay answered per purpose
-    (``core.MailTemplatePublication``); an unknown key keeps the package's
-    unresolved default 1 instead of guessing.
+    (``core.MailTemplatePublication``) and ``refresh_mail_template_versions``
+    moves the row to a compatible version published with the Relay CLI; an
+    unknown key keeps the package's unresolved default 1 instead of guessing.
+    Each delivery stores the answer once at enqueue, so a later pin change
+    never touches a pending or retried delivery.
     """
 
     from django.db import router
