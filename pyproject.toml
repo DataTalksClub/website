@@ -701,6 +701,8 @@ module = [
     "courses.tests.test_project_eval_required_criteria",
     "courses.tests.test_save_confirmations",
     "courses.tests.test_course_total_score_line",
+    # Design token reference generator (audit 2026-12-17).
+    "scripts.build_design_tokens_reference",
 ]
 ignore_errors = false
 

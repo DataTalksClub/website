@@ -678,6 +678,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_project_eval_required_criteria.py",
     "courses/tests/test_save_confirmations.py",
     "courses/tests/test_course_total_score_line.py",
+    # Design token reference generator (audit 2026-12-17, intake ef987a46).
+    "scripts/build_design_tokens_reference.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
