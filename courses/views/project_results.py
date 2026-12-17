@@ -9,6 +9,7 @@ from community_base.coursework.project_criteria import (
 from community_base.coursework.project_results import project_result
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 
 from courses.models.cohort import Cohort
 from courses.models.project import (
@@ -17,11 +18,13 @@ from courses.models.project import (
     PeerReviewState,
     Project,
     ProjectEvaluationScore,
+    ProjectState,
     ProjectSubmission,
     criteria_for_project,
     project_yaml_criteria,
 )
-from courses.views.url_utils import get_cohort_or_404
+from courses.templatetags.custom_filters import user_deadline
+from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
 
 
 def answer_option_indexes(answer: str) -> list[int]:
@@ -98,13 +101,77 @@ def project_results(request, course_slug, project_slug, cohort_identifier=None):
     project = get_object_or_404(
         Project, course=course, slug=project_slug
     )
-    context = _project_results_context(course, project, request.user)
+    context = _project_results_context(course, project, request.user, request)
 
     response = render(request, "projects/results.html", context)
     return response
 
 
-def _project_results_context(course, project, user):
+def project_results_are_final(project) -> bool:
+    """A project's results exist only once it is completed.
+
+    Scoring (``score_project``) writes every score and the pass mark and moves
+    the project to ``CO`` in one step.  In every earlier state (closed,
+    collecting submissions, peer reviewing) the submission's score fields are
+    still their defaults, so "0" and "not passed" there mean "not scored yet",
+    never "failed".
+    """
+    return project.state == ProjectState.COMPLETED.value
+
+
+def _results_pending(project, submission, viewer) -> dict:
+    """What the learner is told while the results are not final yet."""
+    url_kwargs = {
+        **canonical_cohort_url_kwargs(project.course),
+        "project_slug": project.slug,
+    }
+    project_url = reverse("cohort_project", kwargs=url_kwargs)
+    pending = {
+        "title": "Results are not ready yet",
+        "project_url": project_url,
+        "project_title": project.title,
+        "button_url": project_url,
+        "button_label": "Back to the project",
+        "show_project_link": False,
+    }
+    if project.state == ProjectState.PEER_REVIEWING.value:
+        assigned = PeerReview.objects.filter(reviewer=submission, optional=False)
+        total = assigned.count()
+        done = assigned.filter(state=PeerReviewState.SUBMITTED.value).count()
+        due = user_deadline(project.peer_review_due_date, viewer)
+        message = (
+            f"Peer review is in progress until {due}. Your score and the "
+            "pass or fail outcome are published after peer review closes and "
+            "the project is scored."
+        )
+        if total:
+            message += (
+                f" You have submitted {done} of {total} assigned "
+                f"peer review{'' if total == 1 else 's'}."
+            )
+        pending.update(
+            message=message,
+            button_url=reverse("cohort_projects_eval", kwargs=url_kwargs),
+            button_label="Go to peer reviews",
+            show_project_link=True,
+        )
+    elif project.state == ProjectState.COLLECTING_SUBMISSIONS.value:
+        due = user_deadline(project.submission_due_date, viewer)
+        pending["message"] = (
+            f"The project is still open for submissions until {due}. Peer "
+            "review comes next; your score and the pass or fail outcome are "
+            "published after peer review closes and the project is scored."
+        )
+    else:
+        pending["message"] = (
+            "This project has not been scored. Your score and the pass or "
+            "fail outcome are published after peer review closes and the "
+            "project is scored."
+        )
+    return pending
+
+
+def _project_results_context(course, project, user, viewer=None):
     if not user.is_authenticated:
         return {
             "course": course,
@@ -130,6 +197,25 @@ def _project_results_context(course, project, user):
             "project": project,
             "submission": None,
             "scores": [],
+            "feedback": [],
+            "is_authenticated": True,
+        }
+    if not project_results_are_final(project):
+        # No outcome, scores or peer feedback before completion: reviewers can
+        # still change their reviews, and nothing has been scored.
+        return {
+            "course": course,
+            "course_family": course.course,
+            "project": project,
+            "submission": submission,
+            "results_ready": False,
+            "results_pending": _results_pending(project, submission, viewer or user),
+            "scores": [],
+            "yaml_result": None,
+            "commit_url": github_commit_url(
+                submission.github_link,
+                submission.commit_id,
+            ),
             "feedback": [],
             "is_authenticated": True,
         }
@@ -164,6 +250,7 @@ def _project_results_context(course, project, user):
         "course_family": course.course,
         "project": project,
         "submission": submission,
+        "results_ready": True,
         "scores": scores,
         "yaml_result": yaml_result,
         "commit_url": github_commit_url(

@@ -113,6 +113,18 @@
       You did not make a submission for this project.
     </p>
   {% else %}
+    {% if not results_ready %}
+      {% comment %}
+        Before the project is completed nothing is scored: the outcome,
+        the score breakdown and the peer feedback stay out, and the page says
+        what is pending and where to go meanwhile.
+      {% endcomment %}
+      {% if results_pending.show_project_link %}
+        {% include "core/_callout.html" with tone="info" role="status" classes="results-pending" title=results_pending.title message=results_pending.message before_link="Your submission is on the " link_url=results_pending.project_url link_label="project page" after_link="." button_url=results_pending.button_url button_label=results_pending.button_label %}
+      {% else %}
+        {% include "core/_callout.html" with tone="info" role="status" classes="results-pending" title=results_pending.title message=results_pending.message button_url=results_pending.button_url button_label=results_pending.button_label %}
+      {% endif %}
+    {% else %}
     <section class="project-section" aria-labelledby="project-outcome-heading">
       <div class="project-section-head">
         <h2 id="project-outcome-heading">Outcome</h2>
@@ -200,11 +212,11 @@
           <dd>{{ submission.peer_review_score }}</dd>
         </div>
         <div class="score-component">
-          <dt>Project LiP</dt>
+          <dt>Project learning in public</dt>
           <dd>{{ submission.project_learning_in_public_score }}</dd>
         </div>
         <div class="score-component">
-          <dt>Peer review LiP</dt>
+          <dt>Peer review learning in public</dt>
           <dd>{{ submission.peer_review_learning_in_public_score }}</dd>
         </div>
         <div class="score-component">
@@ -213,6 +225,7 @@
         </div>
       </dl>
     </section>
+    {% endif %}
     <section class="project-section" aria-labelledby="submission-heading">
       <div class="project-section-head">
         <h2 id="submission-heading">Submission</h2>
@@ -236,7 +249,7 @@
         </div>
         <div>
           <dt>submitted at</dt>
-          <dd>{{ submission.submitted_at }}</dd>
+          <dd><time datetime="{{ submission.submitted_at|date:'c' }}">{{ submission.submitted_at|user_datetime:request }}</time></dd>
         </div>
       </dl>
     </section>

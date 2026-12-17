@@ -2,7 +2,10 @@ import json
 
 from courses.models import (
     Enrollment,
+    PeerReview,
+    PeerReviewState,
     ProjectEvaluationScore,
+    ProjectState,
     ProjectSubmission,
     ReviewCriteria,
     User,
@@ -147,6 +150,10 @@ class NoReviewFallbackResultsTests(ProjectEvaluationTestBase):
 
     def test_median_scores_without_responses_render_zero_votes(self):
         scores = self.save_median_fallback_scores(self.criteria)
+        # Scores are shown once the project is completed, the state scoring
+        # leaves it in.
+        self.project.state = ProjectState.COMPLETED.value
+        self.project.save(update_fields=["state"])
 
         response = self.project_results_response()
 
@@ -195,3 +202,153 @@ class NoReviewFallbackResultsTests(ProjectEvaluationTestBase):
                 review_criteria=unanswered,
             ).exists()
         )
+
+
+class ResultsBeforeCompletionTests(ProjectEvaluationTestBase):
+    """Results are final only once the project is completed (scored).
+
+    Before that the submission's score fields are still their defaults, so the
+    page must not read them out as "Failed / 0 / reviewed enough peers: No"
+    (audit 2026-12-17, bug 2).  It says the results are not ready, what is
+    pending and where to go, and keeps the outcome, the breakdown and the peer
+    feedback out.
+    """
+
+    def set_state(self, state):
+        self.project.state = state.value
+        self.project.save(update_fields=["state"])
+
+    def assert_not_ready(self, response):
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["results_ready"])
+        self.assertContains(response, "Results are not ready yet")
+        self.assertContains(response, 'class="callout callout-info results-pending"')
+        self.assertNotContains(response, "Failed")
+        self.assertNotContains(response, "Passed")
+        self.assertNotContains(response, 'id="project-outcome-heading"')
+        self.assertNotContains(response, "reviewed enough peers")
+        self.assertNotContains(response, 'id="criteria-breakdown-heading"')
+        self.assertNotContains(response, 'id="score-components-heading"')
+        self.assertNotContains(response, 'id="peer-feedback-heading"')
+        # What was submitted is still shown.
+        self.assertContains(response, "https://github.com/user/project")
+
+    def project_url(self):
+        from django.urls import reverse
+
+        return reverse(
+            "cohort_project",
+            args=[self.course.course.slug, self.course.identifier, self.project.slug],
+        )
+
+    def eval_url(self):
+        from django.urls import reverse
+
+        return reverse(
+            "cohort_projects_eval",
+            args=[self.course.course.slug, self.course.identifier, self.project.slug],
+        )
+
+    def test_peer_review_state_names_review_progress_and_links_to_reviews(self):
+        # The base's three reviews are of this learner's project; one peer
+        # has already submitted, with a note.
+        incoming = self.peer_reviews[0]
+        incoming.state = PeerReviewState.SUBMITTED.value
+        incoming.note_to_peer = "Peer note that is not final yet"
+        incoming.save()
+        # The learner's own three assigned reviews, one submitted.
+        for index, peer_review in enumerate(self.peer_reviews):
+            PeerReview.objects.create(
+                reviewer=self.submission,
+                submission_under_evaluation=peer_review.reviewer,
+                state=(
+                    PeerReviewState.SUBMITTED.value
+                    if index == 0
+                    else PeerReviewState.TO_REVIEW.value
+                ),
+                optional=False,
+            )
+
+        response = self.project_results_response()
+
+        self.assert_not_ready(response)
+        self.assertContains(response, "Peer review is in progress")
+        self.assertContains(response, "You have submitted 1 of 3 assigned peer reviews.")
+        self.assertContains(response, f'href="{self.eval_url()}"')
+        self.assertContains(response, "Go to peer reviews")
+        self.assertContains(response, f'href="{self.project_url()}"')
+        # Reviewers can still change their reviews: no feedback before the end.
+        self.assertNotContains(response, "Peer note that is not final yet")
+        self.assertEqual(response.context["feedback"], [])
+
+    def test_collecting_submissions_state_points_back_to_the_project(self):
+        self.set_state(ProjectState.COLLECTING_SUBMISSIONS)
+
+        response = self.project_results_response()
+
+        self.assert_not_ready(response)
+        self.assertContains(response, "still open for submissions")
+        self.assertContains(response, "Back to the project")
+        self.assertContains(response, f'href="{self.project_url()}"')
+        self.assertNotContains(response, "Go to peer reviews")
+
+    def test_closed_state_is_not_ready_either(self):
+        self.set_state(ProjectState.CLOSED)
+
+        response = self.project_results_response()
+
+        self.assert_not_ready(response)
+        self.assertContains(response, "This project has not been scored.")
+        self.assertContains(response, "Back to the project")
+
+    def test_completed_and_failed_shows_the_failed_outcome(self):
+        self.set_state(ProjectState.COMPLETED)
+
+        response = self.project_results_response()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["results_ready"])
+        self.assertNotContains(response, "Results are not ready yet")
+        self.assertContains(response, '<span class="status-pill status-pill-wait">Failed</span>')
+        self.assertContains(response, "reviewed enough peers")
+
+    def test_completed_and_passed_shows_the_passed_outcome(self):
+        self.set_state(ProjectState.COMPLETED)
+        ProjectSubmission.objects.filter(pk=self.submission.pk).update(
+            passed=True, total_score=0, project_score=0
+        )
+
+        response = self.project_results_response()
+
+        self.assertContains(response, '<span class="status-pill status-pill-live">Passed</span>')
+        self.assertNotContains(response, "Results are not ready yet")
+
+    def test_score_components_spell_out_learning_in_public(self):
+        self.set_state(ProjectState.COMPLETED)
+
+        response = self.project_results_response()
+
+        self.assertContains(response, "<dt>Project learning in public</dt>")
+        self.assertContains(response, "<dt>Peer review learning in public</dt>")
+        self.assertNotContains(response, "LiP")
+
+    def test_submitted_at_uses_the_site_datetime_format(self):
+        from datetime import UTC, datetime
+
+        ProjectSubmission.objects.filter(pk=self.submission.pk).update(
+            submitted_at=datetime(2026, 8, 29, 10, 0, tzinfo=UTC)
+        )
+        for state in (ProjectState.PEER_REVIEWING, ProjectState.COMPLETED):
+            with self.subTest(state=state):
+                self.set_state(state)
+
+                response = self.project_results_response()
+
+                self.assertContains(
+                    response,
+                    '<time datetime="2026-08-29T10:00:00+00:00">'
+                    "29 August 2026 (Sat), 10:00</time>",
+                    html=True,
+                )
+                # Django's default rendering of a datetime, the old output.
+                self.assertNotContains(response, "Aug. 29, 2026")
