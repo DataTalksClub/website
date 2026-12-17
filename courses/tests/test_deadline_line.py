@@ -234,7 +234,7 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
 
         hero = self.hero(self.authenticated_project_response())
 
-        self.assertIn(f'<span class="submission-meta-due">Due <time', hero)
+        self.assertIn('<span class="submission-meta-due">Due <time', hero)
         self.assertIn(f">{SUBMISSION_DUE_BERLIN}<", hero)
         self.assertIn('class="time-left" data-deadline="2026-12-14T20:00:00+00:00"', hero)
         self.assertNotIn("Peer review due", hero)

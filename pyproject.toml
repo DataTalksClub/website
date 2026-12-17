@@ -695,6 +695,8 @@ module = [
     # A lesson's links to repository files open the file on GitHub (owner, 2026-12-11).
     "courses.lesson_file_links",
     "courses.tests.test_lesson_file_links",
+    # The shared deadline line and where it is drawn (audit 2026-12-17).
+    "courses.tests.test_deadline_line",
 ]
 ignore_errors = false
 

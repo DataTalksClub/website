@@ -670,6 +670,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Expired-Studio-session recovery: the sign-in-again handoff shared by the
     # Studio capability gate and the Q&A host pages (owner-approved live fix).
     "accounts/studio_recovery.py",
+    # The shared deadline line (courses/_deadline.html) and where it is drawn
+    # (audit 2026-12-17, Hub intake ef987a46).
+    "courses/tests/test_deadline_line.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
