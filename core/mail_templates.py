@@ -78,7 +78,40 @@ BUILT_IN_CONTEXT = (
     "site_name",
     "site_url",
     "unconfirmed_email_confirm_url",
+    "resend_note",
 )
+
+#: Purposes ``manage.py resend_dead_mail`` may send again (``core.mail_resend``).
+#: Only these carry the note below, so only these are republished for it.
+RESEND_PURPOSES = frozenset(
+    {
+        "academy-signup-confirm",
+        "application-approved",
+        "course-interest-confirm",
+        "course-registered",
+        "event-registration-confirmed",
+        "event-registration-verify",
+        "homework-submission-confirmation",
+        "newsletter-confirm",
+        "onboarding-completed",
+        "onboarding-verify",
+        "series-registration-confirmed",
+        "slack-application-decision",
+    }
+)
+
+#: The first paragraph of a mail that is sent again after its first delivery
+#: died: an apology and the recipient's next step.  Empty on every other send.
+RESEND_NOTE = "{% if resend_note %}{{ resend_note }}\n\n{% endif %}"
+
+
+def with_resend_note(template_key: str, body: str) -> str:
+    """Prepend the conditional re-send note for the purposes that can be re-sent."""
+
+    if template_key not in RESEND_PURPOSES:
+        return body
+    return f"{RESEND_NOTE}{body}"
+
 
 #: Purposes that are already verification/confirmation emails (or operator-only
 #: alerts) and must never carry the automatic unconfirmed-email reminder banner.
@@ -169,7 +202,9 @@ def load_templates() -> list[MailTemplate]:
             continue
         post = frontmatter.load(path)
         subject = str(post.metadata.get("subject", ""))
-        body = with_unconfirmed_email_banner(path.stem, expand_buttons(post.content))
+        body = with_resend_note(
+            path.stem, with_unconfirmed_email_banner(path.stem, expand_buttons(post.content))
+        )
         placeholders = _placeholders(subject, body)
         optional = optional_context(post.metadata.get("optional_context", ()), placeholders, path)
         templates.append(
@@ -201,7 +236,10 @@ def override_loader(template_key: str) -> tuple[str, str, str] | None:
     post = frontmatter.load(path)
     return (
         str(post.metadata.get("subject", template_key)),
-        with_unconfirmed_email_banner(template_key, expand_buttons(post.content).strip()),
+        with_resend_note(
+            template_key,
+            with_unconfirmed_email_banner(template_key, expand_buttons(post.content).strip()),
+        ),
         str(post.metadata.get("footer_note", "")),
     )
 

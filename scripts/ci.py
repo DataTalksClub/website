@@ -198,6 +198,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "core/dead_work.py",
     "core/management/commands/dead_work_alert.py",
     "core/tests/test_dead_work.py",
+    # Re-send of the mail that died 9-18 December 2026 (owner, 2026-12-19).
+    "core/mail_resend.py",
+    "core/management/commands/resend_dead_mail.py",
+    "core/tests/test_mail_resend.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "accounts/profile_links.py",
