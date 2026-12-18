@@ -746,6 +746,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/historical_registration_import.py",
     "courses/tests/test_historical_certificate_import.py",
     "courses/tests/test_historical_registration_import.py",
+    # Closed GenMedia campaign reads as a waitlist, not a live application.
+    "courses/tests/test_closed_genmedia_waitlist.py",
     "scripts/prod/import_historical_certificates.py",
     "scripts/prod/import_historical_course_registrations.py",
     # Event-episode link batch repair script.
