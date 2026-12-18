@@ -31,6 +31,7 @@ parser refuses rather than a gap it silently publishes.
 
 import json
 import re
+from datetime import date, datetime
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
@@ -61,6 +62,7 @@ SKILLS_ROOT = "skills"
 ARCHIVE_ORIGIN = "https://datatalksclub.github.io/podwiki"
 GRAPH_SOURCE_PATH = "graph/graph.json"
 SEARCH_SOURCE_PATH = "search/search-corpus.json"
+WIKI_DATES_PATH = "_data/wiki_dates.yml"
 ASSET_PUBLIC_PREFIX = "/wiki/assets/"
 
 #: Singleton rows are not pages; the public path only has to be unique and
@@ -158,6 +160,7 @@ class PodwikiParser:
         known_slugs = {path.stem for path, _metadata, _body, _checksum in parsed}
         if set(expected_fragments) - known_slugs:
             base.fail("wiki search references an unknown projected page", SEARCH_SOURCE_PATH)
+        wiki_dates = self._wiki_dates(checkout)
         records = [
             self._page_record(
                 checkout,
@@ -170,6 +173,7 @@ class PodwikiParser:
                 book_paths,
                 people_paths,
                 expected_fragments,
+                wiki_dates.get(path.stem),
             )
             for path, metadata, body, checksum in parsed
         ]
@@ -405,6 +409,39 @@ class PodwikiParser:
             by_title[segment_title.casefold()] = parsed_url.fragment
         return search, expected_fragments
 
+    def _wiki_dates(self, checkout: ImmutableCheckout) -> dict[str, str]:
+        if PurePosixPath(WIKI_DATES_PATH) not in checkout.files():
+            return {}
+        manifest = builder._load_yaml(base.snapshot_path(checkout, WIKI_DATES_PATH))
+        if manifest is None:
+            return {}
+        if not isinstance(manifest, dict):
+            base.fail("wiki dates manifest must be a mapping", WIKI_DATES_PATH)
+        dates: dict[str, str] = {}
+        for slug, entry in manifest.items():
+            if not isinstance(slug, str):
+                base.fail("wiki dates manifest key must be a string", WIKI_DATES_PATH)
+            if not isinstance(entry, dict):
+                base.fail("wiki dates manifest entry must be a mapping", WIKI_DATES_PATH)
+            value = entry.get("modified")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            if isinstance(value, datetime):
+                base.fail("wiki modified date must be a date, not a datetime", WIKI_DATES_PATH)
+            if isinstance(value, date):
+                dates[slug] = value.isoformat()
+                continue
+            if not isinstance(value, str):
+                base.fail("wiki modified date must be an ISO date", WIKI_DATES_PATH)
+            try:
+                parsed_date = date.fromisoformat(value.strip())
+            except ValueError:
+                base.fail("wiki modified date is not a valid ISO date", WIKI_DATES_PATH)
+            if parsed_date.isoformat() != value:
+                base.fail("wiki modified date must use YYYY-MM-DD", WIKI_DATES_PATH)
+            dates[slug] = value
+        return dates
+
     def _page_record(
         self,
         checkout: ImmutableCheckout,
@@ -417,6 +454,7 @@ class PodwikiParser:
         book_paths: dict[str, str],
         people_paths: dict[str, str],
         expected_fragments: dict[str, dict[str, str]],
+        last_updated: str | None,
     ) -> dict:
         relative = path.as_posix()
         slug = path.stem
@@ -463,6 +501,7 @@ class PodwikiParser:
                 people_paths,
             ),
             "source_path": relative,
+            **({"last_updated": last_updated} if last_updated else {}),
             # The reviewed build forms provenance from the repository URL and
             # stores the URL-normalized name; passing the reviewed constant
             # keeps source_url identical to the reviewed records.

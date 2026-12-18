@@ -8,7 +8,9 @@ the system carries: one inline stylesheet, no legacy CSS, no leaked template syn
 
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -595,6 +597,31 @@ class WikiPageTests(TestCase):
     def setUp(self) -> None:
         self.record = _wiki_page("a-a-testing")
         self.body = self.client.get(str(self.record["public_path"])).content.decode()
+
+    def test_last_updated_renders_only_when_supplied(self) -> None:
+        fragments = wiki_content.wiki_detail_fragments_by_slug(
+            "a-a-testing",
+            topic_chips=0,
+            episodes_fold=0,
+        )
+        assert fragments is not None
+        dated = replace(
+            fragments,
+            page_meta={**fragments.page_meta, "last_updated": "2026-12-01"},
+        )
+        with patch(
+            "content.public_views.wiki_content.wiki_detail_fragments_by_slug",
+            return_value=dated,
+        ):
+            response = self.client.get(str(self.record["public_path"]))
+        self.assertContains(
+            response,
+            '<time datetime="2026-12-01">Dec 1, 2026</time>',
+        )
+        structured = json.loads(response.context["structured_data"])
+        self.assertEqual(structured["@graph"][0]["dateModified"], "2026-12-01")
+        self.assertNotIn("Last updated", self.body)
+        self.assertNotIn("dateModified", self.body)
 
     def _section(self, marker: str) -> str:
         """The rendered markup from ``marker`` to the end of its section."""

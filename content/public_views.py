@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any, cast
@@ -3136,6 +3136,15 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         raise Http404
     page = fragments.page_meta
     wiki_trail = trail(("Wiki", "/wiki"), (page["title"], page["public_path"]))
+    last_updated = page.get("last_updated")
+    article_data = {
+        "@type": "Article",
+        "url": _canonical(page["public_path"]),
+        "headline": page["title"],
+        "description": page["summary"],
+    }
+    if last_updated:
+        article_data["dateModified"] = last_updated
     return _render(
         request,
         "public/wiki_detail.html",
@@ -3144,6 +3153,7 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=page["summary"],
         context={
             "record": page,
+            "last_updated": date.fromisoformat(last_updated) if last_updated else None,
             "body_html": fragments.body_html,
             "sources_html": fragments.sources_html,
             "related_html": fragments.related_html,
@@ -3156,15 +3166,7 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "episodes_fold": WIKI_EPISODES_FOLD,
             "breadcrumbs": wiki_trail,
             "og_type": "article",
-            "structured_data": _json_ld(
-                {
-                    "@type": "Article",
-                    "url": _canonical(page["public_path"]),
-                    "headline": page["title"],
-                    "description": page["summary"],
-                },
-                wiki_trail,
-            ),
+            "structured_data": _json_ld(article_data, wiki_trail),
         },
     )
 

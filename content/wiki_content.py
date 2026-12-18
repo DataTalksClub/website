@@ -1670,6 +1670,7 @@ def _build_wiki_detail_fragments(
         "title": title,
         "summary": str(page.get("summary") or ""),
         "source_path": str(page.get("source_path") or ""),
+        "last_updated": str(page.get("last_updated") or ""),
         "unresolved_fragment_ids": tuple(
             str(fragment) for fragment in (page.get("unresolved_fragment_ids") or ())
         ),

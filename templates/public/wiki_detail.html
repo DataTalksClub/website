@@ -52,6 +52,12 @@
         margin-top: var(--space-4);
       }
 
+      .wiki-last-updated {
+        color: var(--muted);
+        font-size: 0.95rem;
+        margin-top: var(--space-2);
+      }
+
       .relations {
         margin-top: var(--space-5);
       }
@@ -186,6 +192,9 @@
         <div class="shell wiki-shell">
           <h1 id="wiki-page-heading">{{ record.title }}</h1>
           <p class="wiki-summary">{{ record.summary }}</p>
+          {% if last_updated %}
+            <p class="wiki-last-updated">Last updated <time datetime="{{ last_updated|date:'Y-m-d' }}">{{ last_updated|date:'M j, Y' }}</time></p>
+          {% endif %}
           {% if topic_chips %}
             <section class="relations" aria-label="Related topics">
               <div class="relation-list">

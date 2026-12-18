@@ -1360,6 +1360,7 @@ class PodwikiParserTests(_CheckoutCase):
                 "## Section One\n\nBody text.",
             ),
             "_wiki/hello-second.md": _wiki_page("Hello Second", "Second page."),
+            "_data/wiki_dates.yml": b'hello-wiki:\n  modified: "2026-12-01"\n',
             "_wiki/nested/deep.md": _wiki_page("Nested Page", "Not a wiki page."),
             "graph/graph.json": _wiki_graph(),
             "search/search-corpus.json": _wiki_search(),
@@ -1384,6 +1385,8 @@ class PodwikiParserTests(_CheckoutCase):
                 ],
             )
             page = items[1].data["record"]
+            self.assertEqual(page["last_updated"], "2026-12-01")
+            self.assertNotIn("last_updated", items[0].data["record"])
             self.assertEqual(page["public_path"], "/wiki/hello-wiki")
             self.assertEqual(page["fragment_ids"], ["section-one"])
             self.assertEqual(
@@ -1417,6 +1420,13 @@ class PodwikiParserTests(_CheckoutCase):
                 [node["url"] for node in graph["nodes"]],
                 ["/wiki/hello-wiki", "/podcast/s3e11/test-episode.html"],
             )
+
+        tree["_data/wiki_dates.yml"] = b"hello-wiki:\n  modified: 2026-12-02\n"
+        with self.checkout(tree) as checkout:
+            refreshed = parser.discover(checkout, source)
+        self.assertEqual(refreshed[1].data["record"]["last_updated"], "2026-12-02")
+        self.assertNotEqual(refreshed[1].data["checksum"], items[1].data["checksum"])
+        self.assertEqual(refreshed[0].data["checksum"], items[0].data["checksum"])
 
     def test_graph_keeps_episode_and_topic_link_for_canonical_podcast_url(self) -> None:
         source = _source("dtc-podwiki")
