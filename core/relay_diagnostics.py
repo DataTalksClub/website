@@ -1,14 +1,141 @@
-"""Diagnostics for Relay durable-job submission failures without secrets or PII."""
+"""Diagnostics for Relay durable-job submission failures without secrets or PII.
+
+Every Relay request that fails is also logged (``relay_request_failed``) and
+kept as a ``core.RelayRequestFailure`` row with the HTTP status, Relay's error
+code and the refused field names, so a dead delivery can be explained without
+replaying it (``record_request_failure``).
+"""
 
 from __future__ import annotations
 
+import logging
 import re
+from copy import copy
 from typing import Any
 
-from community_base.kernel.redaction import REDACTED, redact
+from community_base.kernel.redaction import REDACTED, mask_sensitive_spans, redact
 
 _EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+_TAG_RE = re.compile(r"<[^>]{0,200}>")
+_SPACE_RE = re.compile(r"\s+")
 _INSTALLED = False
+DETAIL_LIMIT = 300
+BODY_EXCERPT_LIMIT = 160
+logger = logging.getLogger(__name__)
+
+
+class _RecordingTransport:
+    """Pass a request through and remember the response of the last one."""
+
+    def __init__(self, transport: Any):
+        self._transport = transport
+        self.response: Any = None
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        self.response = self._transport.request(method, url, **kwargs)
+        return self.response
+
+
+def _body_excerpt(response: Any) -> str:
+    """A short, tag-free, address-free start of a non-JSON answer (an edge page)."""
+
+    text = getattr(response, "text", None)
+    if not isinstance(text, str) or not text:
+        return ""
+    flat = _SPACE_RE.sub(" ", _TAG_RE.sub(" ", text[:2000])).strip()
+    masked = mask_sensitive_spans(flat)
+    return _EMAIL_RE.sub(str(REDACTED), masked)[:BODY_EXCERPT_LIMIT]
+
+
+def failure_detail(fields: Any, response: Any, has_document: bool) -> str:
+    """``context.slack_url=required`` for a refused field, else the edge body start."""
+
+    if isinstance(fields, dict) and fields:
+        parts = [f"{name}={value}" for name, value in sorted(fields.items())]
+        return "; ".join(parts)[:DETAIL_LIMIT]
+    if has_document:
+        # A JSON answer can echo the recipient (Relay's suppression answer
+        # does): only its error code and fields are ever kept.
+        return ""
+    excerpt = _body_excerpt(response)
+    edge = ""
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            edge = str(headers.get("x-cache") or "")[:60]
+        except Exception:
+            edge = ""
+    if edge and _SAFE_HEADER_RE.fullmatch(edge):
+        excerpt = f"[{edge}] {excerpt}".strip()
+    return excerpt[:DETAIL_LIMIT]
+
+
+_SAFE_HEADER_RE = re.compile(r"[A-Za-z0-9 ._()-]+")
+_SAFE_KEY_RE = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+_SAFE_CODE_RE = re.compile(r"[a-z][a-z0-9_.:-]{0,127}")
+
+
+def record_request_failure(
+    *,
+    method: str,
+    path: str,
+    payload: Any,
+    exc: BaseException,
+    response: Any,
+    relay_code: Any,
+    fields: Any,
+    has_document: bool,
+) -> None:
+    """Log one failed Relay request and keep it as a row.  Never raises.
+
+    The row is written in its own savepoint so a failed insert cannot poison
+    the caller's transaction; when the caller's transaction later rolls back
+    the row goes with it and the log line remains.
+    """
+
+    try:
+        status = getattr(response, "status_code", None)
+        if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+            status = getattr(exc, "status", None)
+        if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+            status = None
+        code = getattr(exc, "code", None)
+        error_code = code if isinstance(code, str) and _SAFE_CODE_RE.fullmatch(code) else ""
+        relay = (
+            relay_code
+            if isinstance(relay_code, str) and _SAFE_CODE_RE.fullmatch(relay_code)
+            else ""
+        )
+        key = payload.get("idempotency_key") if isinstance(payload, dict) else None
+        key = key if isinstance(key, str) and _SAFE_KEY_RE.fullmatch(key) else ""
+        detail = failure_detail(fields, response, has_document)
+        logger.warning(
+            "relay_request_failed",
+            extra={
+                "relay_method": str(method)[:8],
+                "relay_path": str(path)[:200],
+                "http_status": status,
+                "reason": error_code or "unexpected",
+                "relay_error_code": relay,
+                "relay_detail": detail,
+            },
+        )
+        from django.db import transaction
+
+        from core.models import RelayRequestFailure
+
+        with transaction.atomic():
+            RelayRequestFailure.objects.create(
+                method=str(method)[:8],
+                path=str(path)[:200],
+                status=status,
+                error_code=error_code[:64],
+                relay_code=relay,
+                detail=detail,
+                idempotency_key=key,
+            )
+    except Exception:
+        pass
 
 
 def _sanitize_value(value: Any) -> Any:
@@ -133,13 +260,19 @@ def install_relay_diagnostics() -> None:
             relay_code, fields = _extract_relay_error_details(document)
             captured["relay_error_code"] = relay_code
             captured["validation_fields"] = fields
+            captured["has_document"] = document is not None
             if error_response is not None:
                 return error_response(status, document)
             return None
 
+        # A shallow copy carries the recorder for this one request and leaves
+        # a client the caller may share untouched.
+        recorder = _RecordingTransport(self.transport)
+        requester = copy(self)
+        requester.transport = recorder
         try:
             return orig_request(
-                self,
+                requester,
                 method,
                 path,
                 payload,
@@ -152,6 +285,16 @@ def install_relay_diagnostics() -> None:
                 exc.relay_error_code = captured["relay_error_code"]  # type: ignore[attr-defined]
             if captured.get("validation_fields") and not getattr(exc, "validation_fields", None):
                 exc.validation_fields = captured["validation_fields"]  # type: ignore[attr-defined]
+            record_request_failure(
+                method=method,
+                path=path,
+                payload=payload,
+                exc=exc,
+                response=recorder.response,
+                relay_code=captured.get("relay_error_code"),
+                fields=captured.get("validation_fields"),
+                has_document=bool(captured.get("has_document")),
+            )
             raise
 
     def _best_effort_submit_with_details(intent_id) -> bool:

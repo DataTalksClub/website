@@ -194,6 +194,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_newsletter_sync_health.py",
     "accounts/management/commands/newsletter_sync_health.py",
     "accounts/management/commands/transactional_dead_deliveries.py",
+    # Dead jobs / dead email deliveries notice, mailed by the host (not Relay).
+    "core/dead_work.py",
+    "core/management/commands/dead_work_alert.py",
+    "core/tests/test_dead_work.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "accounts/profile_links.py",

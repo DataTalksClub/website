@@ -1,0 +1,204 @@
+"""Tell the operator when durable jobs or email deliveries die.
+
+From 9 to 18 December 2026 some 3,700 email deliveries went dead and nobody
+was told in a way that could be acted on: the existing transactional alert
+travels as ``ops-alert`` mail through the same website to Relay path it
+watches, fires once per burst with the count of its first minute (``2``) and
+then stays silent until the signal clears, and names neither the purpose nor
+the error.
+
+This module only builds the notice.  It never sends it: the production host
+runs ``manage.py dead_work_alert`` from cron and mails a non-empty answer
+through its own SES account (``deploy/monitors/dead-work-alert.sh``), so the
+notice arrives when Relay, the Relay edge or the worker's mail path is the
+thing that is broken.
+
+One notice per period, not per row:
+
+- an hourly run reports a group (a job handler with its error, or a mail
+  purpose with its reason) that died ``NEW_INCIDENT_MIN`` times or more in the
+  hour just ended, and more often in that hour than in all the ``QUIET_BEFORE``
+  hours before it: a new incident or a burst, reported once;
+- the run of ``DIGEST_HOUR_UTC`` reports every group that died in the last 24
+  hours, so an incident that keeps going is repeated once a day and a slow
+  one (two dead jobs a day) is still seen.
+
+Counts, handler and purpose names and the stored error only.  Never a
+recipient address, a payload or mail content.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from django.utils import timezone
+
+NEW_INCIDENT_MIN = 3
+QUIET_BEFORE = timedelta(hours=24)
+DIGEST_HOUR_UTC = 7
+DIGEST_WINDOW = timedelta(hours=24)
+FAILURE_RETENTION = timedelta(days=60)
+#: A job that dies on purpose: the seat got a host reminder instead.
+EXPECTED_JOB_ERRORS = frozenset({"superseded_by_host_seat"})
+MAX_LINES = 40
+
+
+@dataclass(frozen=True, order=True)
+class Group:
+    kind: str  # "job" or "mail"
+    name: str  # handler or purpose
+    error: str  # last_error or reason_code
+
+
+@dataclass
+class Report:
+    since: datetime
+    until: datetime
+    digest: bool
+    counts: dict[Group, int] = field(default_factory=dict)
+    #: Per mail group: the stored Relay answers, most common first.
+    details: dict[Group, list[tuple[str, int]]] = field(default_factory=dict)
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+
+def _window_counts(since: datetime, until: datetime) -> dict[Group, int]:
+    from community_base.jobs.models import JobIntent
+    from community_base.mail.models import EmailDelivery
+    from django.db.models import Count
+
+    counts: dict[Group, int] = {}
+    jobs = (
+        JobIntent.objects.filter(
+            status=JobIntent.Status.DEAD, updated_at__gte=since, updated_at__lt=until
+        )
+        .exclude(last_error__in=sorted(EXPECTED_JOB_ERRORS))
+        # A dead cb_mail.deliver job is the dead delivery below, named by its
+        # purpose: counting it here too would report every mail twice.
+        .exclude(handler="cb_mail.deliver")
+        .values("handler", "last_error")
+        .annotate(n=Count("id"))
+    )
+    for row in jobs:
+        counts[Group("job", row["handler"], row["last_error"] or "unknown")] = row["n"]
+    mails = (
+        EmailDelivery.objects.filter(
+            state=EmailDelivery.State.DEAD, updated_at__gte=since, updated_at__lt=until
+        )
+        .values("purpose", "reason_code")
+        .annotate(n=Count("id"))
+    )
+    for row in mails:
+        counts[Group("mail", row["purpose"], row["reason_code"] or "unknown")] = row["n"]
+    return counts
+
+
+def _mail_details(group: Group, since: datetime, until: datetime) -> list[tuple[str, int]]:
+    """The Relay answers stored for a mail group's dead rows, most common first."""
+
+    from community_base.mail.models import EmailDelivery
+
+    from core.models import RelayRequestFailure
+
+    keys = list(
+        EmailDelivery.objects.filter(
+            state=EmailDelivery.State.DEAD,
+            purpose=group.name,
+            reason_code="" if group.error == "unknown" else group.error,
+            updated_at__gte=since,
+            updated_at__lt=until,
+        )
+        .order_by("-updated_at")
+        .values_list("idempotency_key", flat=True)[:500]
+    )
+    if not keys:
+        return []
+    latest: dict[str, str] = {}
+    for failure in RelayRequestFailure.objects.filter(idempotency_key__in=keys).order_by(
+        "created_at", "id"
+    ):
+        status = f"HTTP {failure.status}" if failure.status else "no HTTP answer"
+        parts = [status, failure.relay_code, failure.detail]
+        latest[failure.idempotency_key] = " ".join(part for part in parts if part)
+    tally = Counter(latest.values())
+    missing = len(keys) - len(latest)
+    if missing:
+        tally["no stored Relay answer"] += missing
+    return tally.most_common(3)
+
+
+def build_report(now: datetime | None = None, *, digest: bool | None = None) -> Report | None:
+    """The notice due at ``now``, or ``None`` when there is nothing to say.
+
+    ``now`` is rounded down to the hour: the hourly window is the full hour
+    that just ended, so two runs in one hour describe the same rows.
+    """
+
+    now = (now or timezone.now()).replace(minute=0, second=0, microsecond=0)
+    if digest is None:
+        digest = now.hour == DIGEST_HOUR_UTC
+    if digest:
+        since = now - DIGEST_WINDOW
+        counts = _window_counts(since, now)
+    else:
+        since = now - timedelta(hours=1)
+        recent = _window_counts(since, now)
+        earlier = _window_counts(since - QUIET_BEFORE, since)
+        counts = {
+            group: count
+            for group, count in recent.items()
+            if count >= NEW_INCIDENT_MIN and count > earlier.get(group, 0)
+        }
+    if not counts:
+        return None
+    report = Report(since=since, until=now, digest=digest, counts=counts)
+    for group in counts:
+        if group.kind == "mail":
+            report.details[group] = _mail_details(group, since, now)
+    return report
+
+
+def render(report: Report) -> tuple[str, str]:
+    """``(subject, body)`` of the notice: plain text, counts and codes only."""
+
+    mails = sum(count for group, count in report.counts.items() if group.kind == "mail")
+    jobs = report.total - mails
+    period = "24h digest" if report.digest else "new in the last hour"
+    subject = f"[datatalks.club] dead work: {mails} email deliveries, {jobs} jobs ({period})"
+    stamp = "%Y-%m-%d %H:%M"
+    lines = [
+        f"Window: {report.since.strftime(stamp)} to {report.until.strftime(stamp)} UTC",
+        f"Dead email deliveries: {mails}",
+        f"Dead durable jobs (other than mail delivery): {jobs}",
+        "",
+        "A dead row is never retried. Each line: count, kind, name, stored error.",
+        "",
+    ]
+    ordered = sorted(report.counts.items(), key=lambda item: (-item[1], item[0]))
+    for group, count in ordered[:MAX_LINES]:
+        lines.append(f"{count:>6}  {group.kind}  {group.name}  {group.error}")
+        for detail, detail_count in report.details.get(group, []):
+            lines.append(f"            {detail_count} x {detail}")
+    if len(ordered) > MAX_LINES:
+        lines.append(f"... and {len(ordered) - MAX_LINES} more groups")
+    lines += [
+        "",
+        "Sent by the production host through SES, not through Relay.",
+        "Rows: Studio delivery views, or manage.py transactional_dead_deliveries.",
+        "Runbook: _docs/runbooks/dead-work-alert.md",
+    ]
+    return subject, "\n".join(lines) + "\n"
+
+
+def prune_failures(now: datetime | None = None) -> int:
+    """Drop stored Relay answers older than ``FAILURE_RETENTION``."""
+
+    from core.models import RelayRequestFailure
+
+    cutoff = (now or timezone.now()) - FAILURE_RETENTION
+    deleted, _ = RelayRequestFailure.objects.filter(created_at__lt=cutoff).delete()
+    return deleted

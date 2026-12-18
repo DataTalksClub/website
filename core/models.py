@@ -667,6 +667,40 @@ class MailTemplatePublication(models.Model):
         return f"{self.key}:v{self.version}"
 
 
+class RelayRequestFailure(models.Model):
+    """One Relay API request that did not get the answer it expected.
+
+    ``EmailDelivery.reason_code`` and ``JobIntent.last_error`` keep a fixed
+    client code only (``relay_http_error``), so from 9 to 18 December 2026
+    nobody could tell an HTTP 400 ``context.slack_url: required`` from an
+    edge 403 without replaying sends.  ``core.relay_diagnostics`` writes this
+    row at the moment of the failure: the HTTP status, Relay's own error code
+    and the refused field names, or a short excerpt of a non-JSON edge body.
+    Never a recipient address, a request body or a credential.  The dead-work
+    alert (``core.dead_work``) reads it by ``idempotency_key``.
+    """
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    method = models.CharField(max_length=8)
+    path = models.CharField(max_length=200)
+    #: ``None`` when no HTTP answer arrived (timeout, connection error).
+    status = models.PositiveSmallIntegerField(null=True, blank=True)
+    #: The client's code, the one the delivery or job keeps.
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    #: Relay's ``error.code`` from a JSON answer.
+    relay_code = models.CharField(max_length=128, blank=True, default="")
+    #: Refused fields (``context.slack_url=required``) or an edge body excerpt.
+    detail = models.CharField(max_length=300, blank=True, default="")
+    #: The request's idempotency key: equals ``EmailDelivery.idempotency_key``.
+    idempotency_key = models.CharField(max_length=200, blank=True, default="", db_index=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path} {self.status}"
+
+
 class IndexNowPingState(models.Model):
     """Last IndexNow sitemap snapshot successfully pinged per host.
 

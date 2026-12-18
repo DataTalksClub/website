@@ -1,0 +1,5 @@
+# Hourly dead-work notice for datatalks.club (DataTalksClub/website,
+# deploy/monitors/dead-work-alert.sh). Minute 5: the notice covers the full
+# UTC hour that just ended. The 07:05 UTC run carries the 24-hour digest.
+CRON_TZ=UTC
+5 * * * * root /usr/local/sbin/dtc-website-dead-work-alert >> /var/log/dtc-website-dead-work-alert.log 2>&1
