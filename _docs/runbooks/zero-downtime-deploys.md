@@ -21,7 +21,16 @@ mirror it.
    probes the app's readiness URL (website and Relay: `/health/ready`,
    AISL: `/ping`). Coolify waits for `healthy` before it removes the old
    container; a replacement that never becomes healthy is discarded and the
-   old one keeps serving.
+   old one keeps serving. **Website exception (since 15 December 2026):** the
+   website web containers, production and staging, run without a Docker
+   healthcheck (`docker inspect` shows `"Test": ["NONE"]`, `docker ps` shows no
+   `(healthy)`). A probe every 2 s through `docker exec` was too expensive, so
+   the pinned Coolify job gates a website replacement with a deployment-only
+   HTTP check of the candidate (`/health/ready` and the readiness agent's
+   `:8099/ready`) instead; see `coolify-rolling-web.md` in machine-management.
+   Never select a website web container with `--filter health=healthy`: it
+   matches nothing. Probe `/health/ready` and `:8099/ready` as
+   `deploy/oneoff.sh` does.
 3. **Proxy gating.** Traefik's active health check probes the readiness agent
    (`:8099/ready`, every 5 s, 3 s timeout), and Traefik only routes to a
    container Docker reports healthy. Keep the label namespace stable across
@@ -52,7 +61,12 @@ mirror it.
 
 ## One-off jobs
 
-Website: `deploy/oneoff.sh` (run from a workstation that has `ssh contabo-a`).
+Website: `deploy/oneoff.sh`. It runs the job on the host that serves the
+target: production on `contabo-c` (web and workers moved there on 16 December
+2026; `contabo-a` is the CI host and has no containers), `--target staging` on
+`contabo-b`. Run it from a workstation that has those SSH aliases (Hetzner
+does). `ONEOFF_HOST=<alias>` overrides the host for a recovery. `status` and
+`logs` take the same `--target`.
 
 ```bash
 deploy/oneoff.sh run --name eventbrite-registrants \
@@ -64,8 +78,18 @@ deploy/oneoff.sh status
 deploy/oneoff.sh logs website-oneoff-eventbrite-registrants-<timestamp>
 ```
 
-It starts `docker run --rm --detach` from the image of the currently serving,
-healthy web container, with that container's runtime environment (copied by
+Before it starts anything it looks for a web container that is serving right
+now, newest first, on either production replica (`nax9srpks6z7w1jgpebiuwuo`,
+then `d18vjytnnuq6xyzi71ulnnhk`). A container counts when it is running, its
+app answers `http://<container address>:8000/health/ready` with 200 and its
+readiness agent on `:8099/ready` does not answer 503 (503 means a deploy is
+draining it). A container that still has a Docker healthcheck must report
+`healthy`. With no such container the runner exits 69 with
+`no ready <target> web container on <host>` and starts nothing: check that the
+host is the one serving the target before anything else.
+
+It starts `docker run --rm --detach` from the image of that currently serving
+web container, with that container's runtime environment (copied by
 variable name in memory, never written or printed), on the same network, with
 labels `website.oneoff=true` and `agent.session=<id>` (`--session` or
 `$AGENT_SESSION`), `traefik.enable=false`, its own swap-free memory limit

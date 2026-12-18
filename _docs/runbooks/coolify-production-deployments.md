@@ -336,10 +336,13 @@ reverse this migration. Keep the expanded schema throughout the rollback.
 ## Zero downtime and one-off jobs
 
 Production web retains its two health-gated rolling Coolify Applications
-(`nax9srpks6z7w1jgpebiuwuo` and `d18vjytnnuq6xyzi71ulnnhk`) with `/opt/rolling-launch.py`,
-`/opt/coolify-healthcheck.py`, and Traefik `8099/ready` pre-stop drain
+(`nax9srpks6z7w1jgpebiuwuo` and `d18vjytnnuq6xyzi71ulnnhk`) on `contabo-c` with
+`/opt/rolling-launch.py` and Traefik `8099/ready` pre-stop drain. Since
+15 December 2026 the gate is a deployment-only HTTP check of the candidate, and
+the running containers carry no Docker healthcheck
 (`zero-downtime-deploys.md`). Run production imports and one-off commands with
-`deploy/oneoff.sh`, never `docker exec` in a serving web container. Never change
+`deploy/oneoff.sh` (it targets `contabo-c` by default), never `docker exec` in a
+serving web container. Never change
 DNS or CloudFront during an application rollback, and never delete production
 job rows or credentials.
 
