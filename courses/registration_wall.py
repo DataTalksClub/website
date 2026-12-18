@@ -89,22 +89,28 @@ def application_status(registration, *, campaign=None, cohort=None) -> str | Non
 
 
 def applications_closed_for(cohort) -> bool:
-    """The cohort's family campaign has stopped taking applications.
+    """The cohort's registration campaign has stopped taking applications.
 
     The wall stays (coursework still needs approval); only its call to action
-    changes from "apply" to the next-cohort waitlist.
+    changes from "apply" to the next-cohort waitlist.  The campaign is the one
+    the cohort's registration URL names, as for any closed edition.
     """
 
     from courses.genmedia_policy import CAMPAIGN_SLUG
     from courses.models.cohort import RegistrationCampaign
+    from courses.services.registration_campaigns import campaign_slug_in_registration_url
     from courses.services.registration_flow import notify_only_sign_up
 
-    family = getattr(cohort, "course", None)
-    if cohort is None or family is None or not cohort.requires_registration_approval:
+    if cohort is None or not cohort.requires_registration_approval:
         return False
-    if family.slug != CAMPAIGN_SLUG:
+    family_slug = getattr(getattr(cohort, "course", None), "slug", "")
+    if CAMPAIGN_SLUG not in (
+        family_slug,
+        campaign_slug_in_registration_url(cohort.registration_url),
+        cohort.slug.rsplit("-", 1)[0],
+    ):
         return False
-    campaign = RegistrationCampaign.objects.filter(slug=family.slug).first()
+    campaign = RegistrationCampaign.objects.filter(slug=CAMPAIGN_SLUG, is_active=True).first()
     return campaign is not None and notify_only_sign_up(campaign)
 
 

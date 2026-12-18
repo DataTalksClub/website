@@ -92,6 +92,7 @@ class ClosedGenMediaCohortCopyTests(RegistrationCampaignBase):
 
         family = Course.objects.create(slug=CAMPAIGN_SLUG, title="GenMedia")
         self.course.course = family
+        self.course.registration_url = f"https://datatalks.club/register/{CAMPAIGN_SLUG}"
         self.course.requires_registration_approval = True
         self.course.save()
         self.campaign.slug = CAMPAIGN_SLUG
