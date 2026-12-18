@@ -19,6 +19,8 @@ from django.conf import settings
 SLACK_API_URL = "https://slack.com/api"
 _SLACK_ID = re.compile(r"[A-Z][A-Z0-9]{2,31}\Z")
 _TS = re.compile(r"[0-9]{10,}\.[0-9]{1,6}\Z")
+#: Slack stores a bare URL from a posted text as ``<url>`` (or ``<url|label>``).
+_STORED_LINK = re.compile(r"<(https?://[^>|\s]+)(?:\|[^>]*)?>")
 #: Slack error codes that no retry and no read-back can fix.
 PERMANENT_CODES = frozenset(
     {
@@ -211,6 +213,12 @@ def post(token: str, channel: str, text: str) -> str:
     return ts
 
 
+def _same_text(stored: object, text: str) -> bool:
+    """Whether a stored message is ``text``, with Slack's link wrapping undone."""
+
+    return isinstance(stored, str) and _STORED_LINK.sub(r"\1", stored) == text
+
+
 def find_receipt(
     token: str, channel: str, text: str, *, user_id: str, oldest: str
 ) -> tuple[str, str]:
@@ -219,7 +227,8 @@ def find_receipt(
     Returns ``(FOUND, ts)``, ``(ABSENT, "")`` or ``(UNKNOWN, "")``.  Slack
     answers one page newest first; a page that is cut off (``has_more``)
     without our message leaves the verdict unknown, never absent, so nothing
-    is reposted on incomplete evidence.
+    is reposted on incomplete evidence.  Slack hands a posted bare URL back
+    wrapped in angle brackets, so the comparison unwraps links first.
     """
 
     result = _call(token, "conversations.history", channel=channel, oldest=oldest, limit=200)
@@ -229,6 +238,10 @@ def find_receipt(
         if not isinstance(message, dict):
             continue
         ts = message.get("ts")
-        if message.get("user") == user_id and message.get("text") == text and isinstance(ts, str):
+        if (
+            message.get("user") == user_id
+            and _same_text(message.get("text"), text)
+            and isinstance(ts, str)
+        ):
             return FOUND, ts
     return (UNKNOWN if result.get("has_more") is True else ABSENT), ""

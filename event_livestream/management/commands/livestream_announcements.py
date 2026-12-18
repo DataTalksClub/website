@@ -1,4 +1,4 @@
-"""Read-only view of the live-start Slack announcement: armed rows and bot access."""
+"""Read-only view of the pre-start Slack announcement: armed rows and bot access."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from event_livestream.models import EventLivestream
 
 
 class Command(BaseCommand):
-    help = "Read which prepared broadcasts will be announced when they go live."
+    help = "Read which prepared broadcasts will be announced shortly before they start."
 
     def add_arguments(self, parser):
         parser.add_argument("action", choices=("inventory", "access"))

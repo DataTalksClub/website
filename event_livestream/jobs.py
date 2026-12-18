@@ -3,8 +3,8 @@
 The schedule runs only where it is named in ``WORKER_LOCAL_SCHEDULES``
 (``website.settings.worker``); each fire is one durable job keyed by its
 minute, so a restart or a second worker never runs the same minute twice.
-The same tick watches prepared public broadcasts and posts the live-start
-announcement in DTC #announcements the minute YouTube reports one live.
+The same tick posts the pre-start announcement of a prepared public
+broadcast in DTC #announcements about five minutes before its scheduled start.
 """
 
 from __future__ import annotations

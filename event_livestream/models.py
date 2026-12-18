@@ -100,14 +100,14 @@ class EventLivestream(ManagedBroadcast):
     last_error_code = models.CharField(max_length=64, blank=True, default="")
     last_error_message = models.CharField(max_length=300, blank=True, default="")
     last_error_at = models.DateTimeField(null=True, blank=True)
-    #: The live-start announcement in DTC #announcements.  ``live_observed_at``
-    #: is when the exact prepared broadcast was first seen live by the
-    #: announcement tick (``live_at`` above stays the notice reconcile's own);
-    #: the claim
-    #: (state ``sending``) is written before the post, so a reconnect, a late
-    #: tick or a retry never posts twice for one broadcast.  ``sent`` holds the
-    #: provider receipt (``<channel>:<ts>``); ``skipped``/``expired``/``failed``
-    #: are terminal and carry the reason in ``announcement_error``.
+    #: The pre-start announcement in DTC #announcements.  The claim (state
+    #: ``sending``) is written before the post, so a reconnect, a late tick
+    #: or a retry never posts twice for one broadcast.  ``live_observed_at``
+    #: is no longer written: the post follows the schedule, not YouTube's
+    #: live signal; the column only holds values from before that change.
+    #: ``sent`` holds the provider receipt (``<channel>:<ts>``);
+    #: ``skipped``/``expired``/``failed`` are terminal and carry the reason in
+    #: ``announcement_error``.
     live_observed_at = models.DateTimeField(null=True, blank=True)
     announcement_broadcast_id = models.CharField(max_length=64, blank=True, default="")
     announcement_state = models.CharField(max_length=12, blank=True, default="")

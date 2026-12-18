@@ -1,52 +1,50 @@
-# Announce a live DTC event in #announcements
+# Announce a DTC event in #announcements before it starts
 
-When the YouTube broadcast prepared for a public DTC event actually goes
-live, the Website posts one announcement in DTC Slack **#announcements**
-(`C01BQC114P2`) as the Au-Tomator bot. The host still starts and ends the
-stream in Zoom and YouTube; the Website only watches and posts.
+About five minutes before the scheduled start of a public DTC event with a
+prepared YouTube broadcast, the Website posts one announcement in DTC Slack
+**#announcements** (`C01BQC114P2`) as the Au-Tomator bot. The host still
+starts and ends the stream in Zoom and YouTube; the Website only posts. The
+post follows the schedule: it does not wait for YouTube to report the
+broadcast live.
 
 ## What is posted
 
-The post is the live SOP template
-(`sop.events.announce-event-in-slack-in-announcements` /
-`template.community.slack.announce-event-in-slack-in-announcements-template`)
-followed by the prepared public watch link:
-
 ```text
-Join us for the "<title>" Event!
+Starting in 5 minutes on our YouTube channel!
 
-Speaker: <speakers>
+<event title>
 
-Date: <Weekday, Month D, YYYY>
-
-Time: <HH:MM> <CET or CEST, the event's own zone>
-
-This event focuses on <first sentence of the event description>
-
-Register here: <canonical DTC event URL>
-
-Watch live: <prepared public YouTube watch URL>
+Link: <prepared public YouTube watch URL>
 ```
 
-Blank lines separate the blocks. Link previews stay on: the event URL unfurls
-to the site's social image, so no banner is attached. A block with no value
-(no speaker, no description) is left out.
+Blank lines separate the three blocks. Link previews stay on, so the watch
+link unfurls to the YouTube player card. The title is escaped for Slack
+mrkdwn.
+
+The headline is computed once, from the moment the row claims the post
+(`announcement_claimed_at`), so a retry and every read-back use the same
+text. Minutes left to the scheduled start are rounded up and kept between 1
+and 5: `Starting in 5 minutes ...`, `Starting in 1 minute ...`. A claim at
+or after the scheduled start says `Starting now on our YouTube channel!`.
 
 ## When it is posted
 
-- The window opens 10 minutes before the scheduled start and closes with the
-  event end (start + 1 hour when no end is stored).
-- Every minute the worker tick reads the exact prepared broadcast through
-  Dapier's read-only `check` op. The post happens the first time YouTube
-  reports the broadcast `live` with an `active` feed.
-- Expected lag is up to one tick (60 s) plus the read and the post, about a
-  second. `livestream_announcement_live_observed` logs `delay_seconds` from
-  YouTube's own `actualStartTime` to the tick that first saw the broadcast
-  live, and `livestream_announcement_sent` logs `lag_seconds` from that tick
-  to the post.
-- A broadcast that completes before it was seen live is never announced late
-  (`skipped: completed_unseen`); neither is one whose window passed
-  (`expired`).
+- Every minute the worker tick looks at prepared rows whose start is at most
+  5 minutes away (`ANNOUNCE_LEAD`). The first such tick reads the exact
+  prepared broadcast through Dapier's read-only `check` op, claims the post
+  and sends it. With a per-minute tick the post lands between 5 and 4
+  minutes before the start.
+- A row that was not claimed in time (a slow tick, a retryable `check`
+  failure, Slack access that appeared late) is still announced until 5
+  minutes after the scheduled start (`LATE_GRACE`). After that an unclaimed
+  row is `expired` and nothing is posted.
+- The `check` read must return the row's own broadcast with provider privacy
+  `public`; otherwise the row is `skipped` (`other-broadcast`,
+  `not-public`). A broadcast YouTube already reports `complete` or `revoked`
+  is `skipped` (`broadcast_finished`). A retryable `check` error is retried
+  the next minute.
+- `livestream_announcement_sent` logs `lag_seconds` from the claim to the
+  confirmed post.
 
 Only these rows are announced: `auto` mode, `public` privacy, published
 event (not cancelled), prepared for the current start, whose stored link is
@@ -54,17 +52,25 @@ exactly its own broadcast, not a test-titled or hidden-series event, and
 whose provider privacy still reads `public`. Nothing else is looked at, so
 unlisted, private and unrelated uploads never match.
 
+`EventLivestream.live_observed_at` belonged to the earlier go-live trigger.
+It is no longer written and the inventory no longer prints it; the column
+only holds values from before the change.
+
 ## It never posts twice
 
 The row claims the announcement (`announcement_state = sending`) and commits
 before the post. Later ticks of the same broadcast do nothing. If Slack's
 answer is lost (`ambiguous`), the next tick reads the channel back for the
 bot's exact message: found records the receipt and stops; absent allows one
-more attempt (three at most); an incomplete page waits. `sent` keeps the
-provider receipt (`<channel>:<ts>`). `failed`, `skipped` and `expired` are
-final and carry the reason in `announcement_error`.
+more attempt (three at most); an incomplete page waits. Slack returns a
+posted URL wrapped in angle brackets, so the read-back unwraps links before
+it compares. A claimed row keeps this resolution until the event ends
+(start + 1 hour when no end is stored), then closes as `failed`
+(`window_closed`). `sent` keeps the provider receipt (`<channel>:<ts>`).
+`failed`, `skipped` and `expired` are final and carry the reason in
+`announcement_error`.
 
-If two events go live in the same tick, each gets its own post, in start
+If two events are due in the same tick, each gets its own post, in start
 order. A tick starts at most five posts; the rest follow next minute.
 
 ## Access
@@ -72,9 +78,10 @@ order. A tick starts at most five posts; the rest follow next minute.
 The post uses Dapier's `slack` connection (the Au-Tomator bot). The Website
 mints the bot token from Dapier for one delivery and never stores it. That
 needs a `use` grant on the `slack` connection for the Website's livestream
-agent. Without it nothing is claimed: the row keeps watching, ops gets one
-alert a day (`livestream announcement access missing`) and the next event
-after the grant is announced normally. To add it:
+agent. Without it nothing is claimed: the row retries every minute until
+the late grace ends and then expires, ops gets one alert a day
+(`livestream announcement access missing`) and the next event after the
+grant is announced normally. To add it:
 
 ```bash
 dapier grants save - <<'JSON'
@@ -111,8 +118,8 @@ deploy/oneoff.sh run --name check-live-announcement-access --target production \
 ```
 
 `inventory` lists the environment, whether the feature is on there, and the
-events around now with their eligibility, window, announcement state and
-receipt. `access` reports the bot, its workspace and
+events around now with their eligibility, claim window (from 5 minutes
+before the start to 5 minutes after it), announcement state and receipt. `access` reports the bot, its workspace and
 its membership in the channel; it posts nothing and prints no token. Verify a
 real post with `dapier slack history --channel C01BQC114P2 --connection slack
 --limit 5`.

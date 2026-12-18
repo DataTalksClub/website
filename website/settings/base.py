@@ -922,9 +922,9 @@ COMMUNITY_BASE: dict[str, Any] = {
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ID,
     EVENT_LIVESTREAM_ACADEMY_PLAYLIST_ENABLED,
 ) = livestream_configuration(os.environ)
-# The live-start announcement in DTC #announcements: on by default, one
+# The pre-start announcement in DTC #announcements: on by default, one
 # channel, delivered through the Dapier ``slack`` connection named here,
-# observed through the livestream Dapier endpoint above, and only from the
+# checked through the livestream Dapier endpoint above, and only from the
 # site whose own URL is the public one.
 (
     EVENT_LIVESTREAM_ANNOUNCE_ENABLED,

@@ -99,14 +99,14 @@ def livestream_configuration(environment):
 
 
 def livestream_announcement_configuration(environment):
-    """The live-start announcement in DTC #announcements, delivered by Dapier's bot.
+    """The pre-start announcement in DTC #announcements, delivered by Dapier's bot.
 
     It reuses the livestream Dapier URL, token and agent above and needs no
     secret of its own: the Slack bot token is minted per delivery and never
     stored.
 
     * ``EVENT_LIVESTREAM_ANNOUNCE_ENABLED`` (default True): kill switch; False
-      observes no broadcast and posts nothing.
+      reads no broadcast and posts nothing.
     * ``EVENT_LIVESTREAM_ANNOUNCE_CHANNEL`` (default DTC #announcements): the
       one channel a post may ever go to.
     * ``EVENT_LIVESTREAM_SLACK_CONNECTION`` (default ``slack``): the Dapier

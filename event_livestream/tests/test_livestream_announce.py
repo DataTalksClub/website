@@ -1,4 +1,4 @@
-"""Live-start Slack announcement: observation window, filters, template and idempotent delivery.
+"""Pre-start Slack announcement: timing, filters, text and idempotent delivery.
 
 Everything here is synthetic: Dapier, Slack and Dapier's token route are fakes,
 so no test can reach YouTube, Zoom, Dapier or any Slack channel.
@@ -13,7 +13,6 @@ from typing import Any
 from unittest.mock import patch
 
 import requests
-from community_base.events.models import Event
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -64,6 +63,11 @@ class Web:
         self.post_answer: Any = None
         self.has_more = False
 
+    @staticmethod
+    def _stored(text: str) -> dict[str, Any]:
+        # Slack hands a posted bare URL back wrapped in angle brackets.
+        return {"user": BOT.user_id, "text": text.replace(WATCH, f"<{WATCH}>"), "ts": TS}
+
     def __call__(self, url: str, **kwargs: Any) -> Response:
         data = dict(kwargs.get("data") or {})
         self.requests.append((url, {k: v for k, v in kwargs.items() if k != "headers"}))
@@ -90,7 +94,7 @@ class Web:
             if isinstance(answer, Exception):
                 # The request reached Slack and landed; the answer did not.
                 self.sent.append(data)
-                self.history.insert(0, {"user": BOT.user_id, "text": data["text"], "ts": TS})
+                self.history.insert(0, self._stored(data["text"]))
                 raise answer
             if isinstance(answer, Response):
                 # Slack answered: the message was not posted.
@@ -98,7 +102,7 @@ class Web:
             if isinstance(answer, dict):
                 return Response(answer.get("status", 200), answer["body"], answer.get("headers"))
             self.sent.append(data)
-            self.history.insert(0, {"user": BOT.user_id, "text": data["text"], "ts": TS})
+            self.history.insert(0, self._stored(data["text"]))
             return Response(200, {"ok": True, "channel": data["channel"], "ts": TS})
         raise AssertionError(f"unexpected request {url}")
 
@@ -116,16 +120,14 @@ class Observation:
         return {
             "watch_url": WATCH,
             "privacy": "public",
-            "actual_start_time": "2026-12-15T18:00:05.000+00:00",
             **self.answer,
         }
 
-    def live(self, **extra: Any) -> None:
+    def live(self) -> None:
         self.answer = {
             "life_cycle_status": "live",
             "stream_status": "active",
             "health_status": "good",
-            **extra,
         }
 
 
@@ -189,63 +191,63 @@ class AnnouncementTests(TestCase):
     def _row(self, event=None) -> EventLivestream:
         return EventLivestream.objects.get(event=event or self.event)
 
+    def _text(self, headline: str, title: str = "Practical Data Workflows") -> str:
+        return f"{headline}\n\n{title}\n\nLink: {WATCH}"
+
     # --- copy ---------------------------------------------------------------
 
-    def test_post_is_the_sop_template_with_the_prepared_watch_link(self) -> None:
-        text = announce.announcement_text(self.event, WATCH)
-        local = self.start.astimezone(announce._zone(self.event))
-        expected = "\n\n".join(
-            [
-                'Join us for the "Practical Data Workflows" Event!',
-                "Speaker: Synthetic Speaker",
-                f"Date: {local:%A}, {local:%B} {local.day}, {local.year}",
-                f"Time: {local:%H:%M} {local:%Z}",
-                "This event focuses on Putting AI to work on real data.",
-                f"Register here: {announce.event_page_url(self.event)}",
-                f"Watch live: {WATCH}",
-            ]
-        )
-        self.assertEqual(text, expected)
-        self.assertRegex(
-            expected.split("\n\n")[2], r"^Date: [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}, \d{4}$"
-        )
-        self.assertRegex(expected.split("\n\n")[3], r"^Time: \d{2}:\d{2} (CET|CEST)$")
+    def test_text_is_headline_title_and_the_prepared_watch_link(self) -> None:
+        cases = [
+            (timedelta(minutes=5), "Starting in 5 minutes on our YouTube channel!"),
+            (timedelta(minutes=4, seconds=1), "Starting in 5 minutes on our YouTube channel!"),
+            (timedelta(minutes=4), "Starting in 4 minutes on our YouTube channel!"),
+            (timedelta(seconds=61), "Starting in 2 minutes on our YouTube channel!"),
+            (timedelta(minutes=1), "Starting in 1 minute on our YouTube channel!"),
+            (timedelta(seconds=1), "Starting in 1 minute on our YouTube channel!"),
+            (timedelta(0), "Starting now on our YouTube channel!"),
+            (-timedelta(minutes=3), "Starting now on our YouTube channel!"),
+            # A claim can never be earlier than the lead; the wording is capped anyway.
+            (timedelta(minutes=9), "Starting in 5 minutes on our YouTube channel!"),
+        ]
+        for left, headline in cases:
+            with self.subTest(left=left):
+                self.assertEqual(
+                    announce.announcement_text(self.event, WATCH, self.start - left),
+                    self._text(headline),
+                )
 
-    def test_blocks_without_a_value_are_left_out_and_markup_is_escaped(self) -> None:
+    def test_title_markup_is_escaped(self) -> None:
         event = make_event("R&D <Talk>")
-        text = announce.announcement_text(event, WATCH)
-        self.assertIn('Join us for the "R&amp;D &lt;Talk&gt;" Event!', text)
-        # A stored event always has a speaker or a description (the database
-        # enforces it), so the empty case is an unsaved row.
-        bare = Event(title="Bare", slug="bare", start_datetime=self.start, description="")
-        register = "https://datatalks.club/events/1/bare"
-        with (
-            patch.object(announce, "speaker_names", return_value=[]),
-            patch.object(announce, "event_page_url", return_value=register),
-        ):
-            text = announce.announcement_text(bare, WATCH)
-        self.assertNotIn("Speaker:", text)
-        self.assertNotIn("This event focuses on", text)
-        self.assertTrue(text.endswith(f"Register here: {register}\n\nWatch live: {WATCH}"))
+        self._schedule(event, self.start)
+        self.assertEqual(
+            announce.announcement_text(event, WATCH, self.start - timedelta(minutes=5)),
+            self._text("Starting in 5 minutes on our YouTube channel!", "R&amp;D &lt;Talk&gt;"),
+        )
 
-    def test_summary_keeps_the_first_sentence_and_truncates_long_copy(self) -> None:
-        self.assertEqual(announce.summary("**Bold** _it_ `code` text. Next."), "Bold it code text.")
-        self.assertEqual(announce.summary("<p>One &amp; only</p>"), "One &amp; only")
-        long = "word " * 80
-        self.assertLessEqual(len(announce.summary(long)), 200)
-        self.assertTrue(announce.summary(long).endswith("word"))
+    # --- timing -------------------------------------------------------------
 
-    # --- observation --------------------------------------------------------
-
-    def test_posts_once_when_the_exact_prepared_broadcast_goes_live(self) -> None:
+    def test_nothing_happens_before_five_minutes_to_the_start(self) -> None:
         self._prepared()
-        self._tick(self.start - timedelta(minutes=11))
-        self.observation.live()
-        self._tick(self.start - timedelta(minutes=1))
+        self._tick(self.start - timedelta(minutes=30))
+        early = self.start - timedelta(minutes=5, seconds=1)
+        self.assertEqual(self._run(early), {"rows": 0, "claimed": 0})
+        # Even handed the row directly, the tick leaves it alone.
+        row = self._row()
+        announce.advance(row, early, budget=[0])
+        self.assertEqual(self._row().announcement_state, "")
+        self.assertEqual(self.observation.calls, [])
+        self.assertEqual(self.web.requests, [])
+
+    def test_posts_once_five_minutes_before_the_start_without_waiting_for_live(self) -> None:
+        self._prepared()
+        # The host has not started the stream: YouTube still reports ``ready``.
+        at = self.start - timedelta(minutes=5)
+        self._tick(at)
         row = self._row()
         self.assertEqual(row.announcement_state, "sent")
         self.assertEqual(row.announcement_receipt, f"{CHANNEL}:{TS}")
-        self.assertEqual(row.live_observed_at, self.start - timedelta(minutes=1))
+        self.assertEqual(row.announcement_claimed_at, at)
+        self.assertIsNone(row.live_observed_at)
         # The T-10 notice reconcile reads ``live_at`` as its stop signal.
         self.assertIsNone(row.live_at)
         self.assertEqual(
@@ -254,59 +256,63 @@ class AnnouncementTests(TestCase):
         post = self.web.posts[0]
         self.assertEqual(post["channel"], CHANNEL)
         self.assertEqual((post["unfurl_links"], post["unfurl_media"]), ("true", "true"))
-        self.assertIn(f"Register here: {announce.event_page_url(self.event)}", post["text"])
-        self.assertIn(f"Watch live: {WATCH}", post["text"])
+        self.assertEqual(post["text"], self._text("Starting in 5 minutes on our YouTube channel!"))
         # A reconnect, a second worker or a later tick never posts again.
+        self.observation.live()
+        self._tick(self.start - timedelta(minutes=4))
         self._tick(self.start + timedelta(minutes=1))
-        self._tick(self.start + timedelta(minutes=2))
         self.assertEqual(len(self.web.posts), 1)
         self.assertEqual(len(self.observation.calls), 1)
         mint = self.web.requests[0][1]["json"]
         self.assertEqual(mint, {"connection_id": "slack", "agent": "dtc-website-livestream"})
 
-    def test_live_needs_an_active_feed(self) -> None:
+    def test_an_already_live_broadcast_is_announced_too(self) -> None:
         self._prepared()
-        self.observation.live(stream_status="inactive", health_status="noData")
-        self._tick(self.start)
         self.observation.live()
-        self._tick(self.start + timedelta(minutes=1))
+        self._tick(self.start - timedelta(minutes=1))
+        self.assertEqual(
+            self.web.posts[0]["text"], self._text("Starting in 1 minute on our YouTube channel!")
+        )
+
+    def test_late_claim_inside_the_grace_says_starting_now(self) -> None:
+        self._prepared()
+        self._tick(self.start + announce.LATE_GRACE)
         row = self._row()
         self.assertEqual(row.announcement_state, "sent")
-        self.assertEqual(row.live_observed_at, self.start + timedelta(minutes=1))
-        # The T-10 notice reconcile reads ``live_at`` as its stop signal.
-        self.assertIsNone(row.live_at)
-
-    def test_delayed_start_is_announced_until_the_event_ends(self) -> None:
-        self._prepared()
-        self._tick(self.start + timedelta(minutes=39))
-        self.observation.live()
-        self._tick(self.start + timedelta(minutes=40))
-        self.assertEqual(self._row().announcement_state, "sent")
-
-    def test_nothing_is_observed_before_the_window(self) -> None:
-        self._prepared()
-        self._tick(self.start - timedelta(minutes=30))
-        self.observation.live()
-        self.assertEqual(self._run(self.start - timedelta(minutes=11)), {"rows": 0, "claimed": 0})
-        self.assertEqual(self.observation.calls, [])
-
-    def test_finished_unseen_and_expired_rows_are_never_caught_up(self) -> None:
-        self._prepared()
-        self.observation.answer = {"life_cycle_status": "complete"}
-        self._tick(self.start + timedelta(minutes=5))
-        row = self._row()
         self.assertEqual(
-            (row.announcement_state, row.announcement_error), ("skipped", "completed_unseen")
+            self.web.posts[0]["text"], self._text("Starting now on our YouTube channel!")
         )
-        self.assertIsNone(row.live_at)
+
+    def test_unclaimed_row_expires_after_the_grace(self) -> None:
+        self._prepared()
+        self.observation.live()
+        self._tick(self.start + announce.LATE_GRACE + timedelta(seconds=1))
+        row = self._row()
+        self.assertEqual((row.announcement_state, row.announcement_error), ("expired", ""))
+        self.assertEqual(self.observation.calls, [])
+        self.assertEqual(self.web.requests, [])
+        # Terminal: no later tick looks at it again.
+        self._tick(self.start + timedelta(minutes=10))
         self.assertEqual(self.web.requests, [])
         later = make_event("Long over", days=3)
         self._schedule(later, self.now - timedelta(hours=3))
         self._prepared(later)
-        self.observation.live()
         self._run(self.now)
         self.assertEqual(self._row(later).announcement_state, "expired")
-        self._tick(self.now - timedelta(days=1))
+
+    def test_finished_broadcast_is_skipped(self) -> None:
+        for index, word in enumerate(("complete", "revoked")):
+            event = make_event(f"Over {word}", days=2)
+            self._schedule(event, self.start + timedelta(minutes=index))
+            self._prepared(event)
+            self.observation.answer = {"life_cycle_status": word}
+            self._tick(self.start + timedelta(minutes=index))
+            row = self._row(event)
+            self.assertEqual(
+                (row.announcement_state, row.announcement_error),
+                ("skipped", "broadcast_finished"),
+                word,
+            )
         self.assertEqual(self.web.requests, [])
 
     def test_window_end_closes_an_unresolved_claim_without_another_post(self) -> None:
@@ -342,7 +348,7 @@ class AnnouncementTests(TestCase):
         cancelled.event.save(update_fields=("status",))
         self.observation.live()
         self._tick(self.start + timedelta(minutes=6))
-        # An unlisted or manual row is never looked at; an observable but
+        # An unlisted or manual row is never looked at; a due but
         # ineligible one is closed with its reason and never looked at again.
         expected_states = [
             ("", ""),
@@ -386,7 +392,7 @@ class AnnouncementTests(TestCase):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         with override_settings(EVENT_LIVESTREAM_SLACK_CONNECTION=""):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
-        # Outside production nothing is observed.
+        # Outside production nothing is read or posted.
         with override_settings(ENVIRONMENT="development"):
             self.assertEqual(announce.reconcile_due(self.start), {"disabled": 1})
         self.assertEqual(self.observation.calls, [])
@@ -530,7 +536,6 @@ class AnnouncementTests(TestCase):
         self.assertEqual(
             (row.announcement_state, row.announcement_error), ("", "access_mint_forbidden")
         )
-        self.assertIsNotNone(row.live_observed_at)
         self.assertEqual(self.web.posts, [])
         self.alert.assert_called_once()
         # A second blocked minute reuses the same day period, so ops hears once.
@@ -547,6 +552,23 @@ class AnnouncementTests(TestCase):
         mints = [call for call in self.web.requests if call[0].endswith("/api/agent/token")]
         self.assertEqual(len(mints), 3)
 
+    def test_missing_slack_access_expires_after_the_grace(self) -> None:
+        self._prepared()
+        self.web.token_status = 403
+        for minute in range(-5, 6):
+            self._tick(self.start + timedelta(minutes=minute))
+        row = self._row()
+        self.assertEqual(
+            (row.announcement_state, row.announcement_error), ("", "access_mint_forbidden")
+        )
+        self._tick(self.start + timedelta(minutes=6))
+        row = self._row()
+        self.assertEqual((row.announcement_state, row.announcement_error), ("expired", ""))
+        # The grant arriving now is too late: nothing is posted.
+        self.web.token_status = 200
+        self._tick(self.start + timedelta(minutes=7))
+        self.assertEqual(self.web.posts, [])
+
     def test_an_unreachable_token_route_is_retried_not_claimed(self) -> None:
         self._prepared()
         self.observation.live()
@@ -560,21 +582,20 @@ class AnnouncementTests(TestCase):
 
     def test_overlapping_starts_each_post_once_in_start_order(self) -> None:
         earlier = make_event("Earlier event", days=2)
-        self._schedule(earlier, self.start - timedelta(minutes=30))
+        self._schedule(earlier, self.start - timedelta(minutes=3))
         self._prepared(earlier)
         self._prepared()
-        self.observation.live(actual_start_time="2026-12-15T17:30:10.000+00:00")
-        counts = self._tick(self.start)
+        counts = self._tick(self.start - timedelta(minutes=4))
         self.assertEqual(counts["claimed"], 2)
-        titles = [post["text"].splitlines()[0] for post in self.web.posts]
         self.assertEqual(
-            titles,
+            [post["text"] for post in self.web.posts],
             [
-                'Join us for the "Earlier event" Event!',
-                'Join us for the "Practical Data Workflows" Event!',
+                self._text("Starting in 1 minute on our YouTube channel!", "Earlier event"),
+                self._text("Starting in 4 minutes on our YouTube channel!"),
             ],
         )
-        self.assertEqual(self._row(earlier).live_observed_at, self.start)
+        states = {self._row(earlier).announcement_state, self._row().announcement_state}
+        self.assertEqual(states, {"sent"})
 
     def test_tick_posts_are_bounded_and_the_rest_follow_next_tick(self) -> None:
         rows = [self._prepared()]
@@ -582,10 +603,9 @@ class AnnouncementTests(TestCase):
             event = make_event(f"Overlap {index}", days=2)
             self._schedule(event, self.start + timedelta(minutes=index + 1))
             rows.append(self._prepared(event))
-        self.observation.live()
-        self._tick(self.start)
-        self.assertEqual(len(self.web.posts), announce.MAX_POSTS_PER_TICK)
         self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(len(self.web.posts), announce.MAX_POSTS_PER_TICK)
+        self._tick(self.start + timedelta(minutes=2))
         self.assertEqual(len(self.web.posts), len(rows))
         self.assertTrue(all(self._row(r.event).announcement_state == "sent" for r in rows))
 
@@ -626,6 +646,15 @@ class AnnouncementTests(TestCase):
         self.assertEqual(
             (entry["eligible"], entry["reason"], entry["state"]), (True, "eligible", None)
         )
+        self.assertEqual(
+            entry["window"],
+            [
+                (self.start - announce.ANNOUNCE_LEAD).isoformat(),
+                (self.start + announce.LATE_GRACE).isoformat(),
+            ],
+        )
+        self.assertNotIn("observed_at", entry)
+        self.assertNotIn("live_at", entry)
         self.assertEqual(self.observation.calls, [])
 
     def test_access_check_reports_the_bot_without_its_token(self) -> None:
