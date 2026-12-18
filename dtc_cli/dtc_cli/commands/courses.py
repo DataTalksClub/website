@@ -568,7 +568,7 @@ def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
 # --- Staff REST API helpers & commands (/api/courses/...) -----------------
 
 HOMEWORK_STATES = ("OP", "CL", "SC")
-PROJECT_STATES = ("OP", "PR", "CO", "CL")
+PROJECT_STATES = ("CL", "CS", "PR", "CO")
 QUESTION_TYPES = ("MC", "FF")
 ANSWER_TYPES = ("STR", "INT", "FLOAT")
 
@@ -821,7 +821,7 @@ def project_create_cmd(
     "--state",
     type=click.Choice(PROJECT_STATES),
     default=None,
-    help="Optional project state (OP=open, PR=peer review, CO=completed, CL=closed).",
+    help="Optional project state (CL=closed, CS=open, PR=peer review, CO=completed).",
 )
 def project_deadline_cmd(
     cohort_slug: str,

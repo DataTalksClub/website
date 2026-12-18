@@ -1,5 +1,7 @@
 """CLI command groups."""
 
+# course_ops adds its commands to the ``courses`` group on import.
+from dtc_cli.commands import course_ops as course_ops
 from dtc_cli.commands.accounts import accounts
 from dtc_cli.commands.auth import login_cmd, logout_cmd, whoami_cmd
 from dtc_cli.commands.certificates import certificates

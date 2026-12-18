@@ -26,13 +26,13 @@ sentence; the self-paced variant is `course-registered-self-paced`.
 
 ## Preview (no send, no database writes)
 
-Needs a management credential with the `compatibility.course_operations`
-scope (DataOps `dtc-website.course-ops`, field `token`). Never print it.
+Needs a `dtc` profile with the `compatibility.course_operations` scope
+(DataOps `dtc-website.course-ops`, field `token`; loading it is in the
+[course operations CLI runbook](course-operations-cli.md)). Never print it.
 
 ```bash
-curl -s -X POST https://datatalks.club/api/courses/de-zoomcamp-2027/package-mail/preview/ \
-  -H "Authorization: Bearer ${COURSE_OPS_TOKEN}" -H "Content-Type: application/json" \
-  -d '{"purpose": "course-registration-confirmation", "recipient_name": "Orin"}'
+dtc courses package-mail preview de-zoomcamp-2027 \
+  --purpose course-registration-confirmation --recipient-name Orin
 ```
 
 The response has `subject`, `plain_text`, `html` and the resolved `context`.
@@ -43,14 +43,16 @@ The confirmation link in the preview uses a token that is not valid. Omitting
 ## Test send (one approved address, once)
 
 ```bash
-curl -s -X POST https://datatalks.club/api/courses/de-zoomcamp-2027/package-mail/test-send/ \
-  -H "Authorization: Bearer ${COURSE_OPS_TOKEN}" -H "Content-Type: application/json" \
-  -d '{"purpose": "course-registration-confirmation", "recipient": "orin@datatalks.club", "confirm": true, "recipient_name": "Orin"}'
+dtc courses package-mail test-send de-zoomcamp-2027 \
+  --purpose course-registration-confirmation \
+  --recipient orin@datatalks.club --recipient-name Orin --yes
 ```
+
+Without `--yes` the command prints the plan and sends nothing.
 
 Guards:
 
-- `confirm` must be the JSON value `true`.
+- The request must carry `confirm: true`; the CLI sends it only with `--yes`.
 - `recipient` must be exactly one address from `OPERATOR_TEST_RECIPIENTS` in
   `course_management/package_mail_preview.py` (currently only
   `orin@datatalks.club`). Any other address returns `recipient_not_allowed`.

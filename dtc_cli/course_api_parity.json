@@ -1,0 +1,118 @@
+{
+  "about": "Every /api/courses/ route in api/urls.py and method it accepts, with the dtc command that calls it or the reason it has none. tests_ci/test_course_api_cli_parity.py fails when a route or method is missing here; dtc_cli/tests/test_course_ops_cli.py fails when a named command does not exist.",
+  "routes": {
+    "courses/<slug:course_slug>/course-criteria.yaml": {
+      "GET": {
+        "no_command": "Public YAML export read by course repositories and the leaderboard; not an operator action."
+      }
+    },
+    "courses/<slug:course_slug>/leaderboard.yaml": {
+      "GET": {
+        "no_command": "Public YAML export read by course repositories and the leaderboard; not an operator action."
+      }
+    },
+    "courses/<slug:course_slug>/homeworks/<slug:homework_slug>/submissions": {
+      "GET": {
+        "no_command": "Learner data export (names and emails) read by course tooling; no dtc command yet."
+      }
+    },
+    "courses/<slug:course_slug>/projects/<slug:project_slug>/submissions": {
+      "GET": {
+        "no_command": "Learner data export (names and emails) read by course tooling; no dtc command yet."
+      }
+    },
+    "courses/<slug:course_slug>/graduates": {
+      "GET": {
+        "no_command": "Learner data export (names and emails) read by course tooling; no dtc command yet."
+      }
+    },
+    "courses/<slug:course_slug>/certificates": {
+      "POST": {
+        "no_command": "Bulk write of certificate URLs by the legacy certificate generator; operators issue with dtc certificates issue."
+      }
+    },
+    "courses/": {
+      "GET": "dtc courses cohorts",
+      "POST": "dtc courses cohort-create"
+    },
+    "courses/<slug:course_slug>/": {
+      "GET": "dtc courses cohort",
+      "PATCH": "dtc courses cohort-update"
+    },
+    "courses/<slug:course_slug>/package-mail/preview/": {
+      "POST": "dtc courses package-mail preview"
+    },
+    "courses/<slug:course_slug>/package-mail/test-send/": {
+      "POST": "dtc courses package-mail test-send"
+    },
+    "courses/<slug:course_slug>/homeworks/": {
+      "GET": "dtc courses homeworks",
+      "POST": "dtc courses homework-create"
+    },
+    "courses/<slug:course_slug>/homeworks/<int:homework_id>/": {
+      "GET": "dtc courses homework-show",
+      "PATCH": "dtc courses homework-state",
+      "DELETE": "dtc courses homework-delete"
+    },
+    "courses/<slug:course_slug>/homeworks/<int:homework_id>/score/": {
+      "POST": "dtc courses homework-score"
+    },
+    "courses/<slug:course_slug>/homeworks/by-slug/<slug:homework_slug>/": {
+      "GET": "dtc courses homework-show",
+      "PATCH": "dtc courses homework-state",
+      "DELETE": "dtc courses homework-delete",
+      "PUT": {
+        "no_command": "Idempotent create-or-replace used by the course repository sync; operators use dtc courses homework-create and dtc courses homework-deadline."
+      }
+    },
+    "courses/<slug:course_slug>/homeworks/by-slug/<slug:homework_slug>/score/": {
+      "POST": "dtc courses homework-score"
+    },
+    "courses/<slug:course_slug>/projects/": {
+      "GET": "dtc courses projects",
+      "POST": "dtc courses project-create"
+    },
+    "courses/<slug:course_slug>/projects/<int:project_id>/": {
+      "GET": "dtc courses project-state",
+      "PATCH": "dtc courses project-state",
+      "DELETE": "dtc courses project-delete"
+    },
+    "courses/<slug:course_slug>/projects/<int:project_id>/assign-reviews/": {
+      "POST": "dtc courses project-assign-reviews"
+    },
+    "courses/<slug:course_slug>/projects/<int:project_id>/score/": {
+      "POST": "dtc courses project-score"
+    },
+    "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/": {
+      "GET": "dtc courses project-state",
+      "PATCH": "dtc courses project-state",
+      "DELETE": "dtc courses project-delete",
+      "PUT": {
+        "no_command": "Idempotent create-or-replace used by the course repository sync; operators use dtc courses project-create and dtc courses project-deadline."
+      }
+    },
+    "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/assign-reviews/": {
+      "POST": "dtc courses project-assign-reviews"
+    },
+    "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/score/": {
+      "POST": "dtc courses project-score"
+    },
+    "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/submissions/<int:submission_id>/": {
+      "PATCH": "dtc courses submission-link"
+    },
+    "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/submissions/<int:submission_id>/status/": {
+      "PATCH": "dtc courses submission-status"
+    },
+    "courses/<slug:course_slug>/homeworks/<int:homework_id>/questions/": {
+      "GET": "dtc courses questions list",
+      "POST": "dtc courses questions add"
+    },
+    "courses/<slug:course_slug>/homeworks/<int:homework_id>/questions/<int:question_id>/": {
+      "GET": {
+        "no_command": "dtc courses questions list returns every question with the same fields."
+      },
+      "PATCH": "dtc courses questions update",
+      "DELETE": "dtc courses questions delete"
+    }
+  }
+}
