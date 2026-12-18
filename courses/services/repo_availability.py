@@ -317,12 +317,18 @@ def check_repositories(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     log: Callable[[str], None] | None = None,
+    heartbeat: Callable[[], None] | None = None,
 ) -> CheckReport:
     """Check due repositories (or all of them) and store the results.
 
     ``confirm_now`` re-checks, at the end of the run, every repository whose
     check failed in this run, and confirms the failure if the second probe
     fails too (the first-run substitute for waiting an hour).
+
+    ``heartbeat`` is called after every probe.  The hourly worker batch may
+    run for ``BATCH_SECONDS`` (180 s) inside one ``jobs_worker`` tick, twice
+    the 90 s heartbeat limit, so the worker passes its liveness touch here;
+    each probe is bounded by its own request timeout.
     """
 
     session = requests.Session()
@@ -352,6 +358,8 @@ def check_repositories(
         report.checked += 1
         report.probes[str(result.status)] = report.probes.get(str(result.status), 0) + 1
         stored = record(group, result, timezone.now())
+        if heartbeat is not None:
+            heartbeat()
         if log:
             log(f"{group.slug}: {result.status} ({result.detail}) -> {stored}")
         if result.status in _FAILED and stored not in _FAILED:
@@ -362,6 +370,8 @@ def check_repositories(
             result = second(group.slug)
             requests_made += 1
             stored = record(group, result, timezone.now(), confirmed=True)
+            if heartbeat is not None:
+                heartbeat()
             if stored in _FAILED:
                 report.confirmed_now += 1
             if log:

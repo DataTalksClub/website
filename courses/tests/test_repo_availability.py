@@ -266,6 +266,44 @@ class CheckRepositoriesTests(RepoStatusDataMixin, TestCase):
         self.assertEqual([group.slug for group in due], ["a/suspect", "a/never", "a/old"])
         self.assertNotIn(fresh.github_link, [group.slug for group in due])
 
+    def test_heartbeat_after_every_probe_including_confirmations(self) -> None:
+        self.submission("https://github.com/learner/ok")
+        self.submission("https://github.com/learner/gone")
+        beats: list[str] = []
+
+        self.run_check(
+            {"learner/ok": RepoStatus.AVAILABLE, "learner/gone": RepoStatus.NOT_FOUND},
+            check_all=True,
+            confirm_now=True,
+            heartbeat=lambda: beats.append("beat"),
+        )
+
+        # Two first probes plus one confirming probe of the suspect.
+        self.assertEqual(len(beats), 3)
+
+    def test_worker_job_keeps_the_jobs_worker_heartbeat_fresh(self) -> None:
+        """The hourly batch outlives the 90 s heartbeat limit (2026-12-18).
+
+        ``courses.project-repo-status`` fires at :23 and may run for
+        ``BATCH_SECONDS`` inside one ``jobs_worker`` tick; without a per-probe
+        touch the host monitor paged a stale heartbeat at 20:25Z and 21:25Z.
+        """
+
+        from core import worker_healthcheck
+        from courses import repo_status_jobs
+
+        self.assertGreater(
+            repo_status_jobs.BATCH_SECONDS, worker_healthcheck.HEARTBEAT_MAX_AGE_SECONDS
+        )
+        with mock.patch.object(repo_status_jobs, "check_repositories") as check:
+            repo_status_jobs.dispatch_repo_status_check(mock.Mock(), {})
+
+        check.assert_called_once()
+        self.assertIs(
+            check.call_args.kwargs["heartbeat"], worker_healthcheck.touch_worker_heartbeat
+        )
+        self.assertEqual(check.call_args.kwargs["max_seconds"], repo_status_jobs.BATCH_SECONDS)
+
     def test_pauses_between_requests(self) -> None:
         for name in ("a", "b", "c"):
             self.submission(f"https://github.com/learner/{name}")
