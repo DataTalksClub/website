@@ -112,7 +112,7 @@ def test_job_shares_only_the_media_root_mount_of_web() -> None:
     # without web's MEDIA_ROOT bind mount the job dies on a read-only path.
     text = SCRIPT.read_text()
 
-    assert "s/^MEDIA_ROOT=//p" in text
+    assert 'media_root="$(source_env MEDIA_ROOT)"' in text
     assert '[ "$mount_target" = "$media_root" ]' in text
     assert 'mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target")' in text
 
@@ -176,6 +176,14 @@ elif args[0] == "inspect":
         print("ghcr.io/example/website:tag")
     elif "$name" in fmt:
         print("coolify ")
+    elif ".Config.WorkingDir" in fmt:
+        print("/app")
+    elif ".Mounts" in fmt:
+        for mount in info.get("mounts", []):
+            print("\t".join(mount))
+    elif "println ." in fmt:
+        for pair in info.get("env", []):
+            print(pair)
 elif args[0] == "run":
     with open(os.environ["FAKE_RUN_LOG"], "w") as handle:
         json.dump(args, handle)
@@ -316,3 +324,36 @@ def test_no_job_starts_when_no_web_container_is_ready(tmp_path: Path) -> None:
     assert code == 69
     assert "no ready production web container" in stderr
     assert started == []
+
+
+def test_job_gets_the_settings_module_that_is_mounted_into_web(tmp_path: Path) -> None:
+    # Production web runs with DJANGO_SETTINGS_MODULE=website.settings.cdn, a
+    # host file bind-mounted into the container and absent from the image. A
+    # job that copies only the environment dies on its first Django import.
+    code, stderr, started = _remote_selection(
+        tmp_path,
+        {
+            "containers": {
+                "nax9srpks6z7w1jgpebiuwuo-1": {
+                    "created": "2026-12-18 17:07:20",
+                    "state": "running none",
+                    "address": "172.18.0.24",
+                    "env": ["DJANGO_SETTINGS_MODULE=website.settings.cdn", "MEDIA_ROOT=/media"],
+                    "mounts": [
+                        ["bind", "/data/assets/rolling-launch.py", "/opt/rolling-launch.py"],
+                        ["bind", "/data/assets/dtc-cdn.py", "/app/website/settings/cdn.py"],
+                        ["bind", "/data/media", "/media"],
+                        ["volume", "/var/lib/docker/volumes/x", "/app/website/settings/cdn.py"],
+                    ],
+                }
+            },
+            "http": {"http://172.18.0.24:8000/health/ready": "200"},
+        },
+    )
+
+    assert code == 0, stderr
+    shared = [arg for arg in started if "target=/oneoff/" not in arg and "type=bind" in arg]
+    assert shared == [
+        "type=bind,source=/data/assets/dtc-cdn.py,target=/app/website/settings/cdn.py,readonly",
+        "type=bind,source=/data/media,target=/media",
+    ]

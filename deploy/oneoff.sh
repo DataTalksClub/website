@@ -202,16 +202,30 @@ if [ -n "$upload" ]; then
 fi
 # Jobs that write durable media (the course repository importer saves lesson
 # assets to default_storage) need web's MEDIA_ROOT volume, or they fail on a
-# read-only path. Share exactly that bind mount and nothing else of web's.
-media_root="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$source_container" \
-  | sed -n 's/^MEDIA_ROOT=//p' | head -n 1)"
-if [ -n "$media_root" ]; then
-  while IFS=$'\t' read -r mount_type mount_source mount_target; do
-    if [ "$mount_type" = bind ] && [ "$mount_target" = "$media_root" ]; then
-      mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target")
-    fi
-  done < <(docker inspect -f '{{range .Mounts}}{{printf "%s\t%s\t%s\n" .Type .Source .Destination}}{{end}}' "$source_container")
+# read-only path. Share exactly that bind mount and nothing else of web's,
+# with one exception: the settings module. Production runs with
+# DJANGO_SETTINGS_MODULE=website.settings.cdn, a host file bind-mounted into
+# web and absent from the image, so without it every Django command dies with
+# "No module named 'website.settings.cdn'". It is mounted read-only.
+source_env() {
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$source_container" \
+    | sed -n "s/^$1=//p" | head -n 1
+}
+media_root="$(source_env MEDIA_ROOT)"
+settings_module="$(source_env DJANGO_SETTINGS_MODULE)"
+settings_file=""
+if [ -n "$settings_module" ]; then
+  app_dir="$(docker inspect -f '{{.Config.WorkingDir}}' "$source_container")"
+  settings_file="${app_dir%/}/${settings_module//.//}.py"
 fi
+while IFS=$'\t' read -r mount_type mount_source mount_target; do
+  [ "$mount_type" = bind ] || continue
+  if [ -n "$media_root" ] && [ "$mount_target" = "$media_root" ]; then
+    mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target")
+  elif [ -n "$settings_file" ] && [ "$mount_target" = "$settings_file" ]; then
+    mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target,readonly")
+  fi
+done < <(docker inspect -f '{{range .Mounts}}{{printf "%s\t%s\t%s\n" .Type .Source .Destination}}{{end}}' "$source_container")
 
 # Copy the serving container's runtime environment through this shell's
 # environment (NUL-separated, so multi-line values survive), then pass each

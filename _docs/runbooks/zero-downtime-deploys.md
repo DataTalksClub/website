@@ -98,6 +98,13 @@ to the host and mounted read-only at `/oneoff/input/`. Output and the exit code
 stay on the host in `/data/website-oneoff/<job>/out/`. A deploy replaces web
 and leaves the job running. `--target staging` runs against dev.
 
+Of web's bind mounts a job shares two: `MEDIA_ROOT`, and the file of
+`DJANGO_SETTINGS_MODULE` when it is mounted into web, read-only. Production
+runs with `website.settings.cdn`, a host file on `contabo-c`
+(`/data/coolify/rolling-assets/dtc-cdn.py`, `dtc-worker.py` for the worker)
+that is not in the image or in this repository; without the mount every Django
+command in a job ends with `No module named 'website.settings.cdn'`.
+
 AISL and Relay: same shape — `docker run --rm` from the serving image, the
 serving container's environment, the app network, a labelled name, its own
 memory limit, no Traefik route.
