@@ -41,5 +41,6 @@ def registration_to_dict(registration):
         "role": registration.role,
         "role_display": role_display,
         "comment": registration.comment,
+        "accepted_nebius_sharing": registration.accepted_nebius_sharing,
         "created_at": created_at,
     }

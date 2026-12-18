@@ -1388,6 +1388,24 @@ def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> 
     )
 
 
+def test_courses_registration_show_and_stop() -> None:
+    runner = CliRunner()
+    fake = MagicMock()
+    fake.get.return_value = {"slug": "genmedia", "current_course": "genmedia-2026"}
+    fake.patch.return_value = {"slug": "genmedia", "current_course": None}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake):
+        shown = runner.invoke(cli, ["courses", "registration", "show", "genmedia"])
+        stopped = runner.invoke(cli, ["courses", "registration", "stop", "genmedia", "--yes"])
+        refused = runner.invoke(cli, ["courses", "registration", "stop", "genmedia"], input="n\n")
+    assert shown.exit_code == 0, shown.output
+    assert stopped.exit_code == 0, stopped.output
+    assert refused.exit_code != 0
+    fake.get.assert_called_once_with("/api/registration-campaigns/genmedia/")
+    fake.patch.assert_called_once_with(
+        "/api/registration-campaigns/genmedia/", json_body={"current_course": None}
+    )
+
+
 def test_production_client_ignores_invalid_ambient_proxy_configuration(monkeypatch) -> None:
     from dtc_cli.client import TransportError, make_http_client
 

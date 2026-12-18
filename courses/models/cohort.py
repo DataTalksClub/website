@@ -1047,8 +1047,8 @@ class CourseRegistration(models.Model):
     accepted_nebius_sharing = models.BooleanField(
         default=False,
         help_text=(
-            "Share application with Nebius and Nebius Academy "
-            "for review, credits and course operation."
+            "Optional: share the email with Nebius B.V. so it can send "
+            "Nebius credits after Homework 2."
         ),
     )
     email_confirmed = models.BooleanField(

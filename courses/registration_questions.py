@@ -22,7 +22,7 @@ REGISTRATION_QUESTION_CHOICES = (
     ("prereq_cli", "Prerequisite: command line"),
     ("motivation", "Why do you want to join?"),
     ("comment", "Anything else (comment)"),
-    ("accepted_nebius_sharing", "Consent: share the application with Nebius"),
+    ("accepted_nebius_sharing", "Optional consent: share email with Nebius B.V. for credits"),
 )
 REGISTRATION_QUESTION_KEYS = tuple(key for key, _label in REGISTRATION_QUESTION_CHOICES)
 

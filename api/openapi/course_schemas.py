@@ -164,6 +164,7 @@ COURSE_REGISTRATION_SCHEMA = model_object_schema(
         "region",
         "role",
         "comment",
+        "accepted_nebius_sharing",
         "created_at",
     ],
     extra_properties=COURSE_REGISTRATION_EXTRA_PROPERTIES,

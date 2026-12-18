@@ -999,6 +999,40 @@ def questions_delete_cmd(cohort_slug: str, homework: str, question_id: int) -> N
     )
 
 
+@courses.group("registration")
+def registration_group() -> None:
+    """Registration campaign lifecycle: show state or stop registration."""
+
+
+@registration_group.command("show")
+@click.argument("campaign_slug")
+def registration_show_cmd(campaign_slug: str) -> None:
+    """Print CAMPAIGN_SLUG's state (current_course is null once stopped)."""
+    emit(get_client().get(f"/api/registration-campaigns/{campaign_slug}/"), "json")
+
+
+@registration_group.command("stop")
+@click.argument("campaign_slug")
+@click.option("--yes", is_flag=True, help="Confirm closing registration (no prompt).")
+def registration_stop_cmd(campaign_slug: str, yes: bool) -> None:
+    """Stop registration on CAMPAIGN_SLUG (staff token).
+
+    Clears the campaign's current cohort through the audited stop-registration
+    service. Existing registrations, learner access and the next-edition
+    interest form are untouched, and no learner is notified. It fails when the
+    campaign has nothing open to stop.
+    """
+    if not yes:
+        click.confirm(f"Stop registration on {campaign_slug}?", abort=True)
+    emit(
+        get_client().patch(
+            f"/api/registration-campaigns/{campaign_slug}/",
+            json_body={"current_course": None},
+        ),
+        "json",
+    )
+
+
 @courses.command("waitlist-move")
 @click.argument("campaign_slug")
 @click.option(

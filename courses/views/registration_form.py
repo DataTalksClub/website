@@ -64,13 +64,12 @@ OPTIONAL_REGISTRATION_FIELDS = (
 #: ask for a name, a role and experience the way Mikhail's course does:
 #: limited seats, medium-advanced level, approve targeted applicants after
 #: registration. Open campaigns keep the historically optional shape.
-#: The Nebius sharing consent is required only there; other campaigns do
-#: not see that checkbox at all.
+#: The Nebius email-sharing consent is offered only there and is optional;
+#: other campaigns do not see that checkbox at all.
 APPLICATION_REQUIRED_FIELDS = (
     "name",
     "role",
     "experience",
-    "accepted_nebius_sharing",
 )
 
 
@@ -470,12 +469,12 @@ class CourseRegistrationForm(forms.ModelForm):
     )
     accepted_nebius_sharing = forms.BooleanField(
         label=(
-            "Share my application with Nebius and Nebius Academy "
-            "for review, credits and course operation"
+            "Share my email with Nebius B.V. so it can send me "
+            "Nebius credits after Homework 2"
         ),
         required=False,
         widget=ACCEPTED_NEWSLETTER_WIDGET,
-        help_text="Required for application-review courses.",
+        help_text="Optional. Only your email is shared, and only for this purpose.",
     )
     rollover = forms.BooleanField(
         label="Do you want to be enrolled in the next cohort?",
@@ -618,14 +617,8 @@ class CourseRegistrationForm(forms.ModelForm):
         return bool(accepted_newsletter)
 
     def clean_accepted_nebius_sharing(self):
-        accepted_nebius_sharing = self.cleaned_data.get("accepted_nebius_sharing")
-        if (
-            "accepted_nebius_sharing" in self.fields
-            and self.fields["accepted_nebius_sharing"].required
-            and not accepted_nebius_sharing
-        ):
-            raise forms.ValidationError("This field is required.")
-        return bool(accepted_nebius_sharing)
+        # Optional: an unticked box is a valid, stored "no".
+        return bool(self.cleaned_data.get("accepted_nebius_sharing"))
 
     def save(self, commit=True, *, before_insert=None):
         """Save the registration and copy its answers to the member's profile.

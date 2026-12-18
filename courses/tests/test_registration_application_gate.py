@@ -176,7 +176,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         self.assertEqual(CourseRegistration.objects.count(), 0)
         self.assertContains(response, "This field is required.")
 
-    def test_approval_campaign_requires_nebius_sharing_consent(self):
+    def test_approval_campaign_nebius_email_sharing_is_optional(self):
         url = self.campaign_url()
         payload = self.application_payload()
         del payload["accepted_nebius_sharing"]
@@ -184,9 +184,9 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url, payload)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(CourseRegistration.objects.count(), 0)
-        self.assertContains(response, "This field is required.")
+        self.assertNotContains(response, "This field is required.", status_code=response.status_code)
+        registration = CourseRegistration.objects.get()
+        self.assertFalse(registration.accepted_nebius_sharing)
 
     def test_approval_page_offers_new_roles_and_years(self):
         response = self.client.get(self.campaign_url())
@@ -194,7 +194,12 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Founder/CTO")
         self.assertContains(response, "MLOps/Platform Engineer")
-        self.assertContains(response, "Nebius and Nebius Academy")
+        self.assertContains(
+            response,
+            "Share my email with Nebius B.V. so it can send me Nebius credits after Homework 2",
+        )
+        self.assertNotContains(response, "Nebius Academy")
+        self.assertNotContains(response, "Required for application-review courses")
 
     def test_approval_accepts_new_roles_and_optional_years(self):
         url = self.campaign_url()

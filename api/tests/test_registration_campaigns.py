@@ -172,6 +172,19 @@ class RegistrationCampaignAPITestCase(RegistrationCampaignAPITestBase):
             "Acme Data",
         )
 
+    def test_registrations_export_reports_the_nebius_email_sharing_choice(self):
+        campaign = self.create_campaign()
+        registration = self.create_registration(campaign)
+        self.assertFalse(registration.accepted_nebius_sharing)
+
+        before = self.client.get(self.campaign_registrations_url()).json()
+        registration.accepted_nebius_sharing = True
+        registration.save(update_fields=["accepted_nebius_sharing"])
+        after = self.client.get(self.campaign_registrations_url()).json()
+
+        self.assertIs(before["registrations"][0]["accepted_nebius_sharing"], False)
+        self.assertIs(after["registrations"][0]["accepted_nebius_sharing"], True)
+
     def test_move_registrations_to_waitlist(self):
         campaign = self.create_campaign()
         reg1 = CourseRegistration.objects.create(
