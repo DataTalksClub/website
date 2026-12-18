@@ -75,19 +75,27 @@ Keep credentials, queue results and evidence in the authorized operator session.
 
 ## Sign in for invite recovery
 
+If the operator lacks access, a site owner must grant their active staff
+account `core.access_studio` and `slack_access.review_applications`, directly
+or through a group. The `site_admin` role includes both permissions.
+
+On the operator's machine, run device login and approve the **DTC Slack
+invite recovery** device in the browser while signed in to Studio as the
+operator.
+
 ```sh
 dtc slack recover login --url https://datatalks.club
-dtc slack recover whoami
 ```
 
-Approve the **DTC Slack invite recovery** device in Studio. The approval
-requires active staff with Studio access and `slack_access.review_applications`.
-The device credential has separate preview and apply scopes. The CLI proves
-preview access before saving it in `credentials-slack-recovery.json` beside
-the default profile. To save an existing recovery credential, run the same
-login command with `--token-stdin`. The `whoami` command proves preview access
-and prints the credential source. Applicant details and scope tokens stay out
-of its output.
+The server issues the approving account a token with `studio.home.read`,
+`slack.invite_recovery.preview`, and `slack.invite_recovery.apply`. The CLI
+receives it and checks preview access before saving it in
+`credentials-slack-recovery.json` beside the default profile. To import a
+recovery token already issued to the operator, pipe it from secure storage
+into the same login command with `--token-stdin`.
+
+Unset `DTC_TOKEN` and run `dtc slack recover whoami`. The output should show
+`profile_kind: recovery` and `preview_scope: ok`.
 
 Recovery commands use `DTC_TOKEN` first, then the saved recovery profile and
 then the default profile for the selected origin. With a saved recovery profile,
@@ -147,8 +155,9 @@ dtc slack applications show <application-uuid>
 
 The list prints summaries with the application UUID, DTC user ID, state,
 sponsor membership UUID and approval source. `show` looks for the exact UUID
-in the selected state, paging as needed, and prints its private questionnaire
-and LinkedIn evidence. Verify the target and evidence before acting.
+across all states by default, paging as needed, and prints the application's
+review details. Use `--state approved` to search just the approved queue.
+Verify the target and evidence before acting.
 
 For submitted LinkedIn evidence, [follow the same daily review checklist as
 Studio](../../slack_access/README.md#linkedin-ownership-route-670). Set each flag only after

@@ -97,6 +97,8 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
             state = "approved"
             return httpx.Response(200, json={"application": {"id": TARGET, "state": state}})
         assert request.url.path == API
+        if state == "approved" and request.url.params["state"] == "pending":
+            return httpx.Response(200, json={"applications": [], "next_after": None})
         assert request.url.params["state"] == state
         if request.url.params["after"] == "0":
             return httpx.Response(
@@ -115,9 +117,30 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
     )
     assert approved.exit_code == 0, approved.output
     assert json.loads(approved.output)["application"] == {"id": TARGET, "state": "approved"}
-    readback = invoke(handler, "show", TARGET, "--state", "approved")
+    readback = invoke(handler, "show", TARGET)
     assert readback.exit_code == 0, readback.output
     assert json.loads(readback.output) == _application(TARGET, "approved")
+
+
+def test_show_searches_every_state_when_uuid_is_missing(invoke):
+    states = []
+
+    def handler(request):
+        assert request.url.path == API
+        assert request.url.params["after"] == "0"
+        states.append(request.url.params["state"])
+        return httpx.Response(200, json={"applications": [], "next_after": None})
+
+    result = invoke(handler, "show", TARGET)
+    assert result.exit_code == 1
+    assert "was not found in any state" in result.output
+    assert states == ["pending", "approved", "joined", "rejected", "banned"]
+
+    states.clear()
+    result = invoke(handler, "show", TARGET, "--state", "approved")
+    assert result.exit_code == 1
+    assert "was not found in approved" in result.output
+    assert states == ["approved"]
 
 
 def test_review_surfaces_permission_refusal(invoke):

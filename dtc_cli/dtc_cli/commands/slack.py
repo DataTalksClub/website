@@ -48,26 +48,30 @@ def list_applications(state: str, after: int, limit: int) -> None:
 
 @applications.command("show")
 @click.argument("application_id", type=click.UUID)
-@click.option("--state", type=STATES, default="pending", show_default=True)
-def show_application(application_id: UUID, state: str) -> None:
-    """Find one application UUID in the selected queue and show its evidence."""
+@click.option("--state", type=STATES, help="Limit the search to one state. Defaults to all states.")
+def show_application(application_id: UUID, state: str | None) -> None:
+    """Find an application by UUID and show its evidence."""
     profile = slack_profile()
+    queues = (state,) if state is not None else STATES.choices
     with refusal("slack.applications.list", profile.credential):
-        after = 0
-        while True:
-            page = profile.client.get(API, params={"state": state, "after": after, "limit": 100})
-            for application in page["applications"]:
-                if application["id"] == str(application_id):
-                    emit(application)
-                    return
-            cursor = page["next_after"]
-            if cursor is None:
-                raise click.ClickException(
-                    f"Application {application_id} was not found in {state}."
+        for queue in queues:
+            after = 0
+            while True:
+                page = profile.client.get(
+                    API, params={"state": queue, "after": after, "limit": 100}
                 )
-            if not isinstance(cursor, int) or cursor <= after:
-                raise click.ClickException("The application queue returned an invalid cursor.")
-            after = cursor
+                for application in page["applications"]:
+                    if application["id"] == str(application_id):
+                        emit(application)
+                        return
+                cursor = page["next_after"]
+                if cursor is None:
+                    break
+                if not isinstance(cursor, int) or cursor <= after:
+                    raise click.ClickException("The application queue returned an invalid cursor.")
+                after = cursor
+    searched = state if state is not None else "any state"
+    raise click.ClickException(f"Application {application_id} was not found in {searched}.")
 
 
 def _review(application_id: UUID, endpoint: str, body: dict, key: str | None, scope: str) -> None:
