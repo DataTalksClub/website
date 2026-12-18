@@ -372,6 +372,9 @@
     document.querySelectorAll('[data-project-status] time[datetime]').forEach(function(el) {
       if (!el.hasAttribute('data-local-deadline')) {
         el.setAttribute('data-local-deadline', 'schedule');
+        var timezoneLabel = document.createElement('span');
+        timezoneLabel.className = 'sr-only';
+        el.appendChild(timezoneLabel);
       }
     });
     var localDeadlines = document.querySelectorAll('[data-local-deadline]');

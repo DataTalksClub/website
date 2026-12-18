@@ -3249,6 +3249,9 @@ html.js .scroller-controls {
   gap: var(--space-1);
   line-height: 1.3;
   min-width: 0;
+}
+
+.site-footer .footer-version-value {
   overflow-wrap: anywhere;
 }
 
@@ -3314,7 +3317,7 @@ html.js .scroller-controls {
 
   .site-footer-legal {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-inline: 0;
     width: 100%;
     gap: 0;

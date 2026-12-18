@@ -595,15 +595,14 @@ def test_method_pages_send_a_visitor_to_sign_in_and_back(page: Page, live_server
         _open(page, live_server, path)
         _at(page, LOGIN)
         assert _query(page).get("next") == [path], page.url
-    # The code page is public; the account it needs is asked for on the page itself.
+    # The public code page asks for the code before it offers account creation.
     _open(page, live_server, CODE)
     _at(page, CODE)
-    expect(page.locator("main form")).to_have_count(0)
-    create = page.get_by_role("link", name=CREATE_ACCOUNT)
-    expect(create).to_be_visible()
-    next_url = urlsplit(create.get_attribute("href") or "")
-    assert next_url.path == "/accounts/signup/"
-    assert parse_qs(next_url.query).get("next") == [CODE]
+    form = page.locator("main form[data-join-code]")
+    expect(form).to_have_count(1)
+    expect(form.get_by_label("Join code")).to_be_visible()
+    expect(form.get_by_role("button", name="Continue")).to_be_visible()
+    expect(page.get_by_role("link", name=CREATE_ACCOUNT)).to_have_count(0)
 
 
 # --- vouch --------------------------------------------------------------------------------

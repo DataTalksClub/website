@@ -10,14 +10,28 @@
   {% endif %}
 >
   <summary class="row-fold-summary">
-    <span class="row-fold-open">{% if slack_return %}Add links (optional){% else %}Add links and a bio (optional){% endif %}</span>
-    <span class="row-fold-close">{% if slack_return %}Hide links{% else %}Hide links and bio{% endif %}</span>
+    <span class="row-fold-open">
+      {% if slack_return %}
+        Add links (optional)
+      {% else %}
+        Add links and a bio (optional)
+      {% endif %}
+    </span>
+    <span class="row-fold-close">
+      {% if slack_return %}
+        Hide links
+      {% else %}
+        Hide links and bio
+      {% endif %}
+    </span>
     <span class="row-fold-marker" aria-hidden="true"></span>
   </summary>
   <div class="welcome-fold-fields">
     {% include "account/_welcome_field.html" with field=form.github_url %}
     {% include "account/_welcome_field.html" with field=form.linkedin_url %}
     {% include "account/_welcome_field.html" with field=form.personal_website_url %}
-    {% if not slack_return %}{% include "account/_welcome_field.html" with field=form.about_me %}{% endif %}
+    {% if not slack_return %}
+      {% include "account/_welcome_field.html" with field=form.about_me %}
+    {% endif %}
   </div>
 </details>

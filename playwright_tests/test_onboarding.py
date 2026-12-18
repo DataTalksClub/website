@@ -151,6 +151,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     expect(country).to_have_value("Germany")
     page.get_by_label("Role").select_option("data_engineer")
     page.get_by_label("About me").fill("I build synthetic dashboards")
+    page.get_by_text("Add links (optional)", exact=True).click()
     page.get_by_label("LinkedIn URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
     _shot(page, "community-profile", width)
     page.get_by_role("button", name="Save and continue").click()

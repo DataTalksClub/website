@@ -532,14 +532,17 @@
               >
                 <div>
                   <h2 id="projects-heading">Projects</h2>
-                  {% if has_projects_section %}
-                    {% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
-                    {% url "cohort_project_section_criteria" course_family.slug course.identifier as criteria_url %}
-                    <p><a class="band-link" href="{{ guide_url }}">Project guide</a> · <a class="band-link" href="{{ criteria_url }}">Project Evaluation Criteria</a></p>
-                  {% endif %}
                 </div>
               </div>
               {% include "courses/_syllabus_timeline.html" with steps=cohort_project_steps heading_level=3 %}
+              {% if has_projects_section %}
+                {% url "cohort_project_guide" course_family.slug course.identifier as guide_url %}
+                {% url "cohort_project_section_criteria" course_family.slug course.identifier as criteria_url %}
+                <p class="band-more">
+                  <a class="band-link" href="{{ guide_url }}">Project guide</a>
+                  <a class="band-link" href="{{ criteria_url }}">Project Evaluation Criteria</a>
+                </p>
+              {% endif %}
               {% if has_completed_projects %}
                 <p class="course-more">
                   <a class="band-link" href="{{ project_submissions_url }}">

@@ -3,7 +3,7 @@ import base64
 import json
 import os
 from contextlib import asynccontextmanager
-from unittest import IsolatedAsyncioTestCase
+from unittest import TestCase
 from unittest.mock import patch
 
 from event_qna import relay
@@ -11,7 +11,7 @@ from event_qna import relay
 TOPIC = "a" * 64
 
 
-class PreviewTests(IsolatedAsyncioTestCase):
+class PreviewTests(TestCase):
     def test_strict_channel_topic_and_canonical_base64(self):
         for data in (
             TOPIC,
@@ -34,7 +34,12 @@ class PreviewTests(IsolatedAsyncioTestCase):
         self.assertIsNone(relay._hint("unknown", TOPIC))
         self.assertEqual(relay._hint(relay.CHANNEL, TOPIC), (TOPIC, None))
 
-    async def test_waits_for_both_channels_and_coalesces_newest_preview(self):
+    def test_waits_for_both_channels_and_coalesces_newest_preview(self):
+        # Django pickles each test case before sending it to a parallel worker.
+        # Create the coroutine and its event loop only when the worker runs it.
+        asyncio.run(asyncio.wait_for(self._check_preview_coalescing(), timeout=3))
+
+    async def _check_preview_coalescing(self):
         feed = relay.ChangeFeed()
         messages: asyncio.Queue[dict[str, str] | None] = asyncio.Queue()
         output: asyncio.Queue[dict[str, str]] = asyncio.Queue()
@@ -69,7 +74,6 @@ class PreviewTests(IsolatedAsyncioTestCase):
             patch.dict(os.environ, QNA_REDIS_URL="redis://localhost"),
             patch.object(relay.aioredis, "from_url", connection),
         ):
-            await self.enterAsyncContext(asyncio.timeout(3))
             stream = asyncio.create_task(feed.stream(TOPIC, send))
             try:
                 await first_ack.wait()

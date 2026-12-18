@@ -101,26 +101,20 @@ class SlackPageTests(TestCase):
     def test_one_join_action_repeats_at_hero_and_close(self) -> None:
         """One goal: the same primary button, same label and destination, twice."""
 
-        # Signed out (the shared page): create an account to join, returning to
-        # the join section (intake 2955fb98, ac_revision 4; intake beac9f0a
-        # removed the hero's secondary sign-in: one primary action in both
-        # the hero and the closing panel, and nothing repeats the action
-        # under "How to join" (owner, 2026-12-11).
+        # Visitors pick a join method before the site asks them to sign in.
         joins = re.findall(
             r'<a class="cta cta-primary interactive-lift" '
-            r'href="/accounts/signup/\?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>',
+            r'href="/community/slack/join/">\s*Join Slack\s*</a>',
             self.body,
         )
-        sign_in = 'href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'
-        # Hero and closing panel; no secondary sign in beside either button.
         self.assertEqual(len(joins), 2)
-        self.assertNotIn(sign_in, self.body)
         main = self.body[self.body.index("<main") : self.body.index("</main>")]
         self.assertEqual(main.count("cta-primary"), len(joins))
         self.assertNotIn("slack-steps-actions", main)
+        self.assertNotIn("/accounts/login/", main)
+        self.assertNotIn("/accounts/signup/", main)
         closing = main[main.index("slack-close-actions") :]
-        self.assertIn("Create a free account", closing)
-        self.assertNotIn("/accounts/login/", closing)
+        self.assertIn("Join Slack", closing)
 
     def test_the_closing_panel_keeps_the_chapter_seam_between_sections(self) -> None:
         """The divider never overlaps the panel: it is the chapter section's

@@ -198,11 +198,13 @@ def test_revocation_prevents_back_cache_and_reload(page: Page, live_server) -> N
     assert back is not None
     assert back.status == 403
     assert_private_response(back)
-    expect(page.get_by_text("Studio access denied", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Your Studio session ended")).to_be_visible()
+    expect(page.get_by_role("button", name="Sign in again")).to_be_visible()
 
     reloaded = page.reload()
     assert reloaded is not None
     assert reloaded.status == 403
     assert_private_response(reloaded)
-    expect(page.get_by_text("Studio access denied", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Your Studio session ended")).to_be_visible()
+    expect(page.get_by_role("button", name="Sign in again")).to_be_visible()
     assert len(timezone_posts) == 1

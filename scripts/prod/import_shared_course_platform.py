@@ -849,6 +849,7 @@ def _mapping() -> dict[
             "time_spent_evaluation_field": _COPIED,
             "state": _COPIED,
             "criteria_set": "not copied (DTC standalone ReviewCriteriaSet FK)",
+            "criteria_set_operator_managed": "not copied (DTC criteria ownership flag)",
             "shared_module": "not copied (site-side placement in the shared curriculum)",
             "peer_review_opened_at": "not copied (site-side assignment timestamp, #705)",
             "review_deadline_rescheduled_from": (
@@ -861,6 +862,7 @@ def _mapping() -> dict[
             {
                 "course",
                 "criteria_set",
+                "criteria_set_operator_managed",
                 "shared_module",
                 "peer_review_opened_at",
                 "review_deadline_rescheduled_from",

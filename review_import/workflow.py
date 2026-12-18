@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
 
+from accounts.identity_values import normalize_account_email
 from review_import.environment import disable_local_review_provider_environment
 from review_import.manifest import (
     ALLOWLIST,
@@ -523,6 +524,9 @@ def _readonly_connection(path: Path) -> Iterator[sqlite3.Connection]:
     try:
         connection.row_factory = sqlite3.Row
         connection.create_function(
+            "login_normalize", 1, normalize_account_email, deterministic=True
+        )
+        connection.create_function(
             "REGEXP",
             2,
             lambda expression, value: bool(value and re.search(expression, str(value))),
@@ -540,6 +544,9 @@ def _writable_connection(path: Path) -> Iterator[sqlite3.Connection]:
     connection = sqlite3.connect(path)
     try:
         connection.row_factory = sqlite3.Row
+        connection.create_function(
+            "login_normalize", 1, normalize_account_email, deterministic=True
+        )
         connection.create_function(
             "REGEXP",
             2,
@@ -1351,7 +1358,7 @@ def _assert_final_database(path: Path, expected: AllowedDataset, create_admin: b
         ):
             raise ImportFailure("target-reconciliation")
         users = connection.execute(
-            "SELECT email, is_staff, is_superuser FROM accounts_user ORDER BY id"
+            "SELECT id, email, is_staff, is_superuser FROM accounts_user ORDER BY id"
         ).fetchall()
         expected_users = 1 if create_admin else 0
         if len(users) != expected_users:
@@ -1364,6 +1371,11 @@ def _assert_final_database(path: Path, expected: AllowedDataset, create_admin: b
                 or not user["is_superuser"]
             ):
                 raise ImportFailure("target-account-boundary", table="accounts_user")
+            login_keys = connection.execute(
+                "SELECT user_id, normalized_email, verified FROM accounts_loginidentity"
+            ).fetchall()
+            if [tuple(row) for row in login_keys] != [(user["id"], SYNTHETIC_ADMIN_EMAIL, 0)]:
+                raise ImportFailure("target-account-boundary", table="accounts_loginidentity")
             role_permissions = connection.execute(
                 """
                 SELECT auth_group.name AS group_name,
@@ -1398,6 +1410,7 @@ def _assert_final_database(path: Path, expected: AllowedDataset, create_admin: b
             # Creating the synthetic administrator creates its identity row
             # (plan D3.1a); it carries no learner profile.
             "accounts_ext_identitystate": expected_users,
+            "accounts_loginidentity": expected_users,
             "auth_group": expected_users,
             "auth_group_permissions": 3 * expected_users,
         }

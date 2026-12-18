@@ -635,7 +635,7 @@
                 {% if submission.group_heading %}
                   {# The real column count, as the head above lays them out. "100%" is not a percentage: it parses as 100 columns, and under table-layout: fixed every spare one takes a share of the width left for the Project column, which collapses to a few pixels. #}
                   <tr class="gallery-group-row">
-                    <th colspan="{% if gallery_show_course %}5{% else %}4{% endif %}" scope="colgroup">{{ submission.group_heading }}</th>
+                    <th colspan="{{ gallery_show_course|yesno:'5,4' }}" scope="colgroup">{{ submission.group_heading }}</th>
                   </tr>
                 {% endif %}
                 <tr class="gallery-submission-row" data-repo-available="{{ submission.repo_unavailable|yesno:'false,true' }}">

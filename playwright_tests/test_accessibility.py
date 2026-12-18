@@ -1128,7 +1128,8 @@ def _account_scenario(recorder: ScenarioRecorder) -> set[str]:
     revoke_staff_session(session_id, user=staff_user)
     revoked = recorder.page.reload()
     assert revoked is not None and revoked.status == 403
-    assert "Studio access denied" in recorder.page.content()
+    expect(recorder.page.get_by_role("heading", name="Your Studio session ended")).to_be_visible()
+    expect(recorder.page.get_by_role("button", name="Sign in again")).to_be_visible()
     recorder.checked.add("account.revoked-session-return")
 
     _cookie(

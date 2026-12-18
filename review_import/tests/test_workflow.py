@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Literal, cast
 from unittest import TestCase, mock
 
 import review_import.workflow as workflow
+from accounts.identity_values import normalize_account_email
 from review_import.manifest import ALLOWLIST
 from review_import.workflow import (
     ImportConfig,
@@ -207,6 +208,7 @@ def seed_synthetic_snapshot(path: Path) -> None:
     path.chmod(0o600)
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
+    connection.create_function("login_normalize", 1, normalize_account_email, deterministic=True)
     connection.create_function(
         "REGEXP",
         2,
@@ -716,6 +718,18 @@ class ReviewImportWorkflowTests(TestCase):
         with self.assertRaises(ImportFailure) as caught:
             workflow._assert_final_database(self.target, expected, True)
         self.assertEqual(caught.exception.category, "target-account-boundary")
+
+    def test_synthetic_admin_rejects_an_unrelated_login_key(self) -> None:
+        self.run_from_migrated_baseline(self.config())
+        with _writable_connection(self.target) as connection:
+            expected = workflow._read_allowed_dataset(connection)
+            connection.execute(
+                "UPDATE accounts_loginidentity SET normalized_email = ?", (CANARIES["email"],)
+            )
+        with self.assertRaises(ImportFailure) as caught:
+            workflow._assert_final_database(self.target, expected, True)
+        self.assertEqual(caught.exception.category, "target-account-boundary")
+        self.assertEqual(caught.exception.table, "accounts_loginidentity")
 
     def test_apply_is_repeatable_and_excludes_every_canary(self) -> None:
         before = fingerprint(self.source)

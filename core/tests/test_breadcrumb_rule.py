@@ -32,7 +32,6 @@ TRAILED = (
     "templates/public/event_detail.html",
     "templates/events/qna/public.html",
     "templates/events/qna/host.html",
-    "templates/events/qna/present.html",
     "templates/events/qna/cohost_gate.html",
     "templates/public/person_detail.html",
     # Docs and FAQ (the course FAQ's two pages draw theirs through one header).
@@ -96,6 +95,7 @@ TRAILED = (
     "studio_courses/templates/studio_courses/leaderboard_complaints.html",
     "studio_courses/templates/studio_courses/project_submission_edit.html",
     "studio_courses/templates/studio_courses/project_submissions.html",
+    "studio_courses/templates/studio_courses/project_criteria.html",
     "slack_access/templates/slack_access/review.html",
     "slack_access/templates/slack_access/report.html",
     "slack_access/templates/slack_access/moderation.html",
@@ -105,6 +105,8 @@ TRAILED = (
 #: Entrances (auth, confirmation and status steps, live Q&A screens) are steps
 #: of a flow reached from a link or a message, not places under a hub.
 UNTRAILED = (
+    # The projector rail leads with the audience join QR.
+    "templates/events/qna/present.html",
     "templates/core/home.html",
     "templates/core/member_home.html",
     "templates/core/community_badge.html",
@@ -161,6 +163,9 @@ ALLOWED_UP_LINKS = {
     ("courses/templates/courses/registration_confirm.html", ">Back to registration"),
     ("courses/templates/courses/registration_resend_status.html", ">Back to registration"),
     ("courses/templates/courses/registration_fix_email_status.html", ">Back to registration"),
+    # Slack join methods let an applicant switch methods before making a request.
+    ("slack_access/templates/slack_access/join_linkedin.html", ">Back to all ways to join"),
+    ("slack_access/templates/slack_access/join_vouch.html", ">Back to all ways to join"),
     # Auth flow: the next step of the reset flow is signing in again (drawn by
     # the shared ``core/_button.html`` include).
     ("accounts/templates/account/password_reset_done.html", 'label="Back to sign in"'),

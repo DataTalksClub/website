@@ -10,6 +10,7 @@ whole thing still works with JavaScript disabled and on a phone.
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from django.conf import settings
@@ -123,7 +124,9 @@ def test_a_failed_save_lands_on_the_summary_and_its_link_reaches_the_field(
     name_input.fill("Ada Lovelace")
     with page.expect_navigation():
         page.get_by_role("button", name="Save changes").click()
-    assert _enrollment_path(error_course) not in page.url
+    assert urlsplit(page.url).path == _enrollment_path(error_course)
+    confirmation = page.get_by_role("status").filter(has_text="Your course profile is saved.")
+    expect(confirmation).to_be_visible()
     goto_with_retry(page, f"{live_server.url}{_enrollment_path(error_course)}")
     expect(page.locator("#id_display_name")).to_have_value("Ada Lovelace")
     expect(page.locator("[data-focus-error-summary]")).to_have_count(0)
