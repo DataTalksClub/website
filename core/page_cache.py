@@ -1018,6 +1018,9 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "core.mailtemplatepublication",
         # A queued newsletter signup (deleted once Relay answers); no page reads it.
         "core.pendingnewslettersignup",
+        # The stored answer of a failed Relay request; only the dead-work
+        # notice reads it.
+        "core.relayrequestfailure",
         "courses.enrollment",
         "courses.submission",
         "courses.projectsubmission",
