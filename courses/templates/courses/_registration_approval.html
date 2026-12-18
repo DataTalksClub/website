@@ -6,6 +6,13 @@
     {% elif registration_wall_status == "rejected" %}
       <h3>Application not accepted</h3>
       <p>Your application was not approved. You can still read the course materials.</p>
+    {% elif registration_applications_closed %}
+      <h3>Applications are closed</h3>
+      <p>This cohort is no longer taking applications. Materials stay public. Join the waitlist to hear about the next cohort.</p>
+      {% if registration_campaign %}
+        {% url 'registration_campaign' registration_campaign.slug as application_url %}
+        {% include "core/_button.html" with href=application_url label="Join the next-cohort waitlist" variant="primary" compact=True %}
+      {% endif %}
     {% else %}
       <h3>Approval required to enroll</h3>
       <p>Apply to enroll and submit coursework. Materials stay public.</p>

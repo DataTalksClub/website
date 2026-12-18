@@ -2871,6 +2871,8 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         extra_cohort=registration_cohort
         or (campaign.current_course if campaign is not None else None),
     )
+    if applications_closed and course_state.is_running:
+        course_state = dataclasses.replace(course_state, applications_closed=True)
     state_driven = not approval
     if state_driven:
         # The hero line carries the date; the quiet line under the actions

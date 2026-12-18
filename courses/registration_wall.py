@@ -88,8 +88,31 @@ def application_status(registration, *, campaign=None, cohort=None) -> str | Non
     return registration.status
 
 
+def applications_closed_for(cohort) -> bool:
+    """The cohort's family campaign has stopped taking applications.
+
+    The wall stays (coursework still needs approval); only its call to action
+    changes from "apply" to the next-cohort waitlist.
+    """
+
+    from courses.models.cohort import RegistrationCampaign
+    from courses.services.registration_flow import notify_only_sign_up
+
+    family = getattr(cohort, "course", None)
+    if cohort is None or family is None or not cohort.requires_registration_approval:
+        return False
+    campaign = RegistrationCampaign.objects.filter(slug=family.slug).first()
+    return campaign is not None and notify_only_sign_up(campaign)
+
+
 def registration_wall_context(cohort, user):
     return {
+        "registration_applications_closed": bool(
+            cohort
+            and cohort.requires_registration_approval
+            and not user.is_staff
+            and applications_closed_for(cohort)
+        ),
         "registration_wall": bool(cohort and cohort.requires_registration_approval),
         "registration_wall_blocked": bool(cohort and registration_wall_blocks_user(cohort, user)),
         "registration_wall_status": registration_wall_status_for_user(cohort, user)

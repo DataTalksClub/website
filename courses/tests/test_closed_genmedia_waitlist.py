@@ -81,3 +81,56 @@ class ClosedGenMediaWaitlistTests(RegistrationCampaignBase):
             self.assertIn("share only your email address with Nebius B.V.", text)
             self.assertNotIn("Nothing else from your application", text)
             self.assertNotIn("Sharing your application with a course partner", text)
+
+
+class ClosedGenMediaCohortCopyTests(RegistrationCampaignBase):
+    """The running 2026 cohort keeps its wall but stops inviting applications."""
+
+    def setUp(self):
+        super().setUp()
+        from courses.models import Course
+
+        family = Course.objects.create(slug=CAMPAIGN_SLUG, title="GenMedia")
+        self.course.course = family
+        self.course.requires_registration_approval = True
+        self.course.save()
+        self.campaign.slug = CAMPAIGN_SLUG
+        self.campaign.requires_approval = True
+        self.campaign.current_course = None
+        self.campaign.save()
+
+    def test_wall_context_flags_closed_applications(self):
+        from django.contrib.auth.models import AnonymousUser
+
+        from courses.registration_wall import registration_wall_context
+
+        context = registration_wall_context(self.course, AnonymousUser())
+        self.assertTrue(context["registration_applications_closed"])
+        self.campaign.current_course = self.course
+        self.campaign.save()
+        context = registration_wall_context(self.course, AnonymousUser())
+        self.assertFalse(context["registration_applications_closed"])
+
+    def test_approval_block_says_closed(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string(
+            "courses/_registration_approval.html",
+            {"registration_wall_blocked": True, "registration_applications_closed": True},
+        )
+        self.assertIn("Applications are closed", html)
+        self.assertNotIn("Approval required to enroll", html)
+        self.assertNotIn("Apply to enroll", html)
+
+    def test_running_state_with_closed_applications_offers_waitlist(self):
+        from dataclasses import replace
+
+        from courses.course_state import LIVE_RUNNING, FamilyCourseState
+
+        state = replace(
+            FamilyCourseState(LIVE_RUNNING, cohort=self.course, week=5, total_weeks=12),
+            applications_closed=True,
+        )
+        self.assertNotIn("You can still join", state.hero_line)
+        self.assertIn("Applications are closed", state.hero_line)
+        self.assertEqual(state.primary_label, "Join the next-cohort waitlist")

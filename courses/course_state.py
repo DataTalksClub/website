@@ -265,6 +265,9 @@ class FamilyCourseState:
     past_editions: tuple[CohortEdition, ...] = ()
     published: bool = True
     starts_soon: bool = False
+    # A running cohort whose applications have closed: the page offers the
+    # next-cohort waitlist instead of joining this one.
+    applications_closed: bool = False
 
     @property
     def is_running(self) -> bool:
@@ -306,6 +309,11 @@ class FamilyCourseState:
                 if self.week is not None and self.total_weeks
                 else ""
             )
+            if self.applications_closed:
+                return (
+                    f"The {self.year} cohort is running.{progress} Applications are closed. "
+                    "Join the waitlist for the next cohort."
+                )
             return f"The {self.year} cohort is running.{progress} You can still join."
         if self.state == UPCOMING_ANNOUNCED:
             if not self.published:
@@ -323,6 +331,8 @@ class FamilyCourseState:
     @property
     def primary_label(self) -> str:
         if self.state == LIVE_RUNNING:
+            if self.applications_closed:
+                return "Join the next-cohort waitlist"
             return f"Join the {self.year} cohort"
         if self.state == UPCOMING_ANNOUNCED:
             return (
