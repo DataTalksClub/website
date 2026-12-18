@@ -115,16 +115,26 @@ def applications_closed_for(cohort) -> bool:
 
 
 def registration_wall_context(cohort, user):
-    return {
-        "registration_applications_closed": bool(
-            cohort
-            and cohort.requires_registration_approval
-            and not user.is_staff
-            and applications_closed_for(cohort)
-        ),
+    closed = bool(
+        cohort
+        and cohort.requires_registration_approval
+        and not user.is_staff
+        and applications_closed_for(cohort)
+    )
+    context = {
+        "registration_applications_closed": closed,
         "registration_wall": bool(cohort and cohort.requires_registration_approval),
         "registration_wall_blocked": bool(cohort and registration_wall_blocks_user(cohort, user)),
         "registration_wall_status": registration_wall_status_for_user(cohort, user)
         if cohort
         else None,
     }
+    if closed:
+        # The closed block's one action: the next-cohort waitlist campaign.
+        from courses.genmedia_policy import CAMPAIGN_SLUG
+        from courses.models.cohort import RegistrationCampaign
+
+        context["registration_campaign"] = RegistrationCampaign.objects.filter(
+            slug=CAMPAIGN_SLUG, is_active=True
+        ).first()
+    return context

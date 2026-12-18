@@ -135,3 +135,12 @@ class ClosedGenMediaCohortCopyTests(RegistrationCampaignBase):
         self.assertNotIn("You can still join", state.hero_line)
         self.assertIn("Applications are closed", state.hero_line)
         self.assertEqual(state.primary_label, "Join the next-cohort waitlist")
+
+    def test_cohort_page_renders_waitlist_button(self):
+        response = self.client.get(f"/courses/{CAMPAIGN_SLUG}/2026", follow=True)
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("Applications are closed", html)
+        self.assertIn("Join the next-cohort waitlist", html)
+        self.assertIn(f"/register/{CAMPAIGN_SLUG}", html)
+        self.assertNotIn("Apply for this course", html)
