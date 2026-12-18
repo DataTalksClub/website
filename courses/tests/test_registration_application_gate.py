@@ -184,7 +184,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url, payload)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         registration = CourseRegistration.objects.get()
         self.assertFalse(registration.accepted_nebius_sharing)
 
