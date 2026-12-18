@@ -184,7 +184,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url, payload)
 
-        self.assertNotContains(response, "This field is required.", status_code=response.status_code)
+        self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
         self.assertFalse(registration.accepted_nebius_sharing)
 
