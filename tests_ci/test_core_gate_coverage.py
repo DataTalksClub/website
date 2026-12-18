@@ -102,7 +102,9 @@ def test_zero_dropped_coverage_between_core_gate_and_scheduled_heavy_suite() -> 
         for step in jobs["quality-and-contracts"]["steps"]
         if isinstance(step, dict)
     )
-    assert "verification-quality" in quality_runs
+    quality_commands = [line.strip() for line in quality_runs.splitlines()]
+    assert quality_commands.count("uv run python -m ci.quality_contract --repository .") == 1
+    assert "uv run python scripts/ci.py verification-quality" not in quality_commands
     assert "test-factories" in quality_runs
     assert "test-migrations" in quality_runs
     assert "test_support/tests" in quality_runs

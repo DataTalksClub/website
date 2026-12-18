@@ -190,7 +190,7 @@ jobs:
           uv run python manage.py test core.tests.test_deployment_workflow core.tests.test_course_platform_adoption
       - name: Run full quality contract, factories, migrations & CI orchestration suites
         run: |
-          uv run python scripts/ci.py verification-quality
+          # The versioned contract already runs the full verification-quality aggregate.
           uv run python -m ci.quality_contract --repository .
           uv run python scripts/ci.py test-factories
           uv run python scripts/ci.py test-migrations
