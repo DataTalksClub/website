@@ -95,11 +95,14 @@ def applications_closed_for(cohort) -> bool:
     changes from "apply" to the next-cohort waitlist.
     """
 
+    from courses.genmedia_policy import CAMPAIGN_SLUG
     from courses.models.cohort import RegistrationCampaign
     from courses.services.registration_flow import notify_only_sign_up
 
     family = getattr(cohort, "course", None)
     if cohort is None or family is None or not cohort.requires_registration_approval:
+        return False
+    if family.slug != CAMPAIGN_SLUG:
         return False
     campaign = RegistrationCampaign.objects.filter(slug=family.slug).first()
     return campaign is not None and notify_only_sign_up(campaign)
