@@ -55,6 +55,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # gives one to every confirmed registrant without (intake 8885c3d4).
             "courses.invite-codes-backfill,"
             "courses.project-repo-status,"
+            # Daily ops notice for live coursework past its deadline that the
+            # dated automation does not cover (intake 6811516a).
+            "courses.overdue-coursework-check,"
             # Event livestream automation: T-60 prepare, host-gated start,
             # live check, then the one launch batch (intake 9571d53a).
             "events.livestream-reconcile,"

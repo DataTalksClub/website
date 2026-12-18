@@ -531,6 +531,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/repo_status_jobs.py",
     "courses/management/commands/check_project_repos.py",
     "courses/tests/test_repo_availability.py",
+    # Daily ops notice for unscored past-deadline coursework (intake 6811516a).
+    "courses/overdue_coursework_jobs.py",
+    "courses/tests/test_overdue_coursework_jobs.py",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts/tests/test_oauth_callback_budget.py",
     "accounts/tests/test_login_identity.py",

@@ -14,6 +14,7 @@ class CoursesConfig(AppConfig):
             homework_statistics_jobs,
             invite_code_jobs,
             leaderboard,
+            overdue_coursework_jobs,
             registration_digest_jobs,
             registration_jobs,
             repo_status_jobs,
