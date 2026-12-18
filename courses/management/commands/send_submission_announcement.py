@@ -23,6 +23,7 @@ body file as an ``--input``.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
@@ -43,7 +44,7 @@ TEST_KEY_SUFFIX = ":test"
 def announcement_members(cohort, homework_slugs, project_slugs) -> list[dict]:
     """One member per address across the named items, greeted by the account's name."""
 
-    querysets = []
+    querysets: list[Any] = []
     for slug in homework_slugs:
         homework = Homework.objects.filter(course=cohort, slug=slug).first()
         if homework is None:
@@ -55,7 +56,7 @@ def announcement_members(cohort, homework_slugs, project_slugs) -> list[dict]:
             raise CommandError(f"no project {slug} in {cohort.slug}")
         querysets.append(project.projectsubmission_set.select_related("student"))
 
-    students = {}
+    students: dict[str, Any] = {}
     for submissions in querysets:
         for submission in _submission_mail_recipients(submissions):
             email = normalized_user_email(submission.student)

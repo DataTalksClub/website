@@ -511,6 +511,8 @@ module = [
     "courses.tests.test_repo_availability",
     "courses.overdue_coursework_jobs",
     "courses.tests.test_overdue_coursework_jobs",
+    "courses.management.commands.send_submission_announcement",
+    "courses.tests.test_send_submission_announcement",
     "scripts.prod.import_production_ai_campaign",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts.tests.test_oauth_callback_budget",

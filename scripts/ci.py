@@ -534,6 +534,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Daily ops notice for unscored past-deadline coursework (intake 6811516a).
     "courses/overdue_coursework_jobs.py",
     "courses/tests/test_overdue_coursework_jobs.py",
+    "courses/management/commands/send_submission_announcement.py",
+    "courses/tests/test_send_submission_announcement.py",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts/tests/test_oauth_callback_budget.py",
     "accounts/tests/test_login_identity.py",
