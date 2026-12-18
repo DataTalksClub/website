@@ -122,6 +122,7 @@ class DtcClient:
         self.token = token
         self._timeout = timeout
         self._force_ipv4 = _enabled("DTC_FORCE_IPV4")
+        self._use_env_proxy = _enabled("DTC_USE_ENV_PROXY")
         self._http = _make_http_client(
             self.base_url,
             self.token,
@@ -150,7 +151,7 @@ class DtcClient:
 
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         response = self._send(method, path, **kwargs)
-        if not self._force_ipv4 and _is_cloudfront_block(response):
+        if not self._force_ipv4 and not self._use_env_proxy and _is_cloudfront_block(response):
             # Retry once over IPv4: some hosts have IPv6 blocked by edge WAF while IPv4 succeeds.
             self._force_ipv4 = True
             self._http.close()

@@ -46,6 +46,44 @@ def test_preview_reads_back_one_application(invoke):
     assert json.loads(result.output)["eligible_count"] == 1
 
 
+@pytest.mark.parametrize("command", ["preview", "whoami"])
+def test_recovery_keeps_environment_proxy_after_cloudfront_response(monkeypatch, tmp_path, command):
+    origin = "https://datatalks.club"
+    monkeypatch.setenv("DTC_URL", origin)
+    monkeypatch.setenv("DTC_TOKEN", "test-token")
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(tmp_path / "profile.json"))
+    monkeypatch.setenv("DTC_USE_ENV_PROXY", "1")
+    monkeypatch.delenv("DTC_FORCE_IPV4", raising=False)
+    monkeypatch.setenv("https_proxy", "http://proxy.example:8080")
+    monkeypatch.setenv("no_proxy", "localhost,127.0.0.1")
+
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == API
+        return httpx.Response(
+            403,
+            headers={"via": "1.1 edge.cloudfront.net (CloudFront)"},
+            json={"error": {"code": "permission_denied", "message": "Permission denied."}},
+        )
+
+    new_client = httpx.Client
+    with new_client(base_url=origin, transport=httpx.MockTransport(handler)) as mock_http:
+
+        def client(**kwargs):
+            assert kwargs["transport"] is None, "recovery bypassed the environment proxy"
+            with new_client(**kwargs) as configured:
+                assert configured._transport_for_url(httpx.URL(origin)) is not configured._transport
+            return mock_http
+
+        monkeypatch.setattr("dtc_cli.client.httpx.Client", client)
+        result = CliRunner().invoke(cli, ["slack", "recover", command])
+
+    assert result.exit_code == 1
+    assert result.exception is not None
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "permission_denied" in result.output
+
+
 def test_apply_requires_explicit_confirmation(invoke):
     def handler(request):  # pragma: no cover - must not be reached
         raise AssertionError("no request without --yes")

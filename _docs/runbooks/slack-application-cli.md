@@ -130,6 +130,10 @@ environment-configured proxy. If the proxy itself speaks plain HTTP, use an
 a direct IPv4 connection. For profiles targeting a retired host, set
 `DTC_URL` to the intended origin or sign in again with `--url`.
 
+With `DTC_USE_ENV_PROXY=1`, the CLI keeps that proxy configuration after
+CloudFront errors. For proxy access, leave `DTC_FORCE_IPV4` unset and keep
+`datatalks.club` out of `NO_PROXY` and `no_proxy`.
+
 For reconciliation, use a credential issued with
 `slack.reconciliation.preview` and `slack.reconciliation.apply`.
 
