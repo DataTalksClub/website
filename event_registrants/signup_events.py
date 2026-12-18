@@ -413,8 +413,8 @@ def _send_one_confirmation(seat: Any, registration_id: int) -> None:
     from event_registrants.registrant_mail import (
         CONFIRMED_PURPOSE,
         MAIL_CATEGORY,
+        confirmed_context,
         mail_sender_kwargs,
-        seat_context,
     )
 
     key = mail_idempotency_key(MAIL_KEY_PREFIX, str(registration_id))
@@ -424,7 +424,7 @@ def _send_one_confirmation(seat: Any, registration_id: int) -> None:
     send_package_mail(
         purpose=CONFIRMED_PURPOSE,
         to=seat.normalized_email,
-        context=seat_context(seat),
+        context=confirmed_context(seat),
         idempotency_key=key,
         category=MAIL_CATEGORY,
         user=seat.user,

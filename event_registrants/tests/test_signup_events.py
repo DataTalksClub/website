@@ -124,6 +124,19 @@ class ConfirmedSignupTests(SignupEventsBase):
         self.assertEqual(mails.count(), 1)
         self.assertEqual(mails.get().context_data["event_title"], "Flow Zoomcamp 2027 launch")
 
+    def test_confirmation_carries_every_key_its_template_requires(self):
+        # Relay refuses a send that lacks a required key (HTTP 400); this
+        # sender left out slack_url from 10 to 18 December 2026.
+        from core.mail_templates import load_templates
+
+        self.confirmed_member_registration()
+        template = next(item for item in load_templates() if item.key == CONFIRMED_PURPOSE)
+        required = set(template.required_context)
+        context = self.event_mails("member@example.com").get().context_data
+        self.assertIn("slack_url", required)
+        self.assertEqual(required - set(context), set())
+        self.assertTrue(all(context[name] for name in required))
+
     def test_repeat_confirm_click_and_rerun_add_nothing(self):
         account, registration = self.confirmed_member_registration()
         with self.captureOnCommitCallbacks(execute=True):

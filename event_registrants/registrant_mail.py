@@ -208,6 +208,22 @@ def seat_context(registration: Any) -> dict[str, str]:
     return context
 
 
+def confirmed_context(registration: Any) -> dict[str, str]:
+    """Everything the ``event-registration-confirmed`` template requires.
+
+    Both senders of the purpose build their context here.  The cohort-signup
+    sender used ``seat_context`` alone and so left out ``slack_url``, which
+    the template has required since 10 December 2026: Relay answered every
+    such send with HTTP 400 ``context.slack_url: required`` and 2,003
+    confirmations went dead in nine days.
+    """
+
+    from course_management.public_urls import slack_join_url
+
+    # The one confirmation carries the Join DataTalks.Club Slack button (#670).
+    return {**seat_context(registration), "slack_url": slack_join_url()}
+
+
 def resolve_event_join_context(delivery: Any, context: dict[str, Any]) -> None:
     """Resolve the current occurrence for delivery, including already-queued reminders."""
     if delivery.purpose not in {CONFIRMED_PURPOSE, REMINDER_PURPOSE}:
@@ -423,8 +439,6 @@ def send_registration_confirmed(registration: Any):
 
     if registration.status != EventRegistration.Status.CONFIRMED or is_imported(registration):
         return None
-    from course_management.public_urls import slack_join_url
-
     sender_kwargs = mail_sender_kwargs(registration.event)
     extra = dict(sender_kwargs.get("extra") or {})
     calendar = calendar_alternative_for(registration)
@@ -433,8 +447,7 @@ def send_registration_confirmed(registration: Any):
     return send_package_mail(
         purpose=CONFIRMED_PURPOSE,
         to=registration.normalized_email,
-        # The one confirmation carries the Join DataTalks.Club Slack button (#670).
-        context={**seat_context(registration), "slack_url": slack_join_url()},
+        context=confirmed_context(registration),
         idempotency_key=mail_idempotency_key(
             CONFIRMED_PURPOSE, str(registration.pk), str(registration.version)
         ),
