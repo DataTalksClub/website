@@ -2,6 +2,7 @@ import argparse
 from urllib.parse import quote
 
 import pytest
+from playwright.sync_api import sync_playwright
 
 from scripts.dev.check_course_illustrations import (
     ROOT,
@@ -12,6 +13,18 @@ from scripts.dev.check_course_illustrations import (
     parse_args,
     viewport,
 )
+
+
+@pytest.fixture(scope="module")
+def browser(browser_name, browser_type_launch_args):
+    # This module shares a pytest invocation with tests that run their own asyncio loops.
+    # Close Playwright's sync event loop before pytest leaves the illustration tests.
+    with sync_playwright() as playwright:
+        instance = getattr(playwright, browser_name).launch(**browser_type_launch_args)
+        try:
+            yield instance
+        finally:
+            instance.close()
 
 
 @pytest.mark.parametrize(

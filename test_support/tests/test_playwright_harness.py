@@ -15,6 +15,9 @@ import conftest as harness
 from test_support.runtime import OWNER_TOKEN_ENV, RUN_ID_ENV
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+# The child builds and seeds a fresh SQLite database before it starts the server.
+# The harness separately bounds live-server startup and shutdown.
+CHILD_SESSION_TIMEOUT_SECONDS = 180
 
 
 class _FakeConnection:
@@ -170,7 +173,7 @@ def test_live_server_child_session_has_ordered_cleanup_and_terminal_summary() ->
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=60,
+                timeout=CHILD_SESSION_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as error:
             output = "\n".join(
@@ -178,7 +181,10 @@ def test_live_server_child_session_has_ordered_cleanup_and_terminal_summary() ->
                 for part in (error.stdout, error.stderr)
                 if part
             )
-            pytest.fail(f"child lifecycle session exceeded 60 seconds\n{output}")
+            pytest.fail(
+                f"child lifecycle session exceeded {CHILD_SESSION_TIMEOUT_SECONDS} seconds\n"
+                f"{output}"
+            )
         output = result.stdout + result.stderr
 
         assert result.returncode == pytest.ExitCode.TESTS_FAILED, output
