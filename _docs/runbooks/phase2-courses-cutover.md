@@ -151,8 +151,26 @@ the installed file from a current database with:
 Rollback: restore `courses-host-website.yml.bak-20261217-hub04297173` from the same directory
 (that form returns every migrated path to 503). Still naming services of the old host on the
 control node, and inert only because their hostnames no longer resolve to the legacy IP:
-`origin-enforce.yml` and `origin-verify-canary.yml` (`…-web-2567@docker`) and `qna-socket.yml`
-(`rolling-retry@docker`); the proxy reports them as missing on every reload.
+`origin-enforce.yml` and `origin-verify-canary.yml` (`…-web-2567@docker`); the proxy reports
+them as missing on every reload.
+
+`qna-socket.yml` (the Q&A websocket route, `Host(datatalks.club) && PathPrefix(/ws/qna/)` to
+`http://dtc-qna-relay:8002`) belongs only on the host that runs `dtc-qna-relay` and is the
+`origin.website.datatalks.club` origin: today `contabo-c`, whose copy is the live one. The website
+production owner (Developer) owns it there. No other host keeps an active copy. The control node
+had a copy from the move whose routers never loaded (`rolling-retry@docker` missing) and whose
+service had no reachable server, so the OBS rule `F4_all_backends_down` paged an `OUTAGE` for
+`qna-socket@file` on `contabo-ci-2` every ~4 h from 2026-12-16 22:31 UTC although the public
+socket answered 101. On 2026-12-18 19:42 UTC (Hub intake `4f537050`) it was removed from the
+control node's dynamic directory; the copy is kept beside it as
+`qna-socket.yml.bak-20261218-hub4f537050` (Traefik loads only `.yml`/`.yaml`/`.toml`) and in
+`/root/backups/`. Do not restore it there: no relay runs on the control node.
+
+The legacy IP host (`169.58.119.163`) runs no Traefik and no containers, only the haproxy TCP
+forward above, so its old `/data/coolify/proxy/dynamic/qna-socket.yml` is never loaded and emits
+no metric. It was left untouched, together with its `/data/dtc-qna-relay` directory and website
+images, as part of that host's rollback material. A rollback that brings the Q&A relay back to a
+host must bring this route file with it on the same host.
 
 ### 3b. Sign-in continuity is a readiness gate (OAuth)
 
