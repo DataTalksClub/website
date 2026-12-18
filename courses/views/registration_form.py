@@ -77,6 +77,19 @@ def campaign_requires_approval(campaign) -> bool:
     return bool(campaign is not None and getattr(campaign, "requires_approval", False))
 
 
+def campaign_asks_application(campaign) -> bool:
+    """Whether the form presents itself as a live application.
+
+    A closed application campaign (GenMedia after the cutoff: no current
+    cohort, ``requires_approval`` kept as history) only collects next-cohort
+    interest, so it asks no application questions and no Nebius consent.
+    """
+
+    from courses.registration_questions import campaign_asks_application as asks
+
+    return asks(campaign)
+
+
 #: The registration columns the learner profile answers for a signed-in
 #: member: copied from ``LearnerProfile`` on save, never asked again here.
 PROFILE_OWNED_REGISTRATION_FIELDS = (
@@ -103,7 +116,7 @@ def configure_registration_form_fields(form, campaign=None):
     for field_name in OPTIONAL_REGISTRATION_FIELDS:
         form.fields[field_name].required = False
 
-    if campaign_requires_approval(campaign):
+    if campaign_asks_application(campaign):
         for field_name in APPLICATION_REQUIRED_FIELDS:
             if field_name in form.fields:
                 form.fields[field_name].required = True

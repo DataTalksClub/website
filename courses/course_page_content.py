@@ -20,6 +20,7 @@ from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
 from accounts.services.timezones import format_user_datetime, format_user_timezone
+from courses.registration_questions import campaign_asks_application
 from courses.models import SharedModule
 from courses.services.module_numbering import module_display_title, module_number
 
@@ -647,7 +648,7 @@ def registration_course_hero(
     """The registration page's hero: title card, pills, count and two-line state."""
 
     pills = [campaign.edition_label or "Next edition"]
-    if campaign.requires_approval:
+    if campaign_asks_application(campaign):
         pills.append("application")
     count_line = ""
     if signup_count:

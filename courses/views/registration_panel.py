@@ -53,9 +53,11 @@ from .registration_form import (
     CourseRegistrationForm,
     NewVisitorRegistrationForm,
     authenticated_registration_identity,
-    campaign_requires_approval,
     missing_profile_field_names,
     registration_question_fields,
+)
+from .registration_form import (
+    campaign_asks_application as campaign_requires_approval,
 )
 
 SESSION_FORM = "registration_form_data"
@@ -390,6 +392,8 @@ def _course_title(campaign) -> str:
 def _registration_is_application(campaign, registration) -> bool:
     """A done registration is an application when its campaign or cohort asks for approval."""
 
+    if flow.notify_only_sign_up(campaign, registration):
+        return False
     return offer_requires_approval(campaign, registration.course or campaign.current_course)
 
 

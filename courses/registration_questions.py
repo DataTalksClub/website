@@ -50,13 +50,29 @@ def validate_registration_questions(value) -> None:
         raise ValidationError(f"Unknown registration questions: {', '.join(unknown)}.")
 
 
+def campaign_asks_application(campaign) -> bool:
+    """An approval campaign that is still taking applications.
+
+    ``stop_registration`` clears ``current_course`` but keeps the historical
+    ``requires_approval`` flag; that sign-up is next-cohort interest.
+    """
+
+    from courses.services.registration_flow import notify_only_sign_up
+
+    return bool(
+        campaign is not None
+        and getattr(campaign, "requires_approval", False)
+        and not notify_only_sign_up(campaign)
+    )
+
+
 def campaign_registration_questions(campaign) -> tuple[str, ...]:
     """The question keys ``campaign`` asks, in render order."""
 
     if campaign is None:
         return ()
     configured = list(getattr(campaign, "registration_questions", None) or [])
-    if not configured and getattr(campaign, "requires_approval", False):
+    if not configured and campaign_asks_application(campaign):
         configured = list(APPLICATION_QUESTIONS)
     chosen = set(configured)
     return tuple(key for key in REGISTRATION_QUESTION_KEYS if key in chosen)

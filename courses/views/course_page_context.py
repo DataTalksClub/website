@@ -51,6 +51,7 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
+from courses.registration_questions import campaign_asks_application
 from courses.course_state import (
     FamilyCourseState,
     cohort_facts_line,
@@ -2838,7 +2839,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
     )
     campaign = registration.campaign
     approval = bool(
-        (campaign is not None and campaign.requires_approval)
+        (campaign is not None and campaign_asks_application(campaign))
         or (registration_cohort is not None and registration_cohort.requires_registration_approval)
     )
     # What the catalogue's common "Can I join after a cohort starts?"
