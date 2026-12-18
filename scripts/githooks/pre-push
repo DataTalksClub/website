@@ -5,4 +5,9 @@
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+# git exports GIT_DIR (and friends) to hooks. uv inherits them when it fetches a
+# git dependency, and its `git init` then re-initialises this repository's shared
+# config (seen 2026-12-18: core.bare flipped to true, breaking every worktree).
+# The gate runs from the work tree root, so plain discovery finds the repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
 exec uv run --frozen python -m scripts.prepush_gate "$@"
