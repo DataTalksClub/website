@@ -356,13 +356,24 @@ class AttributionTests(InviteLinkTestBase):
         self.assertEqual(registration.referred_by_id, source.pk)
 
     def test_the_inviter_sees_how_many_registered_with_the_link(self):
+        pending = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.course,
+            email="pending-invite@example.com",
+            referred_by=self.inviter_registration,
+            email_confirmed=False,
+        )
+        self.assertEqual(_link(self.inviter, self.family).joined_count, 0)
+
         self.client.get(self.invite_url())
         registration = self.register_signed_user()
-        # Only a confirmed registration counts (``confirmed_invite_counts``).
-        self.assertEqual(_link(self.inviter, self.family).joined_count, 0)
-        registration.email_confirmed = True
-        registration.save(update_fields=["email_confirmed"])
+        self.assertEqual(registration.referred_by_id, self.inviter_registration.pk)
+        self.assertTrue(registration.email_confirmed)
         self.assertEqual(_link(self.inviter, self.family).joined_count, 1)
+
+        pending.email_confirmed = True
+        pending.save(update_fields=["email_confirmed"])
+        self.assertEqual(_link(self.inviter, self.family).joined_count, 2)
 
 
 class InviterCountTests(InviteLinkTestBase):
