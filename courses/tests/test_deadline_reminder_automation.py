@@ -64,7 +64,9 @@ UTC_DEADLINE = "Tuesday, 22 December 2026, 12:00 UTC"
 RETIRED_TEMPLATE_KEYS = {"course_title", "course_url", "deadline"}
 
 
-def _acknowledge(_method: str, _path: str, *, payload: dict[str, Any], session: Any) -> dict:
+def _acknowledge(
+    _method: str, _path: str, *, payload: dict[str, Any], session: Any, timeout: float
+) -> dict:
     return {
         "idempotency_key": payload["idempotency_key"],
         "template_key": payload["template_key"],
