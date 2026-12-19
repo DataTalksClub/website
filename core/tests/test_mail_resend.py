@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from typing import Any
+from unittest.mock import patch
 
 from community_base.events.models import EventRegistration
 from community_base.mail.models import EmailDelivery
@@ -27,7 +28,8 @@ from core.mail_resend import (
     send_tests,
 )
 from core.mail_templates import RESEND_NOTE, RESEND_PURPOSES, load_templates
-from core.models import MailTemplatePublication
+from core.models import MailTemplatePublication, RelayRequestFailure
+from course_management.public_urls import slack_join_url
 from events.tests.cohort_fixtures import make_event
 
 DIED = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
@@ -148,6 +150,62 @@ class PlanTests(TestCase):
 
 
 class SendTests(TestCase):
+    def test_legacy_registration_gets_the_current_slack_url(self):
+        original = delivery(
+            "course-registered",
+            "legacy@example.com",
+            {"course_title": "Data Engineering Zoomcamp", "course_url": COURSE_URL},
+        )
+
+        self.assertEqual(send_plan(plan(), sleep=lambda _: None)["queued"], 1)
+
+        resent = EmailDelivery.objects.get(idempotency_key=f"resend:{original.pk}")
+        self.assertEqual(resent.context_data["slack_url"], slack_join_url())
+
+    def test_retry_is_opt_in_and_only_for_a_confirmed_context_rejection(self):
+        for label, status, detail in (
+            ("eligible", 400, "context.slack_url=required"),
+            ("wrong-field", 400, "context.course_url=required"),
+            ("wrong-path", 400, "context.slack_url=required"),
+            ("message-id", 400, "context.slack_url=required"),
+            ("ambiguous", 400, "context.slack_url=required"),
+            ("pending", 400, "context.slack_url=required"),
+            ("retryable", 400, "context.slack_url=required"),
+            ("newer-original", 400, "context.slack_url=required"),
+            ("unavailable", 503, "context.slack_url=required"),
+            ("no-diagnostic", None, ""),
+        ):
+            email = f"{label}@example.com"
+            original = course_mail(email)
+            failed = delivery(
+                "course-registered",
+                email,
+                original.context_data,
+                key=f"resend:{original.pk}",
+                at=DIED + timedelta(days=1),
+                external_message_id="relay-id" if label == "message-id" else "",
+            )
+            if status is not None:
+                RelayRequestFailure.objects.create(
+                    method="POST",
+                    path="/api/jobs" if label == "wrong-path" else "/api/transactional/send",
+                    status=status,
+                    relay_code="validation_error",
+                    detail=detail,
+                    idempotency_key=failed.idempotency_key,
+                )
+            if label in {"ambiguous", "pending", "retryable"}:
+                course_mail(email, state=EmailDelivery.State(label), at=DIED + timedelta(days=2))
+            if label == "newer-original":
+                newer = course_mail(email, at=DIED + timedelta(days=2))
+                course_mail(email, key=f"resend:{newer.pk}", at=DIED + timedelta(days=3))
+
+        self.assertEqual(plan().summary()["to_send"], 0)
+        retry = plan(retry_context_rejections=True)
+        self.assertEqual(retry.summary()["to_send"], 1)
+        self.assertEqual(send_plan(retry, sleep=lambda _: None)["queued"], 1)
+        self.assertEqual(plan(retry_context_rejections=True).summary()["to_send"], 0)
+
     def test_send_queues_one_new_delivery_with_the_note_and_a_second_run_sends_nothing(self):
         user = User.objects.create_user(username="a", email="a@example.com", password="x")
         original = course_mail(
@@ -341,13 +399,23 @@ class FreshLinkTests(TestCase):
             key=f"course-interest-confirm:{row.pk}:abcd",
         )
 
-        built = plan()
-        row.refresh_from_db()
-        self.assertEqual(row.confirmation_token_digest, course_interest.digest("expired-token"))
-
-        send_plan(built, sleep=lambda _: None)
+        download = course_interest.CourseDownload(
+            slug="roadmap",
+            title="Data Engineering Roadmap",
+            lead="",
+            pdf_path="/downloads/roadmap.pdf",
+            course_slug=row.course_slug,
+            course_title="DE",
+        )
+        self.assertEqual(decisions(plan())[str(original.pk)], "source_download_unavailable")
+        with patch.object(course_interest, "resolve_download", return_value=download):
+            built = plan()
+            row.refresh_from_db()
+            self.assertEqual(row.confirmation_token_digest, course_interest.digest("expired-token"))
+            send_plan(built, sleep=lambda _: None)
 
         resent = EmailDelivery.objects.get(idempotency_key=f"resend:{original.pk}")
+        self.assertEqual(resent.context_data["download_title"], download.title)
         token = resent.context_data["confirm_url"].split("token=", 1)[1]
         self.assertEqual(course_interest.pending_row(token).pk, row.pk)
 
@@ -502,6 +570,30 @@ class CommandTests(TestCase):
         self.assertFalse(
             EmailDelivery.objects.filter(idempotency_key__startswith="resend").exists()
         )
+
+    def test_context_retry_flag_keeps_the_command_a_dry_run(self):
+        template = next(item for item in load_templates() if item.key == "course-registered")
+        MailTemplatePublication.objects.create(
+            key=template.key, version=13, source_digest=template.source_digest()
+        )
+        original = course_mail("legacy@example.com")
+        failed = course_mail(
+            "legacy@example.com", key=f"resend:{original.pk}", at=DIED + timedelta(days=1)
+        )
+        RelayRequestFailure.objects.create(
+            method="POST",
+            path="/api/transactional/send",
+            status=400,
+            relay_code="validation_error",
+            detail="context.slack_url=required",
+            idempotency_key=failed.idempotency_key,
+        )
+
+        result = self.run_command("--retry-context-rejections")
+
+        self.assertEqual(result["mode"], "plan")
+        self.assertEqual(result["to_send"], 1)
+        self.assertEqual(EmailDelivery.objects.count(), 2)
 
     def test_notes_are_listed_per_purpose(self):
         notes = self.run_command("--notes")

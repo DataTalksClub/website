@@ -19,7 +19,9 @@ can still act on.
 Nobody is mailed when the same purpose reached them later for the same object,
 when any of their mail was suppressed, bounced or complained about, or when a
 re-send for the original delivery already exists: the new delivery's key is
-``resend:<original delivery id>``, so a second run sends nothing.
+``resend:<original delivery id>``, so a second run sends nothing. An explicit
+context-rejection retry allows one more attempt when Relay definitively
+refused a resend for a missing field the builder can restore.
 
 Reports carry counts and delivery ids only, never an address.
 """
@@ -44,6 +46,11 @@ from core.mail_templates import RESEND_PURPOSES
 RESEND_SINCE = datetime(2026, 12, 9, tzinfo=UTC)
 KEY_PREFIX = "resend"
 TEST_KEY_PREFIX = "resend-test"
+CONTEXT_RETRY_PREFIX = "resend:context-retry"
+CONTEXT_REJECTIONS = {
+    "course-interest-confirm": "context.download_title=required",
+    "course-registered": "context.slack_url=required",
+}
 #: Each mail is two requests to Relay (the job, then the send); the Relay edge
 #: allows one address 300 requests in 5 minutes for everything it does.
 DEFAULT_PER_MINUTE = 12
@@ -305,6 +312,12 @@ def _course_interest_confirm(delivery: Any, now: datetime, commit: bool) -> dict
     if row.confirmed_at is not None:
         raise Skip("step_already_done_or_gone")
     context = dict(delivery.context_data)
+    if not context.get("download_title") or not context.get("course_title"):
+        download = course_interest.resolve_download(row.download_slug)
+        if download is None or download.course_slug != row.course_slug or not download.title:
+            raise Skip("source_download_unavailable")
+        context["download_title"] = context.get("download_title") or download.title
+        context["course_title"] = context.get("course_title") or download.course_title
     if commit:
         # Only the digest of the old token is stored, so a new one is issued.
         token = secrets.token_urlsafe(32)
@@ -358,6 +371,15 @@ def _as_it_was(delivery: Any, now: datetime, commit: bool) -> dict[str, Any]:
     return dict(delivery.context_data)
 
 
+def _course_registered(delivery: Any, now: datetime, commit: bool) -> dict[str, Any]:
+    from course_management.public_urls import slack_join_url
+
+    context = _as_it_was(delivery, now, commit)
+    if not context.get("slack_url"):
+        context["slack_url"] = slack_join_url()
+    return context
+
+
 Builder = Callable[[Any, datetime, bool], dict[str, Any]]
 BUILDERS: dict[str, Builder] = {
     "event-registration-confirmed": _event_confirmed,
@@ -367,7 +389,7 @@ BUILDERS: dict[str, Builder] = {
     "academy-signup-confirm": _academy_confirm,
     "onboarding-verify": _onboarding_verify,
     "series-registration-confirmed": _as_it_was,
-    "course-registered": _as_it_was,
+    "course-registered": _course_registered,
     "onboarding-completed": _as_it_was,
     "application-approved": _as_it_was,
     "homework-submission-confirmation": _as_it_was,
@@ -400,6 +422,35 @@ def _templates_published(purposes: Iterable[str]) -> dict[str, bool]:
     return {purpose: stored.get(purpose) == digests.get(purpose) for purpose in purposes}
 
 
+def _rejected_resend_keys() -> set[str]:
+    from community_base.mail.models import EmailDelivery
+    from django.db.models import OuterRef, Subquery
+
+    from core.models import RelayRequestFailure
+
+    last_response = RelayRequestFailure.objects.filter(
+        idempotency_key=OuterRef("idempotency_key"),
+        method="POST",
+        path="/api/transactional/send",
+    )
+    dead_resends = EmailDelivery.objects.filter(
+        state=EmailDelivery.State.DEAD,
+        reason_code="relay_http_error",
+        external_message_id="",
+        idempotency_key__startswith=f"{KEY_PREFIX}:",
+    ).exclude(idempotency_key__startswith=f"{CONTEXT_RETRY_PREFIX}:")
+    confirmed = dead_resends.annotate(
+        http_status=Subquery(last_response.values("status")[:1]),
+        relay_code=Subquery(last_response.values("relay_code")[:1]),
+        detail=Subquery(last_response.values("detail")[:1]),
+    ).filter(http_status=400, relay_code="validation_error")
+    return {
+        key
+        for purpose, key, detail in confirmed.values_list("purpose", "idempotency_key", "detail")
+        if CONTEXT_REJECTIONS.get(purpose) == detail
+    }
+
+
 def build_plan(
     *,
     now: datetime | None = None,
@@ -407,6 +458,7 @@ def build_plan(
     since: datetime = RESEND_SINCE,
     check_templates: bool = True,
     include_next_seat: bool = False,
+    retry_context_rejections: bool = False,
 ) -> Plan:
     """Decide, without changing anything, what would be sent again and what not."""
 
@@ -450,15 +502,25 @@ def build_plan(
             "idempotency_key", flat=True
         )
     )
+    rejected = _rejected_resend_keys() if retry_context_rejections else set()
     seen: set[tuple[str, str, str]] = set()
     for delivery in candidates:
+        original_resend_key = f"{KEY_PREFIX}:{delivery.pk}"
         email = delivery.recipient_email.strip().lower()
+        if retry_context_rejections and original_resend_key not in rejected:
+            target = (email, delivery.purpose, _object_of(delivery.purpose, delivery.context_data))
+            seen.add(target)
+            continue
         item = Item(
             delivery_id=str(delivery.pk),
             purpose=delivery.purpose,
             decision="send",
             recipient_ref=_recipient_ref(email),
-            key=f"{KEY_PREFIX}:{delivery.pk}",
+            key=(
+                f"{CONTEXT_RETRY_PREFIX}:{delivery.pk}"
+                if retry_context_rejections
+                else original_resend_key
+            ),
         )
         plan.items.append(item)
         if include_next_seat:
@@ -483,22 +545,29 @@ def build_plan(
             if target in seen:
                 raise Skip("newer_dead_mail_covers_it")
             seen.add(target)
-            if _received_later(delivery, target):
-                raise Skip("received_later")
+            if _received_later(delivery, target, include_in_flight=retry_context_rejections):
+                raise Skip(
+                    "later_delivery_exists" if retry_context_rejections else "received_later"
+                )
             BUILDERS[delivery.purpose](delivery, now, False)
         except Skip as skip:
             item.decision = skip.reason
     return plan
 
 
-def _received_later(delivery: Any, target: tuple[str, str, str]) -> bool:
+def _received_later(
+    delivery: Any, target: tuple[str, str, str], *, include_in_flight: bool = False
+) -> bool:
     from community_base.mail.models import EmailDelivery
 
     State = EmailDelivery.State
+    states = [State.PROVIDER_ACCEPTED, State.DELIVERED, State.QUEUED]
+    if include_in_flight:
+        states.extend((State.PENDING, State.RETRYABLE, State.AMBIGUOUS))
     later = EmailDelivery.objects.filter(
         purpose=delivery.purpose,
         recipient_email__iexact=target[0],
-        state__in=[State.PROVIDER_ACCEPTED, State.DELIVERED, State.QUEUED],
+        state__in=states,
         created_at__gt=delivery.created_at,
     ).exclude(idempotency_key__startswith=f"{TEST_KEY_PREFIX}:")
     return any(

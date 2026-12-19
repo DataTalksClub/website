@@ -67,6 +67,11 @@ class Command(BaseCommand):
             help="When a course signup's confirmed event is over, confirm the person's "
             "next upcoming seat from that signup instead of skipping them.",
         )
+        parser.add_argument(
+            "--retry-context-rejections",
+            action="store_true",
+            help="Only retry resends Relay rejected for the known missing course fields.",
+        )
         parser.add_argument("--notes", action="store_true", help="Print the note per purpose.")
 
     def handle(self, *args, **options) -> None:
@@ -85,7 +90,9 @@ class Command(BaseCommand):
             except ValidationError:
                 raise CommandError("--only-email is not an email address") from None
         plan = build_plan(
-            purposes=options["purpose"], include_next_seat=options["include_next_seat"]
+            purposes=options["purpose"],
+            include_next_seat=options["include_next_seat"],
+            retry_context_rejections=options["retry_context_rejections"],
         )
         result: dict[str, object] = {"mode": "plan", **plan.summary()}
         if options["send"] and only:
