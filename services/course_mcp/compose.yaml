@@ -1,0 +1,36 @@
+services:
+  course-mcp:
+    image: dtc-course-mcp:${COURSE_MCP_REVISION:?Set COURSE_MCP_REVISION to the release commit}
+    build: .
+    restart: unless-stopped
+    networks: [coolify]
+    expose: ["8000"]
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging:
+      driver: journald
+      options:
+        tag: dtc-course-mcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready', timeout=2).close()"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.dtc-course-mcp.rule: Host(`mcp.datatalks.club`)
+      traefik.http.routers.dtc-course-mcp.entrypoints: https
+      traefik.http.routers.dtc-course-mcp.tls: "true"
+      traefik.http.routers.dtc-course-mcp.tls.certresolver: letsencrypt
+      traefik.http.services.dtc-course-mcp.loadbalancer.server.port: "8000"
+      traefik.http.routers.dtc-course-mcp.middlewares: dtc-course-mcp-limit
+      traefik.http.middlewares.dtc-course-mcp-limit.ratelimit.average: "5"
+      traefik.http.middlewares.dtc-course-mcp-limit.ratelimit.burst: "20"
+
+networks:
+  coolify:
+    external: true

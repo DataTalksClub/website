@@ -23,6 +23,7 @@ from core import views as core_views
 from core.jobs_ingress import run_job
 from core.mail_canary import mail_canary_health
 from courses import urls as course_urls
+from courses.mcp_catalog import mcp_catalog
 from courses.views import certificate_page as certificate_page_views
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
@@ -431,6 +432,7 @@ urlpatterns = [
     path("api/content-sync/", include("community_base.content_sync.urls")),
     # Dapier Slack member-joined callback (#670); bearer service credential only.
     path("api/slack/member-joined", slack_join_views.member_joined, name="slack-member-joined"),
+    path("api/mcp/courses/<slug:resource>", mcp_catalog, name="mcp-course-catalog"),
     path("api/", include("api.urls")),
     path(
         "cadmin",

@@ -600,6 +600,8 @@ module = [
     # The share-to-X helper and the cohort page's "Get set up" list.
     "courses.share_links",
     "courses.tests.test_share_links",
+    "courses.mcp_catalog",
+    "courses.tests.test_mcp_catalog",
     "courses.views.cohort_setup",
     "courses.tests.test_cohort_setup",
     # Course hub "next step" sentence pointing at the Academy.

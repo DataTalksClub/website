@@ -54,6 +54,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # The one share-to-X helper (x.com post intent, course share text).
     "courses/share_links.py",
     "courses/tests/test_share_links.py",
+    # Public data endpoint consumed by the courses MCP service.
+    "courses/mcp_catalog.py",
+    "courses/tests/test_mcp_catalog.py",
     # The cohort page's "Get set up" list.
     "courses/views/cohort_setup.py",
     "courses/tests/test_cohort_setup.py",
