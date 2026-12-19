@@ -435,6 +435,7 @@ module = [
     "accounts.views.verification_sent",
     "accounts.management.commands.deactivate_unverified_accounts",
     "accounts.views.newsletter",
+    "courses.migration_validators",
     "courses.registration_questions",
     "courses.services.learner_profile_gate",
     "courses.tests.test_learner_profile_gate",
