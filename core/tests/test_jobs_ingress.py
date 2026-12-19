@@ -18,7 +18,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
-from core.job_handoffs import WORKER_HANDLERS, poll_handoffs, run_ready_handoffs
+from core.job_handoffs import (
+    WORKER_BULK_HANDLERS,
+    WORKER_HANDLERS,
+    poll_handoffs,
+    run_ready_handoffs,
+)
 from core.mail_context import resolve_mail_context
 
 SECRET = "test-webhook-secret"
@@ -214,6 +219,94 @@ class SignedJobsTests(TransactionTestCase):
                 self.assertEqual(response.json(), {"status": "ok", "result": "queued"})
                 self.assertEqual(response.wsgi_request.META["dtc.job_handler"], handler)
                 self.assertLessEqual(len(captured), 5)
+
+    def test_bulk_relay_submissions_never_run_inside_the_callback(self):
+        # One request hands a cohort's score mails or reminders to Relay and
+        # outlasts Relay's 30 s callback wait (2026-12-18: 281 members, 32 s).
+        self.assertEqual(
+            WORKER_BULK_HANDLERS,
+            {"coursework.deadline_action", "coursework.deadline_reminder"},
+        )
+        self.assertFalse(WORKER_BULK_HANDLERS & WORKER_HANDLERS)
+        for index, handler in enumerate(sorted(WORKER_BULK_HANDLERS)):
+            with self.subTest(handler=handler):
+                self.assertFalse(handler_definition(handler).chunked)
+                intent = self.make_intent(handler)
+                with (
+                    patch("core.jobs_ingress.run_intent") as inline,
+                    patch("community_base.jobs.ingress.run_intent") as package_inline,
+                ):
+                    response = self.post(intent, task=f"bulk-task-{index}")
+                    replay = self.post(intent, task=f"bulk-task-{index}")
+                self.assertEqual(response.json(), {"status": "ok", "result": "queued"})
+                self.assertEqual(replay.json(), {"status": "ok", "result": "queued"})
+                inline.assert_not_called()
+                package_inline.assert_not_called()
+                intent.refresh_from_db()
+                # Bound to the Relay task and still claimable by the worker.
+                self.assertEqual(intent.external_id, f"bulk-task-{index}")
+                self.assertEqual(intent.status, JobIntent.Status.SUBMITTED)
+                self.assertEqual(intent.attempts, 0)
+
+    def test_the_worker_loop_runs_a_bulk_submission_the_callback_queued(self):
+        from community_base.jobs.operations import run_due
+
+        intent = self.make_intent("coursework.deadline_reminder")
+        self.assertEqual(self.post(intent).json()["result"], "queued")
+        stop = threading.Event()
+        with patch("core.job_handoffs.run_intent") as mail_poller:
+            run_ready_handoffs(stop, using="default")
+        # The serial registration-mail poller leaves a bulk batch alone.
+        mail_poller.assert_not_called()
+        ran = []
+        definition = replace(
+            handler_definition(intent.handler),
+            callback=lambda context, payload: ran.append(context.job_id),
+        )
+        worker = {
+            "JOBS_BACKEND": "sync",
+            "JOBS_PARALLEL_HANDLERS": tuple(sorted(WORKER_BULK_HANDLERS)),
+            "MAIL_BACKEND": "memory",
+            "SITE_KEY": "dtc",
+        }
+        # What ``jobs_worker`` calls every ten seconds under the worker settings.
+        with (
+            override_settings(COMMUNITY_BASE=worker),
+            patch("community_base.jobs.runner.handler_definition", return_value=definition),
+        ):
+            run_due(limit=100)
+        intent.refresh_from_db()
+        self.assertEqual(ran, [intent.pk])
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        self.assertEqual(intent.attempts, 1)
+
+    def test_a_failed_bulk_submission_is_retried_by_the_worker_not_left_queued(self):
+        from community_base.jobs.operations import run_due
+
+        intent = self.make_intent("coursework.deadline_action")
+        self.assertEqual(self.post(intent).json()["result"], "queued")
+        outcomes = iter([RuntimeError("relay read timeout"), None])
+
+        def callback(context, payload):
+            outcome = next(outcomes)
+            if outcome is not None:
+                raise outcome
+
+        definition = replace(handler_definition(intent.handler), callback=callback)
+        worker = {"JOBS_BACKEND": "sync", "MAIL_BACKEND": "memory", "SITE_KEY": "dtc"}
+        with (
+            override_settings(COMMUNITY_BASE=worker),
+            patch("community_base.jobs.runner.handler_definition", return_value=definition),
+        ):
+            run_due(limit=100)
+            intent.refresh_from_db()
+            self.assertEqual(intent.status, JobIntent.Status.FAILED)
+            self.assertGreater(intent.available_at, timezone.now())
+            JobIntent.objects.filter(pk=intent.pk).update(available_at=timezone.now())
+            run_due(limit=100)
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        self.assertEqual(intent.attempts, 2)
 
     @override_settings(RELAY_JOB_WORKER_HANDOFF=False)
     def test_relay_without_a_worker_still_runs_callback_inline(self):

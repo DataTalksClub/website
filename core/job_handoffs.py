@@ -34,6 +34,22 @@ WORKER_HANDLERS = frozenset(
     }
 )
 
+# Bulk Relay submissions: one request hands a whole cohort's score mails or
+# deadline reminders to Relay and can take longer than Relay waits for a
+# callback (30 seconds), so they never run inside the callback request. The
+# callback is acknowledged as queued and the worker's main loop runs them
+# (``jobs_run_due`` claims every due intent; ``website.settings.worker`` runs
+# these on its thread pool). They stay out of the poller below: it is one
+# serial thread, and a minute-long batch there would hold a registration mail.
+WORKER_BULK_HANDLERS = frozenset(
+    {
+        "coursework.deadline_action",
+        "coursework.deadline_reminder",
+    }
+)
+# Every handler whose Relay callback is a receipt, not the place it runs.
+WORKER_OWNED_HANDLERS = WORKER_HANDLERS | WORKER_BULK_HANDLERS
+
 
 def run_ready_handoffs(stop: threading.Event, *, using: str = "replica") -> None:
     # Discovery may see a stale row. The runner must acquire the primary lease.

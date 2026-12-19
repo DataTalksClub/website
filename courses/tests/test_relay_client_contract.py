@@ -111,3 +111,76 @@ class RelayClientContractTest(TestCase):
         self.assertContains(response, "Sent: 30")
         self.assertContains(response, "Delivered: 28")
         self.assertContains(response, "Pending: 20")
+
+
+class _RecordingSession:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+
+        class _Response:
+            status_code = 202
+            content = b"{}"
+
+            @staticmethod
+            def json():
+                return {"created_count": len((kwargs["json"] or {}).get("members", []))}
+
+        return _Response()
+
+
+@override_settings(
+    COMMUNITY_BASE={
+        "RELAY_BASE_URL": "https://relay.example.invalid",
+        "RELAY_API_KEY": "test-key",
+        "RELAY_AUDIENCE": "datatalksclub",
+        "RELAY_CLIENT": "dtc-website",
+        "SITE_KEY": "dtc",
+    }
+)
+class TransientListSubmitTest(TestCase):
+    """A cohort-sized list is one request that is given time to finish."""
+
+    def _submit(self, session, members):
+        from course_management.relay_campaigns import submit_transient_list
+
+        return submit_transient_list(
+            list_key="homework-score-ml-hw1",
+            name="Homework score",
+            template_key="homework-score-notification",
+            idempotency_key="homework-score:ml:hw1",
+            members=members,
+            session=session,
+        )
+
+    def test_a_large_list_is_one_request_with_the_bulk_timeout(self):
+        from course_management import relay_campaigns
+
+        members = [
+            {"source_object_key": f"submission-{index}", "email": f"u{index}@example.invalid"}
+            for index in range(406)
+        ]
+        session = _RecordingSession()
+
+        receipt = self._submit(session, members)
+
+        self.assertEqual(receipt, {"created_count": 406})
+        self.assertEqual(len(session.calls), 1)
+        method, url, kwargs = session.calls[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/api/transient-recipient-lists/transactional-send"))
+        self.assertEqual(len(kwargs["json"]["members"]), 406)
+        self.assertEqual(kwargs["json"]["idempotency_key"], "homework-score:ml:hw1")
+        self.assertEqual(kwargs["timeout"], relay_campaigns.TRANSIENT_SUBMIT_TIMEOUT_SECONDS)
+        # Relay needs about 0.1 s per member; the default wait covers ~270.
+        self.assertGreaterEqual(relay_campaigns.TRANSIENT_SUBMIT_TIMEOUT_SECONDS, 120)
+
+    def test_status_reads_keep_the_short_default_timeout(self):
+        from course_management import relay_campaigns
+
+        session = _RecordingSession()
+        relay_campaigns.get_transient_batch("homework-score:ml:hw1", session=session)
+
+        self.assertEqual(session.calls[0][2]["timeout"], relay_campaigns.DEFAULT_TIMEOUT_SECONDS)

@@ -15,7 +15,7 @@ from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from core.job_handoffs import WORKER_HANDLERS
+from core.job_handoffs import WORKER_OWNED_HANDLERS
 
 
 def _bind_intent(
@@ -84,7 +84,7 @@ def _worker_owned_handler(intent_id: uuid.UUID, task_id: str) -> str | None:
             .filter(
                 pk=intent_id,
                 external_id=task_id,
-                handler__in=WORKER_HANDLERS,
+                handler__in=WORKER_OWNED_HANDLERS,
                 status=JobIntent.Status.SUBMITTED,
                 attempts=0,
             )
@@ -144,7 +144,7 @@ def run_job(request: HttpRequest) -> JsonResponse:
         return bound
     intent, definition = bound
     request.META["dtc.job_handler"] = intent.handler
-    if intent.handler in WORKER_HANDLERS and not definition.chunked:
+    if intent.handler in WORKER_OWNED_HANDLERS and not definition.chunked:
         if intent.status not in JobIntent.CLAIMABLE_STATUSES:
             return ingress._error("job_retryable", 503)
         return _queued()

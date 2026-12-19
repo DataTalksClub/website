@@ -152,6 +152,7 @@ class WorkerPriorityTests(TestCase):
                 "assert 'event_registrants.stream_calendar_update' in parallel; "
                 "assert 'events.dtc_launch_mail_batch' in parallel; "
                 "assert 'cb_mail.deliver' in parallel; "
+                "assert 'coursework.deadline_action' in parallel; "
                 "assert 'coursework.deadline_reminder' in parallel"
             ),
         )

@@ -12,6 +12,12 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_AUDIENCE = "datatalksclub"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+# Relay creates every message of a transient list inside the one request, about
+# 0.1 s per member, so a cohort-sized list outlasts the default wait: 281
+# members took 32 s and 406 raised ReadTimeout although Relay kept all of them
+# (2026-12-18). The list stays one request (Relay client contract: no client
+# batch chunker); the wait is sized for the largest realistic list instead.
+TRANSIENT_SUBMIT_TIMEOUT_SECONDS = 120.0
 
 
 class RelayCampaignError(RuntimeError):
@@ -125,6 +131,7 @@ def submit_transient_list(
         "/api/transient-recipient-lists/transactional-send",
         payload=payload,
         session=session,
+        timeout=TRANSIENT_SUBMIT_TIMEOUT_SECONDS,
     )
 
 

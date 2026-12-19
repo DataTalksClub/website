@@ -105,6 +105,7 @@ class RelayDiagnosticsTests(TestCase):
             from community_base.jobs.backends import get_backend
 
             backend = get_backend()
+            caught: Exception | None
             try:
                 backend.submit(intent.id)
             except Exception as error:  # noqa: BLE001
