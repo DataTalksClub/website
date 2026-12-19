@@ -13,6 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from allauth.account.models import EmailAddress
 from community_base.events.models import EventRegistration
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
@@ -52,7 +53,7 @@ def test_unconfirmed_member_waits_on_the_email_link(
     email = f"member-{suffix}@example.invalid"
     user = get_user_model().objects.create_user(username=email, email=email, password="pw")
     client = Client()
-    client.force_login(answered_member(user))
+    client.force_login(answered_member(user, verify=False))
     page.context.add_cookies(
         [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
     )
@@ -114,8 +115,6 @@ def test_confirmed_member_registers_in_one_click(
     nudge to account settings, where the bio and links live.
     """
 
-    from courses.models.email_verification import EmailVerification
-
     event = create_event_identity(
         picture=TEST_EVENT_PICTURE,
         description=TEST_EVENT_DESCRIPTION,
@@ -131,7 +130,7 @@ def test_confirmed_member_registers_in_one_click(
     path = canonical_detail_path(event.content_id)
     email = f"confirmed-{suffix}@example.invalid"
     user = get_user_model().objects.create_user(username=email, email=email, password="pw")
-    EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+    EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
     client = Client()
     client.force_login(user)
     page.context.add_cookies(
@@ -163,6 +162,9 @@ def test_confirmed_member_registers_in_one_click(
         purpose="event-registration-confirmed", recipient_email=email
     )
     assert confirmed.count() == 1
+    assert not EmailDelivery.objects.filter(
+        purpose="event-registration-verify", recipient_email=email
+    ).exists()
     row.scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"registered-{suffix}.png")
     assert_accessible_page(page, f"event one click registered {suffix}")

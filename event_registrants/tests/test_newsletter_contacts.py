@@ -50,14 +50,6 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         )
         user.newsletter_subscribed = subscribed
         user.save(update_fields=["newsletter_subscribed"])
-        # One-click registration needs an address one of our links confirmed
-        # (intake 223bd9d8); an unconfirmed member waits on the event link.
-        from courses.models.email_verification import EmailVerification
-
-        EmailVerification.objects.create(
-            email_normalized="member@example.invalid", confirmed_at=timezone.now()
-        )
-        # Saved questionnaire answers keep the one-click form (issue #670).
         answered_member(user)
         self.client.force_login(user)
         return user
@@ -69,7 +61,7 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         guest = get_user_model().objects.create_user(
             username="guest", email="guest@example.invalid", password="pw"
         )
-        answered_member(guest)
+        answered_member(guest, verify=False)
         self.client.force_login(guest)
         self.post(f"{self.path}/register", newsletter_consent="on")
 
@@ -106,40 +98,32 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         self.assertEqual(intent.payload, {"registration_id": str(registration.pk)})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
 
-    def test_a_signed_in_social_member_waits_for_newsletter_confirm_before_relay_push(
-        self, request
-    ):
-        # Double opt-in (Alexey, 2026-12-11): a social member whose
-        # ``newsletter_subscribed`` is still false gets ``newsletter-confirm``
-        # and is NOT pushed to Relay until they click that link.
+    def test_a_verified_social_member_opts_into_newsletter_at_registration(self, request):
         from allauth.socialaccount.models import SocialAccount
-
-        from accounts.services.newsletter_consent import confirm_from_token, confirmation_token
 
         member = self.member(subscribed=False)
         SocialAccount.objects.create(user=member, provider="google", uid="g-event-member")
 
         self.post(f"{self.path}/register", newsletter_consent="on")
-        self.post(f"{self.path}/register", newsletter_consent="on")
-
-        # Nothing reaches Relay while newsletter-confirm is pending.
-        self.assertEqual(relay_calls(request), [])
-        self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
-        member.refresh_from_db()
-        self.assertFalse(member.newsletter_subscribed)
-        self.assertIsNotNone(member.newsletter_confirmation_sent_at)
-        self.assertTrue(EmailDelivery.objects.filter(purpose="newsletter-confirm").exists())
-
-        # Clicking newsletter-confirm activates the subscription and pushes to Relay.
-        with self.captureOnCommitCallbacks(execute=True):
-            confirm_from_token(confirmation_token(member))
+        seat = EventRegistration.objects.get()
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
         member.refresh_from_db()
         self.assertTrue(member.newsletter_subscribed)
+        self.assertIsNone(member.newsletter_confirmation_sent_at)
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                purpose__in=["newsletter-confirm", "event-registration-verify"]
+            ).exists()
+        )
         calls = relay_calls(request)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], CONTACTS_URL)
-        self.assertEqual(calls[0][1]["status"], "subscribed")
-        self.assertEqual(calls[0][1]["tags"], ["consent-site", "consent-event-registration"])
+        self.assertTrue(calls)
+        for url, payload in calls:
+            self.assertEqual(url, CONTACTS_URL)
+            self.assertEqual(payload["status"], "subscribed")
+            self.assertEqual(payload["tags"], ["consent-site", "consent-event-registration"])
+
+        self.post(f"{self.path}/register", newsletter_consent="on")
+        self.assertEqual(relay_calls(request), calls)
 
     def test_an_unticked_event_box_is_not_an_unsubscribe(self, request):
         # Email form: refused without the box, nothing reaches Relay.

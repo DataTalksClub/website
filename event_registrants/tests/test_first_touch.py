@@ -34,7 +34,7 @@ class FirstTouchTests(RegistrantMailTestCase):
             EmailDelivery.objects.filter(recipient_email=email).values_list("purpose", flat=True)
         )
 
-    def member(self, email: str, **fields):
+    def member(self, email: str, *, verified: bool = False, **fields):
         user = get_user_model().objects.create_user(username=email, email=email, password="pw")
         if fields:
             get_user_model().objects.filter(pk=user.pk).update(**fields)
@@ -42,7 +42,7 @@ class FirstTouchTests(RegistrantMailTestCase):
         # A signed-in member takes a seat with one click (t4430u): confirmed
         # when the address is verified, pending until the seat's own
         # confirmation link is clicked otherwise.
-        answered_member(user)
+        answered_member(user, verify=verified)
         self.client.force_login(user)
         return user
 
@@ -112,10 +112,9 @@ class FirstTouchTests(RegistrantMailTestCase):
         self.assertIsNone(self.seat_of(email).newsletter_consent)
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
 
-    def test_confirmed_member_continues_in_one_click(self):
+    def test_verified_account_member_continues_in_one_click(self):
         email = "known-member@example.invalid"
-        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
-        self.member(email, newsletter_subscribed=True)
+        self.member(email, verified=True, newsletter_subscribed=True)
 
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(f"{self.path}/register")
