@@ -236,7 +236,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
     def test_course_member_submit_that_mails_the_link(self) -> None:
         email = _address("member-submit")
         client = Client()
-        client.force_login(self.member(email))
+        client.force_login(self.member(email, verified=False))
         response, routed = self.course_submit(client, email, member=True)
         self.assertEqual(response.status_code, 302)
         self.assertIn("/onboarding/sent/", response["Location"])
@@ -289,7 +289,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         )
         email = _address("member-suppressed")
         client = Client()
-        client.force_login(self.member(email))
+        client.force_login(self.member(email, verified=False))
         client.post(self.action, self.course_form(email))
         clear_all_ttl_caches()
         reset_runtime_settings_cache()

@@ -5002,6 +5002,7 @@ def pg_start_intent_and_mail_cte(
     max_sends: int,
     daily_limit: int,
     intent_ttl: timedelta,
+    check_verified_address: bool = False,
     session_fold: PgSessionFold | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[PendingIntent, bool, bool] | None:
@@ -5026,6 +5027,7 @@ def pg_start_intent_and_mail_cte(
     )
 
     from .jobs import DELIVER_HANDLER, DELIVER_MAX_ATTEMPTS
+    from .services import IntentError
 
     _validate_identifier("purpose", purpose, 128)
     if (
@@ -5040,6 +5042,7 @@ def pg_start_intent_and_mail_cte(
     ops = connection.ops
     quote = ops.quote_name
     pi_table = quote(PendingIntent._meta.db_table)
+    address_table = quote(EmailAddress._meta.db_table)
 
     user_id = user.pk if user is not None else None
     since = ops.adapt_datetimefield_value(now - timedelta(days=1))
@@ -5116,11 +5119,18 @@ def pg_start_intent_and_mail_cte(
     )
 
     ctes: list[str] = [
+        f"""ownership AS (
+            SELECT %s AND EXISTS (
+                SELECT 1 FROM {address_table}
+                WHERE UPPER(email) = UPPER(%s) AND verified
+            ) AS already_verified
+        )""",
         f"""locked_rows AS (
             SELECT id, public_id, action, user_id, completed_at, expires_at,
                    context, send_count, last_sent_at, token_hash, created_at, email
             FROM {pi_table}
             WHERE email_normalized = %s
+              AND NOT (SELECT already_verified FROM ownership)
               AND (
                   last_sent_at >= %s
                   OR (
@@ -5155,6 +5165,7 @@ def pg_start_intent_and_mail_cte(
                 ) < %s
                 AND COALESCE((SELECT send_count FROM reusable), 0) < %s
             ) AS can_mail
+            FROM ownership WHERE NOT already_verified
         )""",
         f"""updated_intent AS (
             UPDATE {pi_table} SET
@@ -5186,6 +5197,8 @@ def pg_start_intent_and_mail_cte(
         f"delivery AS ({del_sql})",
     ]
     params: list[Any] = [
+        check_verified_address,
+        email_normalized,
         email_normalized,
         since,
         action,
@@ -5236,10 +5249,11 @@ def pg_start_intent_and_mail_cte(
         ctes.append(f"job AS ({job_sql})")
         params.extend(job_params)
 
-    sess_cond = ""
+    sess_cond = "NOT (SELECT already_verified FROM ownership)"
     if session_fold is not None and session_fold.expected_public_id is not None:
-        sess_cond = (
-            f"(SELECT public_id FROM target_intent) = '{session_fold.expected_public_id}'::uuid"
+        sess_cond += (
+            " AND (SELECT public_id FROM target_intent) "
+            f"= '{session_fold.expected_public_id}'::uuid"
         )
     sess_sel = _append_session_fold_cte(
         ctes, params, session_fold, using=using, condition_sql=sess_cond
@@ -5250,8 +5264,8 @@ def pg_start_intent_and_mail_cte(
         f"WITH {', '.join(ctes)} "
         f"SELECT ti.id, ti.public_id, ti.send_count, ti.last_sent_at, ti.expires_at, "
         f"ti.token_hash, ti.created_at, (SELECT email FROM reusable), "
-        f"(SELECT id FROM delivery), {job_result}, {sess_sel} "
-        f"FROM target_intent ti"
+        f"(SELECT id FROM delivery), {job_result}, {sess_sel}, o.already_verified "
+        f"FROM ownership o LEFT JOIN target_intent ti ON TRUE"
     )
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
@@ -5267,7 +5281,10 @@ def pg_start_intent_and_mail_cte(
             created_del_id,
             created_job_id,
             session_folded,
+            already_verified,
         ) = cursor.fetchone()
+    if already_verified:
+        raise IntentError("sign_in")
 
     new_intent.pk = pi_id
     new_intent.public_id = (

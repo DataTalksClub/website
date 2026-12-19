@@ -1254,13 +1254,9 @@ def start_intent(
     email_normalized = normalized(user.email if user is not None else email)
     if not email_normalized:
         raise ValidationError("An email address is required.")
-    if (
-        user is None
-        and handler.requires_confirmed_address
-        and action != "download"
-        and has_verified_account_email(email_normalized)
-    ):
-        raise IntentError("sign_in")
+    check_verified_address = (
+        user is None and handler.requires_confirmed_address and action != "download"
+    )
     campaign = (context or {}).get("campaign") if action == "course" else None
     at_once = _completes_at_once(
         user, course_campaign=campaign if isinstance(campaign, str) else ""
@@ -1344,6 +1340,7 @@ def start_intent(
                 max_sends=MAX_SENDS,
                 daily_limit=DAILY_ADDRESS_INTENTS,
                 intent_ttl=INTENT_TTL,
+                check_verified_address=check_verified_address,
                 session_fold=session_fold,
             )
             if pg_started is not None:
@@ -1351,6 +1348,8 @@ def start_intent(
                 return StartResult(
                     started_intent, confirmation_queued=queued, session_folded=folded
                 )
+    if check_verified_address and has_verified_account_email(email_normalized):
+        raise IntentError("sign_in")
     with transaction.atomic():
         existing, recent = _existing_and_recent(
             action, email_normalized, user, cleaned_context, now
