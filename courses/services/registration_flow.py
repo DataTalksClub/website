@@ -584,7 +584,10 @@ def _send_created_effects(registration, kind: str, generation: str = "") -> None
     if kind == REGISTERED_KIND:
         send_registered_mail(registration, generation)
     elif kind == CONFIRMATION_KIND and not registration.email_confirmed:
-        send_registration_confirmation_mail(registration)
+        from courses.registration_confirmation import confirm_existing_member_registration
+
+        if not confirm_existing_member_registration(registration, registration.user):
+            send_registration_confirmation_mail(registration)
 
 
 def run_registration_created(registration_id: int, kind: str, generation: str = "") -> str:
@@ -810,12 +813,8 @@ def _reopened_instance(form, previous):
 def confirm_at_once(registration, now) -> None:
     """What a confirm click does, for a member whose address is confirmed.
 
-    Seats the cohort's events and records the ticked newsletter box with true
-    double opt-in: an email + password account that already clicked its
-    verification link is active at once, while a social account whose
-    ``newsletter_subscribed`` is still false receives ``newsletter-confirm``
-    and is not pushed to Relay until it clicks that link.  The contacts push
-    and the "you're registered" email ride in the created job.
+    Seats the cohort's events and records any explicit newsletter opt-in.
+    The contacts push and the "you're registered" email ride in the created job.
     """
 
     from accounts.services.newsletter_consent import STATE_OFF, newsletter_state
@@ -842,7 +841,6 @@ def _before_member_insert(
 ) -> None:
     from courses.registration_confirmation import issue_confirmation_token
 
-    issue_confirmation_token(registration, save=False)
     if confirmed:
         # The address is already proven: the row is born confirmed, as the
         # onboarding confirm path's rows are
@@ -851,6 +849,11 @@ def _before_member_insert(
         # ``after_registration_created`` then finds nothing to do.
         registration.email_confirmed = True
         registration.email_confirmation_confirmed_at = now or timezone.now()
+        registration.email_confirmation_token = None
+        registration.email_confirmation_sent_at = None
+        registration.email_confirmation_resend_count = 0
+    else:
+        issue_confirmation_token(registration, save=False)
     if source:
         registration.source = source
     if referred_by is not None and registration.referred_by_id is None:
@@ -902,9 +905,7 @@ def save_registration_form(form):
 def _member_newsletter_opt_in(user) -> None:
     """A member's ticked box: an opt-in our confirmation click must confirm.
 
-    Owner rule 2026-12-06: even a provider-verified address gets the
-    ``newsletter-confirm`` email; an email + password account already clicked
-    its verification link and is active at once (the 2026-11-26 rule).
+    An already verified address activates this explicit opt-in immediately.
     """
 
     from accounts.services.newsletter_consent import record_signup_email_choice
@@ -931,7 +932,8 @@ def _address_already_confirmed(user) -> bool:
     try:
         from onboarding.services import member_state
 
-        return bool(member_state(user).address_confirmed)
+        state = member_state(user)
+        return state.email_verified or state.address_confirmed
     except Exception:
         return False
 
@@ -957,13 +959,7 @@ def _verified_address_prewrite(user) -> bool | None:
         state = member_state(user)
     except Exception:
         return None
-    if not state.email_verified or not user.has_usable_password():
-        return False
-    # The questionnaire check (``member_state``, memoized on the user for the
-    # rest of the request) already read whether a provider account is linked;
-    # reuse it instead of a second primary round trip inside the registration
-    # transaction (intake 28d500c6).
-    return not state.has_social
+    return state.email_signup_confirmed(user)
 
 
 def confirm_registration_newsletter(registration, now=None) -> bool:

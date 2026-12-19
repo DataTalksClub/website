@@ -395,11 +395,22 @@ class RegistrationConfirmationMigrationTests(TestCase):
 
 
 class RegistrationConfirmationProfileTests(RegistrationCampaignBase):
-    def test_account_settings_shows_unconfirmed_with_resend(self):
+    def sign_in_with_pending_registration(self):
+        from courses.registration_confirmation import issue_confirmation_token
+
         user = self.create_signed_user()
-        self.client.force_login(answered_member(user))
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        self.client.force_login(answered_member(user, verify=False))
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.course,
+            user=user,
+            email=user.email,
+            name="Signed Student",
+        )
+        issue_confirmation_token(registration)
+
+    def test_account_settings_shows_unconfirmed_with_resend(self):
+        self.sign_in_with_pending_registration()
         response = self.client.get(reverse("account_settings"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Course registrations")
@@ -407,10 +418,7 @@ class RegistrationConfirmationProfileTests(RegistrationCampaignBase):
         self.assertContains(response, "Resend confirmation")
 
     def test_member_home_lists_unconfirmed_with_resend(self):
-        user = self.create_signed_user()
-        self.client.force_login(answered_member(user))
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        self.sign_in_with_pending_registration()
         response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Confirm your email")

@@ -26,6 +26,7 @@ from courses.registration_confirmation import (
     _confirm_seen,
     confirm_registration_by_token,
     generate_confirmation_token,
+    issue_confirmation_token,
     run_confirmed_followups,
 )
 from event_registrants.tests.test_signup_events import SignupEventsBase
@@ -41,11 +42,22 @@ def _writes(queries):
 
 class ConfirmLinkLatencyTests(SignupEventsBase):
     def pending_member_registration(self, email="member@example.com"):
+        from allauth.account.models import EmailAddress
+
         account = self.member(email, newsletter_subscribed=False)
+        EmailAddress.objects.filter(user=account).update(verified=False)
         self.client.force_login(account)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, {"page": self.page, "accepted_newsletter": "on"})
-        return account, CourseRegistration.objects.get(user=account)
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=account,
+            email=email,
+            name="Member Person",
+            accepted_newsletter=True,
+            status=CourseRegistration.Status.APPROVED,
+        )
+        issue_confirmation_token(registration)
+        return account, registration
 
     def confirm_url(self, registration):
         return reverse("registration_confirm", args=[registration.email_confirmation_token])

@@ -12,8 +12,7 @@ the newsletter checks after the first write (primary) instead of before it
   columns plus the derived region and the confirmation stamp, so the
   leaderboard rescan query does not run;
 * a changed name still rescans (the invalidation must not be lost);
-* the password check comes first, so a social-only account answers without
-  any query;
+* the address proof uses a single verified-email lookup for any account;
 * a reused pre-write confirmation performs no further reads;
 * a complete profile skips the provider lookup on GET;
 * the route reads the standby until its first write.
@@ -226,18 +225,22 @@ class WelcomeGetQueryBudgetTests(TestCase):
 
 
 class NewsletterConfirmationCheckTests(TestCase):
-    def test_passwordless_account_answers_without_any_query(self) -> None:
+    def test_passwordless_account_reuses_its_verified_address_in_one_query(self) -> None:
         user = User.objects.create_user(
             username="social-check@example.invalid", email="social-check@example.invalid"
         )
         user.set_unusable_password()
         user.save()
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
 
         with CaptureQueriesContext(connection) as captured:
             confirmed = email_signup_already_confirmed(user)
 
-        self.assertFalse(confirmed)
-        self.assertEqual(captured.captured_queries, [])
+        self.assertTrue(confirmed)
+        statements = _tables(captured)
+        self.assertEqual(len(statements), 1, statements)
+        self.assertTrue(_touches(statements, "account_emailaddress"), statements)
+        self.assertFalse(_touches(statements, "socialaccount_socialaccount"), statements)
 
     def test_reused_confirmation_performs_no_further_reads(self) -> None:
         user = User.objects.create_user(
@@ -313,7 +316,7 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
     def _relay_settings(self) -> dict:
         return {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
 
-    def test_welcome_social_onboarding_defers_confirmation_mail_to_one_job_intent(self) -> None:
+    def test_welcome_unverified_onboarding_defers_confirmation_mail_to_one_job_intent(self) -> None:
         from community_base.jobs.models import JobIntent
         from community_base.jobs.runner import run_intent
         from community_base.mail.models import EmailDelivery

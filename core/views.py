@@ -721,12 +721,8 @@ def newsletter(request: HttpRequest) -> HttpResponse:
 def _newsletter_direct_allowed(user: Any, normalized_email: str) -> bool:
     """Whether ``POST /newsletter`` may queue directly without the onboarding confirm click.
 
-    Double opt-in (Alexey, 2026-12-11): only a signed-in member with saved
-    answers whose own address has already been proven by a real email
-    confirmation link from datatalks.club may skip onboarding; everyone else
-    (including social OAuth signups who never clicked one of our links, or a
-    member typing a different email) goes through ``onboarding`` so an
-    ``onboarding-verify`` link proves the address first.
+    A signed-in member with saved answers may subscribe their own verified
+    address directly. The shared onboarding flow handles other submissions.
     """
 
     from onboarding import services as onboarding_services
@@ -735,14 +731,7 @@ def _newsletter_direct_allowed(user: Any, normalized_email: str) -> bool:
         return False
     if normalized_email != (getattr(user, "email", "") or "").strip().lower():
         return False
-    state = onboarding_services.member_state(user)
-    if not state.can_reuse:
-        return False
-    return bool(
-        getattr(user, "newsletter_subscribed", False)
-        or state.email_signup_confirmed(user)
-        or state.address_confirmed
-    )
+    return onboarding_services.member_state(user).can_reuse
 
 
 def _newsletter_questionnaire(
@@ -750,13 +739,9 @@ def _newsletter_questionnaire(
 ) -> HttpResponse | None:
     """The onboarding entrance for a valid address that still needs confirmation.
 
-    Issue #670 + double opt-in: a visitor, a member without saved answers, or
-    a social member whose address has not been confirmed by one of our links
-    answers the entrance questionnaire and confirms the address before the
-    signup is queued; the confirmation completes through the same queued Relay
-    call (``onboarding.handlers.newsletter``).  ``None`` keeps the direct
-    queue: a confirmed member subscribing their own address, the honeypot, and
-    an invalid address (the form shows its own error).
+    Onboarding collects missing answers and verifies a new address before
+    queueing the signup. A verified member with saved answers can queue
+    directly. The direct form also handles honeypot and validation errors.
     """
 
     from django.core.exceptions import ValidationError

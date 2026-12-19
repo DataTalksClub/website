@@ -46,13 +46,7 @@ class NewsletterSignupTests(TestCase):
         cache.clear()
 
     def answered_member_session(self, email: str = "subscriber@example.invalid") -> None:
-        """A confirmed member with saved answers posts straight to the queue (issue #670).
-
-        Double opt-in (2026-12-11): only a member whose own address was already
-        proven by one of our confirmation links skips the onboarding link; a
-        visitor or an unconfirmed social signup goes through onboarding first
-        (``onboarding/tests/test_actions.py``).
-        """
+        """A verified member with saved answers posts straight to the queue."""
 
         from accounts.models import User
         from courses.models.email_verification import EmailVerification
@@ -71,7 +65,7 @@ class NewsletterSignupTests(TestCase):
         )
         self.client.force_login(answered_member(member))
 
-    def test_unconfirmed_social_member_goes_to_onboarding_not_direct_queue(self) -> None:
+    def test_verified_social_member_goes_straight_to_newsletter_queue(self) -> None:
         from allauth.socialaccount.models import SocialAccount
 
         from accounts.models import User
@@ -90,9 +84,8 @@ class NewsletterSignupTests(TestCase):
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["status"], "questionnaire")
-        self.assertEqual(response.json()["redirect"], "/onboarding/newsletter/")
-        self.assertFalse(PendingNewsletterSignup.objects.exists())
+        self.assertEqual(response.json()["status"], "subscribed")
+        self.assertTrue(PendingNewsletterSignup.objects.exists())
 
     def test_a_visitor_post_goes_to_the_onboarding_questionnaire(self) -> None:
         response = self.client.post(
@@ -512,13 +505,13 @@ class NewsletterSignupTests(TestCase):
             other_sqls,
         )
 
-        # 3. Signed-in unconfirmed social member reuses member_state.address_confirmed.
+        # 3. Signed-in unverified member reuses the address check from member_state.
         social = User.objects.create_user(
             username="social-budget", email="social-budget@example.invalid"
         )
         social.set_unusable_password()
         social.save()
-        self.client.force_login(answered_member(social))
+        self.client.force_login(answered_member(social, verify=False))
         with CaptureQueriesContext(connection) as captured:
             unconfirmed = self.client.post(
                 reverse("newsletter"),

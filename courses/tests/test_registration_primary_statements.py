@@ -182,7 +182,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self.assertFalse([sql for sql in primary if "SAVEPOINT" in sql.upper()])
         self.assertEqual(
             [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
-            ["courses_emailverification", "courses_courseregistration", "cb_jobs_jobintent"],
+            ["courses_courseregistration", "cb_jobs_jobintent"],
             routed.describe(),
         )
         # The member's profile row is written in place, once.  The posted name
@@ -198,8 +198,8 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
             routed.describe(),
         )
         registration = CourseRegistration.objects.get(user=account)
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
         profile = LearnerProfile.objects.get(user=account)
         self.assertEqual(profile.certificate_name, "Bare Member")
         self.assertEqual(profile.country, "Germany")
@@ -209,11 +209,8 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         intent = JobIntent.objects.get(
             handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
         )
-        self.assertEqual(
-            intent.payload, {"registration_id": registration.pk, "kind": "confirmation"}
-        )
-        address = EmailVerification.objects.get(email_normalized="bare-921b@example.com")
-        self.assertIsNotNone(address.requested_at)
+        self.assertEqual(intent.payload, {"registration_id": registration.pk, "kind": "registered"})
+        self.assertFalse(EmailVerification.objects.filter(email_normalized=account.email).exists())
 
     def test_confirmed_member_registers_within_the_primary_budget(self) -> None:
         """AC for intake 28d500c6: the confirmed path costs no in-transaction reads.
@@ -1058,8 +1055,7 @@ class RegistrationGetPostCostTests(TransactionTestCase):
             routed1.describe(),
         )
 
-        # Social confirmed member with no newsletter decision ticking the box:
-        # newsletter-confirm mail is deferred to a durable job (no inline EmailDelivery).
+        # A provider-verified member's explicit opt-in needs no confirmation mail.
         social_member = self._member("nl-social-dbp@example.com")
         social_member.newsletter_subscribed = False
         social_member.save(update_fields=["newsletter_subscribed"])
@@ -1082,7 +1078,9 @@ class RegistrationGetPostCostTests(TransactionTestCase):
             routed2.describe(),
         )
         self.assertFalse(EmailDelivery.objects.exists())
-        self.assertTrue(
+        social_member.refresh_from_db()
+        self.assertTrue(social_member.newsletter_subscribed)
+        self.assertFalse(
             JobIntent.objects.filter(
                 handler=CONFIRM_MAIL_HANDLER, payload={"user_id": social_member.pk}
             ).exists()

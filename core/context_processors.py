@@ -102,7 +102,7 @@ def _primary_navigation_current(path: str) -> str:
 def _show_email_confirm_banner(request: HttpRequest, resolver_match) -> bool:
     """Whether to render the site-wide email confirmation banner.
 
-    Zero extra SQL queries: checks only fields already loaded on ``request.user``.
+    Only an account with pending newsletter consent needs an address lookup.
     Always ``False`` for anonymous requests (never touches anonymous page cache)
     and on ``/accounts/confirm-email/`` itself so it is never redundant.
     """

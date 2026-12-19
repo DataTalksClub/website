@@ -20,8 +20,8 @@ from typing import Any
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
 from community_base.events.models import Event, EventRegistration
-from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
 from django.db import connection
 from django.test import Client, TestCase, override_settings
@@ -41,9 +41,8 @@ from courses.models.pending_registration import PendingCourseRegistration
 from courses.services import email_verification, registration_flow
 from event_registrants.models import EventOperatorConfig, RegistrationRule
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
-from onboarding import entry, jobs, services
+from onboarding import entry, services
 from onboarding.models import PendingIntent
-from onboarding.views import SESSION_INTENTS
 
 #: Every questionnaire is the profile step (intake 2955fb98): a short bio and
 #: optional links, for the Slack request and every other signup alike.
@@ -185,14 +184,23 @@ class EventOnEngineTests(RegistrantMailTestCase):
         # The profile step never ran: nothing was written to the profile.
         self.assertFalse(LearnerProfile.objects.filter(user__email=email).exists())
 
-    def test_returning_member_keeps_the_one_click_seat(self):
+    def test_verified_member_can_rsvp_without_an_event_verification_record(self):
         email = _address("event-member")
-        self.client.force_login(_ready_member(email))
+        self.client.force_login(_ready_member(email, confirmed=False))
         response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
         self.assertEqual(response["Location"], f"{self.path}?registered=ok")
         self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
         self.assertFalse(PendingIntent.objects.exists())
         self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
+
+    def test_visitor_typing_a_verified_account_is_asked_to_sign_in_for_the_seat(self):
+        member = _ready_member(_address("event-sign-in"), confirmed=False)
+
+        response = self._register(self.client, member.email)
+
+        self.assertIn("registered=sign_in_required", response["Location"])
+        self.assertFalse(EventRegistration.objects.exists())
+        self.assertEqual(_purposes(member.email), [])
 
     def test_member_without_a_bio_keeps_the_one_click_seat(self):
         """A missing bio no longer blocks registration (t4430u).
@@ -413,9 +421,12 @@ class CourseOnEngineTests(TestCase):
             self.assertFalse(hasattr(preflight(member, offer=False), "_ob_newsletter_history"))
             self.assertEqual(build.call_count, 2)
 
-    def test_signed_in_action_reads_the_member_once_and_keeps_first_touch_proof(self):
+    def test_signed_in_action_reuses_verified_account_without_a_first_touch_record(self):
         email = _address("course-action-member")
         member = _ready_member(email, bio=False, confirmed=False)
+        member.set_unusable_password()
+        member.save(update_fields=["password"])
+        SocialAccount.objects.create(user=member, provider="google", uid="course-action-member")
         self.client.force_login(member)
         start = self.client.post(self.action, self._payload(email))
         self.assertEqual(start["Location"], "/onboarding/course/")
@@ -432,19 +443,31 @@ class CourseOnEngineTests(TestCase):
         self.assertIn('"courses_emailverification"', user_reads[0])
 
         intent = PendingIntent.objects.get(user=member)
-        self.assertIsNone(intent.completed_at)
+        self.assertIsNotNone(intent.completed_at)
+        self.assertTrue(CourseRegistration.objects.get(user=member).email_confirmed)
+        self.assertNotIn("/onboarding/sent/", response["Location"])
+        self.assertNotIn("course", self.client.session.get(entry.SESSION_CARRY, {}))
+        self.assertFalse(EmailDelivery.objects.filter(purpose=services.VERIFY_PURPOSE).exists())
+
+    def test_a_waiting_course_intent_finishes_after_the_account_address_is_verified(self):
+        email = _address("course-already-proved")
+        member = _ready_member(email, bio=False, confirmed=False)
+        EmailAddress.objects.filter(user=member).update(verified=False)
+        self.client.force_login(member)
+        start = self.client.post(self.action, self._payload(email))
+        sent = self.client.post(start["Location"], PROFILE)
+        self.assertIn("/onboarding/sent/", sent["Location"])
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
         self.assertFalse(CourseRegistration.objects.exists())
-        self.assertEqual(response["Location"], reverse("onboarding:sent", args=[intent.public_id]))
-        session = self.client.session
-        self.assertNotIn("course", session.get(entry.SESSION_CARRY, {}))
-        self.assertIn(str(intent.public_id), session[SESSION_INTENTS])
-        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
-        self.assertEqual(delivery.state, EmailDelivery.State.PENDING)
-        self.assertTrue(
-            JobIntent.objects.filter(
-                handler=jobs.DELIVER_HANDLER, payload={"delivery_id": str(delivery.pk)}
-            ).exists()
-        )
+
+        EmailAddress.objects.filter(user=member).update(verified=True)
+        response = self.client.get(sent["Location"])
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("/onboarding/sent/", response["Location"])
+        self.assertTrue(PendingIntent.objects.get(user=member).completed_at)
+        self.assertTrue(CourseRegistration.objects.get(user=member).email_confirmed)
+        self.assertEqual(_purposes(email).count(services.VERIFY_PURPOSE), 1)
 
     def test_action_does_not_use_preloaded_proof_for_a_quarantined_session(self):
         member = _ready_member(_address("course-action-quarantined"), bio=False)
@@ -653,6 +676,38 @@ class NewsletterOnEngineTests(TestCase):
         self.assertEqual(answer["status"], "subscribed")
         self.assertTrue(PendingNewsletterSignup.objects.filter(normalized_email=email).exists())
 
+    def test_verified_members_without_a_profile_subscribe_once_the_questionnaire_is_done(self):
+        member = _ready_member(_address("newsletter-verified"), bio=False, confirmed=False)
+        self.client.force_login(member)
+        self.assertEqual(
+            self._post_json(self.client, member.email).json()["status"], "questionnaire"
+        )
+
+        response = self.client.post("/onboarding/newsletter/", {**PROFILE, "newsletter": "on"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("/onboarding/sent/", response["Location"])
+        self.assertTrue(PendingIntent.objects.get(user=member).completed_at)
+        self.assertTrue(
+            PendingNewsletterSignup.objects.filter(normalized_email=member.email).exists()
+        )
+        self.assertEqual(_purposes(member.email), [])
+
+    def test_visitor_typing_a_verified_account_cannot_subscribe_it(self):
+        member = _ready_member(_address("newsletter-sign-in"), confirmed=False)
+        self._post_json(self.client, member.email)
+
+        response = self.client.post(
+            "/onboarding/newsletter/", {"email": member.email, "newsletter": "on", **PROFILE}
+        )
+
+        self.assertContains(response, "Sign in to your account to continue.")
+        self.assertFalse(PendingIntent.objects.exists())
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+        member.refresh_from_db()
+        self.assertFalse(member.newsletter_subscribed)
+        self.assertEqual(_purposes(member.email), [])
+
     def test_action_proof_matches_the_literal_account_address(self):
         email = "test_member@example.invalid"
         member = User.objects.create_user(username=email, email=email)
@@ -694,7 +749,8 @@ class FollowUpCopyTests(TestCase):
         self.assertContains(page, "The profile details you added:")
         self.assertNotContains(page, "we keep those")
         existing = _address("confirm-existing")
-        _ready_member(existing, bio=False)
+        account = _ready_member(existing, bio=False)
+        EmailAddress.objects.filter(user=account).update(verified=False)
         services.start_intent(
             action="newsletter", email=existing, entrance=PROFILE, newsletter=True
         )

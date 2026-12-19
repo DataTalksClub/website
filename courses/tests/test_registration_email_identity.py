@@ -77,21 +77,27 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         with self.captureOnCommitCallbacks(execute=True):
             return client.post(action, {"page": page})
 
-    def test_one_request_the_link_confirms_all_and_later_courses_do_not_ask(self):
-        account = self.member("multi@example.com", newsletter_subscribed=True)
-        self.client.force_login(answered_member(account))
+    def legacy_register(self, email, campaign=None):
+        """Create a pending row through the ungated registration service."""
+        from courses.services.registration_flow import save_registration_form
+        from courses.views.registration_form import CourseRegistrationForm
 
-        self.register(self.client, self.action, self.page)
-        self.register(self.client, self.second["action"], self.second["page"])
-        first = CourseRegistration.objects.get(campaign=self.campaign)
-        second = CourseRegistration.objects.get(campaign=self.second["campaign"])
+        form = CourseRegistrationForm(
+            data=self.new_visitor_payload(email),
+            campaign=campaign or self.campaign,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        with self.captureOnCommitCallbacks(execute=True):
+            return save_registration_form(form)
+
+    def test_one_request_the_link_confirms_all_and_later_courses_do_not_ask(self):
+        email = "multi@example.com"
+        first = self.legacy_register(email)
+        second = self.legacy_register(email, self.second["campaign"])
         self.assertFalse(first.email_confirmed)
         self.assertFalse(second.email_confirmed)
         # One request for the address, not one per course.
-        self.assertEqual(self.mails(CONFIRMATION, "multi@example.com").count(), 1)
-        page = self.client.get(self.second["page"]).content.decode()
-        self.assertIn("Check your inbox to finish registering", page)
-        self.assertIn("One click confirms every course", page)
+        self.assertEqual(self.mails(CONFIRMATION, email).count(), 1)
 
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.get(
@@ -102,10 +108,12 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         second.refresh_from_db()
         self.assertTrue(first.email_confirmed)
         self.assertTrue(second.email_confirmed)
-        address = self.address("multi@example.com")
+        address = self.address(email)
         self.assertIsNotNone(address.confirmed_at)
         self.assertEqual(address.confirmed_by, "registration_link")
 
+        account = self.member(email, newsletter_subscribed=True)
+        self.client.force_login(answered_member(account))
         self.register(self.client, self.third["action"], self.third["page"])
         third = CourseRegistration.objects.get(campaign=self.third["campaign"])
         self.assertTrue(third.email_confirmed)
@@ -114,11 +122,9 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         self.assertIn("Go to the course", self.client.get(self.third["page"]).content.decode())
 
     def test_replaying_the_link_changes_nothing(self):
-        account = self.member("replay@example.com", newsletter_subscribed=True)
-        self.client.force_login(answered_member(account))
-        self.register(self.client, self.action, self.page)
-        self.register(self.client, self.second["action"], self.second["page"])
-        token = CourseRegistration.objects.get(campaign=self.campaign).email_confirmation_token
+        first = self.legacy_register("replay@example.com")
+        self.legacy_register("replay@example.com", self.second["campaign"])
+        token = first.email_confirmation_token
         url = reverse("registration_confirm", args=[token])
         with self.captureOnCommitCallbacks(execute=True):
             self.client.get(url)
@@ -136,22 +142,17 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         )
 
     def test_a_request_older_than_a_day_sends_a_fresh_one(self):
-        account = self.member("stale@example.com", newsletter_subscribed=True)
-        self.client.force_login(answered_member(account))
-        self.register(self.client, self.action, self.page)
+        self.legacy_register("stale@example.com")
         EmailVerification.objects.filter(email_normalized="stale@example.com").update(
             requested_at=timezone.now() - timedelta(days=2)
         )
-        self.register(self.client, self.second["action"], self.second["page"])
+        self.legacy_register("stale@example.com", self.second["campaign"])
         self.assertEqual(self.mails(CONFIRMATION, "stale@example.com").count(), 2)
 
     def test_a_link_issued_before_the_change_confirms_and_records_the_address(self):
-        account = self.member("legacy@example.com", newsletter_subscribed=True)
-        self.client.force_login(answered_member(account))
-        self.register(self.client, self.action, self.page)
+        registration = self.legacy_register("legacy@example.com")
         # As if the registration predates the address rows.
         EmailVerification.objects.all().delete()
-        registration = CourseRegistration.objects.get()
         with self.captureOnCommitCallbacks(execute=True):
             self.client.get(
                 reverse("registration_confirm", args=[registration.email_confirmation_token])
@@ -161,15 +162,12 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         self.assertIsNotNone(self.address("legacy@example.com").confirmed_at)
 
     def test_an_abandoned_registration_past_its_token_ttl_is_left_alone(self):
-        account = self.member("old@example.com", newsletter_subscribed=True)
-        self.client.force_login(answered_member(account))
-        self.register(self.client, self.action, self.page)
+        self.legacy_register("old@example.com")
         CourseRegistration.objects.filter(campaign=self.campaign).update(
             email_confirmation_sent_at=timezone.now() - timedelta(days=30)
         )
         EmailVerification.objects.all().update(requested_at=None)
-        self.register(self.client, self.second["action"], self.second["page"])
-        fresh = CourseRegistration.objects.get(campaign=self.second["campaign"])
+        fresh = self.legacy_register("old@example.com", self.second["campaign"])
         with self.captureOnCommitCallbacks(execute=True):
             self.client.get(reverse("registration_confirm", args=[fresh.email_confirmation_token]))
         self.assertFalse(CourseRegistration.objects.get(campaign=self.campaign).email_confirmed)
@@ -188,13 +186,21 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
         self.assertTrue(CourseRegistration.objects.get().email_confirmed)
         self.assertFalse(self.mails(CONFIRMATION, "allauth@example.com").exists())
 
-    def test_a_social_verified_account_without_a_click_is_still_asked_once(self):
-        # allauth ``verified`` alone (a provider sign-in sets it) is no click.
+    def test_a_provider_verified_account_reuses_its_verification_across_courses(self):
+        from allauth.socialaccount.models import SocialAccount
+
         account = self.member("social@example.com", newsletter_subscribed=True)
+        account.set_unusable_password()
+        account.save(update_fields=["password"])
+        SocialAccount.objects.create(user=account, provider="google", uid="verified-social")
         self.client.force_login(answered_member(account))
         self.register(self.client, self.action, self.page)
-        self.assertFalse(CourseRegistration.objects.get().email_confirmed)
-        self.assertEqual(self.mails(CONFIRMATION, "social@example.com").count(), 1)
+        self.register(self.client, self.second["action"], self.second["page"])
+        self.assertEqual(
+            CourseRegistration.objects.filter(user=account, email_confirmed=True).count(), 2
+        )
+        self.assertFalse(self.mails(CONFIRMATION, account.email).exists())
+        self.assertFalse(self.mails("onboarding-verify", account.email).exists())
 
 
 class NewVisitorAcrossCoursesTests(EmailIdentityBase):
@@ -220,6 +226,7 @@ class NewVisitorAcrossCoursesTests(EmailIdentityBase):
 
     def test_a_typed_confirmed_address_still_needs_the_link_and_keeps_the_profile(self):
         account = self.member("consent@example.com", newsletter_subscribed=False)
+        EmailAddress.objects.filter(user=account).update(verified=False)
         EmailVerification.objects.create(
             email_normalized="consent@example.com", confirmed_at=timezone.now()
         )
@@ -238,12 +245,18 @@ class NewVisitorAcrossCoursesTests(EmailIdentityBase):
         self.assertEqual(account.learner_profile.country, "Canada")
 
     def test_the_onboarding_click_also_confirms_a_waiting_member_registration(self):
+        from courses.registration_confirmation import issue_confirmation_token
+
         account = self.member("both@example.com", newsletter_subscribed=True)
-        member = Client()
-        member.force_login(answered_member(account))
-        with self.captureOnCommitCallbacks(execute=True):
-            member.post(self.action, {"page": self.page})
-        first = CourseRegistration.objects.get(campaign=self.campaign)
+        EmailAddress.objects.filter(user=account).update(verified=False)
+        first = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=account,
+            email=account.email,
+            name="Member Person",
+        )
+        issue_confirmation_token(first)
         self.assertFalse(first.email_confirmed)
         path = self.signup(Client(), self.second["action"], self.second["page"], "both@example.com")
         with self.captureOnCommitCallbacks(execute=True):

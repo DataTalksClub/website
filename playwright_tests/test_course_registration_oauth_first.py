@@ -52,7 +52,7 @@ def _setup_course_and_providers():
     return family, cohort, campaign
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (360, 800)])
+@pytest.mark.parametrize("width,height", [(390, 844), (1440, 900), (1920, 1080)])
 def test_oauth_first_layout_and_prefilled_member_flow(
     page: Page, live_server, width: int, height: int
 ) -> None:
@@ -82,14 +82,14 @@ def test_oauth_first_layout_and_prefilled_member_flow(
     assert email_fold.get_attribute("open") is None
     expect(email_fold.locator('input[name="email"]')).to_be_hidden()
 
-    # No horizontal overflow at desktop or 360px mobile.
+    # No horizontal overflow at any tested viewport.
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 1, f"Horizontal overflow {overflow}px at {width}x{height}"
 
     # Simulate returning from Google OAuth as a newly created verified user.
     oauth_user = User.objects.create_user(
         username=f"oauth-jane-{width}",
-        email=f"jane.oauth.{width}@gmail.com",
+        email=f"verified-oauth-{width}@example.com",
         first_name="Jane",
         last_name="OAuth",
     )
@@ -127,29 +127,20 @@ def test_oauth_first_layout_and_prefilled_member_flow(
     panel.locator("[data-registration-submit]").click()
 
     expect(page.locator('#register [data-registration-state="done"]')).to_be_visible()
-    expect(page.locator("#registration-form-heading")).to_contain_text(
+    expect(page.locator("#registration-form-heading")).not_to_contain_text(
         "Check your inbox to finish registering"
     )
 
     registration = CourseRegistration.objects.get(email_normalized=oauth_user.email)
     assert registration.user_id == oauth_user.pk
-    assert registration.email_confirmed is False
-    assert registration.email_confirmation_token
-    assert EmailDelivery.objects.filter(
-        template_key="course-registration-confirmation",
+    assert registration.email_confirmed is True
+    assert not registration.email_confirmation_token
+    assert not EmailDelivery.objects.filter(
+        template_key__in=["course-registration-confirmation", "onboarding-verify"],
         recipient_email=oauth_user.email,
     ).exists()
 
-    # Click confirmation link -> confirmed and linked to account.
-    confirm_path = reverse("registration_confirm", args=[registration.email_confirmation_token])
-    page.goto(f"{live_server.url}{confirm_path}")
-    expect(page.locator(".registration-panel h2")).to_contain_text("Your email is confirmed")
-    registration.refresh_from_db()
-    assert registration.email_confirmed is True
-
-    # Returning to the course page shows confirmed status.
-    page.goto(course_url)
-    expect(page.locator("#registration-form-heading")).to_contain_text("You are already registered")
+    expect(page.locator("#registration-form-heading")).to_contain_text("You're registered for")
     expect(page.locator("#register a", has_text="Go to the course")).to_be_visible()
     expect(page.locator("[data-registration-done]")).to_contain_text(
         "We’ll email you course updates."

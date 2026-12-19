@@ -33,6 +33,14 @@ from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from accounts.identity_values import normalize_account_email
 
 
+def has_verified_account_email(email: str) -> bool:
+    """Whether a visitor should sign in to use an already verified address."""
+    normalized = normalize_account_email(email)
+    if normalized is None:
+        return False
+    return EmailAddress.objects.filter(email__iexact=normalized, verified=True).exists()
+
+
 def is_account_email_verified(user, email: str) -> bool:
     """Whether ``email`` is a verified address on ``user``'s account.
 

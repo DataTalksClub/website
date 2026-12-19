@@ -614,9 +614,9 @@ class ProfileStepTests(TestCase):
         # (A fresh read: the object above still holds the state from its start.)
         self.assertFalse(entry.needs_questionnaire(User.objects.get(pk=member.pk)))
 
-    def test_a_visitor_only_fills_the_profile_of_an_existing_account(self):
-        # Anyone can type someone else's address: the click fills empty fields.
-        existing = _member("kept")
+    def test_a_visitor_only_fills_the_profile_after_proving_an_unverified_address(self):
+        # A first verification of an existing address only fills empty fields.
+        existing = _member("kept", verified=False)
         LearnerProfile.objects.create(
             user=existing, about_me="Kept bio", linkedin_url="https://www.linkedin.com/in/kept/"
         )

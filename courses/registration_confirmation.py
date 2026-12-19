@@ -189,6 +189,48 @@ def _confirm_seen(model_class, registration, token, now):
     return True
 
 
+def confirm_existing_member_registration(registration, user):
+    """Resolve a pending signup when its account email already has proof."""
+    from allauth.account.models import EmailAddress
+    from django.db.models import Exists, OuterRef
+
+    from accounts.services.email_verification import is_account_email_verified
+    from courses.models.cohort import CourseRegistration
+
+    email = (user.email or "").strip().lower() if user is not None else ""
+    if (
+        registration.email_confirmed
+        or user is None
+        or registration.user_id != user.pk
+        or not email
+        or email != registration.email_normalized
+        or not is_account_email_verified(user, email)
+    ):
+        return False
+    proof = EmailAddress.objects.filter(
+        user_id=OuterRef("user_id"), email__iexact=email, verified=True
+    )
+    with transaction.atomic():
+        now = timezone.now()
+        updated = CourseRegistration.objects.filter(
+            Exists(proof),
+            pk=registration.pk,
+            user_id=user.pk,
+            email_normalized=email,
+            email_confirmed=False,
+        ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
+        if not updated:
+            return False
+        row = (
+            registration
+            if isinstance(registration, CourseRegistration)
+            else CourseRegistration.objects.get(pk=registration.pk)
+        )
+        _confirmed(CourseRegistration, row, now)
+        registration.email_confirmed = True
+    return True
+
+
 def _confirmed(model_class, registration, now):
     """What both confirm paths do once the row is flipped, in its transaction.
 
@@ -494,9 +536,14 @@ def _send_confirmation_now(registration):
     from course_management.package_mail import send_registration_confirmation_mail
     from courses.services.email_verification import note_request_sent
 
+    if registration.user_id and confirm_existing_member_registration(
+        registration, registration.user
+    ):
+        return "confirmed"
     send_registration_confirmation_mail(registration)
     # A fresh link is out: registrations in the next day wait on it.
     note_request_sent(registration.email_normalized)
+    return "sent"
 
 
 def run_confirmation_send(registration_id, generation):
@@ -522,5 +569,4 @@ def run_confirmation_send(registration_id, generation):
         return "skipped"
     if confirmation_token_generation(registration.email_confirmation_token) != generation:
         return "superseded"
-    _send_confirmation_now(registration)
-    return "sent"
+    return _send_confirmation_now(registration)

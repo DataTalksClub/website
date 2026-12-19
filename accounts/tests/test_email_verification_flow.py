@@ -133,13 +133,15 @@ class VerificationSentPageTests(TestCase):
         limited = self.client.post(reverse("account_email_verification_sent"))
         self.assertContains(limited, 'data-resend-status="limit"')
 
-    def test_social_signup_onboarding_shows_verification_sent_and_can_resend(self) -> None:
+    def test_unverified_signup_can_resend_until_the_account_address_is_verified(self) -> None:
         user = User.objects.create_user(username="social-v", email="social-v@example.invalid")
         user.set_unusable_password()
         user.newsletter_subscribed = False
         user.save()
         SocialAccount.objects.create(user=user, provider="google", uid="g-verif-1")
-        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        address = EmailAddress.objects.create(
+            user=user, email=user.email, verified=False, primary=True
+        )
 
         self.client.force_login(user)
         with self.captureOnCommitCallbacks(execute=True):
@@ -184,6 +186,22 @@ class VerificationSentPageTests(TestCase):
                 reverse("account_email_verification_sent"), {"next": "/courses/"}
             )
         self.assertContains(resent, 'data-resend-status="sent"')
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                recipient_email="social-v@example.invalid", purpose="newsletter-confirm"
+            ).count(),
+            2,
+        )
+        address.verified = True
+        address.save(update_fields=["verified"])
+        with self.captureOnCommitCallbacks(execute=True):
+            recovered = self.client.post(
+                reverse("account_email_verification_sent"), {"next": "/courses/"}
+            )
+        self.assertRedirects(recovered, "/courses/", fetch_redirect_response=False)
+        self.assertNotIn(VERIFICATION_SENT_SESSION_KEY, self.client.session)
+        user.refresh_from_db()
+        self.assertTrue(user.newsletter_subscribed)
         self.assertEqual(
             EmailDelivery.objects.filter(
                 recipient_email="social-v@example.invalid", purpose="newsletter-confirm"

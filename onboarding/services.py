@@ -58,7 +58,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.services import newsletter_consent
-from accounts.services.email_verification import is_account_email_verified
+from accounts.services.email_verification import (
+    has_verified_account_email,
+    is_account_email_verified,
+)
 from core.ttl_cache import MonotonicTTLCache
 from course_management.package_mail import mail_idempotency_key
 
@@ -185,14 +188,8 @@ class MemberState:
         return self.email_verified and self.has_bio
 
     def email_signup_confirmed(self, user: Any) -> bool:
-        """Whether ``user`` is a password account whose address is already verified."""
-
-        return bool(
-            self.email_verified
-            and user is not None
-            and user.has_usable_password()
-            and not self.has_social
-        )
+        """Whether the member's email has already been verified."""
+        return bool(user is not None and self.email_verified)
 
 
 _MEMBER_STATE_ATTR = "_onboarding_member_state"
@@ -1114,20 +1111,16 @@ def address_has_account(intent: PendingIntent) -> bool:
     return User.objects.filter(pk__in=RawSQL(union, (email, email))).exists()
 
 
-def _completes_at_once(handler: ActionHandler, user: Any, *, course_campaign: str = "") -> bool:
+def _completes_at_once(user: Any, *, course_campaign: str = "") -> bool:
     """A signed-in member skips the emailed link when the address is already proven.
 
-    Every action needs the account address verified; an event, course or
-    worksheet also needs the address itself confirmed by one of our links
-    (the first-touch rule, ``courses.services.email_verification``).
+    The verified address on the signed-in account is sufficient proof.
     """
 
     if user is None:
         return False
     state = member_state(user, course_campaign=course_campaign)
-    if not state.email_verified:
-        return False
-    return state.address_confirmed or not handler.requires_confirmed_address
+    return state.email_signup_confirmed(user)
 
 
 def profile_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
@@ -1261,9 +1254,16 @@ def start_intent(
     email_normalized = normalized(user.email if user is not None else email)
     if not email_normalized:
         raise ValidationError("An email address is required.")
+    if (
+        user is None
+        and handler.requires_confirmed_address
+        and action != "download"
+        and has_verified_account_email(email_normalized)
+    ):
+        raise IntentError("sign_in")
     campaign = (context or {}).get("campaign") if action == "course" else None
     at_once = _completes_at_once(
-        handler, user, course_campaign=campaign if isinstance(campaign, str) else ""
+        user, course_campaign=campaign if isinstance(campaign, str) else ""
     )
     if not at_once and isinstance(campaign, str) and campaign and pg_writes.is_postgres():
         from .handlers.course import prepare_verification_offer

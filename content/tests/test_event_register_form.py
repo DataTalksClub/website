@@ -610,7 +610,7 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             self.assertTrue(undecided.newsletter_subscribed)
 
             c2 = Client()
-            c2.force_login(answered_member(unconfirmed))
+            c2.force_login(answered_member(unconfirmed, verify=False))
             r2 = c2.post(self.url, {})
             self.assertEqual(r2.status_code, 302)
 
@@ -665,7 +665,7 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             requested_at=timezone.now(),
         )
         client = Client()
-        client.force_login(answered_member(user))
+        client.force_login(answered_member(user, verify=False))
 
         with (
             override_settings(COMMUNITY_BASE=relay_cfg),

@@ -34,6 +34,7 @@ from accounts.services.email_verification import (
 )
 from accounts.services.newsletter_consent import (
     STATE_PENDING,
+    activate_pending_verified_consent,
     newsletter_state,
     resend_signup_confirmation,
 )
@@ -128,6 +129,13 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
             request.POST.get("next") or request.GET.get("next") or str(state.get("next_url") or "")
         )
         next_url = safe_next_url(request, raw_next, "")
+        if activate_pending_verified_consent(user):
+            request.session.pop(VERIFICATION_SENT_SESSION_KEY, None)
+            return redirect(next_url or "/")
+    elif user.is_authenticated and state.get("kind") == "newsletter":
+        request.session.pop(VERIFICATION_SENT_SESSION_KEY, None)
+        next_url = get_next_redirect_url(request) or ""
+        return redirect(next_url or "/")
     else:
         kind = "account"
         email = str(state.get("email") or "").strip()

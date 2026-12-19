@@ -82,7 +82,7 @@ class SelfPacedBase(TestCase):
         self.page = reverse("course_family", args=[self.family.slug])
         self.action = reverse("registration_campaign", args=[self.campaign.slug])
 
-    def member(self, email="member@example.com"):
+    def member(self, email="member@example.com", *, course_email_proof=True):
         account = User.objects.create_user(username=email, email=email, password="pw")
         EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
         LearnerProfile.objects.update_or_create(
@@ -95,8 +95,8 @@ class SelfPacedBase(TestCase):
                 "profile_confirmed_at": timezone.now() - timedelta(days=1),
             },
         )
-        # An address confirmed before registers confirmed at once (intake 196ce58e).
-        email_verification.confirm_address(email, method="registration_link")
+        if course_email_proof:
+            email_verification.confirm_address(email, method="registration_link")
         return account
 
     def next_cohort(self, **extra):
@@ -254,7 +254,7 @@ class SelfPacedRegistrationTests(SelfPacedBase):
         self.assertTrue(EmailDelivery.objects.filter(template_key=WELCOME).exists())
 
     def test_finished_card_continues_self_paced(self):
-        account = self.member()
+        account = self.member(course_email_proof=False)
         Enrollment.objects.create(student=account, course=self.past)
         self.client.force_login(answered_member(account))
         home = self.client.get("/").content.decode()
@@ -267,10 +267,42 @@ class SelfPacedRegistrationTests(SelfPacedBase):
         registration = CourseRegistration.objects.get()
         self.assertIsNone(registration.course)
         self.assertTrue(registration.rollover)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key__in=["course-registration-confirmation", "onboarding-verify"]
+            ).exists()
+        )
         self.assertTrue(Enrollment.objects.filter(student=account, course=self.self_paced).exists())
         home = self.client.get("/").content.decode()
         self.assertIn("Pace Zoomcamp · Self-paced", home)
         self.assertIn("On the list for the next cohort", home)
+
+    def test_finished_card_resolves_an_existing_pending_registration_for_verified_member(self):
+        from courses.registration_confirmation import issue_confirmation_token
+
+        account = self.member(course_email_proof=False)
+        pending = self.registration(account.email, user=account, confirmed=False, rollover=False)
+        issue_confirmation_token(pending)
+        Enrollment.objects.create(student=account, course=self.past)
+        self.client.force_login(answered_member(account))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("continue_self_paced", args=[self.past.pk]), {"next": "/"}
+            )
+
+        self.assertEqual(response.status_code, 302)
+        pending.refresh_from_db()
+        self.assertTrue(pending.email_confirmed)
+        self.assertTrue(pending.rollover)
+        self.assertTrue(Enrollment.objects.filter(student=account, course=self.self_paced).exists())
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key__in=["course-registration-confirmation", "onboarding-verify"]
+            ).exists()
+        )
 
 
 class RolloverTests(SelfPacedBase):

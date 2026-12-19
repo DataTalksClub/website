@@ -92,18 +92,35 @@ class SignupEventsBase(RegistrationFlowBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.member_post()
         registration = CourseRegistration.objects.get(user=account)
-        self.assertEqual(self.seat_events(account), set())
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
-        self.assertEqual(response.status_code, 200)
-        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        return account, registration
+
+    def pending_member_registration(self, email):
+        from allauth.account.models import EmailAddress
+
+        from courses.registration_confirmation import issue_confirmation_token
+
+        account = self.member(email, newsletter_subscribed=True)
+        EmailAddress.objects.filter(user=account).update(verified=False)
+        registration = CourseRegistration.objects.create(
+            user=account,
+            email=email,
+            name="Synthetic Learner",
+            campaign=self.campaign,
+            course=self.cohort,
+            status=(
+                CourseRegistration.Status.PENDING
+                if self.campaign.requires_approval
+                else CourseRegistration.Status.APPROVED
+            ),
+        )
+        issue_confirmation_token(registration)
+        self.client.force_login(account)
         return account, registration
 
 
 class ConfirmedSignupTests(SignupEventsBase):
-    def test_member_confirm_click_registers_future_linked_events_once(self):
+    def test_verified_member_registers_for_future_linked_events_immediately(self):
         account, registration = self.confirmed_member_registration()
 
         self.assertTrue(registration.email_confirmed)
@@ -137,12 +154,10 @@ class ConfirmedSignupTests(SignupEventsBase):
         self.assertEqual(required - set(context), set())
         self.assertTrue(all(context[name] for name in required))
 
-    def test_repeat_confirm_click_and_rerun_add_nothing(self):
+    def test_repeat_signup_and_rerun_add_nothing(self):
         account, registration = self.confirmed_member_registration()
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
+            self.member_post()
         with self.captureOnCommitCallbacks(execute=True):
             result = signup_events.register_signup_events(registration.pk)
         self.assertEqual(result.registered, [])
@@ -173,10 +188,8 @@ class ConfirmedSignupTests(SignupEventsBase):
         self.assertEqual(self.event_mails("new.person@example.com").count(), 1)
 
     def test_unconfirmed_registration_registers_nothing(self):
-        account = self.member("waiting@example.com", newsletter_subscribed=True)
-        self.client.force_login(account)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, {"page": self.page})
+        account, registration = self.pending_member_registration("waiting@example.com")
+        self.assertEqual(signup_events.register_signup_events(registration.pk).registered, [])
         self.assertEqual(self.seats(account).count(), 0)
         self.assertFalse(JobIntent.objects.filter(handler=signup_events.HANDLER).exists())
 
@@ -251,7 +264,7 @@ class ConfirmedSignupTests(SignupEventsBase):
 class SignupVariantSeatTests(SignupEventsBase):
     """Social sign-in and cross-sell signups end with the same event seats."""
 
-    def test_social_account_confirm_click_registers_future_linked_events_once(self):
+    def test_verified_social_account_registers_for_future_linked_events_once(self):
         from allauth.socialaccount.models import SocialAccount
 
         account = self.member("social@example.com", newsletter_subscribed=True)
@@ -263,13 +276,6 @@ class SignupVariantSeatTests(SignupEventsBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.member_post()
         registration = CourseRegistration.objects.get(user=account)
-        self.assertFalse(registration.email_confirmed)
-        self.assertEqual(self.seats(account).count(), 0)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
-        registration.refresh_from_db()
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
         for seat in self.seats(account):
@@ -306,11 +312,7 @@ class SignupVariantSeatTests(SignupEventsBase):
 
     def test_cross_sell_copy_confirmed_with_its_source_registers_both_cohorts_events(self):
         campaign, cohort, other_kickoff = self._cross_sell_cohort()
-        account = self.member("xsell@example.com", newsletter_subscribed=True)
-        self.client.force_login(account)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.member_post()
-        source = CourseRegistration.objects.get(user=account, course=self.cohort)
+        account, source = self.pending_member_registration("xsell@example.com")
         copy = CourseRegistration.objects.create(
             campaign=campaign,
             course=cohort,
@@ -345,11 +347,7 @@ class SignupVariantSeatTests(SignupEventsBase):
 
     def test_cross_sell_copy_of_an_application_waits_for_approval(self):
         campaign, cohort, other_kickoff = self._cross_sell_cohort()
-        account = self.member("xsell@example.com", newsletter_subscribed=True)
-        self.client.force_login(account)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.member_post()
-        source = CourseRegistration.objects.get(user=account, course=self.cohort)
+        account, source = self.pending_member_registration("xsell@example.com")
         copy = CourseRegistration.objects.create(
             campaign=campaign,
             course=cohort,
@@ -396,11 +394,7 @@ class ApprovalTests(SignupEventsBase):
 
     def test_approved_before_address_confirmed_registers_on_confirm(self):
         self.make_application()
-        account = self.member("applicant@example.com", newsletter_subscribed=True)
-        self.client.force_login(account)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.member_post()
-        registration = CourseRegistration.objects.get(user=account)
+        account, registration = self.pending_member_registration("applicant@example.com")
         with self.captureOnCommitCallbacks(execute=True):
             review_registration(registration, CourseRegistration.Status.APPROVED)
         self.assertEqual(self.seats(account).count(), 0)

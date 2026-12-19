@@ -195,8 +195,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
           rows already do (``register_confirmed_address``);
         * the newsletter check re-read ``account_emailaddress`` although the
           POST's questionnaire check (``member_state``, memoized on the user)
-          already proved the address verified.  The social-account rule
-          still runs, since ``member_state`` does not cover it.
+          already proved the address verified.
         """
 
         from courses.services import email_verification
@@ -239,10 +238,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             1,
             msg=[q for q in sqls if '"account_emailaddress"' in q],
         )
-        # The social-account rule still runs -- a social-only account is not
-        # activated by a ticked box -- on the questionnaire check's
-        # already-joined read, not a second round trip (intake 28d500c6):
-        # one mention (member_state's EXISTS subquery), no standalone read.
+        # Any social-account lookup stays part of the existing joined read.
         social = [q for q in sqls if '"socialaccount_socialaccount"' in q]
         self.assertEqual(len(social), 1, msg=social)
         self.assertFalse(
@@ -273,23 +269,18 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         )
         self.assertEqual(JobIntent.objects.filter(handler=CONTACTS_HANDLER).count(), 1)
 
-    def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
+    def test_warm_verified_member_post_stays_within_budget_and_sends_registered_mail(self):
         account = self._member()
         client = Client()
         client.force_login(answered_member(account))
         # Mail context, delivery row and the contacts intent left the request
         # (intake 488a5ac3): it writes one durable intent with the row.
-        # The token rides in the INSERT and the profile read by the form is
-        # reused, so the row is one INSERT with no follow-up UPDATE or second
-        # profile SELECT (intake 488a5ac3).
+        # The verified state rides in the INSERT and the form reuses the loaded profile.
         # Intake 86f46b12: the session's user, identity state and learner
         # profile are one joined read; the campaign and its hosting page come
         # from the shared cache once warm; the duplicate check reuses the
         # viewer's registrations.  Warm: session, user, registrations, the
         # INSERT, the intent (get_or_create in its savepoints), the session.
-        # Intake 196ce58e: plus the address's verification row, claimed and
-        # locked in two statements (insert-or-nothing, locked read), so two
-        # registrations for one address never both mail.
         self._post_once_to_warm_the_campaign_cache(account)
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
@@ -318,22 +309,22 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             [q for q in sqls if q.startswith("SELECT") and 'FROM "courses_learnerprofile"' in q]
         )
         registration = CourseRegistration.objects.get()
-        self.assertEqual(registration.email_confirmation_resend_count, 1)
-        self.assertIsNotNone(registration.email_confirmation_sent_at)
+        self.assertEqual(registration.email_confirmation_resend_count, 0)
+        self.assertIsNone(registration.email_confirmation_sent_at)
         self.assertEqual(registration.user, account)
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
         created = JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER)
         self.assertEqual(
-            created.payload, {"registration_id": registration.pk, "kind": "confirmation"}
+            created.payload, {"registration_id": registration.pk, "kind": "registered"}
         )
         self.assertFalse(EmailDelivery.objects.exists())
-        # The job sends the same confirmation email and queues the push.
+        # The job sends the registration receipt and queues the push.
         self._run(created)
         self._run(created)  # a Relay retry sends nothing twice
         self.assertEqual(
             EmailDelivery.objects.filter(
-                template_key="course-registration-confirmation",
+                template_key="course-registered",
                 recipient_email="latfix@example.com",
             ).count(),
             1,
@@ -402,9 +393,10 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
                 )
         self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
+        self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
         self._run(JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER))
-        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
+        delivery = EmailDelivery.objects.get(template_key="course-registered")
         self.assertTrue(delivery.context_data.get("requires_approval"))
         registration.refresh_from_db()
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
@@ -431,7 +423,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         self.assertFalse(JobIntent.objects.filter(handler=REGISTRATION_CREATED_HANDLER).exists())
         self.assertTrue(
             EmailDelivery.objects.filter(
-                template_key="course-registration-confirmation",
+                template_key="course-registered",
                 recipient_email="latfix-fallback@example.com",
             ).exists()
         )

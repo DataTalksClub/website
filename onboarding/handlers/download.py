@@ -177,7 +177,9 @@ class DownloadHandler(HandlerBase):
         file_url = ""
         if sheet.resource is not None:
             file_url = downloads_catalog.file_url_for_proven_email(
-                sheet.slug, intent.email_normalized
+                sheet.slug,
+                intent.email_normalized,
+                user=user if intent.verified_at is None else None,
             )
         message = f"Your worksheet is ready: {sheet.title}."
         if enrolled:

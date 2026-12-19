@@ -381,7 +381,7 @@ class PostSignupOnboardingTests(TestCase):
 
 
 class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
-    def test_a_verified_account_email_still_requires_registration_confirmation(self):
+    def test_a_verified_account_email_registers_immediately(self):
         self.give_profile()
         EmailAddress.objects.update_or_create(
             user=self.user, email=self.user.email, defaults={"verified": True, "primary": True}
@@ -393,37 +393,33 @@ class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
             )
 
         registration = CourseRegistration.objects.get()
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
         self.assertEqual(
-            list(EmailDelivery.objects.values_list("template_key", flat=True)),
-            ["course-registration-confirmation"],
+            list(
+                EmailDelivery.objects.filter(recipient_email=self.user.email).values_list(
+                    "template_key", flat=True
+                )
+            ),
+            ["course-registered"],
         )
-        self.assertContains(response, "Check your inbox to finish registering")
+        self.assertNotContains(response, "Check your inbox to finish registering")
         self.assertNotContains(response, "One last step: verify your email")
 
-        confirm = self.client.get(
-            reverse("registration_confirm", args=[registration.email_confirmation_token])
-        )
-        self.assertEqual(confirm.status_code, 200)
-        registration.refresh_from_db()
-        self.assertTrue(registration.email_confirmed)
-
-    def test_an_unverified_account_email_keeps_the_double_opt_in(self):
+    def test_an_unverified_account_email_keeps_its_verification_step(self):
         self.give_profile()
+        EmailAddress.objects.filter(user=self.user).update(verified=False)
 
+        entrance = self.client.post(self.campaign_url(), {"accepted_newsletter": "on"})
+        self.assertEqual(entrance["Location"], "/onboarding/course/")
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
-                self.campaign_url(), {"accepted_newsletter": "on"}, follow=True
+                entrance["Location"], {"about_me": "I want to learn data engineering."}, follow=True
             )
 
-        registration = CourseRegistration.objects.get()
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
-        self.assertTrue(
-            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
-        )
-        self.assertContains(response, "Check your inbox to finish registering")
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.assertTrue(EmailDelivery.objects.filter(template_key="onboarding-verify").exists())
+        self.assertContains(response, "Check your email")
 
 
 class RegistrationQuestionTests(LearnerProfileGateTestBase):
@@ -511,11 +507,6 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
         self.assertEqual(registration.experience, "5 years of backend work")
         self.assertTrue(registration.prereq_python)
         self.assertEqual(registration.company_name, "Acme Data")
-        self.assertFalse(registration.email_confirmed)
-        self.assertContains(response, "Check your inbox to finish registering")
-
-        self.client.get(
-            reverse("registration_confirm", args=[registration.email_confirmation_token])
-        )
-        confirmed_page = self.client.get(self.campaign_url(mediagen))
-        self.assertContains(confirmed_page, "Application received")
+        self.assertTrue(registration.email_confirmed)
+        self.assertNotContains(response, "Check your inbox to finish registering")
+        self.assertContains(response, "Application received")

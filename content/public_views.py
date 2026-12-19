@@ -1813,6 +1813,11 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         return redirect(f"{canonical}?registered=invalid_email")
     if asked and UNDECIDED_REGISTRATION_CONSENT_REQUIRED and not agreed:
         return redirect(f"{canonical}?registered=newsletter_required")
+    if account is None:
+        from accounts.services.email_verification import has_verified_account_email
+
+        if has_verified_account_email(normalized_email):
+            return redirect(f"{canonical}?registered=sign_in_required")
     consent_required = asked and agreed
     company = str(request.POST.get("company") or "").strip()[:200]
     try:

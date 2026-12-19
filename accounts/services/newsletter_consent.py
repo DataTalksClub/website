@@ -1,22 +1,9 @@
-"""Course and community emails: the signup-onboarding double opt-in.
+"""Record explicit consent for course and community emails.
 
-Owner rule (2026-11-26, final): the onboarding step after signup says plainly
-that the member will receive emails about their course and the DataTalks.Club
-community (the weekly newsletter) and can unsubscribe anytime, with a
-pre-ticked box.  Receiving them starts only after the member **confirms by
-clicking an emailed link** -- everyone, social signups included:
-
-* an email + password signup has already clicked its account verification
-  email before it can sign in and reach onboarding; that one click confirms
-  both, so the subscription is active at once;
-* a social (Google/GitHub/Slack) signup gets one short "Confirm to get course
-  and community emails" message (``newsletter-confirm``); until the link is
-  clicked the subscription is pending.
-
-On confirmation the consent is recorded: the notice version, the confirmation
-time and the source ``signup onboarding``.  Unticking means no subscription and
-no email.  The account settings page shows pending/active and unsubscribes.
-The design note is ``_docs/design/specs/signed-in-home.md`` §7.3a.
+An opt-in from a verified address is active immediately, including when a
+trusted provider verified the address. An unverified address follows the
+existing confirmation flow. Active consent records the notice version,
+timestamp and source. Account settings displays the state and unsubscribes.
 """
 
 from __future__ import annotations
@@ -24,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode
 
-from allauth.socialaccount.models import SocialAccount
 from django.conf import settings
 from django.core import signing
 from django.urls import reverse
@@ -61,7 +47,7 @@ def newsletter_state(user) -> str:
 def user_needs_email_confirmation(user) -> bool:
     """Whether ``user`` is a signed-in member with a pending email confirmation.
 
-    Uses only columns already loaded on ``User`` (zero extra SQL queries).
+    Only pending rows need an address lookup to check for existing proof.
     """
 
     if (
@@ -72,21 +58,15 @@ def user_needs_email_confirmation(user) -> bool:
         return False
     if not (getattr(user, "email", "") or "").strip():
         return False
-    return newsletter_state(user) == STATE_PENDING
+    return newsletter_state(user) == STATE_PENDING and not email_signup_already_confirmed(user)
 
 
 def email_signup_already_confirmed(user) -> bool:
-    """An email + password account whose verification link was clicked."""
+    """Whether this account's current address has already been verified."""
 
-    from allauth.account.utils import has_verified_email
+    from accounts.services.email_verification import is_account_email_verified
 
-    if not user.has_usable_password():
-        # A social-only account confirms through the newsletter link instead;
-        # the cheapest check (no query) decides that first.
-        return False
-    if SocialAccount.objects.filter(user=user).exists():
-        return False
-    return bool(has_verified_email(user, user.email))
+    return is_account_email_verified(user, user.email)
 
 
 ACCOUNT_SETTINGS_SOURCE = "account settings"
@@ -147,6 +127,8 @@ def resend_signup_confirmation(user, *, now=None) -> bool:
     import uuid
 
     if newsletter_state(user) != STATE_PENDING or not user.email:
+        return False
+    if activate_pending_verified_consent(user):
         return False
     now = now or timezone.now()
     user.newsletter_confirmation_sent_at = now
@@ -276,6 +258,8 @@ def send_pending_signup_confirmation(user_id: int) -> str:
     user = User.objects.filter(pk=user_id).first()
     if user is None or newsletter_state(user) != STATE_PENDING or not (user.email or "").strip():
         return "skipped"
+    if activate_pending_verified_consent(user):
+        return "skipped"
     _send_confirmation(user)
     return "sent"
 
@@ -375,6 +359,43 @@ def activate_signup_consent(user, *, source: str, now=None) -> bool:
     _activate(user, now or timezone.now(), source)
     user.save(update_fields=list(_FIELDS))
     _push_if_active(user)
+    return True
+
+
+def activate_pending_verified_consent(user) -> bool:
+    """Use existing verification for an account opt-in already awaiting a link."""
+    from types import SimpleNamespace
+
+    from allauth.account.models import EmailAddress
+    from django.contrib.auth import get_user_model
+    from django.db import transaction
+    from django.db.models import Exists
+
+    if newsletter_state(user) != STATE_PENDING or not email_signup_already_confirmed(user):
+        return False
+    proof = EmailAddress.objects.filter(user_id=user.pk, email__iexact=user.email, verified=True)
+    active = SimpleNamespace(newsletter_consent_source=user.newsletter_consent_source)
+    _activate(active, timezone.now())
+    values = {field: getattr(active, field) for field in _FIELDS}
+    with transaction.atomic():
+        updated = (
+            get_user_model()
+            .objects.filter(
+                Exists(proof),
+                pk=user.pk,
+                email=user.email,
+                newsletter_subscribed=False,
+                newsletter_confirmation_sent_at=user.newsletter_confirmation_sent_at,
+                newsletter_consent_source=user.newsletter_consent_source,
+            )
+            .update(**values)
+        )
+        if not updated:
+            user.refresh_from_db(fields=list(_FIELDS))
+            return True
+        for field, value in values.items():
+            setattr(user, field, value)
+        _push_if_active(user)
     return True
 
 

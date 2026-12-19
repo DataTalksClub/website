@@ -532,6 +532,10 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
     if user.is_authenticated:
         registration = _signed_in_registration(campaign, user)
         if registration is not None:
+            if not registration.email_confirmed:
+                from courses.registration_confirmation import confirm_existing_member_registration
+
+                confirm_existing_member_registration(registration, user)
             return PanelState(
                 "done",
                 _done_heading(campaign, registration, flash),
@@ -950,6 +954,10 @@ def handle_registration_post(
             {"kind": "anonymous", "data": _form_data_for_session(request)},
         )
         return _redirect(page_path)
+    from accounts.services.email_verification import has_verified_account_email
+
+    if has_verified_account_email(form.cleaned_data["email"]):
+        return _begin_onboarding(request, campaign, form, email=form.cleaned_data["email"])
     registration = flow.save_registration_form(form)
     if registration is None:
         _session_set(

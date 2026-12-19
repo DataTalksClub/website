@@ -70,7 +70,7 @@ SUBMIT_CACHE_BUDGET = 0
 #: POST /onboarding/sent/<uuid>/ resend (SQLite; warm prod primary is 3).
 RESEND_BUDGET = 12
 RESEND_TOTAL_BUDGET = 15
-#: POST /onboarding/<action>/ completing at once for a verified+confirmed member.
+#: POST /onboarding/<action>/ completing at once for a verified member.
 SUBMIT_AT_ONCE_BUDGET = 10
 SUBMIT_AT_ONCE_TOTAL_BUDGET = 14
 SUBMIT_AT_ONCE_CACHE_BUDGET = 2
@@ -283,16 +283,22 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertTrue(registration.email_confirmed)
 
-    def test_course_oauth_verified_member_confirm_skips_emailaddress_write(self) -> None:
+    def test_course_oauth_verified_member_submits_at_once_without_rewriting_proof(self) -> None:
         email = _address("oauth-member")
         client = Client()
         client.force_login(self.member(email, verified=True, confirmed=False))
-        self.course_submit(client, email, signed_in=True)
+        self.seed_course_carry(client, email)
+        self.course_submit(Client(), _address("warm-oauth"))
         client.cookies.pop("_dtc_rw", None)
-        response, routed, calls = self.routed(client, self.confirm_path(email), {})
+        response, routed, calls = self.routed(
+            client, "/onboarding/course/", {"about_me": ANSWERS["about_me"]}
+        )
         self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(routed.primary), CONFIRM_MEMBER_BUDGET - 1, routed.describe())
-        self.assertLessEqual(calls.total, CONFIRM_MEMBER_CACHE_BUDGET, repr(calls))
+        self.assertNotIn("/onboarding/sent/", response["Location"])
+        self.assertTrue(CourseRegistration.objects.get(email_normalized=email).email_confirmed)
+        self.assertLessEqual(len(routed.primary), SUBMIT_AT_ONCE_BUDGET, routed.describe())
+        self.assertLessEqual(len(routed.statements), SUBMIT_AT_ONCE_TOTAL_BUDGET, routed.describe())
+        self.assertLessEqual(calls.total, SUBMIT_AT_ONCE_CACHE_BUDGET, repr(calls))
         self.assertFalse(
             [sql for sql in routed.primary if sql.startswith('UPDATE "account_emailaddress"')],
             routed.describe(),

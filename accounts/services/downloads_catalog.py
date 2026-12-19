@@ -704,6 +704,7 @@ def _interest_download(item: Resource):
 def viewer_owns_confirmed_address(viewer, email: str) -> bool:
     """A signed-in member typed their own account address, confirmed before."""
 
+    from accounts.services.newsletter_consent import email_signup_already_confirmed
     from courses.services import email_verification
 
     if viewer is None or not getattr(viewer, "is_authenticated", False):
@@ -712,7 +713,7 @@ def viewer_owns_confirmed_address(viewer, email: str) -> bool:
     return (
         bool(own)
         and own == email_verification.normalized(email)
-        and (email_verification.is_confirmed(own))
+        and email_signup_already_confirmed(viewer)
     )
 
 
@@ -845,19 +846,18 @@ def submit_member(
     email = str(getattr(user, "email", "") or "").strip()
     if wants_newsletter and email:
         try:
-            course_interest.submit(
-                _interest_download(item),
-                email=email,
-                consent=True,
-                now=now,
-                admit=True,
-            )
-            newsletter = "pending"
+            download = _interest_download(item)
+            if viewer_owns_confirmed_address(user, email):
+                course_interest.record_confirmed_interest(download, email=email, now=now)
+                newsletter = "active"
+            else:
+                course_interest.submit(download, email=email, consent=True, now=now)
+                newsletter = "pending"
         except course_interest.SignupRefused:
             newsletter = ""
 
     token = file_token_for_user(item.slug, user)
-    file_url = f"{reverse('download_file', args=[item.slug])}?{urlencode({'token': token})}"
+    file_url = _file_url(item.slug, token)
     logger.info(
         "download_member_requested",
         extra={
@@ -924,6 +924,10 @@ def file_token_for_user(slug: str, user) -> str:
     return signing.dumps({"s": slug, "u": int(user.pk)}, salt=FILE_TOKEN_SALT, compress=True)
 
 
+def _file_url(slug: str, token: str) -> str:
+    return f"{reverse('download_file', args=[slug])}?{urlencode({'token': token})}"
+
+
 def file_token_payload(token: object) -> tuple[str, int | None]:
     """``(slug, address id)`` of a fresh email-verified token, else ``("", None)``."""
 
@@ -988,8 +992,8 @@ def file_token_for_email(slug: str, email: str) -> str:
     return file_token(slug, address_id)
 
 
-def file_url_for_proven_email(slug: str, email: str) -> str:
-    """The file's link for a confirmation page, or ``""`` when there is none."""
+def file_url_for_proven_email(slug: str, email: str, *, user=None) -> str:
+    """The download link from a confirmation click or a verified member session."""
 
     from django.conf import settings
 
@@ -997,5 +1001,7 @@ def file_url_for_proven_email(slug: str, email: str) -> str:
         return ""
     if resource(slug) is None:
         return ""
-    token = file_token_for_email(slug, email)
-    return f"{reverse('download_file', args=[slug])}?{urlencode({'token': token})}"
+    token = (
+        file_token_for_user(slug, user) if user is not None else file_token_for_email(slug, email)
+    )
+    return _file_url(slug, token)

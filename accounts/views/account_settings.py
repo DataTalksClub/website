@@ -8,6 +8,7 @@ from accounts.email_preferences import EMAIL_PREFERENCE_CATEGORIES
 from accounts.forms import AccountSettingsForm, cached_ordered_countries
 from accounts.models import ResourceDownload
 from accounts.services import downloads_catalog
+from accounts.services.newsletter_consent import activate_pending_verified_consent
 from accounts.services.social_connections import (
     connectable_providers,
     list_social_connections,
@@ -17,13 +18,14 @@ from accounts.views.account_toggles import LOCAL_ACCOUNT_TOGGLE_FIELDS
 from course_management.mail_payloads import normalized_user_email
 from courses.models import CourseRegistration, Enrollment
 
-
 SETTINGS_SAVED_TAG = "settings-saved"
 
 
 @login_required
 def account_settings(request):
     user = request.user
+    if request.method == "GET":
+        activate_pending_verified_consent(user)
     form = _account_settings_form(request, user)
 
     if request.method == "POST" and form.is_valid():

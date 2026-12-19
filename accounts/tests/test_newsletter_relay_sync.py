@@ -72,12 +72,12 @@ def _pref_reply(preferences):
 )
 @patch(TRANSPORT, side_effect=relay_reply)
 class NewsletterRelaySyncTests(TestCase):
-    def social_user(self):
+    def social_user(self, *, verified=True):
         user = User.objects.create_user(username="social-new", email="Social@Example.invalid")
         user.set_unusable_password()
         user.save()
         SocialAccount.objects.create(user=user, provider="google", uid="g-1")
-        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        EmailAddress.objects.create(user=user, email=user.email, verified=verified, primary=True)
         return user
 
     def email_user(self):
@@ -144,7 +144,7 @@ class NewsletterRelaySyncTests(TestCase):
         self.assertEqual(request.call_count, 2)
 
     def test_pending_consent_is_not_pushed_until_the_link_is_clicked(self, request):
-        user = self.social_user()
+        user = self.social_user(verified=False)
 
         self.post_onboarding(user, newsletter="on")
 
@@ -168,14 +168,15 @@ class NewsletterRelaySyncTests(TestCase):
             JobIntent.objects.filter(handler__in=[CONSENT_HANDLER, OPT_OUT_HANDLER]).exists()
         )
 
-    def test_turning_it_back_on_in_settings_pushes_only_after_the_click(self, request):
+    def test_turning_it_back_on_in_settings_reuses_the_verified_account_address(self, request):
         user = self.social_user()
         self.client.force_login(user)
 
         self.save_settings(newsletter="on")
 
-        request.assert_not_called()
-        self.click_confirm_link()
+        user.refresh_from_db()
+        self.assertTrue(user.newsletter_subscribed)
+        self.assertFalse(EmailDelivery.objects.filter(template_key="newsletter-confirm").exists())
         ((_, payload),) = relay_calls(request)
         self.assertEqual(payload["tags"], ["consent-site", "consent-account-settings"])
 

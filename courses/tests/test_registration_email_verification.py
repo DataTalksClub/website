@@ -57,7 +57,7 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
             EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
         )
 
-    def test_verified_account_still_sends_confirmation_without_account_verify_prompt(self):
+    def test_verified_account_registers_without_a_confirmation_email(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.client.force_login(answered_member(user))
@@ -65,12 +65,14 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
 
-        # Every registration requires clicking its confirmation email link
-        # (t4344u), even when the account email is already verified by OAuth;
-        # the extra account-level verify-email prompt stays empty.
-        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
-        self.assertEqual(delivery.context_data["verify_email_prompt"], "")
-        self.assertFalse(CourseRegistration.objects.get().email_confirmed)
+        registration = CourseRegistration.objects.get(user=user)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key__in=["course-registration-confirmation", "onboarding-verify"]
+            ).exists()
+        )
 
     def test_a_registration_with_no_account_has_no_account_to_verify(self):
         # `CourseRegistration.user` is nullable (the un-gated anonymous path,
@@ -103,7 +105,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
     old "what to do next" rows (Slack, Tweet, YouTube) are gone.
     """
 
-    def test_the_screen_asks_an_unverified_registrant_to_check_the_inbox(self):
+    def test_the_screen_shows_a_verified_registrant_as_registered(self):
         user = self.create_signed_user()
         self.client.force_login(answered_member(user))
 
@@ -111,21 +113,36 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
         )
 
-        self.assertContains(response, "Check your inbox to finish registering")
-        self.assertContains(response, "MUST click the confirmation link")
-        self.assertNotContains(response, "One last step: verify your email")
+        self.assertContains(response, "registered for")
+        self.assertNotContains(response, "Check your inbox to finish registering")
+        self.assertNotContains(response, "MUST click the confirmation link")
 
-    def test_the_screen_asks_a_verified_registrant_to_confirm_registration_email(self):
+    def test_returning_verified_member_finishes_an_older_pending_registration(self):
+        from courses.registration_confirmation import issue_confirmation_token
+
         user = self.create_signed_user()
-        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.course,
+            user=user,
+            email=user.email,
+            name="Signed Student",
+        )
+        issue_confirmation_token(registration)
         self.client.force_login(answered_member(user))
 
-        response = self.client.post(
-            self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.get(self.campaign_url())
 
-        self.assertContains(response, "Check your inbox to finish registering")
-        self.assertContains(response, "MUST click the confirmation link")
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        self.assertContains(response, "You are already registered")
+        self.assertNotContains(response, "Check your inbox to finish registering")
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key__in=["course-registration-confirmation", "onboarding-verify"]
+            ).exists()
+        )
 
     def test_the_screen_has_no_what_to_do_next_rows(self):
         user = self.create_signed_user()

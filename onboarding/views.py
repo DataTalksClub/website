@@ -426,6 +426,7 @@ def _page_copy(handler: ActionHandler, context: dict[str, Any]) -> PageCopy:
 
 
 _INTENT_ERRORS = {
+    "sign_in": "Sign in to your account to continue.",
     "changed": "Your account email changed. Start again to confirm the new address.",
     "ambiguous": (
         "We could not match this address to one account. "
@@ -470,6 +471,19 @@ def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
     intent = _owned(request, public_id)
     if intent.completed_at is not None:
         return redirect("onboarding:done", public_id=intent.public_id)
+    if (
+        request.user.is_authenticated
+        and intent.user_id == request.user.pk
+        and services.normalized(request.user.email) == intent.email_normalized
+        and services.member_email_verified(request.user)
+    ):
+        try:
+            completion = services.complete_intent(intent, proven=False)
+        except services.IntentError:
+            if intent.action == "slack":
+                return redirect(services.slack_join_url())
+            return redirect("onboarding:start", action=intent.action)
+        return _finish(request, completion.intent)
     try:
         status = services.resend(intent) if request.method == "POST" else ""
     except (services.IntentError, PendingIntent.DoesNotExist):

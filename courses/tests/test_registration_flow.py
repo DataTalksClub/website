@@ -256,6 +256,7 @@ class NewVisitorTests(RegistrationFlowBase):
 
     def test_an_address_with_an_account_is_registered_but_not_signed_in(self):
         account = self.member("known@example.com", newsletter_subscribed=False)
+        EmailAddress.objects.filter(user=account).update(verified=False)
         path = self.visitor_signup(Client(), self.new_visitor_payload(email="known@example.com"))
         browser = Client()
         with self.captureOnCommitCallbacks(execute=True):
@@ -266,6 +267,17 @@ class NewVisitorTests(RegistrationFlowBase):
         # The existing profile is not overwritten by the anonymous form.
         self.assertEqual(LearnerProfile.objects.get(user=account).country, "Canada")
         self.assertIn("sign in", browser.get(self.page).content.decode())
+
+    def test_signed_out_verified_member_is_asked_to_sign_in_without_emailing(self):
+        account = self.member("known@example.com", newsletter_subscribed=False)
+        payload = self.new_visitor_payload(email=account.email)
+        response = self.client.post(self.action, payload)
+
+        page = self.client.post(response["Location"], {"email": account.email, **SLACK_PROFILE})
+
+        self.assertContains(page, "Sign in to your account to continue.")
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.assertFalse(EmailDelivery.objects.filter(template_key="onboarding-verify").exists())
 
     def test_an_invalid_link_explains_itself(self):
         response = self.client.get(reverse("registration_pending_confirm", args=["nope"]))
@@ -303,34 +315,19 @@ class NewVisitorTests(RegistrationFlowBase):
 
 
 class MemberTests(RegistrationFlowBase):
-    def test_member_form_promises_a_confirmation_link_only_for_an_unconfirmed_address(self):
-        """A confirmed address registers at once, so no email follows (audit bug 7).
-
-        The warm family page may read nothing but the session and the user, so
-        the page cannot tell a confirmed address from an unconfirmed one; the
-        sentence states the condition instead of promising every member a link.
-        """
-        from courses.services import email_verification
-
+    def test_member_form_has_no_confirmation_step_for_a_verified_account(self):
         account = self.member(newsletter_subscribed=True)
-        email_verification.confirm_address(account.email, method="registration_link")
         self.client.force_login(account)
 
         response = self.client.get(self.page)
 
         self.assertEqual(response.context["registration_state"], "member")
-        self.assertContains(
-            response,
-            "If member@example.com is not confirmed yet, we will email a "
-            "confirmation link after you submit.",
-        )
-        self.assertNotContains(response, "We will email a confirmation link to")
-        # The confirmed member is indeed registered at once.
+        self.assertNotContains(response, "we will email a confirmation link after you submit")
         self.client.post(self.action, {"page": self.page})
         registration = CourseRegistration.objects.get(user=account)
         self.assertTrue(registration.email_confirmed)
 
-    def test_complete_profile_with_a_decision_registers_and_requires_email_confirmation(self):
+    def test_complete_verified_profile_registers_without_email_confirmation(self):
         account = self.member(newsletter_subscribed=True)
         self.client.force_login(account)
         page = self.client.get(self.page).content.decode()
@@ -344,16 +341,15 @@ class MemberTests(RegistrationFlowBase):
         self.assertRedirects(response, f"{self.page}#register", fetch_redirect_response=False)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, account)
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(registration.email_confirmed)
+        self.assertFalse(registration.email_confirmation_token)
         self.assertFalse(registration.accepted_newsletter)
         account.refresh_from_db()
         self.assertTrue(account.newsletter_subscribed)
-        self.assertTrue(
+        self.assertFalse(
             EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
         )
-        pending_page = self.client.get(self.page).content.decode()
-        self.assertIn("Check your inbox to finish registering", pending_page)
+        self.assertNotContains(self.client.get(self.page), "Check your inbox to finish registering")
 
         slack_url = reverse("slack-access:application")
         self.assertEqual(
@@ -362,15 +358,9 @@ class MemberTests(RegistrationFlowBase):
         application = Application.objects.get(user=account)
         self.assertEqual(application.state, Application.State.PENDING)
 
-        confirm = self.client.get(
-            reverse("registration_confirm", args=[registration.email_confirmation_token])
-        )
-        self.assertEqual(confirm.status_code, 200)
-        registration.refresh_from_db()
-        self.assertTrue(registration.email_confirmed)
-        done_page = self.client.get(self.page).content.decode()
-        self.assertIn("You are already registered", done_page)
-        self.assertIn("Go to the course", done_page)
+        done_page = self.client.get(self.page)
+        self.assertContains(done_page, 'data-registration-state="done"')
+        self.assertContains(done_page, "Go to the course")
         # A confirmed course registration leaves the Slack request pending (#670).
         self.assertEqual(self.client.get(slack_url).status_code, 200)
         application.refresh_from_db()
@@ -388,7 +378,7 @@ class MemberTests(RegistrationFlowBase):
         self.assertFalse(account.newsletter_subscribed)
         self.assertEqual(CourseRegistration.objects.count(), 1)
 
-    def test_an_undecided_member_ticking_the_box_confirms_newsletter_via_registration_email(self):
+    def test_verified_member_ticking_the_box_activates_newsletter_immediately(self):
         account = self.member()
         # A social-style account: no usable password, so no earlier click.
         account.set_unusable_password()
@@ -399,18 +389,12 @@ class MemberTests(RegistrationFlowBase):
             self.client.post(self.action, {"page": self.page, "accepted_newsletter": "on"})
         account.refresh_from_db()
         registration = CourseRegistration.objects.get()
-        self.assertFalse(registration.email_confirmed)
-        self.assertFalse(account.newsletter_subscribed)
         self.assertTrue(registration.accepted_newsletter)
-        self.assertTrue(
-            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key__in=["course-registration-confirmation", "newsletter-confirm"]
+            ).exists()
         )
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
-        account.refresh_from_db()
-        registration.refresh_from_db()
         self.assertTrue(registration.email_confirmed)
         self.assertTrue(account.newsletter_subscribed)
         self.assertEqual(account.newsletter_consent_source, "course registration")
@@ -740,21 +724,13 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
                     "accepted_newsletter": "on",
                 },
             )
-        # A new member answers the entrance questionnaire once (issue #670);
-        # a provider sign-in does not confirm the address, so the onboarding
-        # link to the account's own address completes the registration.
+        # Provider verification is sufficient after the new member answers the questionnaire.
         self.assertEqual(post_resp["Location"], "/onboarding/course/")
         self.assertFalse(CourseRegistration.objects.exists())
-        self.client.post("/onboarding/course/", SLACK_PROFILE)
-        self.assertFalse(CourseRegistration.objects.exists())
-        delivery = EmailDelivery.objects.get(
-            template_key="onboarding-verify", recipient_email="jane.oauth@gmail.com"
-        )
-        match = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
-        assert match is not None
         with self.captureOnCommitCallbacks(execute=True):
-            confirm_resp = self.client.post(match.group(0))
-        self.assertRedirects(confirm_resp, f"{self.page}#register", fetch_redirect_response=False)
+            completed = self.client.post("/onboarding/course/", SLACK_PROFILE)
+        self.assertRedirects(completed, f"{self.page}#register", fetch_redirect_response=False)
+        self.assertFalse(EmailDelivery.objects.filter(template_key="onboarding-verify").exists())
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, oauth_user)
         self.assertEqual(registration.email_normalized, "jane.oauth@gmail.com")

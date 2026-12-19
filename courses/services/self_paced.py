@@ -273,6 +273,7 @@ def start_self_paced(
     instead) or the account has no address.
     """
 
+    from courses.registration_confirmation import confirm_existing_member_registration
     from courses.services import email_verification
     from courses.services import registration_flow as flow
     from courses.views.registration_form import apply_profile_to_registration
@@ -284,28 +285,32 @@ def start_self_paced(
         registration = flow.existing_registration(campaign, user=user, include_stale=True)
         reopened = registration is not None and is_stale_registration(registration, campaign)
         if registration is not None and not reopened:
+            confirm_existing_member_registration(registration, user)
             if not registration.rollover and rollover:
                 registration.rollover = True
                 registration.save(update_fields=["rollover", "updated_at"])
             apply_intent(registration, intent)
             return registration
-        _address, decision = email_verification.claim(user.email, now)
+        if flow._address_already_confirmed(user):
+            decision = email_verification.CONFIRMED
+        else:
+            _address, decision = email_verification.claim(user.email, now)
+        confirmed = decision == email_verification.CONFIRMED
         if registration is None:
             registration = CourseRegistration(campaign=campaign, user=user, email=user.email)
             apply_profile_to_registration(registration, user)
             registration.status = _registration_status(campaign, None)
             registration.rollover = bool(rollover)
-            from courses.registration_confirmation import issue_confirmation_token
-
-            issue_confirmation_token(registration, save=False)
+            flow._before_member_insert(registration, confirmed=confirmed, now=now)
             registration.save()
             generation = ""
         else:
             reopen_registration(registration, rollover=rollover)
             registration.user = user
+            if confirmed:
+                flow._before_member_insert(registration, confirmed=True, now=now)
             registration.save()
             generation = str(int(now.timestamp()))
-        confirmed = decision == email_verification.CONFIRMED
         apply_intent(registration, intent)
         flow.after_registration_created(
             registration,

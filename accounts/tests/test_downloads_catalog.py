@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from unittest.mock import patch
 
+from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -298,6 +299,37 @@ class PageStructureAndSignedOutTests(DownloadsBase):
         link = confirmed.content.decode().split(f'href="/resources/{DE}/file?')[1].split('"')[0]
         self.assertEqual(self.client.get(f"/resources/{DE}/file?{link}").status_code, 200)
 
+    def test_signed_out_verified_account_still_gets_the_resource_confirmation_cooldown(
+        self,
+    ) -> None:
+        user = self._create_member(email=MAILED)
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        payload = self.email_payload(email=user.email, newsletter="on")
+
+        with patch("accounts.services.course_interest.send_confirmation_mail") as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                initial = self.post(DE, payload)
+                early = self.post(DE, payload)
+            self.assertContains(initial, "Check your inbox")
+            self.assertContains(early, "Check your inbox")
+            send.assert_called_once()
+
+            signup = CourseInterestSignup.objects.get()
+            self.assertIsNone(signup.confirmed_at)
+            signup.confirmation_sent_at = timezone.now() - course_interest.CONFIRMATION_COOLDOWN
+            signup.save(update_fields=["confirmation_sent_at"])
+            # The next request represents one after both the mail and request-rate windows.
+            with (
+                patch("accounts.services.course_interest._admit"),
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                delayed = self.post(DE, payload)
+            self.assertContains(delayed, "Check your inbox")
+            self.assertEqual(send.call_count, 2)
+
+        user.refresh_from_db()
+        self.assertFalse(user.newsletter_subscribed)
+
     def test_the_honeypot_stores_nothing_and_hands_out_no_file(self) -> None:
         response = self.post(DE, self.email_payload(company="Bot Inc"))
         self.assertEqual(response.status_code, 400)
@@ -431,6 +463,36 @@ class SignedInMemberDownloadTests(DownloadsBase):
         self.assertIn('id="downloads"', settings_page)
         self.assertIn("Data Engineering Roadmap Tracker", settings_page)
         self.assertIn("Download PDF", settings_page)
+
+    def test_verified_member_downloads_and_subscribes_without_an_email_link(self) -> None:
+        user = self._create_member()
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        # A previous anonymous request for the file alone is not consent.
+        self.post(DE, self.email_payload(email=user.email))
+        existing = CourseInterestSignup.objects.get()
+        self.assertFalse(existing.newsletter_consent)
+        self.assertIsNone(existing.confirmed_at)
+        self.client.force_login(user)
+
+        with (
+            patch("accounts.services.course_interest.send_confirmation_mail") as send,
+            patch("accounts.services.newsletter_relay.queue_contacts_job") as queue,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.post(
+                DE,
+                {"newsletter": "on"},
+                HTTP_ACCEPT="application/json",
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        self.assertEqual(response.json()["status"], "started")
+        self.assertTrue(response.json()["file_url"])
+        existing.refresh_from_db()
+        self.assertTrue(existing.newsletter_consent)
+        self.assertIsNotNone(existing.confirmed_at)
+        send.assert_not_called()
+        self.assertEqual(queue.call_args.args[0], course_interest.CONTACTS_HANDLER)
 
     def test_signed_in_missing_country_asks_only_for_country_and_saves_to_profile(self) -> None:
         user = self._create_member(country="")

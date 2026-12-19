@@ -243,8 +243,13 @@ def register_seat(
             confirmed_at__isnull=False,
         ).exists()
     signup_email_confirmed: bool | None = None
-    if consent_required and member_newsletter_opt_in and account is not None:
+    if (
+        account is not None
+        and (account.email or "").strip().lower() == normalized_email
+        and (not address_confirmed or (consent_required and member_newsletter_opt_in))
+    ):
         signup_email_confirmed = email_signup_already_confirmed(account)
+        address_confirmed = address_confirmed or signup_email_confirmed
     use_deferred_jobs = (
         defer_confirmed_mail and settings.COMMUNITY_BASE.get("JOBS_BACKEND") == "relay"
     )
@@ -369,13 +374,8 @@ def register_seat(
                 send_seat_verification(registration, identity, canonical, already_counted=created)
         elif confirmed_before is not True and registration.status == Status.CONFIRMED:
             if consent_required and member_newsletter_opt_in and account is not None:
-                # An already confirmed member continues as before (owner rule
-                # 2026-12-06): a ticked box is an opt-in our confirmation
-                # click must confirm -- the account gets the newsletter-confirm
-                # email (an email + password account already clicked its
-                # verification link and is active at once).  Without an account
-                # (the visitor's email form) the tick stays on the seat; the
-                # list signup below carries it.
+                # The verified account can opt in immediately. A visitor's
+                # consent stays on the seat for the list signup below.
                 record_signup_email_choice(
                     account,
                     subscribe=True,

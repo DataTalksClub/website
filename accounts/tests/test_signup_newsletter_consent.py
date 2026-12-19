@@ -1,12 +1,8 @@
 """Course and community emails on the signup onboarding step (owner rule 2026-11-26).
 
-Pre-ticked box; receiving starts only after a confirmed click.  A social
-signup gets one ``newsletter-confirm`` email and stays pending; an email +
-password signup already confirmed through its account verification link;
-unticked sends nothing.  Account settings shows the state and unsubscribes.
+An explicit opt-in activates immediately for a verified address. Account
+settings shows the state and supports unsubscribing.
 """
-
-from urllib.parse import parse_qs, urlsplit
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
@@ -89,33 +85,18 @@ class SignupNewsletterConsentTests(TestCase):
 
         self.assertNotContains(page, "data-signup-newsletter")
 
-    def test_a_social_signup_stays_pending_until_the_link_is_clicked(self):
+    def test_verified_social_signup_activates_without_confirmation(self):
         user = self.social_user()
 
         response = self.post_onboarding(user, newsletter="on")
 
-        self.assertRedirects(
-            response,
-            f"{reverse('account_email_verification_sent')}?next=%2Fcourses%2F",
-            fetch_redirect_response=False,
-        )
-        user.refresh_from_db()
-        self.assertEqual(newsletter_state(user), STATE_PENDING)
-        self.assertFalse(user.newsletter_subscribed)
-        self.assertIsNone(user.newsletter_consented_at)
-        delivery = self.confirm_deliveries().get()
-        confirm_url = delivery.context_data["confirm_url"]
-
-        page = self.client.get(
-            urlsplit(confirm_url).path, {"token": parse_qs(urlsplit(confirm_url).query)["token"][0]}
-        )
-
-        self.assertContains(page, "You're subscribed")
+        self.assertRedirects(response, "/courses/", fetch_redirect_response=False)
         user.refresh_from_db()
         self.assertEqual(newsletter_state(user), STATE_ACTIVE)
         self.assertEqual(user.newsletter_consent_source, SIGNUP_ONBOARDING_SOURCE)
         self.assertEqual(user.newsletter_consent_version, "test-v1")
         self.assertIsNotNone(user.newsletter_consented_at)
+        self.assertFalse(self.confirm_deliveries().exists())
 
     def test_an_email_signup_is_confirmed_by_its_verification_click(self):
         user = self.email_user()
@@ -140,6 +121,7 @@ class SignupNewsletterConsentTests(TestCase):
 
     def test_a_bad_link_activates_nothing(self):
         user = self.social_user()
+        EmailAddress.objects.filter(user=user).update(verified=False)
         self.post_onboarding(user, newsletter="on")
 
         page = self.client.get(reverse("newsletter_confirm"), {"token": "tampered"})
@@ -174,6 +156,26 @@ class AccountSettingsNewsletterTests(TestCase):
 
         self.assertContains(page, 'data-newsletter-state="pending"')
         self.assertContains(page, "check your inbox to confirm")
+
+    def test_existing_pending_consent_activates_when_the_account_address_is_verified(self):
+        from django.utils import timezone
+
+        self.user.newsletter_confirmation_sent_at = timezone.now()
+        self.user.newsletter_consent_source = SIGNUP_ONBOARDING_SOURCE
+        self.user.save()
+        EmailAddress.objects.create(
+            user=self.user, email=self.user.email, verified=True, primary=True
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            page = self.client.get(reverse("account_settings"))
+
+        self.assertContains(page, 'data-newsletter-state="active"')
+        self.assertNotContains(page, "check your inbox to confirm")
+        self.user.refresh_from_db()
+        self.assertEqual(newsletter_state(self.user), STATE_ACTIVE)
+        self.assertEqual(self.user.newsletter_consent_source, SIGNUP_ONBOARDING_SOURCE)
+        self.assertFalse(EmailDelivery.objects.filter(template_key="newsletter-confirm").exists())
 
     def test_unticking_in_settings_unsubscribes(self):
         self.user.newsletter_subscribed = True

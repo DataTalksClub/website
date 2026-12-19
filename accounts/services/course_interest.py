@@ -475,6 +475,7 @@ def record_confirmed_interest(
             row.consent_version = CONSENT_VERSION
         if contact_details is not None:
             row.contact_details = contact_details
+        row.newsletter_consent = True
         row.confirmed_at = now
         row.outcome = row.Outcome.PENDING
         row.opt_out_reason = ""

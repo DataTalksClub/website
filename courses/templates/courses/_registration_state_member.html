@@ -96,10 +96,6 @@
   {% if form.accepted_nebius_sharing %}
     {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
   {% endif %}
-  {# A member whose address is already confirmed is registered at once; only an unconfirmed address gets the email. The page cannot tell the two apart without another database read, so the sentence states the condition. #}
-  <p class="registration-fineprint">
-    If {{ profile_identity.email }} is not confirmed yet, we will email a confirmation link after you submit.
-  </p>
   <div class="registration-actions">
     {% if profile_review %}
       {% if registration_requires_approval %}

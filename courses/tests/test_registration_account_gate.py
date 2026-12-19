@@ -124,16 +124,22 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_an_unverified_member_is_asked_to_check_the_inbox(self):
         user = self.create_signed_user()
-        self.client.force_login(answered_member(user))
+        self.client.force_login(answered_member(user, verify=False))
 
-        response = self.client.post(
+        entrance = self.client.post(
             self.campaign_url(),
             {"email": "ignored@example.com", "accepted_newsletter": "on"},
+        )
+        self.assertEqual(entrance["Location"], "/onboarding/course/")
+        response = self.client.post(
+            entrance["Location"],
+            {"about_me": "I want to learn data engineering."},
             follow=True,
         )
 
-        self.assertContains(response, "Check your inbox to finish registering")
+        self.assertContains(response, "Check your email")
         self.assertNotContains(response, "Go to your home")
+        self.assertFalse(CourseRegistration.objects.exists())
 
     def test_an_already_registered_member_sees_the_registered_state(self):
         user = self.create_registered_course_user()
