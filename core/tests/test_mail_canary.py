@@ -245,12 +245,23 @@ class MailCanaryTests(TestCase):
         stale = current_report(NOW + STALE_AFTER + timedelta(minutes=1))
         self.assertEqual((stale["status"], stale["reason"]), ("stale", "canary_job_not_running"))
 
-    def test_without_a_report_the_newest_canary_decides(self) -> None:
-        self.assertEqual(current_report(NOW)["status"], "unknown")
+    def test_without_a_cached_report_the_newest_canary_row_decides(self) -> None:
+        self.assertEqual(current_report(NOW), {"status": "unknown", "reason": "no_canary_yet"})
 
+        self.edge.send_status = 403
         check(NOW)
         self.age_canaries(5)
-        self.assertEqual(current_report(NOW)["reason"], "report_missing")
+        failing = current_report(NOW)
+        self.assertEqual(
+            (failing["status"], failing["stage"], failing["reason"], failing["http_status"]),
+            ("failing", "send", "relay_http_error", 403),
+        )
+        self.assertEqual((failing["canary"], failing["source"]), ("2026011903", "deliveries"))
+
+        self.edge.send_status = 202
+        check(NOW)
+        self.age_canaries(5)
+        self.assertEqual(current_report(NOW)["status"], "ok")
         self.age_canaries(200)
         self.assertEqual(current_report(NOW)["status"], "stale")
 
@@ -292,6 +303,10 @@ class MailCanarySwitchTests(TestCase):
         self.assertEqual(definition.handler, mail_canary.MAIL_CANARY_HANDLER)
         worker = Path(settings.BASE_DIR, "website/settings/worker.py").read_text()
         self.assertIn(f'"{MAIL_CANARY_SCHEDULE},"', worker)
+
+    def test_staging_runs_the_production_settings_with_the_canary_switched_off(self) -> None:
+        compose = Path(settings.BASE_DIR, "docker-compose.coolify.yaml").read_text()
+        self.assertEqual(compose.count('MAIL_CANARY_ENABLED: "false"'), 2)
 
     def test_the_request_stays_above_sixteen_kilobytes(self) -> None:
         self.assertGreater(len(mail_canary.canary_padding().encode()), 20_000)

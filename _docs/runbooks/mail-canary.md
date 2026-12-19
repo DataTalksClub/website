@@ -11,7 +11,7 @@ alerts died on the same path, so nobody heard. Two guards now cover this.
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `core.mail-canary` schedule (`core/mail_canary.py`) | production worker, minutes 5 and 35 | Minute 5 sends ONE real mail, purpose `ops-mail-canary`, to the ops mailbox (`OPS_ALERT_EMAIL`), with a request body above 16 KB, through the same Relay backend call as every other mail. Minute 35 reads that canary back from Relay and requires `delivered`; if the hour's canary was not accepted it sends it again under the same idempotency key (Relay never sends two). |
-| `GET /health/mail-canary` | production web | The last verdict as JSON: `ok`, `failing` (with `stage`, `http_status`, `reason`), `stale` (no run for 100 minutes), `unknown` or `disabled`. Codes only, no address. |
+| `GET /health/mail-canary` | production web | The last verdict as JSON: `ok`, `failing` (with `stage`, `http_status`, `reason`), `stale` (no run for 100 minutes), `unknown` or `disabled`. Codes only, no address. Without a cached report (no shared Redis, a flushed cache) the newest canary delivery row and its recorded Relay failure answer instead (`source: deliveries`). |
 | `mail-canary-watch.yml` (`ci/mail_canary_watch.py`) | GitHub runner, every 15 minutes | Reads the verdict from outside the host. Opens the issue "[Ops] Production mail canary failing" and mails dev@ once when the verdict turns `failing` or `stale`; closes it and mails RECOVERED once when it is `ok` again. |
 
 The alert does not travel on the path it watches: the watcher mails through
@@ -21,8 +21,10 @@ and the tracking issue exists either way. To move the alert to another
 channel, change `send_notice` in `ci/mail_canary_watch.py`; on the site side
 the one hand-off is `publish_canary_report` in `core/mail_canary.py`.
 
-The canary is on only where `MAIL_CANARY_ENABLED` is true: production by
-default, off in development, local and test settings. `MAIL_CANARY_ENABLED=false`
+The canary is on only where `MAIL_CANARY_ENABLED` is true: on by default in
+`website.settings.production`, off in local and test settings, and switched
+off for staging (dev.datatalks.club runs the production settings) in
+`docker-compose.coolify.yaml`. `MAIL_CANARY_ENABLED=false`
 on the production worker stops it; the verdict then reads `disabled` and the
 watcher stays silent. `MAIL_CANARY_RECIPIENT` overrides the mailbox. The
 recipient only ever comes from these settings, never from a database row.

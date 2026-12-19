@@ -328,24 +328,46 @@ def current_report(now: datetime) -> dict[str, Any]:
         if checked_at is not None and now - checked_at <= STALE_AFTER:
             return report
         return report | {"status": "stale", "stage": "job", "reason": "canary_job_not_running"}
+    return _report_from_deliveries(now)
+
+
+def _report_from_deliveries(now: datetime) -> dict[str, Any]:
+    """The verdict the newest canary delivery row gives when no report is cached.
+
+    The cache is shared between the worker and web only where Redis is
+    configured, and a flushed cache must not blind the watcher: the durable
+    rows still say whether Relay accepted the last canary, and the recorded
+    Relay failure (``core.RelayRequestFailure``) says with which HTTP status.
+    """
+
     from community_base.mail.models import EmailDelivery
 
-    newest = (
-        EmailDelivery.objects.filter(purpose=PURPOSE)
-        .order_by("-created_at")
-        .values_list("created_at", flat=True)
+    from core.models import RelayRequestFailure
+
+    row = EmailDelivery.objects.filter(purpose=PURPOSE).order_by("-created_at").first()
+    if row is None:
+        return {"status": "unknown", "reason": "no_canary_yet"}
+    report: dict[str, Any] = {
+        "checked_at": row.created_at.isoformat(),
+        "canary": str(row.idempotency_key).rsplit(":", 1)[-1],
+        "delivery_state": row.state,
+        "source": "deliveries",
+    }
+    if now - row.created_at > STALE_AFTER + timedelta(minutes=30):
+        return report | {"status": "stale", "stage": "job", "reason": "canary_job_not_running"}
+    if row.state in ACCEPTED_STATES:
+        return report | {"status": "ok"}
+    failure = (
+        RelayRequestFailure.objects.filter(idempotency_key=row.idempotency_key)
+        .order_by("-created_at", "-id")
         .first()
     )
-    if newest is None:
-        return {"status": "unknown", "reason": "no_canary_yet"}
-    if now - newest > STALE_AFTER + timedelta(minutes=30):
-        return {
-            "status": "stale",
-            "stage": "job",
-            "reason": "canary_job_not_running",
-            "checked_at": newest.isoformat(),
-        }
-    return {"status": "unknown", "reason": "report_missing"}
+    return report | {
+        "status": "failing",
+        "stage": "send",
+        "reason": row.reason_code or row.state,
+        "http_status": failure.status if failure is not None else None,
+    }
 
 
 @require_GET

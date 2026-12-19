@@ -27,6 +27,9 @@ services:
     environment:
       PAGE_CACHE_WARM_ON_BOOT: "false"
       PAGE_CACHE_REFRESH: "false"
+      # The hourly mail canary watches production mail only (core.mail_canary);
+      # staging runs the production settings, so it is switched off here.
+      MAIL_CANARY_ENABLED: "false"
       # Staging serves almost no traffic: let workers answer as soon as
       # Django boots and warm their process-local caches in the background,
       # instead of blocking readiness on the full sync warmup (minutes on a
@@ -50,6 +53,8 @@ services:
       # The worker runs the public page refresher by default (production,
       # intake e232976d); staging refreshes nothing (see web above).
       PAGE_CACHE_REFRESH: "false"
+      # No mail canary on staging (see web above).
+      MAIL_CANARY_ENABLED: "false"
     mem_limit: 240m
     cpus: "0.50"
     stop_grace_period: 30s
