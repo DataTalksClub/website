@@ -514,6 +514,7 @@ def send_registration_confirmed_followups(registration_id: str, version: int) ->
     """
 
     from community_base.events.models import EventRegistration
+    from community_base.mail.service import MailConflict
 
     from core.page_cache import note_model_write
     from courses.services import email_verification
@@ -536,7 +537,17 @@ def send_registration_confirmed_followups(registration_id: str, version: int) ->
         if registration.version != version:
             # Cancelled or re-registered since: that version owns its own mail.
             return "registration_changed"
-        send_registration_confirmed(registration)
+        try:
+            send_registration_confirmed(registration)
+        except MailConflict:
+            # The request already queued this version's confirmation; its
+            # calendar invite is rebuilt on every call, so a replay differs
+            # from the stored delivery and the package refuses it.  The mail
+            # exists: carry on with the newsletter consent.
+            logger.info(
+                "registration_confirmed_already_queued",
+                extra={"event_registration_id": registration_id},
+            )
         queue_event_newsletter_consent(registration)
     return "queued"
 
@@ -545,6 +556,7 @@ def send_seat_verification_followups(registration_id: str, version: int) -> str:
     """Send the queued seat verification email when the seat is still pending."""
 
     from community_base.events.models import EventRegistration
+    from community_base.mail.service import MailConflict
 
     from core.page_cache import note_model_write
     from events.identity import canonical_detail_path
@@ -564,12 +576,18 @@ def send_seat_verification_followups(registration_id: str, version: int) -> str:
             or registration.status != EventRegistration.Status.PENDING_VERIFICATION
         ):
             return "registration_changed"
-        send_seat_verification(
-            registration,
-            registration.event,
-            canonical_detail_path(registration.event),
-            already_counted=True,
-        )
+        try:
+            send_seat_verification(
+                registration,
+                registration.event,
+                canonical_detail_path(registration.event),
+                already_counted=True,
+            )
+        except MailConflict:
+            # The delivery for this send number exists: a parallel job or the
+            # request itself queued it with its own token.  The person has the
+            # mail; retrying can only conflict again and ends in a dead job.
+            return "already_queued"
     return "queued"
 
 

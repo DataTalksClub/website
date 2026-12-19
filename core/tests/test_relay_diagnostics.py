@@ -81,6 +81,61 @@ class RelayDiagnosticsTests(TestCase):
         self.assertNotIn("relay_pub123", rendered)
         self.assertNotIn("student-pii@example.com", rendered)
 
+    def _submit_with_response(self, status: int, document, key: str):
+        intent = JobIntent.objects.create(
+            handler="accounts.newsletter_sync",
+            payload={},
+            payload_hash=key * 64,
+            key_hash=chr(ord(key) + 1) * 64,
+            available_at=timezone.now(),
+        )
+        response = Mock()
+        response.status_code = status
+        if document is None:
+            response.json.side_effect = ValueError("not json")
+            response.text = "<html>Request blocked</html>"
+        else:
+            response.json.return_value = document
+        with (
+            patch("community_base.jobs.relay.RequestsTransport.request", return_value=response),
+            self.assertLogs(dispatch_module.logger, level=logging.WARNING),
+        ):
+            # the exception itself is swallowed by the submit wrapper; read it
+            # from the client directly instead
+            from community_base.jobs.backends import get_backend
+
+            backend = get_backend()
+            try:
+                backend.submit(intent.id)
+            except Exception as error:  # noqa: BLE001
+                caught = error
+            else:
+                caught = None
+            dispatch_module._best_effort_submit(intent.id)
+        return caught
+
+    @override_settings(COMMUNITY_BASE=TEST_RELAY_SETTINGS)
+    def test_bare_edge_403_is_retryable(self) -> None:
+        error = self._submit_with_response(403, None, "e")
+        self.assertIsNotNone(error)
+        self.assertEqual(error.code, "relay_http_error")
+        self.assertEqual(error.status, 403)
+        self.assertTrue(error.retryable)
+
+    @override_settings(COMMUNITY_BASE=TEST_RELAY_SETTINGS)
+    def test_json_403_from_relay_stays_a_refusal(self) -> None:
+        error = self._submit_with_response(403, {"error": {"code": "forbidden"}}, "g")
+        self.assertIsNotNone(error)
+        self.assertEqual(error.code, "relay_http_error")
+        self.assertFalse(error.retryable)
+
+    @override_settings(COMMUNITY_BASE=TEST_RELAY_SETTINGS)
+    def test_validation_400_stays_non_retryable(self) -> None:
+        error = self._submit_with_response(
+            400, {"error": {"code": "validation_error", "fields": {"x": "required"}}}, "i"
+        )
+        self.assertFalse(error.retryable)
+
     @override_settings(COMMUNITY_BASE=TEST_RELAY_SETTINGS)
     def test_durable_job_submit_failed_logs_code_on_connection_error(self) -> None:
         import requests

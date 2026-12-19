@@ -20,6 +20,7 @@ _TAG_RE = re.compile(r"<[^>]{0,200}>")
 _SPACE_RE = re.compile(r"\s+")
 _INSTALLED = False
 DETAIL_LIMIT = 300
+EDGE_BLOCK_STATUS = 403
 BODY_EXCERPT_LIMIT = 160
 logger = logging.getLogger(__name__)
 
@@ -262,7 +263,15 @@ def install_relay_diagnostics() -> None:
             captured["validation_fields"] = fields
             captured["has_document"] = document is not None
             if error_response is not None:
-                return error_response(status, document)
+                classified = error_response(status, document)
+                if classified is not None:
+                    return classified
+            if status == EDGE_BLOCK_STATUS and document is None:
+                # A bare 403 that is not Relay's own JSON answer is the edge
+                # (CloudFront WAF rate limit) refusing a client: it lifts by
+                # itself, so the delivery is retried, not marked dead.  A JSON
+                # 403 stays a refusal by Relay.
+                return self.error_class("relay_http_error", retryable=True, status=status)
             return None
 
         # A shallow copy carries the recorder for this one request and leaves
