@@ -1,6 +1,7 @@
 """Real form submissions preserve CSRF without disclosing private links externally."""
 
 import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -42,7 +43,7 @@ def _sign_in(page, live_server, user=None):
     page.context.add_cookies(cookies)
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [390, 1440, 1920])
 def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     page, live_server, settings, width
 ):
@@ -101,6 +102,8 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
 
     page.goto(live_server.url + reverse("slack-access:application"))
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
+    manual_addition = page.get_by_role("button", name="Request manual addition", exact=True)
+    expect(manual_addition).to_have_count(0)
 
     _sign_in(page, live_server, sponsor)
     page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
@@ -151,15 +154,29 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     assert not application.redirect_digest
 
     consumed_at = application.redirect_consumed_at
-    page.set_viewport_size({"width": 390, "height": 900})
-    page.goto(live_server.url + reverse("slack-access:application"))
-    page.get_by_role("button", name="Request invite review", exact=True).click()
-    page.reload()
-    expect(page.get_by_text("The community team has your request", exact=False)).to_be_visible()
-    expect(page.get_by_role("button", name="Request invite review", exact=True)).to_have_count(0)
-    overflow = page.evaluate(
-        "document.documentElement.scrollWidth > document.documentElement.clientWidth"
-    )
-    assert not overflow
+    screenshots = Path(".tmp/screenshots/slack-manual-addition")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    status_pages = {
+        "vouch": VOUCH,
+        "linkedin": reverse("slack-access:join-linkedin"),
+        "request": reverse("slack-access:application"),
+    }
+    for name, status_path in status_pages.items():
+        page.goto(live_server.url + status_path)
+        expect(manual_addition).to_be_visible()
+        page.screenshot(path=screenshots / f"{name}-used-{width}.png", full_page=True)
+
+    manual_addition.click()
+    expect(page).to_have_url(live_server.url + status_pages["request"])
+    receipt = page.get_by_role("heading", name="Manual addition requested", exact=True)
+    for name, status_path in status_pages.items():
+        page.goto(live_server.url + status_path)
+        expect(receipt).to_be_visible()
+        expect(manual_addition).to_have_count(0)
+        overflow = page.evaluate(
+            "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+        )
+        assert not overflow
+        page.screenshot(path=screenshots / f"{name}-received-{width}.png", full_page=True)
     application.refresh_from_db()
     assert application.redirect_consumed_at == consumed_at

@@ -97,6 +97,7 @@ class VouchInvitationTests(Base):
         self.assertIsNotNone(consumed_at)
         digest = application.redirect_digest
         url = reverse("slack-access:application")
+        self.assertContains(self.client.get(url), "Request manual addition")
         for _ in range(2):
             self.assertEqual(
                 self.client.post(url, {"action": "request_invite_review"}).status_code, 302
@@ -107,6 +108,9 @@ class VouchInvitationTests(Base):
         self.assertEqual(application.redirect_digest, digest)
         self.assertEqual(application.sponsor, self.sponsor)
         self.assertTrue(application.invite_review_requested)
+        status = self.client.get(url)
+        self.assertContains(status, "Manual addition requested")
+        self.assertNotContains(status, 'value="request_invite_review"')
         self.assertEqual(
             Decision.objects.filter(
                 action="request_invite_review", created_at__gte=consumed_at
