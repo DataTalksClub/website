@@ -35,6 +35,7 @@ from accounts.identity_inventory import (
     stale_account_relations,
     unclassified_account_relations,
 )
+from accounts.identity_relations import installed_account_relations
 from accounts.identity_resolution import resolve_durable_user_id
 from accounts.models import (
     User,
@@ -883,6 +884,29 @@ class AccountRelationGuardTests(SimpleTestCase):
         # or removed without updating ACCOUNT_RELATIONS would otherwise keep
         # silently reporting a relation that no longer exists.
         self.assertEqual(stale_account_relations(), [])
+
+    def test_inventory_lists_email_sequence_only_when_installed(self) -> None:
+        rows = [
+            row
+            for row in account_inventory()["dependent_relations"]
+            if row["model_label"] == "cb_mail.SequenceEnrollment"
+        ]
+        if "sequenceenrollment" not in global_apps.get_app_config("cb_mail").models:
+            self.assertEqual(rows, [])
+            return
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["field_name"], "user")
+        self.assertEqual(rows[0]["handling"], "no_handling_required")
+
+    def test_installed_sequence_relation_rejects_account_target_drift(self) -> None:
+        if "sequenceenrollment" not in global_apps.get_app_config("cb_mail").models:
+            self.skipTest("The current community-base pin has no sequence enrollment model.")
+        model = global_apps.get_model("cb_mail.SequenceEnrollment")
+        field = model._meta.get_field("user")
+        self.assertIs(field.related_model, User)
+        with patch.object(field, "related_model", EmailAddress):
+            with self.assertRaisesRegex(LookupError, r"cb_mail\.SequenceEnrollment\.user"):
+                installed_account_relations()
 
     def test_an_unclassified_relation_fails_the_guard(self) -> None:
         # Prove the guard actually rejects something, not just that it is

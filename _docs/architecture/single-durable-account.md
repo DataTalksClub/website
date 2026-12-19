@@ -52,6 +52,7 @@ through-table user references; its totals follow the installed model catalog:
 | `courses.CourseRegistration.user` | Reparent without changing registration or newsletter fields. |
 | `courses.Enrollment.student` | Reparent exactly once; duplicate course ownership is quarantined. |
 | `cb_curriculum.CourseEnrollment.user` (when installed) | Reparent every active and ended course-level history row exactly once; preserve IDs, course IDs, timestamps and source values. |
+| `cb_mail.SequenceEnrollment.user` (when installed) | Keep the run and its steps on the original account. Source and survivor runs retain independent schedules when they share the same sequence key. |
 | `courses.Submission.student` | Reparent exactly once. Its enrollment remains the same retained row. |
 | `courses.ProjectSubmission.student` | Reparent exactly once. Its enrollment remains the same retained row. |
 | `courses.LeaderboardComplaint.reporter` | Reparent exactly once. |
@@ -63,11 +64,11 @@ through-table user references; its totals follow the installed model catalog:
 
 The explicit relation catalog is owned by `accounts.identity_relations`, and
 `accounts.identity_inventory` preserves the public import facade for reports,
-guards, evidence and reviewed reconciliation. Only the exact
-`cb_curriculum.CourseEnrollment` model may be absent (including the current tagged
-package). Missing mandatory models or a present history model with a missing,
-renamed or incorrectly targeted `user` field fail closed. Unknown reverse account
-relations still fail the inventory guard.
+guards, evidence and reviewed reconciliation. The catalog activates optional
+course history, service-announcement and email-sequence relations when their
+shared models are installed. Missing mandatory models or present optional models
+with missing, renamed or incorrectly targeted account fields fail closed.
+Unknown reverse account relations still fail the inventory guard.
 
 Course-level history is retained-row evidence, never append-only evidence. Ended
 rows for the same course may coexist, and an active row may coexist with ended

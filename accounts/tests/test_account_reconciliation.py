@@ -19,13 +19,17 @@ import io
 import json
 import stat
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from community_base.homework_steps.models import HomeworkDraft
+from community_base.mail.models import EmailDelivery
+from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import authenticate
 from django.db import IntegrityError
 from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
@@ -329,6 +333,43 @@ class ReviewedReconciliationTests(TestCase):
         self.assertEqual(draft.user_id, self.survivor.pk)
         self.assertEqual(draft.answers, {"q-1": "saved answer"})
         self.assertEqual(draft.revision, 1)
+
+    def test_same_key_email_sequence_runs_keep_their_original_owners(self) -> None:
+        if "sequenceenrollment" not in apps.get_app_config("cb_mail").models:
+            self.skipTest("The current community-base pin has no sequence enrollment model.")
+        enrollment_model = apps.get_model("cb_mail.SequenceEnrollment")
+        step_model = apps.get_model("cb_mail.SequenceStep")
+        now = timezone.now()
+        for owner, offset in ((self.source, 1), (self.survivor, 3)):
+            enrollment = enrollment_model.objects.create(
+                user=owner,
+                key="synthetic-sequence",
+                started_at=now,
+                next_at=now + timedelta(days=offset),
+            )
+            step_model.objects.create(
+                enrollment=enrollment,
+                day=offset,
+                scheduled_at=enrollment.next_at,
+                purpose="synthetic-sequence",
+                template_key="synthetic-template",
+            )
+        runs_before = list(enrollment_model.objects.order_by("pk").values())
+        steps_before = list(step_model.objects.order_by("pk").values())
+        credentials = {"username": self.source.username, "password": "synthetic-password"}
+        self.assertEqual(authenticate(**credentials), self.source)
+
+        report = apply_reviewed_mapping(self.plan())
+
+        self.assertEqual(report["applied_source_user_ids"], [self.source.pk])
+        self.assertEqual(
+            IdentityState.objects.get(user=self.source).identity_state,
+            IdentityState.States.ABSORBED,
+        )
+        self.assertIsNone(authenticate(**credentials))
+        self.assertEqual(list(enrollment_model.objects.order_by("pk").values()), runs_before)
+        self.assertEqual(list(step_model.objects.order_by("pk").values()), steps_before)
+        self.assertFalse(EmailDelivery.objects.exists())
 
     def test_apply_reparents_course_and_social_relations_once(self) -> None:
         enrollment = Enrollment.objects.create(

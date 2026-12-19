@@ -270,16 +270,23 @@ def installed_announcement_relations() -> tuple[AccountRelationSpec, ...]:
 
 
 def installed_account_relations() -> tuple[AccountRelationSpec, ...]:
-    """Activate only the reviewed optional history model; fail closed on drift."""
+    """Activate reviewed relations for installed models and fail closed on drift."""
     for spec in _MANDATORY_RELATIONS:
         _validate_relation(spec)
+    optional = []
     curriculum = apps.get_app_config("cb_curriculum")
-    model = curriculum.models.get("courseenrollment")
-    if model is None:
-        return _MANDATORY_RELATIONS + installed_announcement_relations()
-    optional = AccountRelationSpec("cb_curriculum.CourseEnrollment", "user", "reparent")
-    _validate_relation(optional)
-    return _MANDATORY_RELATIONS + (optional,) + installed_announcement_relations()
+    if curriculum.models.get("courseenrollment") is not None:
+        optional.append(AccountRelationSpec("cb_curriculum.CourseEnrollment", "user", "reparent"))
+    mail = apps.get_app_config("cb_mail")
+    if mail.models.get("sequenceenrollment") is not None:
+        # A run authorizes mail only for its original account. Reparenting
+        # would change the recipient and can collide with the survivor's run.
+        optional.append(
+            AccountRelationSpec("cb_mail.SequenceEnrollment", "user", "no_handling_required")
+        )
+    for spec in optional:
+        _validate_relation(spec)
+    return _MANDATORY_RELATIONS + tuple(optional) + installed_announcement_relations()
 
 
 ACCOUNT_RELATIONS = installed_account_relations()

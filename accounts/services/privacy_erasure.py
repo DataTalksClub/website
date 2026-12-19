@@ -155,12 +155,22 @@ def _subject(plan: ErasurePlan, email: str) -> list[int]:
     return users
 
 
+def _select_mail_sequences(plan: ErasurePlan, users: list[int]) -> None:
+    mail = apps.get_app_config("cb_mail")
+    if mail.models.get("sequenceenrollment") is None:
+        return
+    enrollment_ids = plan.select("cb_mail.SequenceEnrollment", Q(user_id__in=users))
+    # Ownership follows the enrollment, never the step's delivery reference.
+    plan.select("cb_mail.SequenceStep", Q(enrollment_id__in=enrollment_ids))
+
+
 def _plan(email: str, *, lock: bool = False) -> ErasurePlan:
     plan = ErasurePlan(lock, {})
     # Course confirmation takes the existing address lock before its account
     # and pending registration locks. Use the same order during erasure.
     plan.select("courses.EmailVerification", Q(email_normalized=email))
     users = _subject(plan, email)
+    _select_mail_sequences(plan, users)
     for label, email_lookup, user_field in _EMAIL_RECORDS:
         criteria = Q(**{email_lookup: email})
         if user_field:
@@ -339,6 +349,9 @@ _DELETE_FIRST = (
     "cb_coursework.ProjectResultsNotificationRecipient",
     "cb_mail.ServiceAnnouncementRecipient",
     "events.EventAudienceInvitation",
+    # The owned enrollment cascades to its steps; a foreign step still
+    # protects its linked delivery and causes erasure to roll back.
+    "cb_mail.SequenceEnrollment",
     "cb_mail.EmailDelivery",
     "cb_jobs.JobIntent",
 )
@@ -363,9 +376,10 @@ def _delete(plan: ErasurePlan) -> dict[str, int]:
         )
     )
     for label in order:
-        if not plan.rows[label]:
+        ids = plan.rows.get(label)
+        if not ids:
             continue
-        _, deleted = _rows(label).filter(pk__in=plan.rows[label]).delete()
+        _, deleted = _rows(label).filter(pk__in=ids).delete()
         counts.update(deleted)
     return dict(sorted(counts.items()))
 

@@ -342,6 +342,8 @@ EXCLUDED_SOURCES: dict[str, str] = {
     "courses.EmailVerification": "internal address-verification bookkeeping",
     "courses.AnnouncementDelivery": "delivery bookkeeping for a broadcast",
     "cb_coursework.ProjectResultsNotificationRecipient": "delivery bookkeeping for a broadcast",
+    "cb_mail.SequenceEnrollment": "delivery bookkeeping for an email sequence",
+    "cb_mail.SequenceStep": "delivery bookkeeping for an email sequence",
     "slack_access.JoinFlowAppeal": "staff moderation decisions about the person",
 }
 

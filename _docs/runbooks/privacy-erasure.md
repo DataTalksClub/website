@@ -120,6 +120,12 @@ preserves the privacy policy's security audit evidence and Slack abuse-preventio
 lineage, detaching account links. Public editorial records and pseudonymous Q&A
 with no account or email link require separate identification.
 
+When the shared mail app contains email sequences, preview counts the account's
+sequence runs and steps, and export reports them as delivery bookkeeping
+exclusions. Apply deletes the owned runs and steps before their matching
+deliveries. A delivery still referenced by another account's sequence requires
+operator review.
+
 If preview reports certificate references, identify the files through the
 restricted case, resolve any retention hold, and remove the public certificate
 files and cached copies through the storage owner before applying with

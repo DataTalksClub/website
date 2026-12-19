@@ -454,6 +454,147 @@ class PrivacyExportTests(PrivacyOperatorCase):
         )
 
 
+class MailSequencePrivacyTests(PrivacyOperatorCase):
+    def setUp(self):
+        if "sequenceenrollment" not in apps.get_app_config("cb_mail").models:
+            self.skipTest("The current community-base pin has no sequence enrollment model.")
+        super().setUp()
+        self.enrollment_model = apps.get_model("cb_mail.SequenceEnrollment")
+        self.step_model = apps.get_model("cb_mail.SequenceStep")
+        self.user = User.objects.create_user(username="synthetic-sequence-owner", email=EMAIL)
+        self.other = User.objects.create_user(
+            username="unrelated-sequence-owner", email="other@example.invalid"
+        )
+
+    def _create_run(self, user):
+        now = timezone.now()
+        return self.enrollment_model.objects.create(
+            user=user,
+            key="synthetic-sequence",
+            started_at=now,
+            next_at=now,
+        )
+
+    def _create_step(self, run, day, *, delivery=None):
+        return self.step_model.objects.create(
+            enrollment=run,
+            day=day,
+            scheduled_at=run.started_at + timedelta(days=day - 1),
+            purpose="synthetic-sequence",
+            template_key="synthetic-template",
+            delivery=delivery,
+        )
+
+    def _create_delivery(self, *, state=EmailDelivery.State.PENDING):
+        delivery_id = uuid4()
+        job = JobIntent.objects.create(
+            handler="cb_mail.deliver",
+            payload={"delivery_id": str(delivery_id)},
+            key_hash="x" * 64,
+            payload_hash="y" * 64,
+            available_at=timezone.now(),
+        )
+        return EmailDelivery.objects.create(
+            pk=delivery_id,
+            job=job,
+            state=state,
+            recipient_email=self.user.email,
+            recipient_user=self.user,
+            purpose="synthetic-sequence",
+            idempotency_key="synthetic-sequence-queued",
+        )
+
+    def test_preview_export_and_apply_cover_only_the_owned_sequence(self):
+        run = self._create_run(self.user)
+        delivery = self._create_delivery()
+        self._create_step(run, 1, delivery=delivery)
+        other_run = self._create_run(self.other)
+        other_step = self._create_step(other_run, 1)
+        stale = self.inspect()["preview_token"]
+        self._create_step(run, 2)
+        self.assertEqual(self.erase(stale).json()["error"]["code"], "stale_preview")
+
+        preview = self.inspect()
+        exported = self.export()
+        for label, count in (("cb_mail.SequenceEnrollment", 1), ("cb_mail.SequenceStep", 2)):
+            self.assertEqual(preview["counts"][label], count)
+            self.assertNotIn(label, exported["records"])
+            self.assertIn(
+                {
+                    "source": label,
+                    "count": count,
+                    "reason": "delivery bookkeeping for an email sequence",
+                },
+                exported["exclusions"],
+            )
+
+        response = self.erase(preview["preview_token"], exported["export_token"])
+        self.assertEqual(response.status_code, 200, response.content)
+        counts = response.json()["deleted_counts"]
+        self.assertEqual(counts["cb_mail.SequenceEnrollment"], 1)
+        self.assertEqual(counts["cb_mail.SequenceStep"], 2)
+        self.assertEqual(counts["cb_mail.EmailDelivery"], 1)
+        self.assertEqual(counts["cb_jobs.JobIntent"], 1)
+        self.assertEqual(
+            AuditEvent.objects.get(action=ERASURE_APPLY, outcome="succeeded").metadata[
+                "record_counts"
+            ],
+            counts,
+        )
+        self.assertEqual(
+            list(self.enrollment_model.objects.values_list("pk", flat=True)), [other_run.pk]
+        )
+        self.assertEqual(
+            list(self.step_model.objects.values_list("pk", flat=True)), [other_step.pk]
+        )
+        self.assertTrue(self.inspect("verify")["verified"])
+
+    def test_a_foreign_sequence_keeps_its_protected_delivery_outside_erasure(self):
+        delivery = self._create_delivery()
+        own_run = self._create_run(self.user)
+        own_step = self._create_step(own_run, 1)
+        foreign_run = self._create_run(self.other)
+        foreign_step = self._create_step(foreign_run, 1, delivery=delivery)
+        preview = self.inspect()
+        self.assertEqual(preview["counts"]["cb_mail.SequenceEnrollment"], 1)
+        self.assertEqual(preview["counts"]["cb_mail.SequenceStep"], 1)
+
+        response = self.erase(preview["preview_token"])
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "protected_dependency")
+        for row in (own_run, own_step, foreign_run, foreign_step, delivery):
+            self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+        self.assertFalse(
+            AuditEvent.objects.filter(action=ERASURE_APPLY, outcome="succeeded").exists()
+        )
+
+    def test_running_delivery_blocks_erasure_of_the_entire_owned_sequence(self):
+        delivery = self._create_delivery(state=EmailDelivery.State.LEASED)
+        run = self._create_run(self.user)
+        step = self._create_step(run, 1, delivery=delivery)
+
+        response = self.erase(self.inspect()["preview_token"])
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "delivery_in_progress")
+        for row in (self.user, run, step, delivery):
+            self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+
+
+class PrivacyWithoutMailSequenceTests(PrivacyOperatorCase):
+    def test_current_pin_never_reports_sequence_sources(self):
+        if "sequenceenrollment" in apps.get_app_config("cb_mail").models:
+            self.skipTest("This check applies to community-base pins without mail sequences.")
+        User.objects.create_user(username="current-pin-privacy-subject", email=EMAIL)
+        labels = {"cb_mail.SequenceEnrollment", "cb_mail.SequenceStep"}
+
+        self.assertTrue(labels.isdisjoint(self.inspect()["counts"]))
+        exported = self.export()
+        self.assertTrue(labels.isdisjoint(exported["records"]))
+        self.assertTrue(labels.isdisjoint(item["source"] for item in exported["exclusions"]))
+
+
 class ExportContractTests(TestCase):
     def test_every_plan_source_is_exported_or_explicitly_excluded(self):
         from accounts.services import privacy_erasure as erasure
