@@ -10,6 +10,9 @@ come from one statement.
 
 from __future__ import annotations
 
+from time import monotonic
+from unittest.mock import patch
+
 from community_base.events.models import Event
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -18,6 +21,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
+from core import runtime_config
 from core.models import Sponsor, SponsorPlacementAssignment
 from core.sponsors import SPONSOR_PLACEMENT_PUBLIC_DIRECTORY
 from event_qna.models import EventQnaSession
@@ -99,11 +103,13 @@ class EventAdminListQueryTests(TestCase):
 
     def list_statements(self, **params) -> tuple[int, dict]:
         clear_management_rate_counters()
-        # Warm the credential's verified marker and per-process catalogues so
-        # both measurements compare the same steady state.
-        self.client.get(LIST, params, headers=self.auth_headers)
-        with CaptureQueriesContext(connection) as queries:
-            response = self.client.get(LIST, params, headers=self.auth_headers)
+        # Compare warm requests at both list sizes. Keep the canonical-origin
+        # settings stamp from expiring between the warm-up and the measured GET.
+        with patch.object(runtime_config, "_monotonic", return_value=monotonic()):
+            warmup = self.client.get(LIST, params, headers=self.auth_headers)
+            self.assertEqual(warmup.status_code, 200, warmup.content)
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(LIST, params, headers=self.auth_headers)
         self.assertEqual(response.status_code, 200, response.content)
         return len(queries), response.json()
 
