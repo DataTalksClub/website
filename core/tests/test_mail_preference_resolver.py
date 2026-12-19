@@ -122,13 +122,17 @@ class PackageSendDurableRecordTest(TestCase):
         send_package_mail(
             purpose="slack-access",
             to="worker@example.com",
-            context={"course_title": "ML", "slack_url": "https://s.example.com"},
+            context={
+                "invite_url": "https://s.example.com",
+                "expires_at": "20 December 2026, 10:00 UTC",
+                "request_url": "https://datatalks.club/community/slack/",
+            },
             idempotency_key="slack-access:durable",
         )
 
         delivery = EmailDelivery.objects.get()
         self.assertEqual(delivery.state, EmailDelivery.State.PENDING)
         self.assertEqual(
-            delivery.context_data["slack_url"],
+            delivery.context_data["invite_url"],
             "https://s.example.com",
         )

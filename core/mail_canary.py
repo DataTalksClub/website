@@ -159,13 +159,17 @@ def _record(now: datetime) -> Any:
 
     from community_base import mail
 
+    from core.mail_required import checked_context
+
     canary_id = f"{now:%Y%m%d%H}"
     sender = (getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None
     with transaction.atomic():
         return mail.send(
             purpose=PURPOSE,
             to=canary_recipient(),
-            context={"canary_id": canary_id, "canary_padding": canary_padding()},
+            context=checked_context(
+                PURPOSE, {"canary_id": canary_id, "canary_padding": canary_padding()}
+            ),
             idempotency_key=f"{PURPOSE}:{canary_id}",
             sender=sender,
             enqueue=False,

@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from accounts.models import CourseInterestSignup, User
 from accounts.services import course_interest, newsletter_consent
+from core.mail_required import missing_required
 from core.mail_resend import (
     APOLOGY,
     BUILDERS,
@@ -255,6 +256,9 @@ class SendTests(TestCase):
             "learner@example.com",
             {
                 "homework_title": "Module 1",
+                "intro_text": "Your homework is saved.",
+                "update_text": "You can change it until the deadline.",
+                "update_link_text": "Update your submission",
                 "update_url": "https://datatalks.club/courses/x/homework/1?token=private",
                 "submitted_answers_text": "my private answer",
             },
@@ -273,6 +277,42 @@ class SendTests(TestCase):
         self.assertIn(APOLOGY, sample.context_data["resend_note"])
         # The person is still owed the real mail.
         self.assertEqual(decisions(plan())[str(original.pk)], "send")
+        self.assertFalse(
+            EmailDelivery.objects.filter(idempotency_key__startswith="resend:").exists()
+        )
+
+
+class StoredContextTests(TestCase):
+    """A stored context was written for the template of its day.
+
+    On 19 December 2026 the first run sent 838 mails again and Relay refused
+    46 (HTTP 400) whose stored context lacked a key today's template requires.
+    """
+
+    def test_every_queued_resend_carries_what_todays_template_requires(self):
+        course_mail("new@example.com")
+        # What ``send_registered_mail`` stored on 9 December 2026: no slack_url.
+        delivery(
+            "course-registered",
+            "old@example.com",
+            {"course_title": "DE Zoomcamp", "course_url": COURSE_URL + "-old", "start_date": ""},
+        )
+
+        self.assertEqual(send_plan(plan(), sleep=lambda _: None)["queued"], 2)
+
+        for resent in EmailDelivery.objects.filter(idempotency_key__startswith="resend:"):
+            self.assertEqual(missing_required(resent.purpose, resent.context_data), [], resent)
+
+    def test_a_context_no_builder_can_complete_is_skipped_and_counted_not_queued(self):
+        bare = delivery("application-approved", "b@example.com", {"course_title": "DE"})
+        short = delivery("series-registration-confirmed", "s@example.com", {"series_name": "S"})
+
+        built = plan()
+
+        self.assertEqual(decisions(built)[str(bare.pk)], "context_misses_required_key")
+        self.assertEqual(decisions(built)[str(short.pk)], "context_misses_required_key")
+        self.assertEqual(built.summary()["to_send"], 0)
+        self.assertEqual(send_plan(built, sleep=lambda _: None)["queued"], 0)
         self.assertFalse(
             EmailDelivery.objects.filter(idempotency_key__startswith="resend:").exists()
         )

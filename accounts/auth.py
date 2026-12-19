@@ -55,6 +55,7 @@ from accounts_ext.models import (
     identity_state_row,
     normalized_email_of,
 )
+from core.mail_required import checked_context
 from core.ttl_cache import MonotonicTTLCache
 from course_management.observability import record_event
 
@@ -1172,7 +1173,7 @@ def _send_account_package_mail(
             purpose, category=category, to=to, user=user
         )
     transport_options = _transport_options(extra)
-    context_hash = _context_hash(context)
+    context_hash = _context_hash(checked_context(purpose, context))
     recipient_user_id = getattr(user, "pk", None)
     delivery_id = uuid.uuid4()
     using = DEFAULT_DB_ALIAS

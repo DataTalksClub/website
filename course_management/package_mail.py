@@ -67,6 +67,9 @@ def send_package_mail(
     the studio delivery views are the audit surface.
     """
 
+    from core.mail_required import checked_context
+
+    context = checked_context(purpose, context)
     if connections[DEFAULT_DB_ALIAS].in_atomic_block:
         return package_send(
             purpose=purpose,

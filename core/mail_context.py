@@ -91,4 +91,9 @@ def resolve_mail_context(*, delivery, context: Mapping[str, Any]) -> dict[str, A
     from event_registrants.registrant_mail import resolve_event_join_context
 
     resolve_event_join_context(delivery, resolved)
+    from core.mail_required import refuse_incomplete
+
+    # Last, on the context Relay would get: a send that is known to be refused
+    # is stopped here and recorded, whichever path queued the delivery.
+    refuse_incomplete(delivery, resolved)
     return resolved

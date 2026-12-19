@@ -40,6 +40,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from core.mail_context import site_url
+from core.mail_required import checked_context
 from course_management.mail_preferences import resolve_mail_preference
 from course_management.package_mail import send_package_mail
 from courses.models import CourseRegistration
@@ -335,7 +336,7 @@ def _queue_batch(event: Event, audience: str, purpose: str, recipients: list[_Re
         delivery = send(
             purpose,
             item.email,
-            item.context,
+            checked_context(purpose, item.context),
             f"{key}:{_member_key(item.email)}",
             category=CATEGORIES[purpose],
             sender=sender,

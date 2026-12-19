@@ -27,6 +27,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from core.mail_context import site_url
+from core.mail_required import checked_context
 from core.models import MailTemplatePublication
 from course_management.mail_preferences import resolve_mail_preference
 from event_registrants.models import CohortSignupEvents
@@ -260,12 +261,15 @@ def _prepare_deliveries(
         delivery = send(
             PURPOSE,
             email,
-            {
-                "event_title": event.title,
-                "event_url": page_url,
-                "stream_url": event.location,
-                "qna_url": f"{site_url()}{room.path}",
-            },
+            checked_context(
+                PURPOSE,
+                {
+                    "event_title": event.title,
+                    "event_url": page_url,
+                    "stream_url": event.location,
+                    "qna_url": f"{site_url()}{room.path}",
+                },
+            ),
             f"{key}:{_member_key(email)}",
             category=CATEGORY,
             user=recipient.user,

@@ -18,6 +18,17 @@ key), upserts the draft into the Relay catalog and publishes a new
 version when the file changed since the last mirror — a deploy with unchanged
 templates touches nothing, including edits published with the Relay CLI.
 
+The site runs Relay's required-key check itself (`core.mail_required`). Every
+code path that records a delivery passes its context through
+`checked_context` (`send_package_mail` does it for its callers): in the test
+suite a missing or empty required key raises `MailContextError` at the
+sender, and in production the delivery is stopped as
+`missing_required_context`, with the key named in the dead-work alert,
+instead of being sent to a certain HTTP 400.
+`core/tests/test_mail_required_context.py` finds every sender in the source
+and fails when one bypasses the check. A key that may be empty belongs in
+`optional_context`.
+
 These purposes were previously written inside the Datamailer service; this
 directory replaced that copy as the thing to edit, and D1.2ca retired the
 service itself.

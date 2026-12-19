@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from accounts.services.timezones import format_deadline_for_user
 from core.mail_context import greeting_name, site_name
+from core.mail_required import checked_batch_context
 from course_management.mail_payloads import (
     normalized_user_email as _normalized_email,
 )
@@ -147,7 +148,9 @@ def send_homework_score_notification(homework) -> int:
         name=f"Homework score: {homework.title}",
         template_key="homework-score-notification",
         idempotency_key=f"homework-score:{homework.course.slug}:{homework.slug}",
-        context=context | {"site_name": site_name()},
+        context=checked_batch_context(
+            "homework-score-notification", context | {"site_name": site_name()}, members
+        ),
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )
@@ -223,7 +226,9 @@ def send_project_score_notification(project) -> int:
         name=f"Project score: {project.title}",
         template_key="project-score-notification",
         idempotency_key=f"project-score:{project.course.slug}:{project.slug}",
-        context=context | {"site_name": site_name()},
+        context=checked_batch_context(
+            "project-score-notification", context | {"site_name": site_name()}, members
+        ),
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )
@@ -346,7 +351,9 @@ def send_peer_review_assignment_notification(project) -> int:
         name=f"Peer review open: {project.title}",
         template_key="peer-review-assignment",
         idempotency_key=f"peer-review-assignment:{project.course.slug}:{project.slug}",
-        context={"site_name": site_name()},
+        context=checked_batch_context(
+            "peer-review-assignment", {"site_name": site_name()}, members
+        ),
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )

@@ -1,6 +1,7 @@
 ---
 name: Confirm DataTalks.Club Weekly from a course download
 subject: "Confirm your DataTalks.Club Weekly subscription"
+optional_context: [course_title]
 ---
 
 Hi {{ user_name }},

@@ -48,6 +48,9 @@ DATAMAILER_STRICT = False
 DATAMAILER_TRANSACTIONAL_DRY_RUN = True
 DATAMAILER_SYNC_ON_USER_CREATE = False
 AWS_EC2_METADATA_DISABLED = True
+# A sender whose context lacks a key its template requires fails the test
+# instead of logging (``core.mail_required``).
+MAIL_REQUIRED_CONTEXT_STRICT = True
 TEST_PROGRAMMATIC_STAFF_PASSWORD_AUTHENTICATION = True
 NOINDEX = True
 OBSERVABILITY_EVENT_BACKENDS = ["noop"]

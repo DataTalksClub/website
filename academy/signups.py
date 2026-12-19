@@ -48,6 +48,7 @@ from django.db import DEFAULT_DB_ALIAS, IntegrityError, connections, transaction
 from django.utils import timezone
 
 from content import catalogue
+from core.mail_required import checked_context
 
 from . import presentation
 from .models import AcademySignup
@@ -822,7 +823,7 @@ def _send_postgres(
     category_value = category or ""
     sender_value = sender or ""
     transport_options = _transport_options(extra)
-    context_hash = _context_hash(context)
+    context_hash = _context_hash(checked_context(purpose, context))
     template_version = _template_version(purpose)
     resolver = cb_get("MAIL_PREFERENCE_RESOLVER")
     resolver = cb_resolve(resolver) if isinstance(resolver, str) else resolver

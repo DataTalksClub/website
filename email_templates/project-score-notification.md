@@ -1,6 +1,7 @@
 ---
 name: Project score notification
 subject: "Scores available: {{ project_title }}"
+optional_context: [github_link, commit_id]
 footer_note: "You receive homework and project submission emails because you submitted; opt out on your profile settings page."
 ---
 

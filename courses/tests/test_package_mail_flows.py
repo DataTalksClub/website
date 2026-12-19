@@ -72,21 +72,31 @@ def create_user(email):
     )
 
 
+#: What the ``slack-access`` template requires (``core.mail_required`` checks it).
+SLACK_ACCESS_CONTEXT = {
+    "invite_url": "https://datatalks.club/community/slack/invite/1",
+    "expires_at": "20 December 2026, 10:00 UTC",
+    "request_url": "https://datatalks.club/community/slack/",
+}
+
+
 class RegistrationConfirmationMailTest(TestCase):
     @override_settings(**FLOW_SETTINGS)
     def test_registration_confirmation_is_recorded_for_the_purpose(self):
         cohort = create_cohort()
         registration = create_registration(cohort)
+        # Every caller issues a token first: the mail is the confirmation link.
+        registration.email_confirmation_token = "token-1"
 
         delivery = send_registration_confirmation_mail(registration)
 
         self.assertIsNotNone(delivery)
         self.assertEqual(delivery.purpose, "course-registration-confirmation")
         self.assertEqual(delivery.recipient_email, "student@example.com")
-        self.assertEqual(
-            delivery.idempotency_key,
-            f"registration-confirmation:{registration.pk}",
+        self.assertTrue(
+            delivery.idempotency_key.startswith(f"registration-confirmation:{registration.pk}:")
         )
+        self.assertIn("token-1", delivery.context_data["confirmation_url"])
         self.assertEqual(delivery.category, "email_course_updates")
         self.assertEqual(
             delivery.context_data["course_title"],
@@ -104,6 +114,7 @@ class RegistrationConfirmationMailTest(TestCase):
     def test_replaying_the_registration_returns_the_original_delivery(self):
         cohort = create_cohort()
         registration = create_registration(cohort)
+        registration.email_confirmation_token = "token-1"
         first = send_registration_confirmation_mail(registration)
 
         second = send_registration_confirmation_mail(registration)
@@ -484,10 +495,7 @@ class PackageMailAdapterTest(TestCase):
         kwargs = {
             "purpose": "slack-access",
             "to": "replay@example.com",
-            "context": {
-                "course_title": "ML",
-                "slack_url": "https://slack.example.com",
-            },
+            "context": SLACK_ACCESS_CONTEXT,
             "idempotency_key": "slack-access:test-1",
             "category": "email_course_updates",
             "user": user,
@@ -504,10 +512,7 @@ class PackageMailAdapterTest(TestCase):
         base: dict[str, Any] = {
             "to": "conflict@example.com",
             "idempotency_key": "slack-access:conflict",
-            "context": {
-                "course_title": "ML",
-                "slack_url": "https://slack.example.com",
-            },
+            "context": SLACK_ACCESS_CONTEXT,
         }
         send_package_mail(purpose="slack-access", **base)
 
@@ -528,6 +533,6 @@ class PackageMailAdapterTest(TestCase):
             send_package_mail(
                 purpose="slack-access",
                 to="not-an-email",
-                context={"course_title": "ML", "slack_url": "https://slack.example.com"},
+                context=SLACK_ACCESS_CONTEXT,
                 idempotency_key="slack-access:bad-recipient",
             )

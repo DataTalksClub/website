@@ -380,6 +380,24 @@ def _course_registered(delivery: Any, now: datetime, commit: bool) -> dict[str, 
     return context
 
 
+def built_context(delivery: Any, now: datetime, commit: bool) -> dict[str, Any]:
+    """The context a re-send of ``delivery`` carries, complete for today's template.
+
+    A stored context was written for the template of its day.  The mail is
+    rendered with today's version, which may require a key the old one did
+    not: Relay refuses such a send (HTTP 400), as it did for 46 of the 838
+    re-sends on 19 December 2026.  A context that still misses a required key
+    after its builder ran is skipped and counted, never queued.
+    """
+
+    from core.mail_required import missing_required
+
+    context = BUILDERS[delivery.purpose](delivery, now, commit)
+    if missing_required(delivery.purpose, {**context, "resend_note": note_for(delivery.purpose)}):
+        raise Skip("context_misses_required_key")
+    return context
+
+
 Builder = Callable[[Any, datetime, bool], dict[str, Any]]
 BUILDERS: dict[str, Builder] = {
     "event-registration-confirmed": _event_confirmed,
@@ -549,7 +567,7 @@ def build_plan(
                 raise Skip(
                     "later_delivery_exists" if retry_context_rejections else "received_later"
                 )
-            BUILDERS[delivery.purpose](delivery, now, False)
+            built_context(delivery, now, False)
         except Skip as skip:
             item.decision = skip.reason
     return plan
@@ -639,7 +657,7 @@ def send_plan(
             delivery.context_data = {**delivery.context_data, "event_url": item.event_url}
         try:
             with transaction.atomic():
-                context = BUILDERS[delivery.purpose](delivery, now, True)
+                context = built_context(delivery, now, True)
                 _queue(
                     delivery,
                     context,
@@ -687,7 +705,7 @@ def send_tests(
         delivery = EmailDelivery.objects.select_related("recipient_user").get(pk=item.delivery_id)
         if item.event_url:
             delivery.context_data = {**delivery.context_data, "event_url": item.event_url}
-        context = BUILDERS[delivery.purpose](delivery, now, False)
+        context = built_context(delivery, now, False)
         if context.get("join_url") and context.get("calendar_url"):
             # The calendar link of a Zoom event repeats the private join link.
             context["calendar_url"] = TEST_LINK

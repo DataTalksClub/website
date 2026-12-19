@@ -102,6 +102,7 @@ def _mail_details(group: Group, since: datetime, until: datetime) -> list[tuple[
 
     from community_base.mail.models import EmailDelivery
 
+    from core.mail_required import LOCAL_METHOD
     from core.models import RelayRequestFailure
 
     keys = list(
@@ -122,6 +123,9 @@ def _mail_details(group: Group, since: datetime, until: datetime) -> list[tuple[
         "created_at", "id"
     ):
         status = f"HTTP {failure.status}" if failure.status else "no HTTP answer"
+        if failure.method == LOCAL_METHOD:
+            # The site refused it before any request (``core.mail_required``).
+            status = "not sent"
         parts = [status, failure.relay_code, failure.detail]
         latest[failure.idempotency_key] = " ".join(part for part in parts if part)
     tally = Counter(latest.values())

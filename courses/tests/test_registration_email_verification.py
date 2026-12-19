@@ -85,6 +85,7 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
             accepted_newsletter=True,
         )
         self.assertIsNone(registration.user_id)
+        registration.email_confirmation_token = "token-1"
 
         with self.captureOnCommitCallbacks(execute=True):
             send_registration_confirmation_mail(registration)

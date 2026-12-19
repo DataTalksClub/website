@@ -141,7 +141,7 @@ class OutgoingEmailUnconfirmedBannerTests(TestCase):
         )
         for purpose, ctx in (
             ("newsletter-confirm", {"confirm_url": "https://datatalks.club/c/1"}),
-            ("account-verify-email", {"activate_url": "https://datatalks.club/a/1"}),
+            ("account-verify-email", {"verify_url": "https://datatalks.club/a/1"}),
             (
                 "onboarding-verify",
                 {

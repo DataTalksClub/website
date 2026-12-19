@@ -1,6 +1,7 @@
 ---
 name: Peer review assignment
 subject: "Peer review is open: {{ project_title }}"
+optional_context: [submitted_at]
 footer_note: "You receive homework and project submission emails because you submitted; opt out on your profile settings page."
 ---
 

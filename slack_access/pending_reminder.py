@@ -14,6 +14,7 @@ from django.urls import reverse
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
 from accounts.identity_values import canonical_json, sha256_text
 from core.mail_context import site_name
+from core.mail_required import checked_batch_context
 from core.mail_templates import override_loader
 from core.models import MailTemplatePublication
 from core.runtime_config import get_bool_setting
@@ -208,7 +209,9 @@ def enqueue(cutoff, approved_digest):
             name="Slack pending request follow-up",
             template_key=PURPOSE,
             idempotency_key=key,
-            context={"request_url": batch.request_url, "site_name": site_name()},
+            context=checked_batch_context(
+                PURPOSE, {"request_url": batch.request_url, "site_name": site_name()}, members
+            ),
             members=members,
             template_version=batch.template_version,
         )

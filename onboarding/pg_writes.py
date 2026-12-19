@@ -47,6 +47,7 @@ from django.db.models.sql import InsertQuery
 from django.utils import timezone
 
 from accounts.services import newsletter_consent
+from core.mail_required import checked_context
 
 from .jobs import MailPolicy
 from .models import PendingIntent
@@ -3523,7 +3524,7 @@ def try_pg_complete_series_cte(
         template_key=SERIES_REGISTERED,
         recipient_email=intent.email_normalized,
         recipient_user_id=None if create_user else user_obj.pk,
-        context_hash=_context_hash(mail_ctx),
+        context_hash=_context_hash(checked_context(SERIES_REGISTERED, mail_ctx)),
         transport_options=_transport_options(extra),
         sender_id="",
         related_object_type=related_type,
@@ -5097,7 +5098,7 @@ def pg_start_intent_and_mail_cte(
         template_key=purpose,
         recipient_email=email_normalized,
         recipient_user_id=user_id,
-        context_hash=_context_hash(mail_ctx),
+        context_hash=_context_hash(checked_context(purpose, mail_ctx)),
         transport_options=_transport_options(extra),
         sender_id="",
         related_object_type=related_type,
@@ -5334,7 +5335,7 @@ def pg_save_intent_and_queue_verify_mail(
 
     category_value = "account"
     transport_options = _transport_options(extra)
-    context_hash = _context_hash(context)
+    context_hash = _context_hash(checked_context(purpose, context))
     related_type, related_id = _related_reference(None)
     delivery_id = uuid.uuid4()
 

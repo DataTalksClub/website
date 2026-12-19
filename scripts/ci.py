@@ -202,6 +202,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "core/mail_resend.py",
     "core/management/commands/resend_dead_mail.py",
     "core/tests/test_mail_resend.py",
+    # No mail leaves with a context its template refuses (required keys).
+    "core/mail_required.py",
+    "core/mail_sender_audit.py",
+    "core/tests/test_mail_required_context.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "accounts/profile_links.py",

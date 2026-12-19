@@ -6,6 +6,7 @@ from community_base.mail.models import EmailDelivery
 from django.db import transaction
 from django.db.models import F
 
+from core.mail_required import checked_context
 from course_management.mail_payloads import certificate_availability_urls, normalized_user_email
 from course_management.package_mail import PURPOSE_CERTIFICATE_READY, mail_idempotency_key
 from courses.models.certificate import AutomatedCertificateIssue
@@ -20,10 +21,15 @@ def _record_notice(issue: AutomatedCertificateIssue, batch_key: str) -> EmailDel
     return send(
         purpose=PURPOSE_CERTIFICATE_READY,
         to=email,
-        context={
-            "course_title": enrollment.course.title,
-            "certificate_url": certificate_availability_urls(enrollment)["certificate_page_url"],
-        },
+        context=checked_context(
+            PURPOSE_CERTIFICATE_READY,
+            {
+                "course_title": enrollment.course.title,
+                "certificate_url": certificate_availability_urls(enrollment)[
+                    "certificate_page_url"
+                ],
+            },
+        ),
         idempotency_key=f"{batch_key}:{enrollment.pk}",
         category="email_course_updates",
         user=enrollment.student,

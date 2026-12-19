@@ -17,6 +17,7 @@ from typing import Any
 from django.utils import timezone
 
 from core.mail_context import site_name
+from core.mail_required import checked_batch_context
 from core.runtime_config import get_bool_setting
 from course_management.package_mail import PURPOSE_DEADLINE_REMINDER
 from course_management.public_urls import cohort_route_kwargs, public_route_url
@@ -24,7 +25,6 @@ from course_management.relay_campaigns import RelayCampaignError, submit_transie
 from courses.deadline_reminder_members import (
     command_member_key,
     reminder_members,
-    worker_member_key,
 )
 from courses.deadline_reminder_queries import (
     item_is_open,
@@ -227,7 +227,9 @@ def submit_reminder_event(
         name=event.list_name,
         template_key=PURPOSE_DEADLINE_REMINDER,
         idempotency_key=event.key,
-        context=event.context | {"site_name": site_name()},
+        context=checked_batch_context(
+            PURPOSE_DEADLINE_REMINDER, event.context | {"site_name": site_name()}, members
+        ),
         members=members,
         category=REMINDER_CATEGORY_TAG,
     )

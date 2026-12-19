@@ -1,6 +1,7 @@
 ---
 name: Project submission confirmation
 subject: "Project submission saved: {{ project_title }}"
+optional_context: [submitted_fields_text]
 footer_note: "You are receiving this because homework and project submission emails are enabled in your profile."
 ---
 

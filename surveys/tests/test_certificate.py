@@ -374,7 +374,9 @@ class QueuePendingCertificatesTests(TransactionTestCase):
     def _named_response(self, user: User) -> SurveyResponse:
         from surveys.models import Survey, SurveyVersion
 
-        survey = Survey.objects.create(slug="queue-cert", account_after_submit=True)
+        survey = Survey.objects.create(
+            slug="queue-cert", title="Queue Survey", account_after_submit=True
+        )
         version = SurveyVersion.objects.create(survey=survey, number=1, definition={})
         return SurveyResponse.objects.create(
             version=version,

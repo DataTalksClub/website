@@ -29,6 +29,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
 from core.mail_context import greeting_name, site_name
+from core.mail_required import checked_batch_context
 from course_management.mail_payloads import normalized_email, normalized_user_email
 from course_management.relay_campaigns import get_transient_batch, submit_transient_list
 from courses.models import Cohort, Homework, Project
@@ -139,7 +140,9 @@ class Command(BaseCommand):
             name=subject,
             template_key=TEMPLATE_KEY,
             idempotency_key=key,
-            context={"subject": subject, "body": body, "site_name": site_name()},
+            context=checked_batch_context(
+                TEMPLATE_KEY, {"subject": subject, "body": body, "site_name": site_name()}, members
+            ),
             members=members,
             category=SUBMISSION_RESULTS_CATEGORY,
             template_version=options["template_version"],

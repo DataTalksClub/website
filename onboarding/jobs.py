@@ -27,6 +27,8 @@ from typing import Any
 from community_base.jobs import schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 
+from core.mail_required import checked_context
+
 logger = logging.getLogger(__name__)
 
 DELIVER_HANDLER = "cb_mail.deliver"
@@ -125,7 +127,7 @@ def queue_mail(
 
     category_value = category or ""
     transport_options = _transport_options(extra)
-    context_hash = _context_hash(context)
+    context_hash = _context_hash(checked_context(purpose, context))
     related_type, related_id = _related_reference(None)
     immutable: dict[str, Any] = {
         "purpose": purpose,

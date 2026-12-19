@@ -24,6 +24,7 @@ from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
 
+from core.mail_required import checked_context
 from core.models import MailTemplatePublication
 from course_management.package_mail import mail_idempotency_key, send_package_mail
 from courses.models.cohort import Cohort, User
@@ -143,7 +144,7 @@ def _delivery(mail: ProjectSubmissionMail, user) -> EmailDelivery:
         template_key=mail.purpose,
         category=mail.category,
         idempotency_key=mail.idempotency_key,
-        context_hash=_context_hash(mail.context),
+        context_hash=_context_hash(checked_context(mail.purpose, mail.context)),
         context_data=mail.context,
         state=EmailDelivery.State.PENDING if allowed else EmailDelivery.State.SUPPRESSED,
         reason_code="" if allowed else reason,
