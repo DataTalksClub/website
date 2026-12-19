@@ -2,7 +2,7 @@
 
 from django.db import migrations, models
 
-import courses.registration_questions
+import courses.migration_validators
 
 
 class Migration(migrations.Migration):
@@ -49,7 +49,7 @@ class Migration(migrations.Migration):
                 db_default=[],
                 default=list,
                 help_text="Course-specific questions asked at registration, on top of the shared learner profile. Empty asks none (an approval campaign then asks the application questions).",
-                validators=[courses.registration_questions.validate_registration_questions],
+                validators=[courses.migration_validators.validate_registration_questions],
             ),
         ),
     ]

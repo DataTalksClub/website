@@ -54,7 +54,7 @@
 
       .wiki-last-updated {
         color: var(--muted);
-        font-size: 0.95rem;
+        font-size: var(--text-md);
         margin-top: var(--space-2);
       }
 
@@ -193,7 +193,10 @@
           <h1 id="wiki-page-heading">{{ record.title }}</h1>
           <p class="wiki-summary">{{ record.summary }}</p>
           {% if last_updated %}
-            <p class="wiki-last-updated">Last updated <time datetime="{{ last_updated|date:'Y-m-d' }}">{{ last_updated|date:'M j, Y' }}</time></p>
+            <p class="wiki-last-updated">
+              Last updated
+              <time datetime="{{ last_updated|date:'Y-m-d' }}">{{ last_updated|date:'M j, Y' }}</time>
+            </p>
           {% endif %}
           {% if topic_chips %}
             <section class="relations" aria-label="Related topics">

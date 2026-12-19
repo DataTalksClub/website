@@ -21,8 +21,8 @@ from courses.catalog_facets import (
 from courses.course_state import span_weeks
 from courses.curriculum_source_validators import validate_course_progression
 from courses.genmedia_policy import UKRAINE_REGION_CHOICES
+from courses.migration_validators import validate_registration_questions
 from courses.random_names import generate_random_name
-from courses.registration_questions import validate_registration_questions
 
 from .curriculum_import import (
     SOURCE_STABLE_ID_PATTERN,

@@ -614,6 +614,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/views/newsletter.py",
     "accounts/views/verification_sent.py",
     "accounts/management/commands/deactivate_unverified_accounts.py",
+    "courses/migration_validators.py",
     "courses/registration_questions.py",
     "courses/services/learner_profile_gate.py",
     "courses/tests/test_learner_profile_gate.py",

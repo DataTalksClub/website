@@ -40,16 +40,6 @@ APPLICATION_QUESTIONS = (
 )
 
 
-def validate_registration_questions(value) -> None:
-    from django.core.exceptions import ValidationError
-
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ValidationError("Registration questions must be a list of question keys.")
-    unknown = sorted(set(value) - set(REGISTRATION_QUESTION_KEYS))
-    if unknown:
-        raise ValidationError(f"Unknown registration questions: {', '.join(unknown)}.")
-
-
 def campaign_asks_application(campaign) -> bool:
     """An approval campaign that is still taking applications.
 
