@@ -140,7 +140,9 @@ class MailCanaryTests(TestCase):
             (report.status, report.stage, report.http_status, report.reason),
             ("failing", "send", 403, "relay_http_error"),
         )
-        self.assertEqual(report.delivery_state, "dead")
+        # community-base 0.5.60: an edge answer that is not Relay's JSON is
+        # retried, not taken as Relay's refusal.
+        self.assertEqual(report.delivery_state, "retryable")
 
         # The half-hour run tries the same canary again once the edge is fixed.
         self.edge.send_status = 202
