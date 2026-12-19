@@ -126,6 +126,7 @@ UNCONFIRMED_BANNER_EXEMPT_PURPOSES = frozenset(
         "event-registration-verify",
         "academy-signup-confirm",
         "ops-alert",
+        "ops-mail-canary",
         "registration-digest-operator",
         "slack-join-ban-request",
     }

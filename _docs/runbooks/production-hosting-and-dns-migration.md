@@ -2,6 +2,12 @@
 
 > **Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve. The staging-then-swap plan below (the `prod.` staging host, its parity gate and the stage-2 apex swap) is finished history, not a procedure to follow.**
 
+> **Moving production to another host today** is in
+> [`coolify-production-deployments.md`](coolify-production-deployments.md) ("Moving production to
+> another host"): before switching traffic, add the new host's IPv4 and IPv6 to the Relay
+> trusted-caller IP sets (aws-infra `main/edge-live/relay_api_callers.json`), apply, and run the
+> live probe from the new host (`mail-canary.md`).
+
 Status: draft for owner review — D1–D3, D13 and D18–D27 resolved by the owner 2026-09-02
 (§3.1); remaining BLOCKED markers reference the still-open decisions in §3.2
 Date: 2026-09-02 (updated same day after owner resolutions D1–D3, then again in the evening

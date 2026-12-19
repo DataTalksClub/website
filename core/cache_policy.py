@@ -400,6 +400,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "community_base.content_sync.webhooks.github_webhook": OPERATIONAL,
     "content_sync.ci_trigger.content_sync": OPERATIONAL,
     "core.jobs_ingress.run_job": OPERATIONAL,
+    "core.mail_canary.mail_canary_health": OPERATIONAL,
     "community_base.mail.callback_ingress.receive_callback": OPERATIONAL,
     "community_base.mail.views.tracking_click": OPERATIONAL,
     "community_base.mail.views.tracking_open": OPERATIONAL,

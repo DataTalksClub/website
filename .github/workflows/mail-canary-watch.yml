@@ -1,0 +1,56 @@
+name: Watch Production Mail Canary
+
+# The website sends one large transactional mail through Relay every hour and
+# publishes the verdict at /health/mail-canary (core/mail_canary.py). This
+# schedule reads it from outside the production host and pages dev@ once when
+# the canary starts failing or stops running, and once when it recovers
+# (ci/mail_canary_watch.py). The site cannot report a broken mail path through
+# that same path (16-18 December 2026: the ops alerts died with the mail).
+# Read-only plus an idempotent issue latch; mails go to dev@dtcdev.click only.
+
+on:
+  schedule:
+    - cron: "11,26,41,56 * * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: "Send a drill-marked test mail to dev@ without touching issues"
+        required: false
+        default: "true"
+        type: choice
+        options: ["true", "false"]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mail-canary-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Read the production mail canary (schedule)
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Read the canary verdict and page dev@ once per incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          args=(
+            --repository "$GITHUB_REPOSITORY"
+            --run-id "$GITHUB_RUN_ID"
+            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          )
+          if [[ "${{ inputs.drill }}" == "true" ]]; then
+            args+=(--drill)
+          fi
+          python3 -m ci.mail_canary_watch "${args[@]}"

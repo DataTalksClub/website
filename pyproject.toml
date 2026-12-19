@@ -517,6 +517,8 @@ module = [
     "courses.tests.test_repo_availability",
     "courses.overdue_coursework_jobs",
     "courses.tests.test_overdue_coursework_jobs",
+    "core.mail_canary",
+    "core.tests.test_mail_canary",
     "courses.management.commands.send_submission_announcement",
     "courses.tests.test_send_submission_announcement",
     "scripts.prod.import_production_ai_campaign",

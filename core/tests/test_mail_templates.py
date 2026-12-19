@@ -62,6 +62,7 @@ EXPECTED_KEYS = frozenset(
         "onboarding-completed",
         "onboarding-verify",
         "ops-alert",
+        "ops-mail-canary",
         "homework-score-notification",
         "homework-submission-confirmation",
         "peer-review-assignment",
@@ -101,6 +102,7 @@ NO_SIGN_OFF = frozenset(
     {
         "slack-pending-reminder",
         "ops-alert",
+        "ops-mail-canary",
         "registration-digest-operator",
         "slack-join-ban-request",
     }

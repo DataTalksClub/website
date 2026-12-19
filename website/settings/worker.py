@@ -58,6 +58,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # Daily ops notice for live coursework past its deadline that the
             # dated automation does not cover (intake 6811516a).
             "courses.overdue-coursework-check,"
+            # Hourly large-payload mail canary through the Relay path; a no-op
+            # unless MAIL_CANARY_ENABLED (production).
+            "core.mail-canary,"
             # Event livestream automation: T-60 prepare, host-gated start,
             # live check, then the one launch batch (intake 9571d53a).
             "events.livestream-reconcile,"

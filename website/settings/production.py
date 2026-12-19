@@ -67,6 +67,9 @@ SECURE_HSTS_PRELOAD = True
 COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "relay"}  # noqa: F405
 # Enable only in the worker-backed production deployment.
 RELAY_JOB_WORKER_HANDOFF = env_flag("RELAY_JOB_WORKER_HANDOFF", default=True)
+# The hourly large-payload mail canary runs in production only; the worker
+# fires it (``WORKER_LOCAL_SCHEDULES``).  ``MAIL_CANARY_ENABLED=false`` stops it.
+MAIL_CANARY_ENABLED = env_flag("MAIL_CANARY_ENABLED", default=True)  # noqa: F405
 if APEX_CUTOVER_ENABLED:
     # Background mail and course links have no request host. Use the same
     # apex that the cutover middleware makes public, even during rollout

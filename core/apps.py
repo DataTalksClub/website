@@ -36,7 +36,9 @@ class CoreConfig(AppConfig):
         from django.db.models.signals import post_delete, post_save
 
         # mail_template_jobs registers the worker's mail version refresh.
+        # mail_canary registers the hourly large-payload mail canary.
         from core import (  # noqa: F401
+            mail_canary,
             mail_template_jobs,
             newsletter,
             operational_settings,

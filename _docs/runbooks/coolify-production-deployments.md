@@ -219,8 +219,8 @@ still fail the run when they fail.
 
 ### Staging stays quiet
 
-Staging (`website-staging`) runs `website.settings.production` on the same host
-as production web (contabo-a). `docker-compose.coolify.yaml` caps its web at
+Staging (`website-staging`) runs `website.settings.production` on contabo-b;
+until 16 December 2026 it shared contabo-a with production web. `docker-compose.coolify.yaml` caps its web at
 `cpus: "0.75"` with `cpu_shares: 256` and sets `PAGE_CACHE_WARM_ON_BOOT=false`
 and `PAGE_CACHE_REFRESH=false` there, so a staging deploy no longer renders the
 whole page cache (1,378 pages, up to 15 minutes, 0.3-0.45 cores on 9 Dec 2026).
@@ -302,7 +302,7 @@ Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
   gh variable delete PROD_PIN_VERSION -R DataTalksClub/website
   ```
 - **Instant zero-rebuild rollback** to any earlier certified release version (takes
-  `~20s`, pulls the cached immutable GHCR image on `contabo-a` with zero downtime):
+  `~20s`, pulls the cached immutable GHCR image on the production host with zero downtime):
   ```bash
   gh workflow run deploy-coolify-prod.yml --ref main \
     -f target_version="20261207-130046-ca4110e" \
@@ -345,6 +345,29 @@ the running containers carry no Docker healthcheck
 serving web container. Never change
 DNS or CloudFront during an application rollback, and never delete production
 job rows or credentials.
+
+## Moving production to another host
+
+Production web and the worker run on `contabo-c` since 16 December 2026
+(`PRODUCTION_HOST` in `deploy/oneoff.sh`). The Relay edge accepts request
+bodies above 8 KB only from the addresses in its trusted-caller IP sets, and
+that move left the new host out: every large mail got a 403 for two days.
+
+Before switching traffic or the worker to a new host:
+
+1. In aws-infra, add the host's IPv4 and IPv6 to
+   `main/edge-live/relay_api_callers.json` with the role
+   `dtc-website-production` and update the DTC website row in
+   `docs/architecture/contabo-ci.md`; `python3 main/edge-live/check_relay_callers.py`
+   must pass (it runs in that repository's CI too).
+2. Apply `main/edge-live` (an open aws-gate MAIN window; see its README).
+3. Run the live probe from the new host and require `OK` on both address
+   families: `python3 main/edge-live/probe_relay_callers.py --host <new-host>`.
+   A 403 means the edge still refuses the host.
+4. Update `PRODUCTION_HOST` in `deploy/oneoff.sh`.
+5. After the switch, `curl -s https://datatalks.club/health/mail-canary` must
+   read `ok` within the hour (`mail-canary.md`). Keep the old host in the
+   inventory until nothing sends from it.
 
 ## Wave 22 Direct-to-Main Record
 

@@ -21,6 +21,7 @@ from content_sync import ci_trigger as content_sync_ci_trigger
 from core import public_catalog
 from core import views as core_views
 from core.jobs_ingress import run_job
+from core.mail_canary import mail_canary_health
 from courses import urls as course_urls
 from courses.views import certificate_page as certificate_page_views
 from courses.views import course_aliases, course_list, site_project_gallery
@@ -368,6 +369,7 @@ urlpatterns = [
     path("", include("community_base.device_login.urls")),
     path("health/live", core_views.liveness, name="health-live"),
     path("health/ready", core_views.readiness, name="health-ready"),
+    path("health/mail-canary", mail_canary_health, name="health-mail-canary"),
     path("studio", core_views.management_slash_redirect, name="studio-slash-redirect"),
     # Package studio mail routes (D1.2a) mount before the site
     # studio shell so their exact paths are owned by the package delivery and

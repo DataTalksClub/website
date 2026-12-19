@@ -22,6 +22,8 @@ from .announcements import (
     livestream_announcement_configuration,
     livestream_configuration,
 )
+from .operator_alerts import MAIL_CANARY_ENABLED as MAIL_CANARY_ENABLED
+from .operator_alerts import MAIL_CANARY_RECIPIENT as MAIL_CANARY_RECIPIENT
 from .operator_alerts import OPS_ALERT_EMAIL as OPS_ALERT_EMAIL
 from .operator_alerts import OPS_ALERT_RELAY_SENDER_ID as OPS_ALERT_RELAY_SENDER_ID
 
