@@ -3,7 +3,7 @@
     "container": {
       "command": "scripts/ci.py verification-container",
       "environment_dimensions": ["architecture", "django", "operating_system", "python", "runner_image", "uv"],
-      "relevant_patterns": ["slack_access/**", "Dockerfile", "Makefile", "scripts/ci.py", "deploy/**", "website/**", "scripts/verify_static_manifest.py", "pyproject.toml", "uv.lock", ".python-version"],
+      "relevant_patterns": ["services/course_mcp/**", "slack_access/**", "Dockerfile", "Makefile", "scripts/ci.py", "deploy/**", "website/**", "scripts/verify_static_manifest.py", "pyproject.toml", "uv.lock", ".python-version"],
       "validity_class": "volatile"
     },
     "django": {
@@ -27,7 +27,7 @@
     "quality": {
       "command": "quality-contract-v3",
       "environment_dimensions": ["architecture", "django", "operating_system", "python", "runner_image", "uv"],
-      "relevant_patterns": ["academy/**", "**/*.py", "ci/**", "tests_ci/**", ".github/workflows/**", "Makefile", "scripts/ci.py", "pyproject.toml", "uv.lock", ".python-version", "manage.py"],
+      "relevant_patterns": ["services/course_mcp/**", "academy/**", "**/*.py", "ci/**", "tests_ci/**", ".github/workflows/**", "Makefile", "scripts/ci.py", "pyproject.toml", "uv.lock", ".python-version", "manage.py"],
       "validity_class": "standard"
     },
     "screenshots": {
@@ -77,6 +77,7 @@
     {"id":"surface.playwright","kind":"owner","prefixes":["playwright_tests/","e2e/"],"exact":[],"downstream":[],"components":["container","django","playwright","quality","screenshots"],"environment_dimensions":["architecture","browser","database","django","operating_system","playwright","python","runner_image","uv"],"validity_class":"visual","risk_flags":["test_infrastructure"],"render_flags":["browser_harness"]},
     {"id":"surface.deploy","kind":"owner","prefixes":["deploy/"],"exact":[],"downstream":[],"components":["container","django","playwright","quality"],"environment_dimensions":["architecture","database","django","operating_system","python","runner_image","uv"],"validity_class":"volatile","risk_flags":["deployment_runtime"],"render_flags":[]},
     {"id":"surface.import_artifacts","kind":"owner","prefixes":["readmes/","scratch/","temporary/"],"exact":[],"downstream":[],"components":["container","django","evidence_validation","playwright","quality","screenshots","selector"],"environment_dimensions":["architecture","browser","database","django","operating_system","playwright","python","runner_image","uv"],"validity_class":"visual","risk_flags":["compatibility_contract","test_infrastructure"],"render_flags":["template"]},
+    {"id":"surface.course_mcp","kind":"owner","prefixes":["services/course_mcp/"],"exact":[],"downstream":["django.courses"],"components":["container","django","quality"],"environment_dimensions":["architecture","database","django","operating_system","python","runner_image","uv"],"validity_class":"volatile","risk_flags":["deployment_runtime"],"render_flags":[]},
     {"id":"surface.scripts","kind":"owner","prefixes":["scripts/"],"exact":[],"downstream":[],"components":["container","django","playwright","quality"],"environment_dimensions":["architecture","database","django","operating_system","python","runner_image","uv"],"validity_class":"standard","risk_flags":["test_infrastructure"],"render_flags":[]},
     {"id":"surface.test_support","kind":"owner","prefixes":["test_support/"],"exact":[],"downstream":[],"components":["container","django","evidence_validation","playwright","quality","selector"],"environment_dimensions":["architecture","database","django","operating_system","python","runner_image","uv"],"validity_class":"standard","risk_flags":["test_infrastructure"],"render_flags":[]},
     {"id":"surface.ci","kind":"owner","prefixes":["ci/","tests_ci/"],"exact":[],"downstream":[],"components":["container","django","evidence_validation","playwright","quality","selector"],"environment_dimensions":["architecture","database","django","operating_system","python","runner_image","uv"],"validity_class":"standard","risk_flags":["test_infrastructure"],"render_flags":[]},
