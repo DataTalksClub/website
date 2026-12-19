@@ -11,14 +11,19 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
+from community_base.mail.models import EmailDelivery
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
+from accounts.models import CourseInterestSignup
+from accounts.services import course_interest, newsletter_relay
 from accounts.tests.test_course_interest import publish
 from content.tests.test_download_worksheets import _worksheet
+from core.mail_resend import build_plan, send_plan
 from courses.models import Cohort, Course, RegistrationCampaign
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
@@ -98,6 +103,45 @@ def _check(page: Page, name: str) -> None:
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), name
     SHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=SHOTS / name, full_page=True)
+
+
+def test_resent_weekly_confirmation_submits_in_a_browser(page: Page, live_server, monkeypatch):
+    _seed()
+    monkeypatch.setattr(newsletter_relay, "relay_batch_opt_out_reasons", lambda emails: [None])
+    monkeypatch.setattr(newsletter_relay, "push_consent", lambda email, tags: None)
+    download = course_interest.resolve_download(DE)
+    assert download is not None
+    old = timezone.now() - timedelta(days=8)
+    original_token = course_interest.submit(
+        download, email="weekly-confirm@example.com", consent=True, now=old, admit=False
+    )
+    assert original_token
+    signup = CourseInterestSignup.objects.get()
+    course_interest.send_confirmation_mail(signup, download, original_token)
+    original = EmailDelivery.objects.get(purpose=course_interest.CONFIRM_PURPOSE)
+    EmailDelivery.objects.filter(pk=original.pk).update(
+        state=EmailDelivery.State.DEAD, reason_code="relay_http_error", created_at=old
+    )
+    plan = build_plan(purposes=[course_interest.CONFIRM_PURPOSE], since=old, check_templates=False)
+    assert send_plan(plan, per_minute=0)["queued"] == 1
+    resent = EmailDelivery.objects.get(idempotency_key=f"resend:{original.pk}")
+    link = resent.context_data["confirm_url"]
+    assert link != original.context_data["confirm_url"]
+
+    target = urlsplit(link)
+    response = page.goto(f"{live_server.url}{target.path}?{target.query}")
+    assert response is not None and response.status == 200
+    signup.refresh_from_db()
+    assert signup.confirmed_at is None
+    _settle(page)
+    with page.expect_navigation() as submitted:
+        page.get_by_role("button", name="Yes, subscribe me").click()
+    response = submitted.value
+    assert response is not None and response.status == 200
+    assert response.request.header_value("referer") == f"{live_server.url}/"
+    expect(page.get_by_role("heading", name="You're subscribed")).to_be_visible()
+    signup.refresh_from_db()
+    assert signup.outcome == CourseInterestSignup.Outcome.SYNCED
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

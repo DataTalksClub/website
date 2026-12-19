@@ -22,7 +22,8 @@
 
 {% block metadata %}
   <meta name="robots" content="noindex">
-  <meta name="referrer" content="no-referrer">
+  {# Allow Django's CSRF origin check on the confirmation POST without sharing the link's token. #}
+  <meta name="referrer" content="strict-origin">
 {% endblock %}
 
 {% block auth_header %}
