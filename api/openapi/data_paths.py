@@ -92,6 +92,11 @@ HOMEWORK_SUBMISSIONS_EXPORT_DATA = OperationData(
     ["Course Data"],
     "Export homework submissions",
     HOMEWORK_SUBMISSIONS_EXPORT_RESPONSES,
+    description=(
+        "Requires a course-operations staff credential. Pass `?view=summary` "
+        "to return homework_state and submissions containing only student_id, "
+        "submitted_at and the stored score fields."
+    ),
 )
 HOMEWORK_SUBMISSIONS_EXPORT_OPERATION = operation(HOMEWORK_SUBMISSIONS_EXPORT_DATA)
 

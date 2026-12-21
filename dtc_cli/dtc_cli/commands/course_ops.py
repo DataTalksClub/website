@@ -210,6 +210,28 @@ def homework_show_cmd(cohort_slug: str, homework: str) -> None:
     emit(get_client().get(_item_path(cohort_slug, "homeworks", homework)), "json")
 
 
+@courses.command("homework-submissions")
+@click.argument("cohort_slug")
+@click.argument("homework")
+def homework_submissions_cmd(cohort_slug: str, homework: str) -> None:
+    """Export one homework's submission times and scores as JSON (staff token)."""
+    client = get_client()
+    if homework.isdigit():
+        detail = client.get(_item_path(cohort_slug, "homeworks", homework))
+        homework_slug = detail.get("slug")
+        if not homework_slug:
+            raise click.ClickException(f"Could not resolve homework slug for '{homework}'.")
+    else:
+        homework_slug = homework
+    data = client.get(
+        f"/api/courses/{cohort_slug}/homeworks/{homework_slug}/submissions",
+        params={"view": "summary"},
+    )
+    if "homework_state" not in data:
+        raise click.ClickException("The server did not return a homework submissions summary.")
+    emit(data, "json")
+
+
 # --- planned writes: score, state, assign reviews, delete -----------------
 
 

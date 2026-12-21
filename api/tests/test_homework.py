@@ -12,8 +12,8 @@ from django.utils import timezone
 
 from accounts.models import User
 from api.tests.staff_credentials import issue_staff_bearer
-from courses.models import Answer
 from courses.models import (
+    Answer,
     Cohort,
     Enrollment,
     Homework,
@@ -23,6 +23,7 @@ from courses.models import (
     Submission,
 )
 from courses.tests.util import join_possible_answers
+from management_auth.models import APICredential
 
 
 class HomeworkDataAPITestCase(TestCase):
@@ -48,9 +49,7 @@ class HomeworkDataAPITestCase(TestCase):
             course=self.course,
         )
         self.client = Client()
-        self.client.defaults["HTTP_AUTHORIZATION"] = issue_staff_bearer(
-            self.api_operator
-        )
+        self.client.defaults["HTTP_AUTHORIZATION"] = issue_staff_bearer(self.api_operator)
 
     def create_homework(self):
         due_date = timezone.now() + timezone.timedelta(days=7)
@@ -190,3 +189,47 @@ class HomeworkDataAPITestCase(TestCase):
             submission,
         )
         self.assert_answer_data(actual_submission, question, answer)
+
+    def test_summary_exports_only_submission_times_and_scores(self):
+        homework = self.create_homework()
+        later = self.create_submission(homework)
+        later.submitted_at = later.submitted_at.replace(microsecond=123000)
+        later.save(update_fields=["submitted_at"])
+        earlier = self.create_submission(homework)
+        earlier.submitted_at = later.submitted_at - timezone.timedelta(days=1)
+        earlier.questions_score = earlier.total_score = 5
+        earlier.save()
+        url = self.homework_export_url(homework)
+
+        response = self.client.get(url, {"view": "summary"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(
+            response.json(),
+            {
+                "homework_state": homework.state,
+                "submissions": [
+                    {
+                        "student_id": submission.student_id,
+                        "submitted_at": submission.submitted_at.isoformat(
+                            timespec="milliseconds"
+                        ).replace("+00:00", "Z"),
+                        "questions_score": submission.questions_score,
+                        "faq_score": submission.faq_score,
+                        "learning_in_public_score": submission.learning_in_public_score,
+                        "total_score": submission.total_score,
+                    }
+                    for submission in (earlier, later)
+                ],
+            },
+        )
+
+    def test_summary_requires_course_operations_scope(self):
+        homework = self.create_homework()
+        APICredential.objects.all().update(scopes=[])
+
+        response = self.client.get(self.homework_export_url(homework), {"view": "summary"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "staff_token_required")

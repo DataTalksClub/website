@@ -110,6 +110,31 @@ def test_homework_show_reads_by_slug_or_by_id() -> None:
     ]
 
 
+@pytest.mark.parametrize("homework", ["hw09", "7"])
+def test_homework_submissions_requests_summary(homework: str) -> None:
+    summary = {"homework_state": "OP", "submissions": []}
+    path = "/api/courses/ml-zoomcamp-2026/homeworks/hw09/submissions"
+    fake = routed({path: summary, "/api/courses/ml-zoomcamp-2026/homeworks/7/": HOMEWORK})
+
+    result = run(["homework-submissions", "ml-zoomcamp-2026", homework], fake)
+
+    assert plan_of(result) == summary
+    fake.get.assert_called_with(path, params={"view": "summary"})
+    assert fake.get.call_count == (2 if homework == "7" else 1)
+    no_writes(fake)
+
+
+def test_homework_submissions_rejects_full_export_from_older_server() -> None:
+    fake = MagicMock()
+    fake.get.return_value = {"submissions": [{"answers": ["private answer"]}]}
+
+    result = run(["homework-submissions", "ml-zoomcamp-2026", "hw09"], fake)
+
+    assert result.exit_code == 1
+    assert "did not return a homework submissions summary" in result.stderr
+    assert result.stdout == ""
+
+
 def test_cohort_update_sends_only_the_named_fields() -> None:
     fake = MagicMock()
     fake.patch.return_value = {"slug": "ml-zoomcamp-2026", "finished": True}

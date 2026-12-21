@@ -27,8 +27,14 @@ dtc courses cohort <cohort> [--json]         # homeworks and projects: state, du
 dtc courses homeworks <cohort>               # full homework records
 dtc courses projects <cohort>                # full project records
 dtc courses homework-show <cohort> <homework>
+dtc courses homework-submissions <cohort> <homework>
 dtc courses overdue [--cohort <cohort>] [--json]
 ```
+
+`homework-submissions` emits JSON with the homework state and one row per
+submission, ordered by submission time. Rows contain the internal student ID,
+submission timestamp, and stored score components and total. Homework grading
+state is shared across the rows, and scores default to zero before grading.
 
 `dtc courses overdue` is the check for forgotten deadlines. It reads every
 cohort (or one) and lists:
@@ -111,7 +117,7 @@ Routes with no command today, and why:
 | Route | Method | Reason |
 | --- | --- | --- |
 | `course-criteria.yaml`, `leaderboard.yaml` | GET | public YAML exports read by course repositories |
-| `homeworks/<slug>/submissions`, `projects/<slug>/submissions`, `graduates` | GET | learner data exports (names and emails) read by course tooling |
+| `projects/<slug>/submissions`, `graduates` | GET | learner data exports (names and emails) read by course tooling |
 | `certificates` | POST | bulk write by the legacy certificate generator; operators use `dtc certificates issue` |
 | `homeworks/by-slug/<slug>/`, `projects/by-slug/<slug>/` | PUT | create-or-replace used by the course repository sync |
 | `homeworks/<id>/questions/<id>/` | GET | `dtc courses questions list` returns the same fields |

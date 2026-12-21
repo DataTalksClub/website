@@ -12,9 +12,7 @@
       }
     },
     "courses/<slug:course_slug>/homeworks/<slug:homework_slug>/submissions": {
-      "GET": {
-        "no_command": "Learner data export (names and emails) read by course tooling; no dtc command yet."
-      }
+      "GET": "dtc courses homework-submissions"
     },
     "courses/<slug:course_slug>/projects/<slug:project_slug>/submissions": {
       "GET": {
