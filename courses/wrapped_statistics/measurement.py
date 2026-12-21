@@ -1,7 +1,9 @@
 """First-party measurements for Wrapped's public sharing funnel."""
 
 import logging
+import re
 
+from django.core.cache import cache
 from django.db import DEFAULT_DB_ALIAS, DatabaseError
 from django.db.models import F
 from django.http import HttpRequest
@@ -17,6 +19,8 @@ Channel = WrappedShareCount.Channel
 Metric = WrappedShareCount.Metric
 SHARE_CHANNELS = (Channel.X, Channel.LINKEDIN)
 CHANNEL_PARAMETER = "via"
+_ACTION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_CLICK_RETRY_WINDOW = 600
 
 
 def landing_channel(request: HttpRequest) -> Channel:
@@ -38,6 +42,16 @@ def record_browser_action(
     if ua_class != "human":
         return
 
+    click_key = None
+    if metric == Metric.CLICK:
+        action = request.GET.get("action", "")
+        if _ACTION_ID.fullmatch(action):
+            click_key = f"wrapped-share-click:{year}:{channel}:{action}"
+            if not cache.add(click_key, True, _CLICK_RETRY_WINDOW) and cache.get(click_key):
+                # With the fail-open Redis backend, a failed add and an empty
+                # read mean the receipt is unavailable rather than a replay.
+                return
+
     counts = WrappedShareCount.objects.using(DEFAULT_DB_ALIAS)
     try:
         with aggregate_counter_write():
@@ -53,4 +67,6 @@ def record_browser_action(
     except DatabaseError:
         # Keep sharing available if only the aggregate write fails. The log
         # deliberately carries no request, token or database exception details.
+        if click_key is not None:
+            cache.delete(click_key)
         logger.warning("wrapped_share_count_write_failed")

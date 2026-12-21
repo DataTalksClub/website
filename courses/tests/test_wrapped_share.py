@@ -267,6 +267,22 @@ class WrappedShareTests(TestCase):
         self.assertIn("Public links stopped: 1", output.getvalue())
         self.assertEqual(output.getvalue().splitlines()[-1].split(), ["Total", "2", "3", "4"])
 
+    def test_click_retry_counts_once_and_a_distinct_activation_still_counts(self):
+        self.create()
+        browser = "Mozilla/5.0 Chrome/131.0.0.0"
+        click = reverse("wrapped_share_click", args=[2026, "linkedin"])
+        first = {"action": "a5bc71dd-c869-4016-96ac-33364b3c803b"}
+        next_click = {"action": "51e6d69d-cf8c-4950-acee-ac51555b8e4a"}
+
+        self.client.get(click, first, HTTP_USER_AGENT=browser, HTTP_SEC_PURPOSE="prefetch")
+        initial = self.client.get(click, first, HTTP_USER_AGENT=browser)
+        retry = self.client.get(click, first, HTTP_USER_AGENT=browser)
+        self.assertEqual(initial.status_code, 302)
+        self.assertEqual(initial["Location"], retry["Location"])
+        self.assertEqual(WrappedShareCount.objects.get(metric="click", channel="linkedin").count, 1)
+        self.client.get(click, next_click, HTTP_USER_AGENT=browser)
+        self.assertEqual(WrappedShareCount.objects.get(metric="click", channel="linkedin").count, 2)
+
     def test_counters_exclude_previews_prefetch_head_and_denied_requests(self):
         self.create()
         browser = "Mozilla/5.0 Chrome/131.0.0.0"

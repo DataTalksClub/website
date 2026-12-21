@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo %}
+{% load breadcrumbs seo static %}
 
 {% block document_title %}{{ display_name }}'s DataTalks.Club Wrapped {{ year }}{% endblock %}
 
@@ -306,8 +306,8 @@
               {% if share_url %}
                 <p class="wrapped-share-url"><a href="{{ share_url }}">{{ share_url }}</a></p>
                 <div class="wrapped-actions">
-                  {% include "core/_button.html" with href=x_share_url label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                  {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+                  {% include "core/_button.html" with href=x_share_url id="wrapped-share-x" label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+                  {% include "core/_button.html" with href=linkedin_share_url id="wrapped-share-linkedin" label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
                   <form method="post" action="{% url 'wrapped_share_revoke' year %}">
                     {% csrf_token %}
                     {% include "core/_button.html" with tag="button" type="submit" label="Stop sharing" variant="subtle" compact=True %}
@@ -339,4 +339,9 @@
           </div>
         </section>
       {% endif %}
+{% endblock %}
+
+{% block page_scripts %}
+  {{ block.super }}
+  {% if share_url %}<script defer src="{% static 'courses/wrapped_sharing.js' %}"></script>{% endif %}
 {% endblock %}
