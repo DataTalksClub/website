@@ -12,7 +12,7 @@ existing design-system primitives at the shared column width.
 
 ## Program landing page, top to bottom
 1. **Hero** — H1 (frozen). Subhead 2–3 sentences: the outcome, the transformation, who it's for.
-   Credibility line with photo (name + "taught 100,000+ students"). The short waitlist form
+   Credibility line with photo (name + "taught 200,000+ students"). The short waitlist form
    (fewest fields, one column) or the primary CTA. No stacked link lists, no status pills.
 2. **Key facts** — spec strip: Start, Format, Where, Language, Seats, Funding (short values).
 3. **Who it's for / not for** — at most 2 closely related personas, specific enough to

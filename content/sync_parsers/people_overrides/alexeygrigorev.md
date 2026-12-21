@@ -5,7 +5,7 @@ bio_short: "Alexey Grigorev is the founder of DataTalks.Club, the creator of the
 
 Alexey Grigorev is the founder of DataTalks.Club, the creator of the Zoomcamp series of free courses, and a co-founder of AI Shipping Labs. He has 16 years of experience in software engineering and more than 12 years in AI and machine learning, and he has built and deployed machine learning systems at startups and enterprises. He is a Kaggle Master and the author of several technical books, including Machine Learning Bookcamp.
 
-More than 100,000 students have taken his courses. On Maven he teaches the AI Engineering Buildcamp, and in January 2027 he starts a second course there, Product Shipping with AI.
+More than 200,000 students have taken his courses. On Maven he teaches the AI Engineering Buildcamp, and in January 2027 he starts a second course there, Product Shipping with AI.
 
 He hosts the DataTalks.Club podcast and writes about building and testing AI agents on the AI Shipping Blog. Ask him about AI engineering, coding agents, evals, AI business automation and shipping products with AI.
 

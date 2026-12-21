@@ -48,7 +48,7 @@ class AlexeyOverrideTests(_CheckoutCase):
         self.assertIn("more than 12 years in AI and machine learning", record["summary"])
         self.assertIn("co-founder of AI Shipping Labs", record["summary"])
         body_text = " ".join(b.get("text", "") or b.get("markdown", "") for b in record["blocks"])
-        self.assertIn("More than 100,000 students", body_text)
+        self.assertIn("More than 200,000 students", body_text)
         self.assertIn("Product Shipping with AI", body_text)
         self.assertIn("Ask him about AI engineering", body_text)
         headings = [b["text"] for b in record["blocks"] if b["kind"] == "heading"]
@@ -138,7 +138,7 @@ class AlexeyPageTests(_CheckoutCase):
         self.assertEqual(node["sameAs"], list(schema_ids.ALEXEY_SAME_AS))
         self.assertIn("https://aishippingblog.com/", node["sameAs"])
         self.assertIn("16 years of experience", body)
-        self.assertIn("More than 100,000 students have taken his courses.", body)
+        self.assertIn("More than 200,000 students have taken his courses.", body)
         self.assertIn("Product Shipping with AI", body)
         self.assertIn(
             "Ask him about AI engineering, coding agents, evals, "
