@@ -21,6 +21,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.services.course_interest import CONTACTS_HANDLER as COURSE_INTEREST_CONTACTS_HANDLER
 from accounts.services.newsletter_relay import (
     CHECKED_CONSENT_HANDLER,
     CONSENT_HANDLER,
@@ -39,6 +40,7 @@ PUSH_HANDLERS = (
     CONSENT_HANDLER,
     CHECKED_CONSENT_HANDLER,
     OPT_OUT_HANDLER,
+    COURSE_INTEREST_CONTACTS_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",
 )
@@ -87,6 +89,7 @@ TRANSACTIONAL_JOB_HANDLERS = (
     CONSENT_HANDLER,
     CHECKED_CONSENT_HANDLER,
     OPT_OUT_HANDLER,
+    COURSE_INTEREST_CONTACTS_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",
 )

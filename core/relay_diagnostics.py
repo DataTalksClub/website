@@ -241,9 +241,11 @@ def install_relay_diagnostics() -> None:
     from community_base.jobs.backends import get_backend
     from community_base.jobs.backends import relay as relay_backend
     from community_base.kernel import relay as kernel_relay
+    from community_base.mail import relay_contacts
     from django.db import close_old_connections
 
     orig_request = kernel_relay.RelayClientBase._request
+    orig_contacts_request = relay_contacts.RelayContactsClient._request
 
     def _request_with_error_details(
         self,
@@ -339,7 +341,67 @@ def install_relay_diagnostics() -> None:
             finally:
                 semaphore.release()
 
+    def _contacts_request_with_error_details(
+        self,
+        method: str,
+        path: str,
+        payload: dict | None = None,
+        *,
+        expected: set[int],
+        params: dict[str, str] | None = None,
+    ) -> dict:
+        recorder = _RecordingTransport(self.transport)
+        requester = copy(self)
+        requester.transport = recorder
+        try:
+            return orig_contacts_request(
+                requester,
+                method,
+                path,
+                payload,
+                expected=expected,
+                params=params,
+            )
+        except Exception as exc:
+            status = getattr(recorder.response, "status_code", None)
+            document = (
+                kernel_relay._json_object(recorder.response)
+                if recorder.response is not None
+                else None
+            )
+            relay_code, fields = _extract_relay_error_details(document)
+            if (
+                isinstance(exc, relay_contacts.RelayContactsError)
+                and recorder.response is not None
+                and document is None
+                and not exc.retryable
+                and not exc.ambiguous
+            ):
+                # A non-JSON response (CloudFront WAF 403 block, gateway HTML
+                # page, or 200 challenge page) is not Relay's own refusal.
+                exc = relay_contacts.RelayContactsError(
+                    exc.code,
+                    retryable=True,
+                    status=exc.status if exc.status is not None else status,
+                )
+            if relay_code and not getattr(exc, "relay_error_code", None):
+                exc.relay_error_code = relay_code  # type: ignore[attr-defined]
+            if fields and not getattr(exc, "validation_fields", None):
+                exc.validation_fields = fields  # type: ignore[attr-defined]
+            record_request_failure(
+                method=method,
+                path=path,
+                payload=payload,
+                exc=exc,
+                response=recorder.response,
+                relay_code=relay_code,
+                fields=fields,
+                has_document=document is not None,
+            )
+            raise exc
+
     kernel_relay.RelayClientBase._request = _request_with_error_details  # type: ignore[method-assign]
+    relay_contacts.RelayContactsClient._request = _contacts_request_with_error_details  # type: ignore[method-assign]
     dispatch_module._best_effort_submit = _best_effort_submit_with_details
     if hasattr(relay_backend, "_run_async_submit"):
         relay_backend._run_async_submit = _run_async_submit_with_details

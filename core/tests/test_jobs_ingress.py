@@ -203,8 +203,14 @@ class SignedJobsTests(TransactionTestCase):
     def test_every_handoff_handler_is_registered_and_meets_the_callback_budget(self):
         self.assertLessEqual(
             {
+                "accounts.course_interest_contacts",
                 "accounts.newsletter_confirm_mail",
+                "accounts.newsletter_consent_checked_contacts",
+                "accounts.newsletter_consent_contacts",
+                "accounts.newsletter_opt_out_contacts",
                 "courses.homework-submission-confirmation",
+                "courses.registration_contacts",
+                "event_registrants.newsletter_contacts",
                 "event_registrants.registration_confirmed",
                 "event_registrants.seat_verification",
             },

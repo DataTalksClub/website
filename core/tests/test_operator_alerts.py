@@ -61,6 +61,7 @@ class OperatorAlertsTests(TestCase):
                 "registration_contacts_failed", {"registration_id": registration_id}, now=NOW
             )
         notify_operator_alert("newsletter_contacts_failed", {"user_id": 7}, now=NOW)
+        notify_operator_alert("newsletter_contacts_failed", {"signup_id": 42}, now=NOW)
         self.assertEqual(
             [a.context_data["alert_kind"] for a in self.alerts()],
             ["registration_contacts_failed", "newsletter_contacts_failed"],

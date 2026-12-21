@@ -211,11 +211,16 @@ class _BatchRateLimited(RelayContactsError):
 def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
     """Read an ordered batch of normalized addresses under the newsletter key."""
 
+    from community_base.kernel.relay import RETRYABLE_HTTP_STATUSES, _json_object
+
+    from core.relay_diagnostics import _extract_relay_error_details, record_request_failure
+
+    batch_path = "/api/contacts/preferences/batch"
     client = newsletter_contacts_client()
     try:
         response = client.transport.request(
             "POST",
-            f"{client.base_url}/api/contacts/preferences/batch",
+            f"{client.base_url}{batch_path}",
             headers={"Authorization": f"Bearer {client.api_key}", "Accept": "application/json"},
             json={
                 "audience": RELAY_AUDIENCE,
@@ -226,21 +231,84 @@ def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
             timeout=client.timeout_seconds,
             allow_redirects=False,
         )
-    except requests.RequestException:
+    except requests.Timeout as error:
+        exc = RelayContactsError("relay_timeout", retryable=True)
+        record_request_failure(
+            method="POST",
+            path=batch_path,
+            payload=None,
+            exc=exc,
+            response=None,
+            relay_code=None,
+            fields=None,
+            has_document=False,
+        )
+        raise exc from error
+    except requests.RequestException as error:
         # This POST is read-only and can be retried after a transport failure.
-        raise RelayContactsError("relay_batch_unavailable", retryable=True) from None
+        exc = RelayContactsError("relay_batch_unavailable", retryable=True)
+        record_request_failure(
+            method="POST",
+            path=batch_path,
+            payload=None,
+            exc=exc,
+            response=None,
+            relay_code=None,
+            fields=None,
+            has_document=False,
+        )
+        raise exc from error
     try:
         status = response.status_code
+        document = _json_object(response)
         if status == 429:
-            raise _BatchRateLimited(response.headers.get("Retry-After", ""))
-        if status != 200:
-            raise RelayContactsError(
-                "relay_batch_http_error", status=status, retryable=status >= 500
+            rate_exc = _BatchRateLimited(response.headers.get("Retry-After", ""))
+            relay_code, fields = _extract_relay_error_details(document)
+            record_request_failure(
+                method="POST",
+                path=batch_path,
+                payload=None,
+                exc=rate_exc,
+                response=response,
+                relay_code=relay_code,
+                fields=fields,
+                has_document=document is not None,
             )
-        try:
-            document = response.json()
-        except ValueError:
-            raise RelayContactsError("relay_batch_state_unknown") from None
+            raise rate_exc
+        if status != 200:
+            relay_code, fields = _extract_relay_error_details(document)
+            retryable = (
+                document is None
+                or status in RETRYABLE_HTTP_STATUSES
+                or (isinstance(status, int) and status >= 500)
+            )
+            http_exc = RelayContactsError(
+                "relay_batch_http_error", status=status, retryable=retryable
+            )
+            record_request_failure(
+                method="POST",
+                path=batch_path,
+                payload=None,
+                exc=http_exc,
+                response=response,
+                relay_code=relay_code,
+                fields=fields,
+                has_document=document is not None,
+            )
+            raise http_exc
+        if document is None:
+            unknown_exc = RelayContactsError("relay_batch_state_unknown", retryable=True)
+            record_request_failure(
+                method="POST",
+                path=batch_path,
+                payload=None,
+                exc=unknown_exc,
+                response=response,
+                relay_code=None,
+                fields=None,
+                has_document=False,
+            )
+            raise unknown_exc
     finally:
         response.close()
 

@@ -36,6 +36,8 @@ class ReconcileRetiredTests(SimpleTestCase):
     def test_reconcile_handler_not_in_monitored_job_lists(self):
         self.assertNotIn(RECONCILE_JOB_HANDLER, health.PUSH_HANDLERS)
         self.assertNotIn(RECONCILE_JOB_HANDLER, health.TRANSACTIONAL_JOB_HANDLERS)
+        self.assertIn("accounts.course_interest_contacts", health.PUSH_HANDLERS)
+        self.assertIn("accounts.course_interest_contacts", health.TRANSACTIONAL_JOB_HANDLERS)
 
 
 OPS = "ops-bot@ops.example.invalid"
@@ -81,9 +83,12 @@ class HealthAlertsJobFailuresOnlyTests(RegistrantMailTestCase):
         self.assertEqual(self.alerts().count(), 1)
 
     def test_push_job_failed_or_pending_over_30_minutes_alerts_ops(self):
-        for status in (JobIntent.Status.FAILED, JobIntent.Status.PENDING):
+        for status, handler in (
+            (JobIntent.Status.FAILED, "courses.registration_contacts"),
+            (JobIntent.Status.PENDING, "accounts.course_interest_contacts"),
+        ):
             JobIntent.objects.create(
-                handler="courses.registration_contacts",
+                handler=handler,
                 key_hash=f"k-{status}",
                 payload={"registration_id": 1},
                 payload_hash="h",
@@ -97,6 +102,31 @@ class HealthAlertsJobFailuresOnlyTests(RegistrantMailTestCase):
         problems = health.check_and_alert()
         self.assertEqual(problems, {"stuck_push_jobs": 2})
         self.assertEqual(list(self.alerts().values_list("recipient_email", flat=True)), [OPS])
+
+    def test_course_interest_contact_job_failure_alerts_ops_by_signup_id(self):
+        from unittest.mock import patch as _patch
+
+        from community_base.jobs.runner import RetryableJobError
+        from community_base.mail.relay_contacts import RelayContactsError
+
+        from accounts.newsletter_jobs import dispatch_course_interest_contacts
+
+        with (
+            _patch(
+                "accounts.services.course_interest.sync_confirmed_interest",
+                side_effect=RelayContactsError("relay_timeout", retryable=True),
+            ),
+            self.assertLogs("accounts.services.newsletter_relay", level="ERROR") as logs,
+            self.assertRaises(RetryableJobError),
+        ):
+            dispatch_course_interest_contacts(None, {"signup_id": 88})  # type: ignore[arg-type]
+        self.assertFalse(
+            any("newsletter_contacts_alert_failed" in line for line in logs.output),
+            logs.output,
+        )
+        alert = self.alerts().get()
+        self.assertEqual(alert.context_data["alert_kind"], "newsletter_contacts_failed")
+        self.assertIn("- signup_id: 88", alert.context_data["alert_summary"])
 
     def test_test_firing_goes_only_to_the_ops_mailbox(self):
         output = StringIO()

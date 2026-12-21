@@ -372,6 +372,45 @@ class NewsletterRelaySyncTests(TestCase):
         self.assertEqual(relay_keys(request), {f"Bearer {NEWSLETTER_KEY}"})
         self.assertEqual(relay_calls(request)[0][1]["client"], "dtc-newsletter")
 
+    def test_batch_preferences_records_edge_and_timeout_failures_as_retryable_without_pii(
+        self, request
+    ):
+        from unittest.mock import Mock
+
+        from community_base.mail.relay_contacts import RelayContactsError
+
+        from accounts.services.newsletter_relay import relay_batch_opt_out_reasons
+        from core.models import RelayRequestFailure
+
+        edge_403 = Mock(status_code=403, headers={"x-cache": "Error from cloudfront"})
+        edge_403.json.side_effect = ValueError("not json")
+        edge_403.text = "<html>blocked secret-learner@example.invalid</html>"
+        request.side_effect = None
+        request.return_value = edge_403
+
+        with self.assertRaises(RelayContactsError) as caught_403:
+            relay_batch_opt_out_reasons(["secret-learner@example.invalid"])
+        self.assertEqual(caught_403.exception.code, "relay_batch_http_error")
+        self.assertEqual(caught_403.exception.status, 403)
+        self.assertTrue(caught_403.exception.retryable)
+
+        request.side_effect = requests.Timeout("secret-learner@example.invalid")
+        with self.assertRaises(RelayContactsError) as caught_timeout:
+            relay_batch_opt_out_reasons(["secret-learner@example.invalid"])
+        self.assertEqual(caught_timeout.exception.code, "relay_timeout")
+        self.assertTrue(caught_timeout.exception.retryable)
+
+        rows = list(RelayRequestFailure.objects.order_by("id"))
+        self.assertEqual(
+            [(r.method, r.path, r.status, r.error_code) for r in rows],
+            [
+                ("POST", "/api/contacts/preferences/batch", 403, "relay_batch_http_error"),
+                ("POST", "/api/contacts/preferences/batch", None, "relay_timeout"),
+            ],
+        )
+        for row in rows:
+            self.assertNotIn("secret-learner@example.invalid", row.detail)
+
 
 class NoRealRelayInTests(TestCase):
     def test_the_test_settings_name_no_relay(self):

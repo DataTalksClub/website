@@ -16,8 +16,14 @@ COMMUNITY_BASE = {
     **COMMUNITY_BASE,  # noqa: F405
     "JOBS_BACKEND": "sync",
     "JOBS_PARALLEL_HANDLERS": (
+        "accounts.course_interest_contacts",
+        "accounts.newsletter_consent_checked_contacts",
+        "accounts.newsletter_consent_contacts",
+        "accounts.newsletter_opt_out_contacts",
+        "courses.registration_contacts",
         "coursework.deadline_action",
         "coursework.deadline_reminder",
+        "event_registrants.newsletter_contacts",
         "event_registrants.send_reminder",
         "event_registrants.registration_confirmed",
         "event_registrants.seat_verification",

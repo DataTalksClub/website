@@ -17,7 +17,9 @@ PRIMARY_SCAN_SECONDS = 60
 # maintenance so a media backfill cannot delay a registration email.
 WORKER_HANDLERS = frozenset(
     {
+        "accounts.course_interest_contacts",
         "accounts.newsletter_consent_checked_contacts",
+        "accounts.newsletter_consent_contacts",
         "accounts.newsletter_confirm_mail",
         "accounts.newsletter_opt_out_contacts",
         "cb_mail.deliver",

@@ -148,6 +148,12 @@ class WorkerPriorityTests(TestCase):
             command=(
                 "from website.settings import worker; "
                 "parallel = worker.COMMUNITY_BASE['JOBS_PARALLEL_HANDLERS']; "
+                "assert 'accounts.course_interest_contacts' in parallel; "
+                "assert 'accounts.newsletter_consent_checked_contacts' in parallel; "
+                "assert 'accounts.newsletter_consent_contacts' in parallel; "
+                "assert 'accounts.newsletter_opt_out_contacts' in parallel; "
+                "assert 'courses.registration_contacts' in parallel; "
+                "assert 'event_registrants.newsletter_contacts' in parallel; "
                 "assert 'event_registrants.send_reminder' in parallel; "
                 "assert 'event_registrants.stream_calendar_update' in parallel; "
                 "assert 'events.dtc_launch_mail_batch' in parallel; "

@@ -208,6 +208,75 @@ class RelayDiagnosticsTests(TestCase):
         self.assertNotIn("second@example.com", rendered)
         self.assertNotIn("supersecretbearertoken", rendered)
 
+    def test_contacts_client_records_failure_and_makes_bare_edge_errors_retryable_without_pii(
+        self,
+    ) -> None:
+        import requests
+        from community_base.mail.relay_contacts import RelayContactsClient, RelayContactsError
+
+        from core.models import RelayRequestFailure
+
+        client = RelayContactsClient(
+            "https://relay.example.invalid",
+            "relay_nl123_supersecretnewsletterkey",
+            "dtc-newsletter",
+        )
+        edge_504 = Mock(status_code=504, headers={"x-cache": "Error from cloudfront"})
+        edge_504.json.side_effect = ValueError("not json")
+        edge_504.text = "<html><body>Gateway Timeout student-pii@example.com</body></html>"
+
+        with patch.object(client.transport, "request", return_value=edge_504):
+            with self.assertRaises(RelayContactsError) as caught_504:
+                client.upsert_contact(
+                    "student-pii@example.com",
+                    "dtc",
+                    status="subscribed",
+                    verified=True,
+                )
+        self.assertEqual(caught_504.exception.code, "relay_http_error")
+        self.assertEqual(caught_504.exception.status, 504)
+        self.assertTrue(caught_504.exception.retryable)
+
+        edge_403 = Mock(status_code=403, headers={"x-cache": "Error from cloudfront"})
+        edge_403.json.side_effect = ValueError("not json")
+        edge_403.text = "<html>Request blocked</html>"
+        with patch.object(client.transport, "request", return_value=edge_403):
+            with self.assertRaises(RelayContactsError) as caught_403:
+                client.contact_preferences("student-pii@example.com", "dtc")
+        self.assertEqual(caught_403.exception.code, "relay_http_error")
+        self.assertEqual(caught_403.exception.status, 403)
+        self.assertTrue(caught_403.exception.retryable)
+
+        json_403 = Mock(status_code=403, headers={})
+        json_403.json.return_value = {"error": {"code": "forbidden"}}
+        with patch.object(client.transport, "request", return_value=json_403):
+            with self.assertRaises(RelayContactsError) as caught_json_403:
+                client.contact_preferences("student-pii@example.com", "dtc")
+        self.assertFalse(caught_json_403.exception.retryable)
+
+        with patch.object(
+            client.transport, "request", side_effect=requests.Timeout("student-pii@example.com")
+        ):
+            with self.assertRaises(RelayContactsError) as caught_timeout:
+                client.upsert_contact("student-pii@example.com", "dtc", status="subscribed")
+        self.assertEqual(caught_timeout.exception.code, "relay_ack_unknown")
+        self.assertTrue(caught_timeout.exception.ambiguous)
+
+        rows = list(RelayRequestFailure.objects.order_by("id"))
+        self.assertEqual(
+            [(row.method, row.path, row.status, row.error_code) for row in rows],
+            [
+                ("POST", "/api/contacts", 504, "relay_http_error"),
+                ("GET", "/api/contacts/preferences", 403, "relay_http_error"),
+                ("GET", "/api/contacts/preferences", 403, "relay_http_error"),
+                ("POST", "/api/contacts", None, "relay_ack_unknown"),
+            ],
+        )
+        self.assertIn("[Error from cloudfront] Gateway Timeout", rows[0].detail)
+        for row in rows:
+            self.assertNotIn("student-pii@example.com", row.detail)
+            self.assertNotIn("supersecretnewsletterkey", row.detail)
+
 
 class RelayDiagnosticsAsyncTests(TransactionTestCase):
     def tearDown(self) -> None:

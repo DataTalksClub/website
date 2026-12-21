@@ -39,6 +39,7 @@ IDENTIFIERS = frozenset(
     {
         "registration_id",
         "event_registration_id",
+        "signup_id",
         "delivery_id",
         "job_id",
         "notification_id",
