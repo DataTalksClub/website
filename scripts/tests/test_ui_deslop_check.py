@@ -91,6 +91,17 @@ def test_buttons_detector_skips_vendored_shell_and_admin_skin(tmp_path: Path) ->
     assert findings == []
 
 
+def test_scan_skips_the_gitignored_scratch_tree(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        ".tmp/source-policy-proof-venv/lib/site-packages/pkg/templates/form.html",
+        '<button type="submit" style="color: red">Save</button>\n',
+    )
+
+    findings, _ = checker.scan_repository(tmp_path, categories={"buttons", "inline_styles"})
+    assert findings == []
+
+
 def test_buttons_detector_ignores_canonical_include_tag_and_button_partial(tmp_path: Path) -> None:
     _write(
         tmp_path,
