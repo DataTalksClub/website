@@ -292,6 +292,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.community_badge": EDITORIAL_DETAIL,
     # never_cache, and the recipient sees an owner-only share panel (f814dfab).
     "courses.views.certificate_page.certificate_page": PRIVATE_DYNAMIC,
+    "core.mlops_scan.mlops_maturity_scan": EDITORIAL_DETAIL,
     "core.views.newsletter": EDITORIAL_DETAIL,
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,

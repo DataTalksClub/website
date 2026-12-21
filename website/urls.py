@@ -18,6 +18,7 @@ from content import public_views, review_views
 from content.feeds import site_feed
 from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
+from core import mlops_scan as mlops_scan_views
 from core import public_catalog
 from core import views as core_views
 from core.jobs_ingress import run_job
@@ -190,6 +191,17 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/newsletter"},
         name="newsletter-html-redirect",
+    ),
+    path(
+        "tools/mlops-maturity-scan/",
+        mlops_scan_views.mlops_maturity_scan,
+        name="mlops-maturity-scan",
+    ),
+    path(
+        "tools/mlops-maturity-scan",
+        public_views.permanent_public_redirect,
+        {"target": "/tools/mlops-maturity-scan/"},
+        name="mlops-maturity-scan-slash-redirect",
     ),
     # The optional Weekly signup beside a course's printable download
     # (accounts.services.course_interest); the PDF itself is content's route.

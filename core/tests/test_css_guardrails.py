@@ -218,6 +218,7 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "event-series.css": (1300, 500),
     "graph-explorer.css": (2800, 800),
     "graph.css": (2800, 850),
+    "mlops-maturity-scan.css": (9800, 2000),
     "podcast-player.css": (6600, 1800),
     "public-catalog.css": (420, 230),
     # Two-column certificate preview and profile-name confirmation before

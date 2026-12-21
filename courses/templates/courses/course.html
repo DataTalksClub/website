@@ -662,7 +662,7 @@
                 The FAQ pointer is a line, not a second boxed panel stacked under
                 the registration one: one panel closes the page.
               {% endcomment %}
-              {% if course_family.faq_document_url or cohort_events_url %}
+              {% if course_family.faq_document_url or cohort_events_url or course_family.slug == "mlops-zoomcamp" %}
                 <div class="course-links">
                   {% if course_family.faq_document_url %}
                     <p class="course-faq-line">
@@ -679,6 +679,12 @@
                     <p class="course-faq-line" data-testid="cohort-events-link">
                       Live sessions, Q&amp;As and office hours for this cohort:
                       <a class="band-link" href="{{ cohort_events_url }}">Course events →</a>
+                    </p>
+                  {% endif %}
+                  {% if course_family.slug == "mlops-zoomcamp" %}
+                    <p class="course-faq-line" data-mlops-maturity-scan-link>
+                      Not sure which modules to prioritize? Take the 3-minute
+                      <a class="band-link" href="/tools/mlops-maturity-scan/">MLOps maturity scan</a>.
                     </p>
                   {% endif %}
                 </div>

@@ -1,0 +1,212 @@
+{% extends "core/content_page.html" %}
+{% load seo static design_system %}
+
+{% block document_title %}{{ seo_title }}{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta name="twitter:site" content="@DataTalksClub">
+{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="{% static 'core/css/mlops-maturity-scan.css' %}">
+{% endblock %}
+
+{% block page_header %}
+  <p class="scan-eyebrow">
+    <span class="chip chip-plain">Free self-assessment · {{ total_questions }} questions · ~3 min</span>
+  </p>
+  <h1>MLOps maturity scan</h1>
+  <p class="scan-answer-block">
+    Answer {{ total_questions }} short questions across six MLOps areas to find your current maturity
+    level from Level 0 (Manual) to Level 3 (Full automation). The scan takes about three minutes,
+    runs entirely in your browser with no answers sent to a server, and maps every weak area
+    directly to the free MLOps Zoomcamp module that teaches how to build it.
+  </p>
+{% endblock %}
+
+{% block page_content %}
+  <div class="scan-stack">
+    <noscript>
+      <div class="scan-noscript">
+        <p>
+          <strong>JavaScript is off.</strong> The interactive scoring runs in your browser and needs
+          JavaScript enabled to calculate your level and area bars. You can still read all
+          {{ total_questions }} questions, the four MLOps maturity levels, the FAQ and the
+          MLOps Zoomcamp course link on this page.
+        </p>
+      </div>
+    </noscript>
+
+    <form id="mlops-scan-form" class="scan-form" novalidate>
+      <div class="scan-progress scan-js-only" aria-live="polite">
+        <div class="scan-progress-head">
+          <p id="mlops-scan-progress-count" class="scan-progress-count">0 of {{ total_questions }} answered</p>
+          <p class="scan-progress-note">Runs locally in your browser · nothing is uploaded</p>
+        </div>
+        <div class="scan-bar-track">
+          <span
+            id="mlops-scan-progress-fill"
+            class="scan-progress-fill"
+            role="progressbar"
+            aria-label="Scan completion progress"
+            aria-valuemin="0"
+            aria-valuemax="{{ total_questions }}"
+            aria-valuenow="0"
+            data-answered="0"
+          ></span>
+        </div>
+      </div>
+
+      {% for area in scan_areas %}
+        <section class="card scan-area-card" aria-labelledby="area-heading-{{ area.number }}">
+          <div class="scan-area-head">
+            <h2 id="area-heading-{{ area.number }}">Area {{ area.number }} — {{ area.title }}</h2>
+            <p class="scan-area-module">{{ area.module_label }}</p>
+          </div>
+          {% for question in area.questions %}
+            <fieldset id="fs-{{ question.id }}" class="scan-question">
+              <legend>{{ forloop.counter }}. {{ question.prompt }}</legend>
+              <div class="scan-options">
+                {% for score, label in question.options %}
+                  <label class="scan-option">
+                    <input
+                      type="radio"
+                      name="{{ question.id }}"
+                      value="{{ score }}"
+                      required
+                    >
+                    <span>{{ label }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            </fieldset>
+          {% endfor %}
+        </section>
+      {% endfor %}
+
+      <div class="scan-actions scan-js-only">
+        <p id="mlops-scan-error" class="scan-error" role="alert" hidden></p>
+        {% button tag="button" type="submit" variant="primary" label="See my MLOps level" id="mlops-scan-submit" %}
+        {% button tag="button" type="button" variant="subtle" label="Reset answers" id="mlops-scan-reset" %}
+      </div>
+    </form>
+
+    <section
+      id="mlops-scan-result"
+      class="scan-result"
+      aria-labelledby="mlops-result-level-title"
+      aria-live="polite"
+      tabindex="-1"
+      hidden
+    >
+      <div class="card scan-result-summary">
+        <div class="scan-result-head">
+          <h2 id="mlops-result-level-title" class="scan-result-title"></h2>
+          <span id="mlops-result-total-score" class="scan-result-score"></span>
+        </div>
+        <p id="mlops-result-level-summary" class="scan-result-copy"></p>
+        <div class="scan-next-step">
+          <p class="scan-next-step-label">Recommended next step overall</p>
+          <p id="mlops-result-next-step-text"></p>
+          <a id="mlops-result-next-step-link" class="scan-gap-link" href="{{ mlops_course_path }}"></a>
+        </div>
+        <div class="scan-result-actions">
+          {% button tag="button" type="button" variant="secondary" label="Copy my result" id="mlops-scan-copy" %}
+          {% button tag="button" type="button" variant="subtle" label="Change answers" id="mlops-scan-edit" %}
+          <p id="mlops-scan-copy-status" class="scan-copy-status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+
+      <div class="card scan-bars-card">
+        <h3>Score by area</h3>
+        <ul id="mlops-result-bars" class="scan-bars-list"></ul>
+      </div>
+
+      <div class="card scan-gaps-card">
+        <h3>Areas to improve</h3>
+        <p id="mlops-result-gaps-empty" class="scan-result-copy" hidden>
+          Every area scored 5 or 6 out of 6. Keep checking the monitoring and retraining loop as data and models evolve.
+        </p>
+        <ul id="mlops-result-gaps" class="scan-gap-list"></ul>
+      </div>
+
+      <aside class="scan-cta-panel" aria-labelledby="scan-result-cta-heading">
+        <div class="scan-cta-copy">
+          <h3 id="scan-result-cta-heading">Build these missing practices with MLOps Zoomcamp (free)</h3>
+          <p>
+            Each weak area in your result is a module of the free MLOps Zoomcamp. All materials are open
+            now for self-paced study, and registering also puts you on the waitlist for future cohort updates.
+          </p>
+        </div>
+        <div class="scan-cta-action">
+          {% button tag="a" href=mlops_cta_url variant="primary" label="Start MLOps Zoomcamp (free)" attrs=result_cta_attrs %}
+        </div>
+      </aside>
+    </section>
+
+    <section class="scan-section" aria-labelledby="scan-levels-heading">
+      <div class="scan-section-head">
+        <h2 id="scan-levels-heading">The four MLOps maturity levels</h2>
+        <p>
+          Based on Google's published MLOps maturity model (Levels 0–2), extended with Level 3 for
+          the automated monitoring-to-retraining loop.
+        </p>
+      </div>
+      <ol class="scan-levels-grid">
+        {% for item in scan_levels %}
+          <li class="card scan-level-card">
+            <div class="scan-level-head">
+              <h3>Level {{ item.level }} — {{ item.name }}</h3>
+              <span class="scan-level-range">{{ item.score_range }}</span>
+            </div>
+            <p>{{ item.summary }}</p>
+            <p class="scan-level-next"><strong>Next step:</strong> {{ item.next_step }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    <section class="scan-section" aria-labelledby="scan-faq-heading">
+      <div class="scan-section-head">
+        <h2 id="scan-faq-heading">Frequently asked questions</h2>
+      </div>
+      <div class="scan-faq-grid">
+        {% for item in scan_faq %}
+          <article class="card scan-faq-card">
+            <h3>{{ item.question }}</h3>
+            <p>{{ item.answer }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="scan-cta-panel" aria-labelledby="scan-bottom-cta-heading">
+      <div class="scan-cta-copy">
+        <h2 id="scan-bottom-cta-heading">Ready to build what is missing?</h2>
+        <p>
+          Each weak area in the scan is a module of the free MLOps Zoomcamp. Start self-paced today with
+          all six modules open, or join the waitlist for future cohort updates.
+        </p>
+        <p class="scan-course-backlink">
+          Browse the full syllabus on the
+          <a href="{{ mlops_course_path }}">MLOps Zoomcamp course page →</a>
+        </p>
+      </div>
+      <div class="scan-cta-action">
+        {% button tag="a" href=mlops_cta_url variant="primary" label="Start MLOps Zoomcamp (free)" attrs=bottom_cta_attrs %}
+      </div>
+    </section>
+  </div>
+{% endblock %}
+
+{% block page_scripts %}
+  {{ scan_client_data|json_script:"mlops-scan-data" }}
+  <script src="{% static 'core/mlops_maturity_scan.js' %}" defer></script>
+{% endblock %}

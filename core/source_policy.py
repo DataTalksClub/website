@@ -52,6 +52,7 @@ _UMAMI_PUBLIC_PATH = re.compile(
     r"|privacy/|impressum/)"
     r"|/academy/(?:sessions/|guides/)[a-z0-9][a-z0-9-]*/"
     r"|/(?:wiki|courses)/[a-z0-9][a-z0-9_-]*/?$"
+    r"|/tools/mlops-maturity-scan/$"
     r"|/events/[1-9][0-9]*/[a-z0-9][a-z0-9_-]*/?$"
 )
 
