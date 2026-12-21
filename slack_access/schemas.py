@@ -79,6 +79,7 @@ def slack_schemas():
         "enum": ["", "missing", "private", "mismatched", "unverified"],
     }
     linkedin_url = {"type": "string", "maxLength": 500}
+    application_code = {"type": "string", "pattern": "^DTC-[2-9A-Z]{6}$"}
     destination = {
         "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},
         "rotated_at": nullable_date,
@@ -102,6 +103,8 @@ def slack_schemas():
         "SlackApplication": _object(
             {
                 **summary,
+                "email": {"type": ["string", "null"], "format": "email"},
+                "application_code": {"oneOf": [application_code, {"type": "null"}]},
                 "bio": {"type": "string", "maxLength": 2000},
                 "linkedin": {
                     "oneOf": [{"type": "null"}, _reference("SlackLinkedInEvidence")],
@@ -111,7 +114,7 @@ def slack_schemas():
         "SlackLinkedInEvidence": _object(
             {
                 "status": linkedin_status,
-                "code": {"type": "string", "pattern": "^DTC-[2-9A-Z]{6}$"},
+                "code": application_code,
                 "profile_url": linkedin_url,
                 "post_url": linkedin_url,
                 "issue": linkedin_issue,

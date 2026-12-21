@@ -154,9 +154,10 @@ dtc slack applications show <application-uuid>
 ```
 
 The list prints summaries with the application UUID, DTC user ID, state,
-sponsor membership UUID and approval source. `show` looks for the exact UUID
-across all states by default, paging as needed, and prints the application's
-review details. Use `--state approved` to search just the approved queue.
+sponsor membership UUID, approval source, applicant `email` and
+`application_code`. Either lookup field is null when absent. `show` searches
+all states by default and prints the identifiers and review details for the
+exact UUID. Use `--state approved` to search just the approved queue.
 Verify the target and evidence before acting.
 
 For submitted LinkedIn evidence, [follow the same daily review checklist as

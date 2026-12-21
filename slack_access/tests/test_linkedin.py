@@ -572,13 +572,30 @@ class StudioAndApiTests(Base):
         )
         return principal, token.raw
 
+    def test_api_lists_a_request_without_a_code(self):
+        application = Application.objects.create(user=self.applicant)
+        _, token = self.api_token()
+        response = self.client.get(
+            "/api/v1/admin/slack/applications", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        self.assertEqual(response.status_code, 200)
+        row = response.json()["applications"][0]
+        self.assertEqual(row["id"], str(application.public_id))
+        self.assertEqual(row["email"], self.applicant.email)
+        self.assertIsNone(row["application_code"])
+
     def test_api_lists_evidence_and_reviews_with_audit_replay_and_stale_state(self):
         application = self.submitted()
         principal, token = self.api_token()
         auth: dict[str, Any] = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
         listed = self.client.get("/api/v1/admin/slack/applications", **auth).json()
-        self.assertEqual(listed["applications"][0]["linkedin"]["status"], "submitted")
-        self.assertEqual(listed["applications"][0]["linkedin"]["post_url"], POST)
+        row = listed["applications"][0]
+        self.assertEqual(row["email"], application.user.email)
+        self.assertEqual(row["application_code"], application.linkedin_evidence.code)
+        self.assertEqual(row["linkedin"]["status"], "submitted")
+        self.assertEqual(row["linkedin"]["post_url"], POST)
+        audit = AuditEvent.objects.get(action="slack.applications.list")
+        self.assertEqual(audit.metadata, {"row_count": 1})
         path = f"/api/v1/admin/slack/applications/{application.public_id}/linkedin-review"
 
         def post(payload, key):

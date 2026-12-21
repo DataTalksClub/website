@@ -205,9 +205,16 @@ def _summary(application):
 
 
 def _detailed(application):
-    """The list shape: the summary plus the applicant's profile bio and evidence."""
+    """The scoped queue read with applicant identifiers and review evidence."""
 
-    return {**_summary(application), "bio": _bio(application), "linkedin": _linkedin(application)}
+    linkedin = _linkedin(application)
+    return {
+        **_summary(application),
+        "email": application.user.email or None,
+        "application_code": linkedin["code"] if linkedin is not None else None,
+        "bio": _bio(application),
+        "linkedin": linkedin,
+    }
 
 
 def _linkedin(application):

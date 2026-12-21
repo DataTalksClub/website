@@ -13,7 +13,15 @@ from dtc_cli.output import emit
 
 API = "/api/v1/admin/slack/applications"
 STATES = click.Choice(["pending", "approved", "joined", "rejected", "banned"])
-SUMMARY_FIELDS = ("id", "user_id", "state", "sponsor_id", "approval_source")
+SUMMARY_FIELDS = (
+    "id",
+    "user_id",
+    "state",
+    "sponsor_id",
+    "approval_source",
+    "email",
+    "application_code",
+)
 
 
 @click.group()

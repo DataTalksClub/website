@@ -4821,6 +4821,17 @@
       "SlackApplication": {
         "additionalProperties": false,
         "properties": {
+          "application_code": {
+            "oneOf": [
+              {
+                "pattern": "^DTC-[2-9A-Z]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "approval_source": {
             "enum": [
               "",
@@ -4835,6 +4846,13 @@
           "bio": {
             "maxLength": 2000,
             "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "format": "uuid",
@@ -4878,6 +4896,8 @@
           "sponsor_id",
           "state",
           "approval_source",
+          "email",
+          "application_code",
           "bio",
           "linkedin"
         ],

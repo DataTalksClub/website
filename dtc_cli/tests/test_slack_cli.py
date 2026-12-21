@@ -38,6 +38,8 @@ def _application(public_id, state="pending"):
         "sponsor_id": OTHER,
         "state": state,
         "approval_source": "staff" if state == "approved" else "",
+        "email": "applicant@example.test",
+        "application_code": "DTC-AB2345",
         "who": "Controlled applicant",
         "work": "",
         "what": "",
@@ -80,6 +82,8 @@ def test_list_returns_summaries_and_cursor(invoke):
             "sponsor_id": OTHER,
             "state": "pending",
             "approval_source": "",
+            "email": "applicant@example.test",
+            "application_code": "DTC-AB2345",
         }
     ]
 
