@@ -168,6 +168,17 @@
       }
 
       @media (max-width: 47.99rem) {
+        .list-row.wrapped-leaderboard-row {
+          align-items: center;
+          column-gap: var(--space-3);
+          grid-template-columns: var(--step-badge-size) minmax(0, 1fr) auto;
+          padding-block: var(--space-2);
+        }
+
+        .wrapped-leaderboard-row .wrapped-name {
+          overflow-wrap: anywhere;
+        }
+
         /* Reshape on a phone: every action becomes a full-width row instead of
            a wrapped grid of half-width buttons. */
         .wrapped-actions {
@@ -188,7 +199,6 @@
       {% breadcrumbs "Courses" course_list_url %}
       <h1 id="wrapped-heading">DataTalks.Club Wrapped {{ year }}</h1>
       <p class="wrapped-lede">Your year of learning in review.</p>
-      {% if not no_data %}{% include "courses/_wrapped_finality.html" %}{% endif %}
 {% endblock %}
 
 {% block page_content %}

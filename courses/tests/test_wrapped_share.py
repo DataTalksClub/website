@@ -1,10 +1,12 @@
 from datetime import datetime
+from io import BytesIO
 
 from community_base.events.models import Event
 from community_base.events.models import EventRegistration as SiteRegistration
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
 from courses.models import (
     User,
@@ -13,6 +15,7 @@ from courses.models import (
     WrappedStatistics,
 )
 from courses.wrapped_statistics.calculator import calculate_wrapped_statistics
+from courses.wrapped_statistics.share import share_card_tiles
 from event_registrants.models import EventRegistrantIdentity, EventRegistration
 
 
@@ -38,9 +41,19 @@ class WrappedShareTests(TestCase):
             total_points=900,
             total_hours=12.5,
             homework_count=3,
+            learning_in_public_count=2,
+            faq_contributions_count=1,
             certificates_earned=1,
             rank=7,
-            courses=[{"title": "Zoomcamp", "score": 900, "enrollment_id": 55}],
+            courses=[
+                {
+                    "title": "Zoomcamp",
+                    "score": 900,
+                    "course_slug": "zoomcamp",
+                    "cohort_year": "2026",
+                    "enrollment_id": 55,
+                }
+            ],
         )
 
     def create(self):
@@ -51,40 +64,73 @@ class WrappedShareTests(TestCase):
         share = WrappedShare.objects.get(user=self.user, revoked_at__isnull=True)
         return reverse("wrapped_shared", args=[2026, share.token])
 
+    def test_partial_year_date_is_omitted_from_community_and_personal_pages(self):
+        community = self.client.get(reverse("wrapped", args=[2026]))
+        self.client.force_login(self.user)
+        personal = self.client.get(reverse("user_wrapped", args=[2026, self.user.id]))
+
+        self.assertContains(community, "Community highlights 2026")
+        self.assertContains(personal, "Brave Otter")
+        for page in (community, personal):
+            self.assertNotContains(page, "So far in 2026")
+            self.assertNotContains(page, "Final numbers arrive when the year closes")
+
     def test_nothing_is_public_until_the_member_opts_in(self):
         self.assertFalse(WrappedShare.objects.exists())
         self.client.force_login(self.user)
         page = self.client.get(reverse("user_wrapped", args=[2026, self.user.id]))
-        self.assertContains(page, "Create a share link")
+        self.assertContains(page, "Make Wrapped public")
         self.assertNotContains(page, "/s/")
 
-    def test_signed_out_recipient_sees_only_the_safe_summary(self):
+    def test_signed_out_recipient_sees_the_personal_recap_and_social_metadata(self):
         self.create()
         self.client.logout()
         response = self.client.get(self.share_url())
-        self.assertEqual(response.status_code, 200)
-        body = response.content.decode()
-        self.assertIn("Brave Otter", body)
-        self.assertIn("Zoomcamp", body)
+        for detail in (
+            "Brave Otter",
+            "Zoomcamp",
+            "Global rank",
+            "<strong>#7</strong>",
+            "<strong>12.5</strong>",
+            "900 points",
+            "Certificates",
+            "Learning in public",
+            "FAQ contributions",
+            'content="noindex, nofollow"',
+            'property="og:title"',
+            'name="twitter:card" content="summary_large_image"',
+            f'property="og:image" content="http://testserver{self.share_url()}card.png"',
+        ):
+            self.assertContains(response, detail)
         for private in (
             "member@example.com",
-            "Global rank",
-            "Total points",
-            "900 points",
-            "/leaderboard",
+            "/score-breakdown/",
             f"/wrapped/2026/{self.user.id}/",
+            "Make Wrapped public",
+            "Stop sharing",
+            "So far in 2026",
         ):
-            self.assertNotIn(private, body, private)
-        self.assertIn('content="noindex, nofollow"', body)
-        self.assertIn("card.png", body)
-        self.assertIn("So far in 2026", body)
+            self.assertNotContains(response, private)
+        self.assertIn("no-store", response.headers["Cache-Control"])
 
-    def test_card_is_a_png_and_carries_no_email(self):
+    def test_card_is_a_full_size_png_with_the_headline_metrics(self):
         self.create()
         self.client.logout()
         card = self.client.get(self.share_url() + "card.png")
         self.assertEqual(card["Content-Type"], "image/png")
-        self.assertTrue(card.content.startswith(b"\x89PNG"))
+        with Image.open(BytesIO(card.content)) as image:
+            self.assertEqual((image.format, image.size), ("PNG", (1200, 630)))
+        self.assertEqual(self.client.head(self.share_url() + "card.png").status_code, 200)
+        self.assertEqual(
+            share_card_tiles(self.row),
+            [
+                ("12.5", "Hours learning"),
+                ("900", "Total points"),
+                ("1", "Certificates"),
+                ("#7", "Global rank"),
+            ],
+        )
+        self.assertIn("no-store", card.headers["Cache-Control"])
 
     def test_revoking_ends_the_link_and_resharing_mints_a_new_one(self):
         self.create()
@@ -151,13 +197,6 @@ class WrappedShareTests(TestCase):
         )
         self.client.logout()
         self.assertEqual(self.client.get(url).status_code, 200)
-
-    def test_final_year_drops_the_so_far_label(self):
-        self.stats.is_final = True
-        self.stats.save()
-        self.create()
-        self.client.logout()
-        self.assertNotContains(self.client.get(self.share_url()), "So far in")
 
 
 class WrappedEventSourceTests(TestCase):

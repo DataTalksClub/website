@@ -4,11 +4,6 @@
 {% block document_title %}{{ display_name }}'s DataTalks.Club Wrapped {{ year }}{% endblock %}
 
 {% block metadata %}
-    {% comment %}
-      This page is meant to be shared, so — as on the page it replaces — it
-      carries no robots directive: the share links below are pointless if the
-      destination asks to be left out of the index.
-    {% endcomment %}
     {% canonical_link canonical_url %}
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="DataTalks.Club">
@@ -22,16 +17,13 @@
 
 {% block page_styles %}
       /* ------------------------------------------------------------------ *
-       * One person's Wrapped, design system (issue #179).  The shareable half of
-       * the year in review, and the sibling of courses/wrapped.html: it uses
+       * One person's Wrapped, the sibling of courses/wrapped.html: it uses
        * the same devices in the same order — the title band, the big-number
        * tiles, the dashed course list, and the ink closing band — so the two
        * pages read as one feature.
        *
-       * Nothing about the page's behaviour moved with the design: the
-       * no-activity state, every figure, the two share destinations and the
-       * absent robots directive are exactly what courses/views/wrapped.py
-       * already supplied.
+       * The private and public versions use the same recap and layout.
+       * Only the owner sees the sharing controls.
        * ------------------------------------------------------------------ */
 
       :root {
@@ -169,7 +161,6 @@
           {{ display_name }}'s DataTalks.Club Wrapped {{ year }}
         </h1>
         <p class="wrapped-lede">A year of learning achievements.</p>
-        {% include "courses/_wrapped_finality.html" %}
       {% endif %}
 {% endblock %}
 
@@ -306,9 +297,9 @@
                 <div>
                   <h2 id="share-wrapped-heading">Share your {{ year }} Wrapped</h2>
                   {% if share_url %}
-                    <p>Anyone with this link can see your summary. It never shows your email, rank or points.</p>
+                    <p>Anyone with this link can see your Wrapped. Stop sharing to turn off the link and its preview image.</p>
                   {% else %}
-                    <p>Nothing is public until you choose. A share link shows your pseudonym, hours, homeworks, projects, certificates, courses and events &mdash; not your email, rank or points. You can stop sharing at any time.</p>
+                    <p>Make your Wrapped public to share your display name, hours, points, certificates, global rank, courses and other achievements. You can stop sharing at any time.</p>
                   {% endif %}
                 </div>
               </div>
@@ -330,7 +321,7 @@
                 <div class="wrapped-actions">
                   <form method="post" action="{% url 'wrapped_share_create' year %}">
                     {% csrf_token %}
-                    {% include "core/_button.html" with tag="button" type="submit" label="Create a share link" variant="primary" %}
+                    {% include "core/_button.html" with tag="button" type="submit" label="Make Wrapped public" variant="primary" %}
                   </form>
                 </div>
               {% endif %}

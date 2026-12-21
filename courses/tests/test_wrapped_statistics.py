@@ -4,10 +4,40 @@ These pin the current behaviour so the function can be refactored safely. The
 numbers below are derived by hand from the fixture data created in setUp.
 """
 
-from .wrapped_statistics_base import WrappedStatisticsTestBase
+from courses.models import ProjectSubmission, Submission, UserWrappedStatistics
+from courses.wrapped_statistics.calculator import calculate_wrapped_statistics
+
+from .wrapped_statistics_base import WrappedStatisticsTestBase, in_2025
 
 
 class WrappedPlatformStatisticsTest(WrappedStatisticsTestBase):
+    def test_community_hours_use_documented_median_times_all_submissions_from_2026(self):
+        date = in_2025().replace(year=2026)
+        Submission.objects.filter(student=self.alice).update(submitted_at=date)
+        Submission.objects.filter(student=self.bob).update(
+            submitted_at=date, time_spent_lectures=None, time_spent_homework=None
+        )
+        ProjectSubmission.objects.filter(student=self.alice).update(
+            submitted_at=date, time_spent=15.0
+        )
+        ProjectSubmission.objects.create(
+            project=self.project,
+            student=self.bob,
+            enrollment=self.bob_enrollment,
+            submitted_at=date,
+            time_spent=200.0,
+        )
+
+        snapshot = calculate_wrapped_statistics(year=2026)
+
+        # The median of 5, 15, and 100 capped hours is 15. Apply it to all
+        # four submissions, including the homework with no duration.
+        self.assertEqual(snapshot.total_hours, 60.0)
+        self.assertEqual(
+            UserWrappedStatistics.objects.get(wrapped=snapshot, user=self.alice).total_hours,
+            20.0,
+        )
+
     def test_platform_statistics(self):
         self.assertEqual(self.stats.total_participants, 2)
         self.assertEqual(self.stats.total_enrollments, 2)

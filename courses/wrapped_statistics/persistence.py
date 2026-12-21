@@ -9,6 +9,7 @@ from .activity import (
 )
 from .metrics import (
     build_user_wrapped_stat,
+    estimated_wrapped_total_hours,
     wrapped_course_stats,
     wrapped_leaderboard,
     wrapped_total_hours,
@@ -19,20 +20,18 @@ from .types import UserWrappedStatData, UserWrappedStatsBuildData
 def persist_wrapped_platform_statistics(stats, activity):
     stats.total_participants = len(activity.students_with_activity)
     stats.total_enrollments = activity.enrollments.count()
-    stats.total_hours = wrapped_total_hours(
+    # Keep the published historical method when rebuilding earlier years.
+    total_hours = estimated_wrapped_total_hours if stats.year >= 2026 else wrapped_total_hours
+    stats.total_hours = total_hours(
         activity.homework_submissions,
         activity.project_submissions,
     )
     missing_certificate_url = Q(certificate_url__isnull=True)
     empty_certificate_url = Q(certificate_url="")
     no_certificate_url = missing_certificate_url | empty_certificate_url
-    stats.total_certificates = activity.enrollments.exclude(
-        no_certificate_url
-    ).count()
+    stats.total_certificates = activity.enrollments.exclude(no_certificate_url).count()
     total_score_annotation = Sum("total_score")
-    score_totals = activity.enrollments.aggregate(
-        total_score=total_score_annotation
-    )
+    score_totals = activity.enrollments.aggregate(total_score=total_score_annotation)
     stats.total_points = score_totals["total_score"] or 0
     stats.course_stats = wrapped_course_stats(
         activity.enrollments,
@@ -84,9 +83,7 @@ def build_user_wrapped_stats(data: UserWrappedStatsBuildData):
 
 def replace_user_wrapped_statistics(stats, user_stats_objects):
     UserWrappedStatistics.objects.filter(wrapped=stats).delete()
-    UserWrappedStatistics.objects.bulk_create(
-        user_stats_objects, batch_size=500
-    )
+    UserWrappedStatistics.objects.bulk_create(user_stats_objects, batch_size=500)
 
 
 def persist_wrapped_user_statistics(stats, activity, leaderboard_data):

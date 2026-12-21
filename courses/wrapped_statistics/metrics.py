@@ -1,4 +1,5 @@
 from operator import attrgetter, itemgetter
+from statistics import median
 
 from courses.models.wrapped import UserWrappedStatistics
 
@@ -132,6 +133,24 @@ def wrapped_total_hours(homework_submissions, project_submissions):
         project_hours += capped_hours(time_spent)
 
     return round(homework_hours + project_hours, 1)
+
+
+def estimated_wrapped_total_hours(homework_submissions, project_submissions):
+    """Apply the median documented duration to every submission in the snapshot."""
+    documented_hours = [
+        wrapped_homework_hours(submission)
+        for submission in homework_submissions
+        if submission.time_spent_lectures is not None or submission.time_spent_homework is not None
+    ]
+    documented_hours.extend(
+        capped_hours(submission.time_spent)
+        for submission in project_submissions
+        if submission.time_spent is not None
+    )
+    if not documented_hours:
+        return 0.0
+    submission_count = len(homework_submissions) + len(project_submissions)
+    return round(median(documented_hours) * submission_count, 1)
 
 
 def wrapped_learning_in_public_count(

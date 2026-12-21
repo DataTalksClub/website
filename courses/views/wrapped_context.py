@@ -17,8 +17,10 @@ def _wrapped_course_records(records: list[dict]) -> list[dict]:
         str(record["slug"])
         for record in normalized
         if record.get("slug")
-        and (not record.get("course_slug")
-            or not (record.get("cohort_year") or record.get("cohort_identifier")))
+        and (
+            not record.get("course_slug")
+            or not (record.get("cohort_year") or record.get("cohort_identifier"))
+        )
     }
     cohorts = {
         cohort.slug: cohort
@@ -93,10 +95,7 @@ def wrapped_page_display_name(user, stored_name: str = "") -> str:
         candidate = ""
     if not candidate:
         enrollment = (
-            Enrollment.objects.filter(student=user)
-            .exclude(display_name="")
-            .order_by("-id")
-            .first()
+            Enrollment.objects.filter(student=user).exclude(display_name="").order_by("-id").first()
         )
         if enrollment is not None:
             enrollment_name = enrollment.display_name.strip()
@@ -168,9 +167,7 @@ def current_user_wrapped_context(request, wrapped_stats) -> dict:
         return context
 
     try:
-        user_wrapped = UserWrappedStatistics.objects.get(
-            wrapped=wrapped_stats, user=request.user
-        )
+        user_wrapped = UserWrappedStatistics.objects.get(wrapped=wrapped_stats, user=request.user)
     except UserWrappedStatistics.DoesNotExist:
         return context
 
@@ -201,20 +198,29 @@ def get_user_wrapped_statistics(year: int, user):
         return None
 
     try:
-        return UserWrappedStatistics.objects.get(
-            wrapped=wrapped_stats, user=user
-        )
+        return UserWrappedStatistics.objects.get(wrapped=wrapped_stats, user=user)
     except UserWrappedStatistics.DoesNotExist:
         return None
 
 
 def shareable_user_stats_context(
     user_wrapped: UserWrappedStatistics,
+    *,
+    public: bool = False,
 ) -> dict:
     total_hours = wrapped_hours_label(user_wrapped.total_hours)
+    if public:
+        # A public recap may show the course title and score, but its links
+        # must not identify the member's private enrollment records.
+        courses = [
+            {"title": course.get("title", ""), "score": course.get("score", 0)}
+            for course in user_wrapped.courses
+        ]
+    else:
+        courses = _wrapped_course_records(user_wrapped.courses)
     return {
         "total_points": user_wrapped.total_points,
-        "courses": _wrapped_course_records(user_wrapped.courses),
+        "courses": courses,
         "total_hours": total_hours,
         "homework_count": user_wrapped.homework_count,
         "project_count": user_wrapped.project_count,
@@ -229,7 +235,7 @@ def shareable_user_stats_context(
 
 
 def wrapped_twitter_text(year: int, user_wrapped) -> str:
-    """Post text for a share.  Points and rank are not part of what is shared."""
+    """Post text for the member's public share URL."""
 
     text = f"Check out my @DataTalksClub Wrapped {year}"
     if user_wrapped.total_hours and user_wrapped.total_hours > 0:
@@ -238,10 +244,13 @@ def wrapped_twitter_text(year: int, user_wrapped) -> str:
 
 
 def shareable_user_wrapped_context(
-    year: int, user, user_wrapped
+    year: int,
+    user,
+    user_wrapped,
+    *,
+    public: bool = False,
 ) -> dict:
-    user_stats = shareable_user_stats_context(user_wrapped)
-    twitter_text = wrapped_twitter_text(year, user_wrapped)
+    user_stats = shareable_user_stats_context(user_wrapped, public=public)
     # The viewed member is deliberately absent from the context.  Handing the
     # template a user object is how the address reached the page: `user` is
     # supplied by the auth context processor and the shared shell renders it,
@@ -252,6 +261,6 @@ def shareable_user_wrapped_context(
         "display_name": wrapped_page_display_name(user, user_wrapped.display_name),
         "user_stats": user_stats,
         "user_rank": user_wrapped.rank,
-        "twitter_text": twitter_text,
+        "twitter_text": wrapped_twitter_text(year, user_wrapped),
         "no_activity": False,
     }
