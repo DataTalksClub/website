@@ -55,3 +55,10 @@ ssh contabo-c 'sudo tail /var/log/dtc-website-dead-work-alert.log /var/log/msmtp
 
 The dead rows themselves: `manage.py transactional_dead_deliveries`, or the
 Studio delivery views. A dead delivery is re-sent only on the owner's word.
+
+For a dead bulk Relay batch job (`coursework.deadline_reminder` or
+`coursework.deadline_action`), always check Relay's aggregate batch readback
+(`course_management.relay_campaigns.get_transient_batch(idempotency_key)`, counts
+only, no recipient addresses) before considering any replay: Relay creates the
+entire transient list atomically and may have already accepted and sent the
+batch if an upstream edge timeout cut the client connection after commit.

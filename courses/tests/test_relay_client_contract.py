@@ -184,3 +184,227 @@ class TransientListSubmitTest(TestCase):
         relay_campaigns.get_transient_batch("homework-score:ml:hw1", session=session)
 
         self.assertEqual(session.calls[0][2]["timeout"], relay_campaigns.DEFAULT_TIMEOUT_SECONDS)
+
+    def test_cloudfront_504_recovers_via_batch_readback_without_reposting(self):
+        import json
+        import tempfile
+        from datetime import timedelta
+
+        from community_base.jobs.models import JobIntent
+        from community_base.kernel.context import context_scope
+        from django.utils import timezone
+
+        from core.models import RelayRequestFailure
+        from course_management import relay_campaigns
+
+        members = [
+            {"source_object_key": f"learner-{index}", "email": f"u{index}@example.invalid"}
+            for index in range(4)
+        ]
+        responses = [
+            # 1. POST cut off at 30 s by CloudFront while Relay is still committing.
+            (504, b"<html>504 Gateway Timeout</html>", {"x-cache": "Error from cloudfront"}),
+            # 2. Immediate readback: Relay outer transaction still in flight.
+            (
+                404,
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "validation_error",
+                            "fields": {"idempotency_key": "not_found"},
+                        }
+                    }
+                ).encode(),
+                {},
+            ),
+            # 3. Next readback poll: Relay committed all 4 messages atomically.
+            (
+                200,
+                json.dumps(
+                    {
+                        "idempotency_key": "homework-score:ml:hw1",
+                        "message_count": 4,
+                        "status_counts": {"queued": 3, "skipped": 1},
+                        "skip_reasons": {"global_unsubscribe": 1},
+                        "template_keys": ["homework-score-notification"],
+                        "template_versions": [5],
+                        "pending_count": 3,
+                    }
+                ).encode(),
+                {},
+            ),
+        ]
+        calls: list[tuple[str, str]] = []
+
+        class _GatewayTimeoutSession:
+            def request(self, method, url, **_kwargs):
+                calls.append((method, url))
+                status, body, resp_headers = responses.pop(0)
+
+                class _Resp:
+                    status_code = status
+                    content = body
+                    text = body.decode()
+                    headers = resp_headers
+
+                    @staticmethod
+                    def json():
+                        return json.loads(body.decode())
+
+                return _Resp()
+
+        now = timezone.now()
+        early_expiry = now + timedelta(seconds=20)
+        intent = JobIntent.objects.create(
+            handler="coursework.deadline_reminder",
+            key_hash="cf-504-readback-key",
+            payload={},
+            payload_hash="cf-504-readback-payload",
+            status=JobIntent.Status.RUNNING,
+            attempts=1,
+            available_at=now,
+            lease_token="11111111-1111-1111-1111-111111111111",
+            lease_expires_at=early_expiry,
+        )
+        scratch = Path(__file__).resolve().parents[2] / ".tmp"
+        scratch.mkdir(exist_ok=True)
+        with (
+            tempfile.TemporaryDirectory(dir=scratch) as tmp,
+            patch.object(relay_campaigns, "_sleep", return_value=None) as sleep_mock,
+        ):
+            heartbeat = Path(tmp) / "heartbeat"
+            heartbeat.touch()
+            old_mtime = heartbeat.stat().st_mtime - 60
+            import os
+
+            os.utime(heartbeat, (old_mtime, old_mtime))
+            with (
+                patch("core.worker_healthcheck.HEARTBEAT_FILE", heartbeat),
+                context_scope(job_id=str(intent.id)),
+            ):
+                receipt = self._submit(_GatewayTimeoutSession(), members)
+            self.assertGreater(heartbeat.stat().st_mtime, old_mtime)
+
+        sleep_mock.assert_called_once_with(relay_campaigns.TRANSIENT_READBACK_POLL_SECONDS)
+        # Exactly one POST (no blind retry into our own Contact locks), followed by GET readbacks.
+        self.assertEqual([method for method, _ in calls], ["POST", "GET", "GET"])
+        self.assertEqual(receipt["idempotency_key"], "homework-score:ml:hw1")
+        self.assertEqual(receipt["template_key"], "homework-score-notification")
+        self.assertEqual(receipt["template_version"], 5)
+        self.assertEqual(receipt["created_count"], 4)
+        self.assertEqual(receipt["enqueued_count"], 3)
+        self.assertEqual(receipt["skipped_count"], 1)
+        self.assertEqual(
+            receipt["transient_recipient_list"],
+            {
+                "key": "homework-score-ml-hw1",
+                "name": "Homework score",
+                "member_count": 4,
+                "active_member_count": 4,
+            },
+        )
+        intent.refresh_from_db()
+        assert intent.lease_expires_at is not None
+        self.assertGreater(intent.lease_expires_at, early_expiry)
+        self.assertEqual(RelayRequestFailure.objects.count(), 0)
+
+    def test_relay_statement_timeout_504_is_not_polled_and_records_failure(self):
+        import json
+
+        from core.models import RelayRequestFailure
+        from course_management import relay_campaigns
+
+        body = json.dumps(
+            {
+                "error": {
+                    "code": "database_statement_timeout",
+                    "message": "A database statement exceeded the web statement timeout.",
+                }
+            }
+        ).encode()
+        calls: list[str] = []
+
+        class _StatementTimeoutSession:
+            def request(self, method, _url, **_kwargs):
+                calls.append(method)
+
+                class _Resp:
+                    status_code = 504
+                    content = body
+                    text = body.decode()
+                    headers: dict[str, str] = {}
+
+                    @staticmethod
+                    def json():
+                        return json.loads(body.decode())
+
+                return _Resp()
+
+        with (
+            patch.object(relay_campaigns, "_sleep", return_value=None) as sleep_mock,
+            self.assertRaises(relay_campaigns.RelayTransientCampaignError) as raised,
+        ):
+            self._submit(
+                _StatementTimeoutSession(),
+                [{"source_object_key": "s-1", "email": "u1@example.invalid"}],
+            )
+
+        self.assertEqual(calls, ["POST"])
+        sleep_mock.assert_not_called()
+        self.assertEqual(raised.exception.code, "relay_statement_timeout")
+        failure = RelayRequestFailure.objects.get(idempotency_key="homework-score:ml:hw1")
+        self.assertEqual(failure.status, 504)
+        self.assertEqual(failure.relay_code, "database_statement_timeout")
+
+    def test_external_database_lock_timeout_409_retries_then_succeeds(self):
+        import json
+
+        from core.models import RelayRequestFailure
+        from course_management import relay_campaigns
+
+        lock_body = json.dumps(
+            {
+                "error": {
+                    "code": "database_lock_timeout",
+                    "message": "The request could not acquire a database lock. Please retry.",
+                }
+            }
+        ).encode()
+        not_found = json.dumps(
+            {"error": {"code": "validation_error", "fields": {"idempotency_key": "not_found"}}}
+        ).encode()
+        ok_body = json.dumps({"created_count": 1}).encode()
+        responses = [
+            ("POST", 409, lock_body),
+            ("GET", 404, not_found),
+            ("POST", 202, ok_body),
+        ]
+        seen: list[str] = []
+
+        class _LockThenOkSession:
+            def request(self, method, _url, **_kwargs):
+                expected_method, status, body = responses.pop(0)
+                assert method == expected_method
+                seen.append(method)
+
+                class _Resp:
+                    status_code = status
+                    content = body
+                    text = body.decode()
+                    headers: dict[str, str] = {}
+
+                    @staticmethod
+                    def json():
+                        return json.loads(body.decode())
+
+                return _Resp()
+
+        with patch.object(relay_campaigns, "_sleep", return_value=None):
+            receipt = self._submit(
+                _LockThenOkSession(),
+                [{"source_object_key": "s-1", "email": "u1@example.invalid"}],
+            )
+
+        self.assertEqual(receipt, {"created_count": 1})
+        self.assertEqual(seen, ["POST", "GET", "POST"])
+        self.assertEqual(RelayRequestFailure.objects.count(), 0)

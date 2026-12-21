@@ -669,3 +669,244 @@ class DeadlineReminderAutomationTests(TestCase):
         migration.restore_opening_times(apps, SimpleNamespace(connection=connection))
         project.refresh_from_db()
         self.assertEqual(project.peer_review_opened_at, NOW)
+
+    def test_durable_reminder_job_recovers_after_cloudfront_504_and_serializes_sibling_batches(
+        self,
+    ) -> None:
+        """Regression for 2026-12-21T00:00Z dead coursework.deadline_reminder job.
+
+        Two homeworks in one cohort shared the 23:59:59 deadline (900 and 1,036
+        recipients). CloudFront cut each POST at 30 s (HTTP 504) while Relay's
+        outer transaction held Contact row locks for ~112-124 s, and concurrent
+        worker threads collided on Relay's lock_timeout (HTTP 409) until one
+        intent exhausted its 5 attempts and died with handler_error even though
+        Relay finished sending all 1,036 reminders.
+        """
+        import json
+        import threading
+
+        from community_base.jobs.runner import run_intent
+
+        from core.models import RelayRequestFailure
+        from course_management import relay_campaigns
+
+        hw_a = self.homework()
+        hw_b = Homework.objects.create(
+            course=self.cohort,
+            slug="module3",
+            title="Homework 3",
+            due_date=hw_a.due_date,
+        )
+        self.enroll("learner-1")
+        self.enroll("learner-2")
+        queued = queue_due_reminders()
+        self.assertEqual(queued[DeadlineStage.HOMEWORK], 2)
+
+        intents = list(JobIntent.objects.filter(handler=REMINDER_HANDLER).order_by("id"))
+        self.assertEqual(len(intents), 2)
+
+        state_lock = threading.Lock()
+        relay_tx_in_flight: str | None = None
+        polls_remaining: dict[str, int] = {}
+        committed_counts: dict[str, tuple[str, int]] = {}
+        events_log: list[tuple[str, str]] = []
+
+        class _FakeCloudFrontRelaySession:
+            def request(self, method: str, url: str, **kwargs: Any) -> Any:
+                nonlocal relay_tx_in_flight
+                with state_lock:
+                    if method == "POST" and url.endswith(
+                        "/api/transient-recipient-lists/transactional-send"
+                    ):
+                        body_payload = kwargs["json"]
+                        batch_key = body_payload["idempotency_key"]
+                        events_log.append(("POST", batch_key))
+                        if relay_tx_in_flight is not None:
+                            # Exact Relay DatabaseOutageMiddleware response when two
+                            # cohort batches overlap on Contact row locks.
+                            raw = json.dumps(
+                                {
+                                    "error": {
+                                        "code": "database_lock_timeout",
+                                        "message": (
+                                            "The request could not acquire a database lock. "
+                                            "Please retry."
+                                        ),
+                                    }
+                                }
+                            ).encode()
+                            return SimpleNamespace(
+                                status_code=409,
+                                content=raw,
+                                text=raw.decode(),
+                                headers={},
+                                json=lambda: json.loads(raw.decode()),
+                            )
+                        relay_tx_in_flight = batch_key
+                        polls_remaining[batch_key] = 2
+                        committed_counts[batch_key] = (
+                            body_payload["template_key"],
+                            len(body_payload["members"]),
+                        )
+                        cf_body = b"<html>504 Gateway Timeout</html>"
+                        return SimpleNamespace(
+                            status_code=504,
+                            content=cf_body,
+                            text=cf_body.decode(),
+                            headers={"x-cache": "Error from cloudfront"},
+                            json=lambda: (_ for _ in ()).throw(ValueError("not json")),
+                        )
+
+                    assert method == "GET" and "/api/transient-recipient-lists/batches/" in url
+                    batch_key = url.rsplit("/", 1)[-1]
+                    events_log.append(("GET", batch_key))
+                    remaining = polls_remaining.get(batch_key, 1)
+                    if remaining > 0:
+                        polls_remaining[batch_key] = remaining - 1
+                        if polls_remaining[batch_key] == 0 and relay_tx_in_flight == batch_key:
+                            relay_tx_in_flight = None
+                        not_found = json.dumps(
+                            {
+                                "error": {
+                                    "code": "validation_error",
+                                    "fields": {"idempotency_key": "not_found"},
+                                }
+                            }
+                        ).encode()
+                        return SimpleNamespace(
+                            status_code=404,
+                            content=not_found,
+                            text=not_found.decode(),
+                            headers={},
+                            json=lambda: json.loads(not_found.decode()),
+                        )
+                    template_key, count = committed_counts[batch_key]
+                    ok = json.dumps(
+                        {
+                            "idempotency_key": batch_key,
+                            "message_count": count,
+                            "status_counts": {"sent": count},
+                            "skip_reasons": {},
+                            "template_keys": [template_key],
+                            "template_versions": [5],
+                            "pending_count": 0,
+                        }
+                    ).encode()
+                    return SimpleNamespace(
+                        status_code=200,
+                        content=ok,
+                        text=ok.decode(),
+                        headers={},
+                        json=lambda: json.loads(ok.decode()),
+                    )
+
+        fake_session = _FakeCloudFrontRelaySession()
+        with (
+            self.settings(
+                COMMUNITY_BASE={
+                    **settings.COMMUNITY_BASE,
+                    "COURSEWORK_DEADLINE_START_AT": "2026-12-10T00:00:00Z",
+                    "RELAY_BASE_URL": "https://relay.example.invalid",
+                    "RELAY_API_KEY": "test-key",
+                }
+            ),
+            patch(
+                "course_management.relay_campaigns.requests.request",
+                side_effect=fake_session.request,
+            ),
+            patch.object(relay_campaigns, "_sleep", return_value=None),
+        ):
+            # 1. Verify two concurrent threads calling submit_transient_list never overlap on Relay:
+            # Thread B's POST waits until Thread A's post-504 readback confirms commit.
+            errors: list[BaseException] = []
+
+            def _submit_in_thread(idx: int) -> None:
+                try:
+                    relay_campaigns.submit_transient_list(
+                        list_key=f"thread-batch-{idx}",
+                        name=f"Thread batch {idx}",
+                        template_key="deadline-reminder",
+                        idempotency_key=f"thread-batch-{idx}",
+                        members=[
+                            {"source_object_key": "learner-1", "email": "l1@example.test"},
+                            {"source_object_key": "learner-2", "email": "l2@example.test"},
+                        ],
+                    )
+                except BaseException as exc:
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=_submit_in_thread, args=(1,))
+            t2 = threading.Thread(target=_submit_in_thread, args=(2,))
+            t1.start()
+            t2.start()
+            t1.join(timeout=5)
+            t2.join(timeout=5)
+            self.assertEqual(errors, [])
+
+            # 2. Verify both durable coursework.deadline_reminder jobs succeed on Attempt 1
+            # through run_intent when CloudFront cuts each POST with HTTP 504.
+            for intent in intents:
+                outcome = run_intent(intent.id)
+                self.assertEqual(outcome, "succeeded")
+                intent.refresh_from_db()
+                self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+                self.assertEqual(intent.attempts, 1)
+                self.assertEqual(intent.last_error, "")
+
+        self.assertEqual(RelayRequestFailure.objects.count(), 0)
+        self.assertIn(hw_b.slug, "module3")
+
+    def test_unrecovered_cloudfront_504_stamps_specific_job_error_code(self) -> None:
+        from community_base.jobs.runner import run_intent
+
+        from core.models import RelayRequestFailure
+        from course_management import relay_campaigns
+
+        self.homework()
+        self.enroll("pending")
+        intent = self.queue(DeadlineStage.HOMEWORK)
+
+        class _AlwaysDroppedAtEdgeSession:
+            def request(self, method: str, _url: str, **_kwargs: Any) -> Any:
+                if method == "POST":
+                    cf_body = b"<html>504 Gateway Timeout</html>"
+                    return SimpleNamespace(
+                        status_code=504,
+                        content=cf_body,
+                        text=cf_body.decode(),
+                        headers={"x-cache": "Error from cloudfront"},
+                        json=lambda: (_ for _ in ()).throw(ValueError("not json")),
+                    )
+                return SimpleNamespace(
+                    status_code=404,
+                    content=b'{"error":{"code":"validation_error"}}',
+                    text='{"error":{"code":"validation_error"}}',
+                    headers={},
+                    json=lambda: {"error": {"code": "validation_error"}},
+                )
+
+        with (
+            self.settings(
+                COMMUNITY_BASE={
+                    **settings.COMMUNITY_BASE,
+                    "COURSEWORK_DEADLINE_START_AT": "2026-12-10T00:00:00Z",
+                    "RELAY_BASE_URL": "https://relay.example.invalid",
+                    "RELAY_API_KEY": "test-key",
+                }
+            ),
+            patch(
+                "course_management.relay_campaigns.requests.request",
+                side_effect=_AlwaysDroppedAtEdgeSession().request,
+            ),
+            patch.object(relay_campaigns, "_sleep", return_value=None),
+        ):
+            outcome = run_intent(intent.id)
+
+        self.assertEqual(outcome, "failed")
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+        self.assertEqual(intent.last_error, "relay_gateway_timeout")
+        self.assertEqual(RelayRequestFailure.objects.count(), 1)
+        failure = RelayRequestFailure.objects.get()
+        self.assertEqual(failure.status, 504)
+        self.assertIn("Error from cloudfront", failure.detail)
