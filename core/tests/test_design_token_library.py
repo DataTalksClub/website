@@ -108,7 +108,6 @@ RAW_FONT_SIZES: dict[str, int] = {
     "courses/templates/courses/registration_resend_status.html": 1,
     "courses/templates/courses/shared_lesson.html": 3,
     "courses/templates/courses/shared_module.html": 7,
-    "courses/templates/courses/shared_wrapped.html": 4,
     "courses/templates/courses/unit.html": 2,
     "courses/templates/courses/user_wrapped.html": 6,
     "courses/templates/courses/wrapped.html": 5,

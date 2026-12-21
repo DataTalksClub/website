@@ -195,39 +195,35 @@ class WorkerSettingsTests(SimpleTestCase):
             python = directory / "python"
             python.write_text(
                 '#!/bin/sh\nprintf "%s\\n" "$*" >> "$WORKER_TEST_OUTPUT"\n'
-                'case "$*" in *"manage.py web_bootstrap"*) exit "$BOOTSTRAP_EXIT";;'
-                ' *"manage.py sync_relay_schedules"*) exit "$SYNC_EXIT";;'
-                ' *"manage.py import_mail_templates"*) exit "$IMPORT_EXIT";; esac\n'
+                'case "$*" in *"manage.py web_bootstrap"*) exit "$BOOTSTRAP_EXIT";; esac\n'
                 "exit 0\n"
             )
             python.chmod(0o755)
             gunicorn = directory / "gunicorn"
             gunicorn.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$WORKER_TEST_OUTPUT"\nexit 9\n')
             gunicorn.chmod(0o755)
-            release = [
-                "manage.py web_bootstrap --noinput",
-                "manage.py sync_relay_schedules",
-                "manage.py import_mail_templates",
-            ]
+            bootstrap = "manage.py web_bootstrap --noinput"
+            # The Relay syncs run in the background beside Gunicorn, so their
+            # order relative to the server is not fixed; core.tests.
+            # test_post_start_sync covers their sequencing and failures.
+            post_start_sync = "-m core.post_start_sync"
             gunicorn_command = "website.wsgi:application "
-            for mode, exits, expected_exit, expected_commands in (
-                ("web-migrate", ("0", "0", "0"), 9, [*release, gunicorn_command]),
-                ("web-migrate", ("21", "0", "0"), 21, release[:1]),
-                ("web-migrate", ("0", "22", "0"), 9, [*release, gunicorn_command]),
-                ("web-migrate", ("0", "0", "23"), 9, [*release, gunicorn_command]),
-                ("web", ("0", "0", "0"), 9, [gunicorn_command]),
+            for mode, bootstrap_exit, expected_exit, expected_commands in (
+                ("web-migrate", "0", 9, [bootstrap, post_start_sync, gunicorn_command]),
+                ("web-migrate", "21", 21, [bootstrap]),
+                ("web", "0", 9, [gunicorn_command]),
             ):
-                with self.subTest(mode=mode, exits=exits):
+                with self.subTest(mode=mode, bootstrap_exit=bootstrap_exit):
                     output.write_text("")
+                    # The captured pipes stay open until the background sync
+                    # exits too, so every command has been recorded on return.
                     result = subprocess.run(
                         ["/bin/sh", str(root / "entrypoint.sh"), mode],
                         env={
                             **os.environ,
                             "PATH": str(directory),
                             "WORKER_TEST_OUTPUT": str(output),
-                            "BOOTSTRAP_EXIT": exits[0],
-                            "SYNC_EXIT": exits[1],
-                            "IMPORT_EXIT": exits[2],
+                            "BOOTSTRAP_EXIT": bootstrap_exit,
                         },
                         capture_output=True,
                         text=True,
@@ -235,13 +231,14 @@ class WorkerSettingsTests(SimpleTestCase):
                     )
                     self.assertEqual(result.returncode, expected_exit, result.stderr)
                     commands = output.read_text().splitlines()
-                    self.assertEqual(len(commands), len(expected_commands))
-                    for actual, expected in zip(commands, expected_commands, strict=True):
-                        self.assertTrue(actual.startswith(expected), actual)
-                    if exits[1] != "0":
-                        self.assertIn("Relay schedule sync failed", result.stderr)
-                    if exits[2] != "0":
-                        self.assertIn("Relay mail-template import failed", result.stderr)
+                    self.assertEqual(len(commands), len(expected_commands), commands)
+                    self.assertTrue(commands[0].startswith(expected_commands[0]), commands)
+                    for expected in expected_commands[1:]:
+                        self.assertEqual(
+                            sum(command.startswith(expected) for command in commands[1:]),
+                            1,
+                            commands,
+                        )
 
     def test_entrypoint_preserves_other_worker_environments_and_executes_worker(self):
         root = Path(__file__).resolve().parents[2]
