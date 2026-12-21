@@ -37,6 +37,17 @@ PROGRAMS = ("ai-engineering", "agentic-engineering")
 PAGE_OBJECT = re.compile(rb"/Type\s*/Page(?![s])")
 
 
+def _link_path(program: str, lang: str) -> str:
+    """The emailed syllabus link, as the path and query a test client asks for."""
+
+    from urllib.parse import urlsplit
+
+    from academy import signups
+
+    link = urlsplit(signups.syllabus_link(program, lang))
+    return f"{link.path}?{link.query}"
+
+
 def pages_of(body: bytes) -> int:
     return len(PAGE_OBJECT.findall(body))
 
@@ -439,6 +450,63 @@ class OverviewPdfViewTests(TestCase):
         self.assertNotIn("X-Robots-Tag", error)
 
 
+class SuppliedFileTests(TestCase):
+    """A finished PDF in the content repository replaces the drawn one."""
+
+    FILE = b"%PDF-1.7\n% a finished Academy document\n%%EOF\n"
+
+    def publish(self, *names: str) -> None:
+        from academy import views as academy_views
+
+        tree = fixture.academy_tree()
+        for name in names:
+            tree[f"images/academy/documents/{name}"] = self.FILE
+        _clear_academy()
+        fixture.publish(tree)
+        academy_views._clear_overview_cache()
+
+    def test_nothing_supplied_draws_both_files(self) -> None:
+        from academy import supplied
+
+        self.publish()
+        self.assertIsNone(supplied.pdf("ai-engineering", supplied.SYLLABUS, "en"))
+        self.assertIsNone(supplied.pdf("ai-engineering", supplied.OVERVIEW, "en"))
+        drawn = self.client.get("/academy/ai-engineering/overview.pdf")
+        self.assertEqual(drawn.status_code, 200)
+        self.assertNotEqual(drawn.content, self.FILE)
+
+    def test_a_supplied_syllabus_is_the_emailed_file_in_its_language_only(self) -> None:
+        from academy import supplied
+
+        self.publish("ai-engineering-syllabus-en.pdf")
+        self.assertEqual(supplied.pdf("ai-engineering", supplied.SYLLABUS, "en"), self.FILE)
+        self.assertIsNone(supplied.pdf("ai-engineering", supplied.SYLLABUS, "de"))
+        self.assertIsNone(supplied.pdf("agentic-engineering", supplied.SYLLABUS, "en"))
+        english = self.client.get(_link_path("ai-engineering", "en"))
+        self.assertEqual(english.status_code, 200)
+        self.assertEqual(english.content, self.FILE)
+        self.assertEqual(english["X-Robots-Tag"], "noindex, nofollow")
+        german = self.client.get(_link_path("ai-engineering", "de"))
+        self.assertEqual(german.status_code, 200)
+        self.assertTrue(german.content.startswith(b"%PDF"))
+        self.assertNotEqual(german.content, self.FILE)
+        # No page names the file, and the public overview is still drawn.
+        body = self.client.get("/academy/ai-engineering/").content.decode()
+        self.assertNotIn("ai-engineering-syllabus-en.pdf", body)
+        self.assertNotEqual(
+            self.client.get("/academy/ai-engineering/overview.pdf").content, self.FILE
+        )
+
+    def test_a_supplied_overview_is_the_public_file(self) -> None:
+        self.publish("ai-engineering-overview-en.pdf")
+        response = self.client.get("/academy/ai-engineering/overview.pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, self.FILE)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        german = self.client.get("/academy/ai-engineering/overview-de.pdf")
+        self.assertNotEqual(german.content, self.FILE)
+
+
 class DownloadLinkTests(TestCase):
     def setUp(self) -> None:
         _clear_academy()
@@ -465,6 +533,25 @@ class DownloadLinkTests(TestCase):
                 self.assertIn('type="radio" name="lang" value="en" checked>', form)
                 self.assertIn('type="radio" name="lang" value="de">', form)
                 self.assertIn('type="email" name="email" required', form)
+                # The questionnaire: the name, then one required select per question.
+                copy = self.shared["downloads"]["syllabus_form"]["en"]
+                self.assertIn('type="text" name="name" required', form)
+                self.assertIn(copy["name_label"], form)
+                for question in copy["questions"]:
+                    key = question["key"]
+                    self.assertIn(f'name="{key}" required data-answer="{key}"', form)
+                    self.assertIn(question["label"], form)
+                    self.assertIn(question["error"], form)
+                    for option in question["options"]:
+                        self.assertIn(f'<option value="{option["value"]}">', form)
+                self.assertLess(form.index('name="name"'), form.index('name="email"'))
+                self.assertLess(
+                    form.index('name="email"'), form.index('name="programming_experience"')
+                )
+                self.assertLess(
+                    form.index('name="programming_experience"'),
+                    form.index('name="work_situation"'),
+                )
                 self.assertIn(self.shared["downloads"]["syllabus_form"]["en"]["button"], form)
                 self.assertIn('href="/academy/privacy/"', form)
                 self.assertIn(self.shared["downloads"]["syllabus_form"]["en"]["micro"], form)

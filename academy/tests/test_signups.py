@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -25,6 +26,20 @@ from core.runtime_config import get_bool_setting
 
 ORIGIN = "http://testserver"
 READER = "Reader@Example.invalid"
+
+
+def syllabus_request(program: str, lang: str, *, email: str = READER, **changes) -> dict:
+    """The syllabus form's post: the address, the PDF's language, the name and
+    the questionnaire."""
+
+    return {
+        "email": email,
+        "source": f"syllabus-{program}",
+        "lang": lang,
+        "name": "Synthetic Reader",
+        "answers": dict(fixture.SYLLABUS_ANSWERS),
+        **changes,
+    }
 
 
 def _clear_academy() -> None:
@@ -199,11 +214,15 @@ class WaitlistTests(SignupTestCase):
 
 class SyllabusTests(SignupTestCase):
     def test_the_syllabus_is_sent_only_after_confirmation_and_the_link_works(self) -> None:
-        self.signup({"email": READER, "source": "syllabus-agentic-engineering", "lang": "de"})
+        response = self.signup(syllabus_request("agentic-engineering", "de"))
+        self.assertEqual(response.status_code, 200)
         row = AcademySignup.objects.get()
         self.assertEqual(
             (row.kind, row.program, row.pdf_lang), ("syllabus", "agentic-engineering", "de")
         )
+        # The questionnaire is stored with the request.
+        self.assertEqual(row.name, "Synthetic Reader")
+        self.assertEqual(row.answers, fixture.SYLLABUS_ANSWERS)
         self.assertFalse(self.deliveries(signups.SYLLABUS_PURPOSE).exists())
         token = self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).get())
         self.assertEqual(self.confirm(token).json()["back"], "/academy/agentic-engineering/")
@@ -231,7 +250,7 @@ class SyllabusTests(SignupTestCase):
             self.assertEqual(self.client.get(f"{link.path}?{link.query}").status_code, 410)
 
     def test_asking_again_after_confirming_needs_a_new_confirmation(self) -> None:
-        body = {"email": READER, "source": "syllabus-ai-engineering", "lang": "en"}
+        body = syllabus_request("ai-engineering", "en")
         self.signup(body)
         self.confirm(self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).get()))
         later = timezone.now() + timedelta(minutes=2)
@@ -240,6 +259,68 @@ class SyllabusTests(SignupTestCase):
             self.assertEqual(self.deliveries(signups.SYLLABUS_PURPOSE).count(), 1)
             self.confirm(self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).last()))
         self.assertEqual(self.deliveries(signups.SYLLABUS_PURPOSE).count(), 2)
+
+    def test_every_questionnaire_field_is_required(self) -> None:
+        answers = fixture.SYLLABUS_ANSWERS
+        cases = {
+            "no name": ("missing_name", {"name": "  "}),
+            "no answers": ("invalid_answers", {"answers": None}),
+            "one answer missing": (
+                "invalid_answers",
+                {"answers": {"programming_experience": answers["programming_experience"]}},
+            ),
+            "an answer the form never offered": (
+                "invalid_answers",
+                {"answers": {**answers, "work_situation": "retired"}},
+            ),
+            "an empty answer": ("invalid_answers", {"answers": {**answers, "work_situation": ""}}),
+        }
+        for label, (error, changes) in cases.items():
+            with self.subTest(label):
+                response = self.signup(syllabus_request("ai-engineering", "en", **changes))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"ok": False, "error": error})
+        self.assertFalse(AcademySignup.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
+
+    def test_only_the_offered_questions_are_stored(self) -> None:
+        body = syllabus_request("ai-engineering", "en")
+        body["answers"]["payment_plan"] = "Self-funded"
+        self.assertEqual(self.signup(body).status_code, 200)
+        self.assertEqual(AcademySignup.objects.get().answers, fixture.SYLLABUS_ANSWERS)
+
+    def test_asking_again_updates_the_answers(self) -> None:
+        self.signup(syllabus_request("ai-engineering", "en"))
+        changed = {**fixture.SYLLABUS_ANSWERS, "work_situation": "employed"}
+        self.signup(syllabus_request("ai-engineering", "en", answers=changed))
+        row = AcademySignup.objects.get()
+        self.assertEqual((row.submissions, row.answers), (2, changed))
+
+    def test_a_form_without_a_questionnaire_asks_for_the_address_only(self) -> None:
+        shared = copy.deepcopy(fixture.SHARED)
+        for form in shared["downloads"]["syllabus_form"].values():
+            for key in ("name_label", "name_placeholder", "name_error", "questions"):
+                del form[key]
+        _clear_academy()
+        fixture.publish(fixture.academy_tree(shared=shared))
+        response = self.signup({"email": READER, "source": "syllabus-ai-engineering", "lang": "en"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(AcademySignup.objects.get().answers, {})
+
+    def test_a_supplied_file_is_sent_in_place_of_the_drawn_one(self) -> None:
+        self.signup(syllabus_request("ai-engineering", "en"))
+        self.confirm(self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).get()))
+        delivery = self.deliveries(signups.SYLLABUS_PURPOSE).get()
+        link = urlsplit(delivery.context_data["syllabus_url"])
+        supplied_file = b"%PDF-1.7 the finished syllabus"
+        with mock.patch("academy.api.supplied.pdf", return_value=supplied_file) as supplied_pdf:
+            response = self.client.get(f"{link.path}?{link.query}")
+        supplied_pdf.assert_called_once_with("ai-engineering", "syllabus", "en")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, supplied_file)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
+        self.assertIn("no-store", response["Cache-Control"])
 
 
 class RecordingTests(SignupTestCase):
@@ -477,11 +558,9 @@ class QueryBudgetAndUpsertRegressionTests(SignupTestCase):
 
             # 7. Syllabus confirm (first click): confirm CTE + mail CTE = 2 SQL on PG16.
             self.signup(
-                {
-                    "email": "SyllabusBudget@Example.invalid",
-                    "source": "syllabus-agentic-engineering",
-                    "lang": "de",
-                }
+                syllabus_request(
+                    "agentic-engineering", "de", email="SyllabusBudget@Example.invalid"
+                )
             )
             syl_delivery = (
                 self.deliveries(signups.CONFIRM_PURPOSE)

@@ -36,6 +36,18 @@ def _both(en: str, de: str) -> dict[str, str]:
     return {"en": en, "de": de}
 
 
+#: The syllabus form's questionnaire: each question's key and offered values.
+SYLLABUS_QUESTIONS: dict[str, tuple[str, ...]] = {
+    "programming_experience": ("under-2-years", "2-to-5-years", "over-5-years"),
+    "work_situation": ("employed", "notice-period", "between-jobs", "freelancing", "other"),
+}
+#: A complete questionnaire, as the form posts it with a syllabus request.
+SYLLABUS_ANSWERS: dict[str, str] = {
+    "programming_experience": "2-to-5-years",
+    "work_situation": "notice-period",
+}
+
+
 SHARED: dict[str, Any] = {
     "brand": "Synthetic Academy",
     "contact_email": CONTACT,
@@ -164,6 +176,19 @@ SHARED: dict[str, Any] = {
                 "text": f"Synthetic syllabus form text {language}.",
                 "language_label": f"Synthetic language {language}",
                 "languages": _choice("en", "de"),
+                "name_label": f"Synthetic syllabus name {language}",
+                "name_placeholder": f"Synthetic syllabus name placeholder {language}",
+                "name_error": f"Synthetic syllabus name error {language}.",
+                "questions": [
+                    {
+                        "key": key,
+                        "label": f"Synthetic syllabus question {key} {language}",
+                        "placeholder": f"Synthetic syllabus choose {key} {language}",
+                        "error": f"Synthetic syllabus question error {key} {language}.",
+                        "options": _choice(*values),
+                    }
+                    for key, values in SYLLABUS_QUESTIONS.items()
+                ],
                 "email_label": f"Synthetic syllabus email {language}",
                 "email_placeholder": f"you-{language}@example.invalid",
                 "email_error": f"Synthetic syllabus email error {language}.",

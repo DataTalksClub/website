@@ -2,12 +2,16 @@
 {% comment %}
   "Send me the syllabus": the full week-by-week syllabus comes by email only,
   so this form sits beside the weeks, which stay on the page.  It asks for the
-  email address and the language of the PDF (English first), shows the privacy
-  line, and nothing else.  academy.js posts it to the site's /academy/api/signup
-  endpoint with source "syllabus-<program>" (academy.signups stores the request
-  under that source, apart from the waitlist), the email and the chosen
-  language as lang.  The confirmation link and the delivery follow the
-  recording form's double opt-in: nobody is mailed before confirming.
+  language of the PDF (English first), the reader's name, the email address
+  and the form's short questionnaire (form.questions: one select per question,
+  every one required), and shows the privacy line.  academy.js posts it to the
+  site's /academy/api/signup endpoint with source "syllabus-<program>"
+  (academy.signups stores the request under that source, apart from the
+  waitlist), the email, the name, the chosen language as lang and the
+  questionnaire as answers.  The confirmation link and the delivery follow the
+  recording form's double opt-in: nobody is mailed before confirming.  A form
+  whose copy carries no questionnaire asks for the language and the address
+  only.
 
   The card starts with its fields and closes on the full-width submit; the
   confirmation warning appears with the result, once the reader has submitted.
@@ -42,11 +46,30 @@
           {% endfor %}
         </div>
       </fieldset>
+      {% if form.questions %}
+        <div class="field">
+          <label class="field-label" for="{{ form_id }}-name">{{ form.name_label }}</label>
+          <input class="field-input" id="{{ form_id }}-name" type="text" name="name" required autocomplete="name" maxlength="60" placeholder="{{ form.name_placeholder }}" aria-describedby="{{ form_id }}-name-err">
+          <p class="a11y-error" id="{{ form_id }}-name-err" data-error="name" hidden>{{ form.name_error }}</p>
+        </div>
+      {% endif %}
       <div class="field">
         <label class="field-label" for="{{ form_id }}-email">{{ form.email_label }}</label>
         <input class="field-input" id="{{ form_id }}-email" type="email" name="email" required autocomplete="email" inputmode="email" placeholder="{{ form.email_placeholder }}" aria-describedby="{{ form_id }}-email-err {{ form_id }}-email-micro">
         <p class="a11y-error" id="{{ form_id }}-email-err" data-error="invalid" hidden>{{ form.email_error }}</p>
       </div>
+      {% for question in form.questions %}
+        <div class="field">
+          <label class="field-label" for="{{ form_id }}-{{ question.key }}">{{ question.label }}</label>
+          <select class="field-input" id="{{ form_id }}-{{ question.key }}" name="{{ question.key }}" required data-answer="{{ question.key }}" aria-describedby="{{ form_id }}-{{ question.key }}-err">
+            <option value="" selected disabled>{{ question.placeholder }}</option>
+            {% for option in question.options %}
+              <option value="{{ option.value }}">{{ option.label }}</option>
+            {% endfor %}
+          </select>
+          <p class="a11y-error" id="{{ form_id }}-{{ question.key }}-err" data-error="answer" hidden>{{ question.error }}</p>
+        </div>
+      {% endfor %}
     </div>
     <div class="newsletter-honeypot" aria-hidden="true">
       <input type="text" name="website" tabindex="-1" autocomplete="off">

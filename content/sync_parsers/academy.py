@@ -106,10 +106,26 @@ WEEK = {"week": "int", "title": LOCALIZED, "produce": LOCALIZED}
 #: A choice group's options: the value the backend reads and its label.
 CHOICES = [{"value": "key", "label": "text"}]
 #: The "send me the syllabus" form, the same shape in both languages.  The
-#: address is the only field; the language choice says which PDF is sent.
+#: language choice says which PDF is sent.  ``questions`` is the short
+#: questionnaire in front of the detailed syllabus: when the copy carries it,
+#: the form also asks for the reader's name and one answer per question, all
+#: required (``academy.signups`` refuses a request without them).  A question's
+#: ``key`` and its options' ``value`` are what is stored, so they are the same
+#: in both languages.
+SYLLABUS_QUESTION = {
+    "key": "key",
+    "label": "text",
+    "placeholder": "text",
+    "error": "text",
+    "options": CHOICES,
+}
 SYLLABUS_FORM = {
     "heading": "text",
     "text": "text",
+    "name_label": Optional("text"),
+    "name_placeholder": Optional("text"),
+    "name_error": Optional("text"),
+    "questions": Optional([SYLLABUS_QUESTION]),
     "language_label": "text",
     "languages": CHOICES,
     "email_label": "text",
@@ -534,9 +550,12 @@ SHARED = {
     # ``produce_label`` is no longer drawn (each module's outcome reads on
     # its own under the title); still accepted until the content drops it.
     # ``week_label`` is the word in front of each syllabus row's week number.
+    # ``paragraphs`` is a longer introduction under the heading's own line,
+    # for a syllabus text of more than one sentence.
     "syllabus": {
         "heading": "text",
         "intro": "text",
+        "paragraphs": Optional(["text"]),
         "week_label": Optional("text"),
         "produce_label": Optional("text"),
     },

@@ -105,7 +105,7 @@ keeps the editorial pages publicly cacheable and indexable; every response is
 address on a program's waitlist, a program's syllabus, or a session's
 recording) and validates every value against the synced copy: the published
 programs, the sessions page's sessions, the forms' own payment and status
-options.  Every request is a **double opt-in**: the confirmation email
+options, the syllabus form's questionnaire.  Every request is a **double opt-in**: the confirmation email
 (`academy-signup-confirm`) is the only mail an unconfirmed address ever gets.
 The link opens `/academy/confirm/?token=...`, whose script posts the token back;
 the token is stored only as its SHA-256 digest and works for 7 days.  A confirmed
@@ -222,6 +222,35 @@ The form that asks for it (`academy/_syllabus_form.html`) posts `source
 syllabus-<program>` and the chosen `lang`; the request is its own row (it joins
 neither the waitlist nor the newsletter) and the PDF is mailed only after the
 address is confirmed. `/academy/confirm/` stays `noindex`.
+
+**The questionnaire.** The form's copy (`downloads.syllabus_form.<lang>` in
+`academy/shared.yaml`) carries `name_label`, `name_placeholder`, `name_error`
+and `questions`: a list of `{key, label, placeholder, error, options}`, each
+option a `{value, label}`. The form then asks for the name and draws one
+select per question, and `academy.signups` refuses a syllabus request without
+a name (`missing_name`) or without an offered value for every question
+(`invalid_answers`). The name is stored in `AcademySignup.name` and the
+answers in `AcademySignup.answers` by question key, e.g.
+`{"programming_experience": "2-to-5-years", "work_situation": "notice-period"}`.
+Keys and values are stored as written, so keep them the same in both
+languages and do not rename them once requests exist. To add, drop or reword a
+question, edit that list; no code changes. A form without `questions` asks for
+the language and the address only.
+
+**A finished PDF instead of the drawn one.** Commit the file to the content
+repository under `images/academy/documents/`:
+
+| File | Replaces |
+| --- | --- |
+| `<program>-syllabus-en.pdf`, `<program>-syllabus-de.pdf` | the detailed syllabus behind the emailed signed link |
+| `<program>-overview-en.pdf`, `<program>-overview-de.pdf` | the public short PDF at `/academy/<program>/overview.pdf` / `overview-de.pdf` |
+
+The next content sync publishes it and the same addresses serve it
+(`academy/supplied.py`); a language without a file keeps its drawn PDF, and
+removing the file brings the drawn one back. No page links the syllabus file,
+but it is an ordinary Academy media document in a public repository, so its
+`/images/academy/documents/...` address answers to anyone who knows it: the
+form is a lead form, not access control.
 
 ## The switch from Astro (done 2026-11-17)
 

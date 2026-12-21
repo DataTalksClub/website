@@ -385,13 +385,16 @@
   });
 
   /* 5. The syllabus by email (source "syllabus-<program>").  The weeks stay on
-        the page; the form posts the address and the chosen language of the PDF,
-        stored as lang, and the full syllabus is mailed once the address is
-        confirmed. */
+        the page; the form posts the address, the chosen language of the PDF
+        (stored as lang) and, when the form carries its questionnaire, the
+        name and one answer per question (answers, by the question's key), all
+        required.  The full syllabus is mailed once the address is confirmed. */
   all('[data-academy-syllabus]').forEach(function (card) {
     var api = card.dataset.api || '';
     var form = one('form', card);
     var email = one('input[name="email"]', form);
+    var nameInput = one('input[name="name"]', form);
+    var questions = all('select[data-answer]', form);
     var honeypot = one('input[name="website"]', form);
     var button = one('button[type="submit"]', form);
     var invalidError = one('[data-error="invalid"]', form);
@@ -399,24 +402,59 @@
     var success = one('[data-success]', card);
     button.disabled = false;
 
+    /* Mark one required field as filled or missing; its error line is the
+       field's own. */
+    function mark(control, ok) {
+      var error = one('[data-error]', control.parentNode);
+      if (error) {
+        error.hidden = ok;
+      }
+      if (ok) {
+        control.removeAttribute('aria-invalid');
+      } else {
+        control.setAttribute('aria-invalid', 'true');
+      }
+      return ok;
+    }
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       failedError.hidden = true;
       var address = email.value.trim();
       email.value = address;
-      if (!email.checkValidity() || !EMAIL_RE.test(address)) {
-        invalidError.hidden = false;
-        email.setAttribute('aria-invalid', 'true');
-        email.focus();
+      var firstMissing = null;
+      if (nameInput) {
+        nameInput.value = nameInput.value.trim();
+        if (!mark(nameInput, !!nameInput.value)) {
+          firstMissing = nameInput;
+        }
+      }
+      if (!mark(email, email.checkValidity() && EMAIL_RE.test(address))) {
+        firstMissing = firstMissing || email;
+      }
+      var answers = {};
+      questions.forEach(function (select) {
+        if (mark(select, !!select.value)) {
+          answers[select.dataset.answer] = select.value;
+        } else {
+          firstMissing = firstMissing || select;
+        }
+      });
+      if (firstMissing) {
+        firstMissing.focus();
         return;
       }
-      invalidError.hidden = true;
-      email.removeAttribute('aria-invalid');
       busy(button, true);
       var body = assign(
         { source: card.dataset.source, email: address, lang: checked(form, 'lang') },
         utm()
       );
+      if (nameInput) {
+        body.name = nameInput.value;
+      }
+      if (questions.length) {
+        body.answers = answers;
+      }
       assign(body, {
         referrer: referrer(),
         page: pagePath(),
@@ -443,6 +481,22 @@
         email.removeAttribute('aria-invalid');
         invalidError.hidden = true;
       }
+    });
+
+    if (nameInput) {
+      nameInput.addEventListener('input', function () {
+        if (nameInput.getAttribute('aria-invalid') && nameInput.value.trim()) {
+          mark(nameInput, true);
+        }
+      });
+    }
+
+    questions.forEach(function (select) {
+      select.addEventListener('change', function () {
+        if (select.value) {
+          mark(select, true);
+        }
+      });
     });
   });
 

@@ -36,7 +36,7 @@ from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.middleware import mark_cookie_independent
 from core.ttl_cache import TieredTTLCache
 
-from . import documents, presentation
+from . import documents, presentation, supplied
 from .calendars import calendar_for
 
 ACADEMY_ROOT = presentation.ACADEMY_ROOT
@@ -167,7 +167,7 @@ def _build_overview_entry(name: str, filename: str, lang: str) -> _OverviewEntry
     if record is None or record.get("layout") != "program":
         raise Http404
     shared = _shared_or_404()
-    body = documents.overview(record, shared, lang)
+    body = supplied.pdf(name, supplied.OVERVIEW, lang) or documents.overview(record, shared, lang)
     return _OverviewEntry(
         body=body,
         etag=_etag(body),

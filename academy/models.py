@@ -39,7 +39,8 @@ class AcademySignup(models.Model):
     academy_optin = models.BooleanField(default=False)
     #: The language of the syllabus PDF asked for (``en`` or ``de``).
     pdf_lang = models.CharField(max_length=2, blank=True, default="")
-    #: The waitlist's optional quick-question answers, short strings by key.
+    #: The waitlist's optional quick-question answers and the syllabus form's
+    #: required questionnaire answers, short strings by key.
     answers = models.JSONField(default=dict, blank=True)
     #: First-touch and latest campaign parameters, referrer, page and a
     #: derived source label; never an IP address or a user agent.

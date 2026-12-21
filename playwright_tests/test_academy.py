@@ -339,3 +339,61 @@ def test_the_qr_form_reaches_the_real_endpoint(page: Page, academy) -> None:
     expect(form.get_by_role("heading", name="Synthetic materials success.")).to_be_visible()
     row = AcademySignup.objects.get()
     assert (row.kind, row.session, row.confirmed_at) == ("recording", "session-1", None)
+
+
+@pytest.mark.parametrize(("viewport", "suffix"), VIEWPORTS)
+def test_the_syllabus_form_asks_its_questionnaire(
+    page: Page, academy, viewport: dict[str, int], suffix: str
+) -> None:
+    """Name, address and both questions are required; the real endpoint stores them."""
+
+    from academy.models import AcademySignup
+
+    page.set_viewport_size(viewport)
+    page.route("**/academy/api/pageview", lambda route: route.fulfill(json={"ok": True}))
+    page.goto(f"{academy.url}/academy/ai-engineering/")
+    card = page.locator("#syllabus[data-academy-syllabus]")
+    send = card.get_by_role("button", name="Synthetic syllabus button en")
+    send.click()
+    # Nothing is sent; every missing field says so, and the first one has the focus.
+    for error in (
+        "Synthetic syllabus name error en.",
+        "Synthetic syllabus email error en.",
+        "Synthetic syllabus question error programming_experience en.",
+        "Synthetic syllabus question error work_situation en.",
+    ):
+        expect(card.get_by_text(error)).to_be_visible()
+    expect(card.get_by_label("Synthetic syllabus name en")).to_be_focused()
+    assert not AcademySignup.objects.exists()
+    no_overflow(page)
+    shot(page, f"syllabus-form-errors-{suffix}")
+
+    card.get_by_label("Synthetic syllabus name en").fill("Synthetic Reader")
+    card.get_by_label("Synthetic syllabus email en").fill("synthetic@example.invalid")
+    experience = card.get_by_label("Synthetic syllabus question programming_experience en")
+    experience.select_option("over-5-years")
+    expect(
+        card.get_by_text("Synthetic syllabus question error programming_experience en.")
+    ).to_be_hidden()
+    send.click()
+    # One question is still open.
+    expect(card.get_by_text("Synthetic syllabus question error work_situation en.")).to_be_visible()
+    assert not AcademySignup.objects.exists()
+    card.get_by_label("Synthetic syllabus question work_situation en").select_option("between-jobs")
+    card.get_by_label("Option de").check()
+    send.click()
+    expect(card.get_by_text("Synthetic syllabus success en.")).to_be_visible()
+    expect(card.locator("[data-success] [data-confirm-notice]")).to_be_visible()
+    row = AcademySignup.objects.get()
+    assert (row.kind, row.program, row.pdf_lang, row.name) == (
+        "syllabus",
+        "ai-engineering",
+        "de",
+        "Synthetic Reader",
+    )
+    assert row.answers == {
+        "programming_experience": "over-5-years",
+        "work_situation": "between-jobs",
+    }
+    assert row.confirmed_at is None
+    shot(page, f"syllabus-form-sent-{suffix}")

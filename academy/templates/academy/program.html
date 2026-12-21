@@ -145,6 +145,13 @@
         <p>{{ shared.syllabus.intro }}</p>
       </div>
     </div>
+    {% if shared.syllabus.paragraphs %}
+      <div class="prose">
+        {% for paragraph in shared.syllabus.paragraphs %}
+          <p>{{ paragraph }}</p>
+        {% endfor %}
+      </div>
+    {% endif %}
     {% for phase in syllabus %}
       <div class="academy-phase">
         <h3 class="academy-phase-title">{{ phase.title }}</h3>

@@ -9,8 +9,9 @@ editorial pages that hold the forms stay publicly cacheable and need no CSRF
 cookie.  Every response is ``private, no-store`` and ``noindex``.
 
 ``GET /academy/syllabus/<program>-<lang>.pdf?token=`` is the link in the
-syllabus email: the full syllabus, drawn from the synced program like the
-public overview, behind a signed link that expires after a week.  Without a
+syllabus email: the full syllabus -- the finished file the content repository
+supplies (``academy.supplied``), else drawn from the synced program like the
+public overview -- behind a signed link that expires after a week.  Without a
 valid token it is a 404, after expiry a 410.
 """
 
@@ -26,7 +27,7 @@ from django.views.decorators.http import require_POST, require_safe
 
 from content import catalogue
 
-from . import documents, pageviews, signups
+from . import documents, pageviews, signups, supplied
 from .presentation import ACADEMY_ROOT
 
 NOINDEX = "noindex, nofollow"
@@ -128,7 +129,10 @@ def syllabus(request: HttpRequest, name: str) -> HttpResponse:
     shared = catalogue.academy_shared()
     if record is None or not shared:
         raise Http404
-    body = documents.syllabus(record, shared["data"], lang)
+    # A finished file from the content repository, when it carries one.
+    body = supplied.pdf(program, supplied.SYLLABUS, lang) or documents.syllabus(
+        record, shared["data"], lang
+    )
     response = HttpResponse(body, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{program}-syllabus-{lang}.pdf"'
     return _private(response)

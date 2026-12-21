@@ -8,8 +8,10 @@ the same:
 waitlist   ``{email, track, name, payment_plan, ...}`` from the home and
            program pages; a later ``{email, track, answers}`` post adds the
            optional quick-question answers to that row.
-syllabus   ``{source: "syllabus-<program>", email, lang}``: the full syllabus
-           PDF, mailed once the address is confirmed.
+syllabus   ``{source: "syllabus-<program>", email, lang, name, answers}``: the
+           full syllabus PDF, mailed once the address is confirmed.  When the
+           synced form carries its questionnaire, the name and one offered
+           answer per question are required and stored with the request.
 recording  ``{source: "layoff_proof", form: "qr", session, email, name,
            status, academy_optin}``: the QR form on the session materials
            page, asking for that session's recording.
@@ -126,6 +128,21 @@ def _payment_plans() -> set[str]:
     return {str(option) for option in (shared.get("signup") or {}).get("payment_options", [])}
 
 
+def _syllabus_questions() -> dict[str, set[str]]:
+    """The syllabus form's questionnaire: each question's key and offered values.
+
+    The keys and values are the same in every language, so the English form is
+    the reference.  Empty while the synced copy carries no questionnaire.
+    """
+
+    shared = catalogue.academy_shared().get("data") or {}
+    form = ((shared.get("downloads") or {}).get("syllabus_form") or {}).get("en") or {}
+    return {
+        str(question["key"]): {str(option["value"]) for option in question["options"]}
+        for question in form.get("questions") or []
+    }
+
+
 def _statuses() -> set[str]:
     form = _sessions_data().get("form") or {}
     return {str(option.get("value")) for option in form.get("statuses", []) if option}
@@ -197,6 +214,7 @@ class _PreparedSubmission:
     status: str
     academy_optin: bool
     pdf_lang: str
+    answers: dict[str, str]
     browser_lang: str
     consent_version: str
     utm_snapshot: dict[str, str]
@@ -270,6 +288,26 @@ def _answers(data: dict[str, Any]) -> dict[str, str]:
     return answers
 
 
+def _questionnaire(data: dict[str, Any]) -> dict[str, str]:
+    """The syllabus questionnaire's answers, every one required and offered."""
+
+    questions = _syllabus_questions()
+    if not questions:
+        return {}
+    if not clean(data.get("name"), 60):
+        raise SignupRefused("missing_name")
+    raw = data.get("answers")
+    if not isinstance(raw, dict):
+        raise SignupRefused("invalid_answers")
+    answers = {}
+    for key, offered in questions.items():
+        value = raw.get(key)
+        if not isinstance(value, str) or value not in offered:
+            raise SignupRefused("invalid_answers")
+        answers[key] = value
+    return answers
+
+
 def _attribution(existing: dict[str, Any] | None, prepared: _PreparedSubmission) -> dict[str, Any]:
     held = dict(existing or {})
     held.setdefault("first_utm", prepared.utm_snapshot)
@@ -283,7 +321,11 @@ def _attribution(existing: dict[str, Any] | None, prepared: _PreparedSubmission)
 
 
 def _prepare_submission(
-    original: str, normalized: str, data: dict[str, Any], request: Request
+    original: str,
+    normalized: str,
+    data: dict[str, Any],
+    request: Request,
+    answers: dict[str, str] | None = None,
 ) -> _PreparedSubmission:
     """Validate and normalize all submission fields before touching the database."""
 
@@ -320,6 +362,7 @@ def _prepare_submission(
         status=status,
         academy_optin=academy_optin,
         pdf_lang=pdf_lang,
+        answers=dict(answers or {}),
         browser_lang=browser_lang,
         consent_version=clean(data.get("consent_version"), 40),
         utm_snapshot=utm_snapshot,
@@ -345,11 +388,15 @@ def submit(data: dict[str, Any], *, now=None) -> None:
         return  # the honeypot: pretend success, store nothing
     original, normalized = _normalized_email(data)
     request = _request_of(data)
-    answers = _answers(data)
-    if answers:
-        _store_answers(normalized, request, answers, now=now)
-        return
-    prepared = _prepare_submission(original, normalized, data, request)
+    if request.kind == AcademySignup.Kind.SYLLABUS:
+        # The questionnaire travels with the request and is stored with it.
+        answers = _questionnaire(data)
+    else:
+        answers = _answers(data)
+        if answers:
+            _store_answers(normalized, request, answers, now=now)
+            return
+    prepared = _prepare_submission(original, normalized, data, request, answers)
     may_send_mail = not normalized.endswith("@example.com")
     conn = connections[DEFAULT_DB_ALIAS]
     if conn.vendor == "postgresql":
@@ -404,7 +451,7 @@ def _upsert_postgres(prepared: _PreparedSubmission, now) -> tuple[AcademySignup,
         VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s,
-            '{{}}'::jsonb, %s::jsonb, %s, %s,
+            %s::jsonb, %s::jsonb, %s, %s,
             1, %s, %s,
             %s, NULL, 'website',
             %s, %s
@@ -421,6 +468,7 @@ def _upsert_postgres(prepared: _PreparedSubmission, now) -> tuple[AcademySignup,
             status = COALESCE(NULLIF(EXCLUDED.status, ''), {table}.status),
             academy_optin = {table}.academy_optin OR EXCLUDED.academy_optin,
             pdf_lang = COALESCE(NULLIF(EXCLUDED.pdf_lang, ''), {table}.pdf_lang),
+            answers = COALESCE({table}.answers, '{{}}'::jsonb) || EXCLUDED.answers,
             browser_lang = COALESCE(
                 NULLIF(EXCLUDED.browser_lang, ''), {table}.browser_lang
             ),
@@ -476,6 +524,7 @@ def _upsert_postgres(prepared: _PreparedSubmission, now) -> tuple[AcademySignup,
         prepared.status,
         prepared.academy_optin,
         prepared.pdf_lang,
+        json.dumps(prepared.answers),
         json.dumps(insert_attribution),
         prepared.browser_lang,
         prepared.consent_version,
@@ -531,6 +580,7 @@ def _upsert_fallback(prepared: _PreparedSubmission, now) -> tuple[AcademySignup,
                     status=prepared.status,
                     academy_optin=prepared.academy_optin,
                     pdf_lang=prepared.pdf_lang,
+                    answers=prepared.answers,
                     attribution=_attribution(None, prepared),
                     browser_lang=prepared.browser_lang,
                     consent_version=prepared.consent_version,
@@ -558,6 +608,9 @@ def _upsert_fallback(prepared: _PreparedSubmission, now) -> tuple[AcademySignup,
     if prepared.pdf_lang:
         row.pdf_lang = prepared.pdf_lang
         update_fields.append("pdf_lang")
+    if prepared.answers:
+        row.answers = {**(row.answers or {}), **prepared.answers}
+        update_fields.append("answers")
     if prepared.status:
         row.status = prepared.status
         update_fields.append("status")
