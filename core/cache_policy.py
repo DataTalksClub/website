@@ -300,6 +300,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.review_views.welcome": EDITORIAL_DETAIL,
     "core.views.community_badge": EDITORIAL_DETAIL,
     "core.agent_eval_finder.agent_eval_tool_finder": EDITORIAL_DETAIL,
+    "core.tools_views.parquet_viewer": EDITORIAL_DETAIL,
     # never_cache, and the recipient sees an owner-only share panel (f814dfab).
     "courses.views.certificate_page.certificate_page": PRIVATE_DYNAMIC,
     "core.mlops_scan.mlops_maturity_scan": EDITORIAL_DETAIL,

@@ -20,6 +20,7 @@ from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
 from core import agent_eval_finder, public_catalog
 from core import mlops_scan as mlops_scan_views
+from core import tools_views as parquet_tools_views
 from core import views as core_views
 from core.jobs_ingress import run_job
 from core.mail_canary import mail_canary_health
@@ -259,6 +260,13 @@ urlpatterns = [
         {"target": "/tools/agent-evaluation-tool-finder/"},
         name="agent-eval-tool-finder-slash-redirect",
     ),
+    path(
+        "tools/parquet-viewer",
+        public_views.permanent_public_redirect,
+        {"target": "/tools/parquet-viewer/"},
+        name="parquet-viewer-slash-redirect",
+    ),
+    path("tools/parquet-viewer/", parquet_tools_views.parquet_viewer, name="parquet-viewer"),
     path("about", core_views.tour, name="about"),
     path(
         "about/",

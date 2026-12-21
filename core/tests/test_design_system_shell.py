@@ -35,6 +35,7 @@ from events.queries import published_event_records
 # A new page in the system belongs in this list.
 DESIGN_SYSTEM_TEMPLATES = (
     "core/home.html",
+    "core/parquet_viewer.html",
     "courses/course_list.html",
     "courses/course.html",
     "public/events.html",

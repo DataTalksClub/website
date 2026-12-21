@@ -32,11 +32,13 @@ def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy
     requests = []
     # This provider double calls the documented before-send hook with a hostile
     # payload. The assertion verifies the boundary, not provider implementation.
-    provider = """window.umami = {track: function () {
-      var payload = window.dtcUmamiBeforeSend('event', {
+    provider = """window.umami = {track: function (name) {
+      var raw = {
         title: document.title, url: location.href, referrer: 'https://example.com/?token=synthetic',
-        id: 'synthetic-user', data: {email: 'synthetic@example.invalid'}
-      });
+        id: 'synthetic-user', data: {email: 'synthetic@example.invalid', file: 'secret.parquet'}
+      };
+      if (typeof name === 'string' && name) raw.name = name;
+      var payload = window.dtcUmamiBeforeSend('event', raw);
       if (payload) fetch('/captured', {method: 'POST', body: JSON.stringify(payload)});
     }};"""
 
@@ -77,6 +79,7 @@ def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy
         "/courses/safe-course",
         "/events/123/safe-event",
         "/faq/safe-course.html",
+        "/tools/parquet-viewer/",
     ],
 )
 def test_consent_allow_minimizes_payload_and_withdrawal_blocks_later_sends(page: Page, path: str):
@@ -132,3 +135,36 @@ def test_unknown_or_denied_consent_does_not_load_provider(page: Page, value: str
         [{"name": "dtc_analytics_consent", "value": value, "url": "https://datatalks.club"}]
     )
     assert install_page(page) == []
+
+
+def test_parquet_viewer_file_opened_event_carries_zero_file_metadata(page: Page):
+    requests = install_page(page, path="/tools/parquet-viewer/")
+    assert page.evaluate("window.dtcTrackToolEvent('file_opened')") is False
+    assert requests == []
+
+    page.get_by_role("button", name="Allow analytics", exact=True).click()
+    page.wait_for_function("window.umami !== undefined")
+    page.wait_for_timeout(50)
+    assert len(requests) == 2
+
+    assert (
+        page.evaluate(
+            "window.dtcTrackToolEvent('file_opened', {file: 'secret.parquet', size: 9984})"
+        )
+        is True
+    )
+    page.wait_for_timeout(50)
+    assert requests[-1] == {
+        "website": UMAMI_WEBSITE_ID,
+        "hostname": "datatalks.club",
+        "url": "/tools/parquet-viewer/",
+        "name": "file_opened",
+    }
+
+    # Unlisted custom event names and wrong-route calls are dropped.
+    assert page.evaluate("window.dtcTrackToolEvent('other_event')") is False
+    assert len(requests) == 3
+    page.get_by_role("button", name="Analytics preferences", exact=True).click()
+    page.get_by_role("button", name="Keep analytics off", exact=True).click()
+    assert page.evaluate("window.dtcTrackToolEvent('file_opened')") is False
+    assert len(requests) == 3

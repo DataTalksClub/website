@@ -119,9 +119,18 @@
       "roadmap_buildcamp_click",
     ];
 
+    var toolEvents = {
+      "/tools/parquet-viewer/": ["file_opened"],
+    };
+
     function canMeasureRoadmap(name) {
       return canMeasure() && roadmapPaths.indexOf(window.location.pathname) !== -1 &&
         roadmapEvents.indexOf(name) !== -1;
+    }
+
+    function canMeasureToolEvent(name) {
+      var allowed = toolEvents[window.location.pathname];
+      return canMeasure() && Boolean(allowed) && allowed.indexOf(name) !== -1;
     }
 
     window.dtcTrackRoadmapEvent = function (name) {
@@ -143,12 +152,21 @@
       "/tools/agent-evaluation-tool-finder/": finderCriteria.map(function (criterion) {
         return "agent_eval_finder_completed_" + criterion;
       }).concat(["agent_eval_finder_cta_llm_zoomcamp", "agent_eval_finder_cta_buildcamp"]),
+      "/tools/parquet-viewer/": ["file_opened"],
     };
 
     function canMeasureTool(name) {
       var events = toolEvents[window.location.pathname];
       return canMeasure() && Boolean(events) && events.indexOf(name) !== -1;
     }
+
+    window.dtcTrackToolEvent = function (name) {
+      if (canMeasureTool(name) && window.umami && typeof window.umami.track === "function") {
+        window.umami.track(name);
+        return true;
+      }
+      return false;
+    };
 
     // Rebuild every payload, including sends after consent withdrawal.
     // Roadmap events carry one fixed name and the canonical path only.

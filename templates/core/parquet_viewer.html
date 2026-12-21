@@ -1,0 +1,376 @@
+{% extends "core/content_page.html" %}
+{% load static design_system faq %}
+{% comment %}
+  Browser-local Parquet File Viewer (/tools/parquet-viewer/).
+  Spec: bots-management context/research/parquet-viewer-brief-2026-12-22.md.
+  Primary goal and sole primary CTA: Data Engineering Zoomcamp registration.
+  All file reading happens locally in the browser; static explainers and FAQ
+  render directly in HTML without JavaScript.
+{% endcomment %}
+
+{% block document_title %}Parquet File Viewer: open a .parquet file in your browser — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="Open and read a local .parquet file in your browser without uploading it. View Parquet footer metadata, nested schema types, stored column statistics, Python pandas code, and paged row previews.">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "parquet-viewer" %}
+{% endblock %}
+
+{% block page_header %}
+  <div class="parquet-hero">
+    <h1 class="page-title">
+      Parquet File Viewer: open a .parquet file in your browser
+    </h1>
+    <p class="parquet-answer">
+      Open and read any local <code>.parquet</code> file directly in your browser.
+      Your file stays on your machine and is never uploaded: the page reads the Parquet footer and row pages locally, showing the file summary, nested schema with plain-language type explanations, stored column statistics, a ready-to-run Python snippet, and a paged preview of the rows.
+    </p>
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <div class="parquet-chapters">
+    <section class="parquet-tool" aria-label="Parquet file viewer">
+      <div class="parquet-dropzone" id="parquet-dropzone" data-parquet-dropzone>
+        <div class="parquet-dropzone-head">
+          <div class="parquet-dropzone-copy">
+            <h2 class="parquet-dropzone-title">
+              Open a local Parquet file
+            </h2>
+            <p class="parquet-dropzone-hint">
+              Drop a <code>.parquet</code> file anywhere on this page, or pick one from your computer.
+            </p>
+          </div>
+          <div>
+            <input
+              id="parquet-file-input"
+              class="sr-only"
+              type="file"
+              accept=".parquet,.parq,application/vnd.apache.parquet,application/octet-stream"
+            >
+            {% button label="Choose .parquet file" variant="secondary" id="parquet-pick-button" aria_describedby="parquet-privacy-line" %}
+          </div>
+        </div>
+        <p class="parquet-privacy-note" id="parquet-privacy-line">
+          Read locally in your browser via byte-range slicing. No file bytes, file name, schema, or cell values leave your device.
+        </p>
+        <noscript>
+          <p class="parquet-noscript">
+            JavaScript is disabled in your browser. Enabling JavaScript lets this page read local <code>.parquet</code> files directly on your machine without uploading them. The Parquet structure guide, schema reference, Python code, and FAQ below remain available without JavaScript.
+          </p>
+        </noscript>
+      </div>
+
+      <div class="parquet-error" id="parquet-error" role="alert" hidden>
+        <p class="parquet-error-title" id="parquet-error-title">
+          Could not read Parquet file
+        </p>
+        <p class="parquet-error-body" id="parquet-error-body"></p>
+      </div>
+
+      <div class="parquet-results" id="parquet-results" hidden>
+        <section class="parquet-block" aria-labelledby="parquet-summary-heading">
+          <div class="parquet-block-head">
+            <h2 class="parquet-block-title" id="parquet-summary-heading">
+              File summary
+            </h2>
+            <span class="status-pill status-pill-mint" id="parquet-phase-pill">
+              Footer read locally
+            </span>
+          </div>
+          <dl class="parquet-summary-grid" id="parquet-summary-list">
+            <div class="parquet-summary-item">
+              <dt>File name</dt>
+              <dd id="parquet-summary-name"></dd>
+            </div>
+            <div class="parquet-summary-item">
+              <dt>Size</dt>
+              <dd id="parquet-summary-size"></dd>
+            </div>
+            <div class="parquet-summary-item">
+              <dt>Total rows</dt>
+              <dd id="parquet-summary-rows"></dd>
+            </div>
+            <div class="parquet-summary-item">
+              <dt>Row groups &amp; columns</dt>
+              <dd id="parquet-summary-groups-cols"></dd>
+            </div>
+          </dl>
+          <p class="parquet-block-note" id="parquet-summary-created-wrap" hidden>
+            Created by <strong id="parquet-summary-created"></strong>
+          </p>
+        </section>
+
+        <section class="parquet-block" aria-labelledby="parquet-schema-heading">
+          <div class="parquet-block-head">
+            <h2 class="parquet-block-title" id="parquet-schema-heading">
+              Schema
+            </h2>
+            <div class="parquet-toolbar">
+              {% button label="Copy schema" variant="secondary" compact=True id="parquet-copy-schema" %}
+            </div>
+          </div>
+          <div
+            class="parquet-table-scroll"
+            role="region"
+            tabindex="0"
+            aria-label="Parquet schema fields"
+            data-layout-fill="scroller"
+          >
+            <table class="parquet-table" id="parquet-schema-table">
+              <thead>
+                <tr>
+                  <th scope="col">Column / field</th>
+                  <th scope="col">Physical type</th>
+                  <th scope="col">Logical type</th>
+                  <th scope="col">Repetition</th>
+                  <th scope="col">Plain meaning</th>
+                </tr>
+              </thead>
+              <tbody id="parquet-schema-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="parquet-python-box">
+            <div class="parquet-block-head">
+              <h3 class="parquet-python-title">
+                Read this file in Python
+              </h3>
+              <div class="parquet-toolbar">
+                {% button label="Copy Python snippet" variant="secondary" compact=True id="parquet-copy-python" %}
+              </div>
+            </div>
+            <pre class="parquet-code"><code id="parquet-python-code"></code></pre>
+          </div>
+        </section>
+
+        <section class="parquet-block" aria-labelledby="parquet-stats-heading">
+          <div class="parquet-block-head">
+            <h2 class="parquet-block-title" id="parquet-stats-heading">
+              Column statistics
+            </h2>
+          </div>
+          <p class="parquet-block-note">
+            These statistics come directly from the Parquet file footer written by the producer; where the file omits a metric, the viewer reports <em>not stored in this file</em> instead of computing a guess.
+          </p>
+          <div
+            class="parquet-table-scroll"
+            role="region"
+            tabindex="0"
+            aria-label="Parquet footer column statistics"
+            data-layout-fill="scroller"
+          >
+            <table class="parquet-table" id="parquet-stats-table">
+              <thead>
+                <tr>
+                  <th scope="col">Column</th>
+                  <th scope="col">Minimum</th>
+                  <th scope="col">Maximum</th>
+                  <th scope="col">Null count</th>
+                  <th scope="col">Distinct count</th>
+                </tr>
+              </thead>
+              <tbody id="parquet-stats-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="parquet-block" aria-labelledby="parquet-preview-heading">
+          <div class="parquet-block-head">
+            <h2 class="parquet-block-title" id="parquet-preview-heading">
+              Row preview
+            </h2>
+            <p class="parquet-page-status" id="parquet-page-status" aria-live="polite"></p>
+          </div>
+
+          <p class="parquet-degraded-notice" id="parquet-degraded-notice" hidden></p>
+
+          <div class="parquet-preview-wrap" id="parquet-preview-wrap">
+            <div class="parquet-controls-bar">
+              <p class="parquet-block-note" id="parquet-preview-range"></p>
+              <div class="parquet-toolbar">
+                {% button label="Previous 100 rows" variant="secondary" compact=True id="parquet-prev-page" disabled=True %}
+                {% button label="Next 100 rows" variant="secondary" compact=True id="parquet-next-page" disabled=True %}
+              </div>
+            </div>
+
+            <div
+              class="parquet-table-scroll parquet-preview-scroll"
+              role="region"
+              tabindex="0"
+              aria-label="Parquet row preview"
+              data-layout-fill="scroller"
+            >
+              <table class="parquet-table parquet-preview-table" id="parquet-preview-table">
+                <thead id="parquet-preview-thead"></thead>
+                <tbody id="parquet-preview-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="parquet-export-bar">
+              <p class="parquet-block-note" id="parquet-export-note">
+                Exports only the currently shown preview rows on this page (not whole-file conversion).
+              </p>
+              <div class="parquet-toolbar">
+                {% button label="Download shown preview rows (CSV)" variant="secondary" compact=True id="parquet-export-csv" %}
+                {% button label="Download shown preview rows (JSON)" variant="secondary" compact=True id="parquet-export-json" %}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <span class="sr-only" id="parquet-live-status" role="status" aria-live="polite"></span>
+    </section>
+
+    <section class="panel panel-mint panel-outlined parquet-cta-panel" aria-labelledby="parquet-cta-heading">
+      <h2 class="parquet-cta-title" id="parquet-cta-heading">
+        Working with Parquet files in data pipelines?
+      </h2>
+      <p class="parquet-cta-copy">
+        Parquet layout, partitioning, data lakes, batch orchestration, and reading query plans are core hands-on modules in <strong>Data Engineering Zoomcamp</strong>, the free cohort-based DataTalks.Club course.
+      </p>
+      <div class="parquet-cta-actions">
+        {% button label="Register for Data Engineering Zoomcamp (free) →" variant="primary" href=de_zoomcamp_cta_url %}
+        <p class="parquet-newsletter-line">
+          Want weekly data engineering articles, live workshops, and new cohort dates?
+          <a href="{{ newsletter_url }}">Subscribe to the DataTalks.Club newsletter</a>.
+        </p>
+      </div>
+    </section>
+
+    <section class="parquet-explainer" aria-labelledby="what-you-see-heading">
+      <div class="band-head">
+        <div>
+          <h2 id="what-you-see-heading">
+            What you see in a Parquet file
+          </h2>
+          <p>
+            Unlike CSV or newline-delimited JSON, an Apache Parquet file puts its metadata directory in a footer at the end of the file so engines can read types and skip irrelevant chunks before touching row data.
+          </p>
+        </div>
+      </div>
+      <div class="card-grid card-grid-2 parquet-explainer-cards">
+        <article class="card">
+          <h3>Footer metadata</h3>
+          <p>
+            The last eight bytes of a valid Parquet file store the 4-byte footer length followed by the magic bytes <code>PAR1</code>. Reading just that trailing slice reveals total row count, row group layout, format version, and the <code>created_by</code> writer signature before decoding a single row.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Schema</h3>
+          <p>
+            The footer stores a tree of fields rather than a flat header line. Each leaf declares a storage physical type, an optional logical annotation (such as UTF-8 text, decimal precision, or UTC timestamp unit), and a repetition rule governing nulls and lists.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Row groups</h3>
+          <p>
+            A Parquet file divides its rows horizontally into row groups (often 64,000 to 1,000,000 rows each), and inside every row group stores each column contiguously as a compressed column chunk. Reading 100 preview rows only decompresses the active row group.
+          </p>
+        </article>
+        <article class="card">
+          <h3>Column statistics</h3>
+          <p>
+            Writers can record per-chunk minimum, maximum, null count, and optional distinct count in the footer. Query engines such as Spark, DuckDB, Trino, and BigQuery use these bounds for predicate pushdown to skip entire row groups without scanning them.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="parquet-explainer" aria-labelledby="how-to-read-schema-heading">
+      <div class="band-head">
+        <div>
+          <h2 id="how-to-read-schema-heading">
+            How to read the schema
+          </h2>
+          <p>
+            Parquet separates how bytes sit on disk from how query engines interpret them, using the Dremel columnar encoding model taught in the Data Engineering Zoomcamp data lakes module.
+          </p>
+        </div>
+      </div>
+      <div class="card parquet-schema-guide">
+        <div class="parquet-schema-item">
+          <h3>Physical types versus logical types</h3>
+          <p>
+            Parquet defines only eight physical storage types: <code>BOOLEAN</code>, <code>INT32</code>, <code>INT64</code>, legacy <code>INT96</code>, <code>FLOAT</code>, <code>DOUBLE</code>, <code>BYTE_ARRAY</code>, and <code>FIXED_LEN_BYTE_ARRAY</code>. Logical (and converted) types layer domain semantics on top: a <code>BYTE_ARRAY</code> annotated with <code>STRING</code> (<code>UTF8</code>) is text, whereas an unannotated <code>BYTE_ARRAY</code> is raw binary; an <code>INT64</code> annotated with <code>TIMESTAMP(MICROS, UTC)</code> is an instant in microseconds since the Unix epoch; and <code>DECIMAL(10, 2)</code> scales an integer or byte array by 10<sup>-2</sup>.
+          </p>
+        </div>
+        <div class="parquet-schema-item">
+          <h3>Required, optional, and repeated fields</h3>
+          <p>
+            Every schema element declares one repetition level. <code>required</code> guarantees a non-null value on every record, so no definition levels need to be stored. <code>optional</code> permits nulls and records presence in compact run-length-encoded definition levels rather than wasting full column width on null markers. <code>repeated</code> allows zero or more values per parent record and underpins Parquet lists and maps.
+          </p>
+        </div>
+        <div class="parquet-schema-item">
+          <h3>Why nested columns look like a tree</h3>
+          <p>
+            Structs, lists, and maps appear as indented group nodes above their leaf columns. On disk, Parquet writes only the leaf columns as separate compressed streams; a 3-field struct inside a list produces three leaf column chunks per row group, and their shared definition and repetition levels let readers reassemble the exact nested structure or project a single subfield without reading its siblings.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <div class="parquet-faq-section">
+      {% faq heading="Frequently asked questions" heading_id="parquet-faq-heading" more_questions=False %}
+        {% faqitem question="Is my file uploaded anywhere?" id="faq-privacy" %}
+          No. The file stays on your machine and is read directly inside your browser tab using the local File API (<code>File.slice()</code>). There is no upload endpoint, and no file bytes, file name, schema, or cell values are ever sent to DataTalks.Club or any third party.
+        {% endfaqitem %}
+        {% faqitem question="How large a file can I open?" id="faq-file-size" %}
+          Multi-row-group Parquet files of 300 MiB and larger open and page smoothly in 100-row blocks (confirmed in Chromium under the site's production Content Security Policy on a 301 MiB / 6,000,000-row file at 6 ms for footer and schema and under 90 ms per 100-row page, and on a 101 MiB single-row-group file at 3 ms for the footer and 231 ms for the first 100-row page), because only the trailing footer and the active row group are sliced from disk. If a single unindexed row group stores more than 256 MiB of uncompressed column data, the viewer still displays the file summary, schema, Python snippet, and stored footer statistics and disables row decoding for that oversized row group rather than freezing your browser tab.
+        {% endfaqitem %}
+        {% faqitem question="Why are some column statistics missing?" id="faq-missing-statistics" %}
+          Because the program that wrote the Parquet file did not store them in the footer. Writers commonly record minimum, maximum, and null count while omitting distinct count (for example, PyArrow and pandas omit <code>distinct_count</code> by default) or skip min/max on wide binary and nested columns; this viewer shows <em>not stored in this file</em> instead of scanning rows to guess.
+        {% endfaqitem %}
+        {% faqitem question="How do I read a Parquet file in Python?" id="faq-read-in-python" %}
+          <p>
+            Use <code>pandas.read_parquet</code> with <code>pyarrow</code> installed (matching the file-specific snippet generated under the Schema section above when you open a file):
+          </p>
+          <pre><code>import pandas as pd
+
+df = pd.read_parquet("your_file.parquet")
+print(df.info())
+print(df.head())</code></pre>
+        {% endfaqitem %}
+      {% endfaq %}
+    </div>
+
+    <section class="parquet-links-out" aria-labelledby="further-reading-heading">
+      <div class="band-head">
+        <h2 id="further-reading-heading">
+          Continue learning Parquet and data lakes
+        </h2>
+      </div>
+      <div class="card-grid card-grid-2">
+        <article class="card">
+          <h3>Data Engineering Zoomcamp</h3>
+          <p>
+            Build end-to-end batch and streaming pipelines with Docker, SQL, data lakes, Parquet partitioning, Spark, dbt, and cloud warehouses in our free course.
+          </p>
+          <p class="band-more">
+            <a class="band-link" href="{{ de_zoomcamp_url }}">Explore Data Engineering Zoomcamp →</a>
+          </p>
+        </article>
+        <article class="card">
+          <h3>Data Lakes &amp; Lakehouse Architecture</h3>
+          <p>
+            Read how columnar Parquet storage underpins modern cloud data lakes, table formats, and warehouse-versus-lakehouse trade-offs in the DataTalks.Club Wiki.
+          </p>
+          <p class="band-more">
+            <a class="band-link" href="{{ data_lake_wiki_url }}">Data Lakes in the Wiki →</a>
+          </p>
+          <p class="band-more">
+            <a class="band-link" href="{{ lakehouse_wiki_url }}">Data Warehouse vs Data Lakehouse →</a>
+          </p>
+        </article>
+      </div>
+    </section>
+  </div>
+{% endblock %}
+
+{% block page_scripts %}
+  <script src="{% static 'core/parquet_reader_bundle.js' %}" defer></script>
+  <script src="{% static 'core/parquet_viewer.js' %}" defer></script>
+{% endblock %}

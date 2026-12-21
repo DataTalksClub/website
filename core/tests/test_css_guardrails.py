@@ -221,6 +221,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "graph-explorer.css": (2800, 800),
     "graph.css": (2800, 850),
     "mlops-maturity-scan.css": (9800, 2000),
+    # Browser-local Parquet viewer (/tools/parquet-viewer/): measured 7560 B / 1450 B gz.
+    "parquet-viewer.css": (7650, 1490),
     "podcast-player.css": (6600, 1800),
     "public-catalog.css": (420, 230),
     # Two-column certificate preview and profile-name confirmation before

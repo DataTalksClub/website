@@ -82,6 +82,7 @@ FEATURE_STYLESHEETS: dict[str, str] = {
     "community-badge": "core/css/community-badge.css",
     "certificate-share": "core/css/certificate-share.css",
     "agent-eval-tool-finder": "core/css/agent-eval-tool-finder.css",
+    "parquet-viewer": "core/css/parquet-viewer.css",
 }
 
 
