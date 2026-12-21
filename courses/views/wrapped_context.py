@@ -132,6 +132,7 @@ def platform_stats_context(wrapped_stats: WrappedStatistics) -> dict:
     return {
         "total_participants": wrapped_stats.total_participants,
         "total_enrollments": wrapped_stats.total_enrollments,
+        "total_course_registrations": wrapped_stats.total_course_registrations,
         "course_stats": course_stats,
         "total_hours": wrapped_stats.total_hours,
         "total_certificates": wrapped_stats.total_certificates,

@@ -1,6 +1,9 @@
+from datetime import UTC, datetime
+
 from django.db.models import Q, Sum
 from django.utils import timezone
 
+from courses.models.cohort import CourseRegistration
 from courses.models.wrapped import UserWrappedStatistics
 
 from .activity import (
@@ -15,6 +18,15 @@ from .metrics import (
     wrapped_total_hours,
 )
 from .types import UserWrappedStatData, UserWrappedStatsBuildData
+
+
+def count_wrapped_course_registrations(year: int, *, before: datetime) -> int:
+    """Count registrations by creation time, including signups for later cohorts."""
+    start = datetime(year, 1, 1, tzinfo=UTC)
+    end = datetime(year + 1, 1, 1, tzinfo=UTC)
+    return CourseRegistration.objects.filter(
+        created_at__gte=start, created_at__lt=min(before, end)
+    ).count()
 
 
 def persist_wrapped_platform_statistics(stats, activity):
@@ -52,7 +64,12 @@ def persist_wrapped_platform_statistics(stats, activity):
     stats.total_event_attendances = attended_events
     # The figures cover activity up to this moment, or the whole year once it
     # is over; a page may only call them final when an operator says so.
-    stats.data_through = min(timezone.now(), activity.year_end)
+    now = timezone.now()
+    stats.data_through = min(now, activity.year_end)
+    if stats.year >= 2026:
+        stats.total_course_registrations = count_wrapped_course_registrations(
+            stats.year, before=now
+        )
     stats.save()
     return leaderboard_data
 

@@ -138,6 +138,22 @@ class WrappedViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context["no_data"])
 
+    def test_registration_tile_uses_snapshot_count_and_keeps_archive_label(self):
+        WrappedStatistics.objects.create(
+            year=2026,
+            is_visible=True,
+            total_enrollments=37,
+            total_course_registrations=71145,
+            total_event_registrations=51,
+        )
+        current = self.client.get(reverse("wrapped", args=[2026]))
+        archive = self.client.get(reverse("wrapped", args=[2025]))
+        self.assertContains(current, "<strong>71,145</strong>")
+        self.assertContains(current, ">Course registrations</span>")
+        self.assertContains(current, ">Event registrations</span>")
+        self.assertContains(archive, "<strong>12</strong>")
+        self.assertContains(archive, ">Total participants</span>")
+
     def test_user_wrapped_view_shows_shareable_user_stats(self):
         self.client.force_login(self.user)
 

@@ -4,13 +4,34 @@ These pin the current behaviour so the function can be refactored safely. The
 numbers below are derived by hand from the fixture data created in setUp.
 """
 
-from courses.models import ProjectSubmission, Submission, UserWrappedStatistics
+from courses.models import (
+    CourseRegistration,
+    ProjectSubmission,
+    RegistrationCampaign,
+    Submission,
+    UserWrappedStatistics,
+)
 from courses.wrapped_statistics.calculator import calculate_wrapped_statistics
+from courses.wrapped_statistics.persistence import count_wrapped_course_registrations
 
 from .wrapped_statistics_base import WrappedStatisticsTestBase, in_2025
 
 
 class WrappedPlatformStatisticsTest(WrappedStatisticsTestBase):
+    def test_registration_count_uses_signup_date_including_awaiting_cohort(self):
+        campaign = RegistrationCampaign.objects.create(slug="waitlist", title="Waitlist")
+        for year in (2025, 2026, 2027):
+            entry = CourseRegistration.objects.create(
+                campaign=campaign, email=f"learner-{year}@example.invalid", name="Learner"
+            )
+            CourseRegistration.objects.filter(pk=entry.pk).update(
+                created_at=in_2025().replace(year=year)
+            )
+
+        self.assertEqual(
+            count_wrapped_course_registrations(2026, before=in_2025().replace(year=2027)), 1
+        )
+
     def test_community_hours_use_documented_median_times_all_submissions_from_2026(self):
         date = in_2025().replace(year=2026)
         Submission.objects.filter(student=self.alice).update(submitted_at=date)

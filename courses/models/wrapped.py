@@ -23,6 +23,11 @@ class WrappedStatistics(models.Model):
     # Platform-wide statistics
     total_participants = models.IntegerField(default=0)
     total_enrollments = models.IntegerField(default=0)
+    total_course_registrations = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Course registration records created during the calendar year",
+    )
     total_hours = models.FloatField(default=0)
     total_certificates = models.IntegerField(default=0)
     total_points = models.IntegerField(default=0)

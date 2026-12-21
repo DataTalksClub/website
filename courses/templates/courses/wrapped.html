@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo %}
+{% load breadcrumbs course_dates seo %}
 
 {% block document_title %}DataTalks.Club Wrapped {{ year }}{% endblock %}
 
@@ -299,8 +299,17 @@
             </div>
             <div class="stat-tiles wrapped-tiles">
               <div class="stat-tile">
-                <strong>{{ platform_stats.total_enrollments|default:"0" }}</strong>
-                <span>Total participants</span>
+                {% if platform_stats.total_course_registrations is not None %}
+                  <strong>{{ platform_stats.total_course_registrations|intcomma }}</strong>
+                  <span>Course registrations</span>
+                {% else %}
+                  <strong>{{ platform_stats.total_enrollments|default:"0" }}</strong>
+                  {% if year < 2026 %}
+                    <span>Total participants</span>
+                  {% else %}
+                    <span>Active course enrollments</span>
+                  {% endif %}
+                {% endif %}
               </div>
               <div class="stat-tile">
                 <strong>{{ platform_stats.total_hours|default:"0" }}</strong>
