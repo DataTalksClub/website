@@ -137,6 +137,15 @@ class TransactionalMailHealthTests(TestCase):
         with self.assertNumQueries(2):
             self.assertEqual(health.transactional_problems(), {"failed_jobs": 1})
 
+    def test_succeeded_job_with_stale_submit_error_is_not_counted(self):
+        # community-base keeps last_error when a job recovers after a failed
+        # submit; the recovered job must not page as a failed job.
+        job = make_failed_job("durable_submit_failed", handler="cb_mail.deliver")
+        JobIntent.objects.filter(pk=job.pk).update(status=JobIntent.Status.SUCCEEDED)
+        self.assertEqual(health.transactional_problems(), {})
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        self.assertFalse(self.ops_alerts().exists())
+
     def test_replica_transition_rechecks_the_primary_before_queuing(self):
         now = timezone.now()
         with (

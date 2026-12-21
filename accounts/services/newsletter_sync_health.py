@@ -238,6 +238,11 @@ def transactional_problems(now=None, *, lookback: timedelta | None = None) -> di
             last_error__in=sorted(TRANSACTIONAL_SUBMIT_ERRORS),
             updated_at__gte=cutoff,
         )
+        # A job that later succeeded can keep the error of an earlier submit
+        # attempt (prod, Dec 2026: succeeded cb_mail.deliver and contact jobs
+        # still carrying durable_submit_failed).  It owes nothing, so it must
+        # not page as a failed transactional job for the next hour.
+        .exclude(status=JobIntent.Status.SUCCEEDED)
         .exclude(pk__in=ops_delivery_job_ids)
         .count()
     )
