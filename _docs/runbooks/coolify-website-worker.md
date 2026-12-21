@@ -53,7 +53,22 @@ database connections and updates `/tmp/jobs-worker.heartbeat` each tick. The
 staging monitor reads this heartbeat externally. A missing file or one older
 than 90 seconds signals a stalled worker. Command failures include redacted
 traceback locations in structured logs and the loop continues to the next
-poll. The staging worker has no public port or router, a 240 MiB memory
+poll.
+
+Jobs run inline in that one loop, so a single long job delays the next
+heartbeat touch. In production, `dtc-worker-state.socket` on contabo-c
+serves the heartbeat on `10.100.0.4:18981`. It answers `ok` only while the
+file is at most 90 seconds old and otherwise closes the connection, which
+curl reports as rc=52. contabo-a's `content-website-worker` check polls it
+every five minutes. On 21 December 2026 at 09:55 UTC a 98-second
+`content_sync.ci.run` (dtc-content syncs take about 160 seconds at p50)
+failed that check while the worker was healthy (intake 87c0ab49). The sync's
+lock-heartbeat thread now also touches the worker heartbeat every 15 seconds
+for up to ten minutes. A sync hung past that still lets the file go stale.
+Before redeploying on this alert, read the worker logs for the gap between
+`found=` lines and the slow job's `cb_jobs_jobintent` row. A fresh heartbeat
+and an `ok` from contabo-a mean it was a long job, not a stall. The staging
+worker has no public port or router, a 240 MiB memory
 ceiling and a 0.50 CPU limit. Both services use the external `coolify`
 network and the existing staging database.
 

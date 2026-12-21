@@ -63,6 +63,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from core.page_cache import coalesced_invalidations
+from core.worker_healthcheck import touch_worker_heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ CLOCK_LEEWAY_SECONDS = 30
 HEARTBEAT_SECONDS = 15
 # ... and is presumed dead once neither the lock nor the log is this fresh.
 STALE_AFTER_SECONDS = 90
+# How long a running sync vouches for the worker's liveness file (see _heartbeat).
+WORKER_LIVENESS_BUDGET_SECONDS = 600
 # Prefix the workflow matches to re-request a sync instead of failing.
 INTERRUPTED_ERROR = (
     "interrupted: the process running this sync stopped before it finished "
@@ -574,8 +577,18 @@ def reap_interrupted_sync(source_id) -> int:
 
 
 def _heartbeat(source_id, stop: threading.Event) -> None:
-    """Keep the source lock fresh while this process's sync runs."""
+    """Keep the source lock, and the worker's liveness file, fresh while this sync runs.
 
+    The sync runs inline in ``jobs_worker``'s single loop, which touches
+    ``/tmp/jobs-worker.heartbeat`` once per tick; the production monitor calls
+    a heartbeat older than 90 s a stalled worker.  A dtc-content sync takes
+    about 160 s at p50, so without this every long sync paged as a worker
+    outage (intake 87c0ab49: a 98 s sync at 2026-12-21 09:55 UTC).  The worker
+    heartbeat is only kept fresh for ``WORKER_LIVENESS_BUDGET_SECONDS``: a sync
+    hung past that still lets the file go stale and the monitor alert.
+    """
+
+    liveness_deadline = time.monotonic() + WORKER_LIVENESS_BUDGET_SECONDS
     try:
         while not stop.wait(HEARTBEAT_SECONDS):
             try:
@@ -584,6 +597,11 @@ def _heartbeat(source_id, stop: threading.Event) -> None:
                 )
             except Exception:
                 logger.warning("content sync CI trigger: heartbeat failed", exc_info=True)
+            if time.monotonic() < liveness_deadline:
+                try:
+                    touch_worker_heartbeat()
+                except OSError:
+                    logger.warning("content sync CI trigger: worker heartbeat touch failed")
     finally:
         connection.close()
 

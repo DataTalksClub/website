@@ -350,6 +350,60 @@ class CITriggerTests(TestCase):
         self.source.refresh_from_db()
         self.assertIsNone(self.source.sync_locked_at)
 
+    def test_heartbeat_keeps_the_worker_liveness_file_fresh_within_its_budget(self):
+        """A long sync inline in jobs_worker must not page as a stalled worker.
+
+        Intake 87c0ab49: a 98 s dtc-content sync left the loop's per-tick
+        heartbeat 98 s old and the production monitor (90 s) failed. A sync
+        hung past the budget must still let the file go stale.
+        """
+
+        def beats(count):
+            class Beats(threading.Event):
+                def __init__(self):
+                    super().__init__()
+                    self.calls = 0
+
+                def wait(self, timeout=None):
+                    self.calls += 1
+                    return self.calls > count
+
+            return Beats()
+
+        with patch.object(ci_trigger.connection, "close"):
+            with patch.object(ci_trigger, "touch_worker_heartbeat") as touch:
+                ci_trigger._heartbeat(self.source.pk, beats(3))
+            self.assertEqual(touch.call_count, 3)
+
+            with (
+                patch.object(ci_trigger, "WORKER_LIVENESS_BUDGET_SECONDS", 0),
+                patch.object(ci_trigger, "touch_worker_heartbeat") as touch,
+            ):
+                ci_trigger._heartbeat(self.source.pk, beats(3))
+            touch.assert_not_called()
+
+    def test_worker_heartbeat_touch_failure_does_not_stop_the_lock_heartbeat(self):
+        from django.utils import timezone
+
+        class OneBeat(threading.Event):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def wait(self, timeout=None):
+                self.calls += 1
+                return self.calls > 1
+
+        old = timezone.now() - timedelta(minutes=5)
+        ContentSource.objects.filter(pk=self.source.pk).update(sync_locked_at=old)
+        with (
+            patch.object(ci_trigger.connection, "close"),
+            patch.object(ci_trigger, "touch_worker_heartbeat", side_effect=PermissionError),
+        ):
+            ci_trigger._heartbeat(self.source.pk, OneBeat())
+        self.source.refresh_from_db()
+        self.assertGreater(self.source.sync_locked_at, old)
+
     def test_post_rejects_malformed_force(self):
         response = self.post(token(), {"source": "dtc-content", "force": "yes"})
 
