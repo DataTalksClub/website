@@ -307,11 +307,7 @@
                 <p class="wrapped-share-url"><a href="{{ share_url }}">{{ share_url }}</a></p>
                 <div class="wrapped-actions">
                   {% include "core/_button.html" with href=x_share_url label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                  {% with share_link=share_url|urlencode %}
-                    {% with linkedin_share_url="https://www.linkedin.com/sharing/share-offsite/?url="|add:share_link %}
-                      {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                    {% endwith %}
-                  {% endwith %}
+                  {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
                   <form method="post" action="{% url 'wrapped_share_revoke' year %}">
                     {% csrf_token %}
                     {% include "core/_button.html" with tag="button" type="submit" label="Stop sharing" variant="subtle" compact=True %}

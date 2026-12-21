@@ -36,7 +36,11 @@ def sharing_open(stats: WrappedStatistics | None) -> bool:
 
 
 def active_share(user, year: int) -> WrappedShare | None:
-    return WrappedShare.objects.filter(user=user, year=year, revoked_at__isnull=True).first()
+    return (
+        WrappedShare.objects.using(DEFAULT_DB_ALIAS)
+        .filter(user=user, year=year, revoked_at__isnull=True)
+        .first()
+    )
 
 
 def create_share(user, year: int) -> WrappedShare:
@@ -61,19 +65,24 @@ def resolve_share(year: int, token: str) -> tuple[WrappedShare, UserWrappedStati
     )
     if share is None:
         return None
-    user_wrapped = (
+    user_wrapped = public_share_statistics(share)
+    if user_wrapped is None:
+        return None
+    return share, user_wrapped
+
+
+def public_share_statistics(share: WrappedShare) -> UserWrappedStatistics | None:
+    """Read the shareable recap and campaign state from the primary."""
+    return (
         UserWrappedStatistics.objects.using(DEFAULT_DB_ALIAS)
         .filter(
             user_id=share.user_id,
-            wrapped__year=year,
+            wrapped__year=share.year,
             wrapped__is_visible=True,
             wrapped__sharing_enabled=True,
         )
         .first()
     )
-    if user_wrapped is None:
-        return None
-    return share, user_wrapped
 
 
 def share_card_tiles(user_wrapped: UserWrappedStatistics) -> list[tuple[str, str]]:

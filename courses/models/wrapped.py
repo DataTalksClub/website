@@ -1,7 +1,7 @@
 import secrets
 
-from django.db import models
 from django.contrib.auth import get_user_model
+from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
@@ -155,6 +155,9 @@ class WrappedShare(models.Model):
             )
         ]
 
+    def __str__(self):
+        return f"Wrapped {self.year} share #{self.pk}"
+
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None
@@ -163,3 +166,34 @@ class WrappedShare(models.Model):
         if self.revoked_at is None:
             self.revoked_at = timezone.now()
             self.save(update_fields=["revoked_at"])
+
+
+class WrappedShareCount(models.Model):
+    """Daily campaign totals with no member, visitor or share token."""
+
+    class Metric(models.TextChoices):
+        CLICK = "click", "Share button clicks"
+        DOWNLOAD = "download", "Card PNG deliveries"
+        PLAY = "play", "Public recap views"
+
+    class Channel(models.TextChoices):
+        X = "x", "X"
+        LINKEDIN = "linkedin", "LinkedIn"
+        DIRECT = "direct", "Direct / unattributed"
+
+    year = models.IntegerField()
+    day = models.DateField()
+    metric = models.CharField(max_length=8, choices=Metric)
+    channel = models.CharField(max_length=8, choices=Channel)
+    count = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["year", "day", "metric", "channel"],
+                name="wrapped_share_count_daily_bucket",
+            )
+        ]
+
+    def __str__(self):
+        return f"Wrapped {self.year} {self.day} {self.metric}/{self.channel}"

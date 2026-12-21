@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse
@@ -6,7 +8,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 
-from courses.share_links import x_share_url
+from courses.share_links import linkedin_share_url, x_share_url
 from courses.views.wrapped_context import (
     get_user_wrapped_statistics,
     shareable_user_wrapped_context,
@@ -15,9 +17,18 @@ from courses.views.wrapped_context import (
     wrapped_page_display_name,
     wrapped_twitter_text,
 )
+from courses.wrapped_statistics.measurement import (
+    CHANNEL_PARAMETER,
+    SHARE_CHANNELS,
+    Channel,
+    Metric,
+    landing_channel,
+    record_browser_action,
+)
 from courses.wrapped_statistics.share import (
     active_share,
     create_share,
+    public_share_statistics,
     render_share_card,
     resolve_share,
     revoke_share,
@@ -118,7 +129,10 @@ def _member_share_context(request: HttpRequest, year: int, user_wrapped) -> dict
     if share is not None:
         share_url = request.build_absolute_uri(reverse("wrapped_shared", args=[year, share.token]))
         context["share_url"] = share_url
-        context["x_share_url"] = x_share_url(wrapped_twitter_text(year, user_wrapped), share_url)
+        context["x_share_url"] = reverse("wrapped_share_click", args=[year, Channel.X])
+        context["linkedin_share_url"] = reverse(
+            "wrapped_share_click", args=[year, Channel.LINKEDIN]
+        )
     return context
 
 
@@ -144,6 +158,28 @@ def wrapped_share_revoke_view(request: HttpRequest, year: int) -> HttpResponse:
 
 
 @never_cache
+@login_required
+@require_safe
+def wrapped_share_click_view(request: HttpRequest, year: int, channel: str) -> HttpResponse:
+    """Count a member's share click and hand off to the selected platform."""
+    if channel not in SHARE_CHANNELS:
+        raise Http404("Unknown share channel.")
+    share = active_share(request.user, year)
+    if share is None or (user_wrapped := public_share_statistics(share)) is None:
+        raise Http404("No shared Wrapped found.")
+
+    source = Channel(channel)
+    path = reverse("wrapped_shared", args=[year, share.token])
+    share_url = request.build_absolute_uri(f"{path}?{urlencode({CHANNEL_PARAMETER: source})}")
+    if source == Channel.X:
+        target = x_share_url(wrapped_twitter_text(year, user_wrapped), share_url)
+    else:
+        target = linkedin_share_url(share_url)
+    record_browser_action(request, year, Metric.CLICK, source)
+    return redirect(target)
+
+
+@never_cache
 @require_safe
 def shared_wrapped_view(request: HttpRequest, year: int, token: str) -> HttpResponse:
     """Render the member's opted-in Wrapped without a login or a cache."""
@@ -153,11 +189,16 @@ def shared_wrapped_view(request: HttpRequest, year: int, token: str) -> HttpResp
         raise Http404("No shared Wrapped found.")
     share, user_wrapped = resolved
     context = shareable_user_wrapped_context(year, share.user, user_wrapped, public=True)
+    channel = landing_channel(request)
     context["card_url"] = request.build_absolute_uri(
         reverse("wrapped_shared_card", args=[year, token])
     )
+    if channel != Channel.DIRECT:
+        context["card_url"] += f"?{urlencode({CHANNEL_PARAMETER: channel})}"
     context["share_page_url"] = request.build_absolute_uri(request.path)
-    return render(request, "courses/shared_wrapped.html", context)
+    response = render(request, "courses/shared_wrapped.html", context)
+    record_browser_action(request, year, Metric.PLAY, channel)
+    return response
 
 
 @never_cache
@@ -168,8 +209,14 @@ def shared_wrapped_card_view(request: HttpRequest, year: int, token: str) -> Htt
         raise Http404("No shared Wrapped found.")
     share, user_wrapped = resolved
     display_name = wrapped_page_display_name(share.user, user_wrapped.display_name)
-    return HttpResponse(
+    response = HttpResponse(
         render_share_card(year, display_name, user_wrapped),
         content_type="image/png",
         headers={"X-Robots-Tag": "noindex, nofollow"},
     )
+
+    if request.GET.get("download") == "1":
+        response["Content-Disposition"] = f'attachment; filename="dtc-wrapped-{year}.png"'
+    if request.headers.get("Sec-Fetch-Dest") in {None, "document", "empty"}:
+        record_browser_action(request, year, Metric.DOWNLOAD, landing_channel(request))
+    return response

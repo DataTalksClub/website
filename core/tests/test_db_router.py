@@ -91,6 +91,24 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
         self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "1")
 
+    def test_aggregate_counter_write_never_pins_the_visitor(self) -> None:
+        def view(request):
+            with db_router.aggregate_counter_write():
+                _execute_on_primary('UPDATE "courses_wrappedsharecount" SET "count" = 2')
+            self.assertEqual(self.router.db_for_read(object), "replica")
+            if request.path_info == "/member-write":
+                _execute_on_primary('INSERT INTO "homework_steps_homeworkdraft" VALUES (1)')
+                self.assertEqual(self.router.db_for_read(object), "default")
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with override_settings(DATABASES=_databases_with_replica()):
+            count = middleware(self.factory.get("/"))
+            member = middleware(self.factory.get("/member-write"))
+
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, count.cookies)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, member.cookies)
+
     def test_get_or_create_lookup_that_finds_a_row_keeps_replica_and_no_cookie(self) -> None:
         """``get_or_create`` asks for the write alias for its lookup; no write ran."""
 

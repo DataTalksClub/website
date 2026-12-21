@@ -114,6 +114,7 @@ _use_replica: ContextVar[bool | SimpleLazyObject] = ContextVar(
     "db_router_use_replica", default=False
 )
 _wrote_in_request: ContextVar[bool] = ContextVar("db_router_wrote_in_request", default=False)
+_pin_after_write: ContextVar[bool] = ContextVar("db_router_pin_after_write", default=True)
 # The primary's WAL position after this request's last write, when
 # ``caught_up_replica_reads`` already read it; the pin cookie reuses it.
 _committed_lsn: ContextVar[str | None] = ContextVar("db_router_committed_lsn", default=None)
@@ -136,13 +137,23 @@ def _is_write_sql(sql: Any) -> bool:
 def _mark_writes(execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
     """Execute wrapper on ``default``: note a real write before it runs."""
 
-    if _is_write_sql(sql):
+    if _pin_after_write.get() and _is_write_sql(sql):
         if not _wrote_in_request.get():
             _wrote_in_request.set(True)
         if _committed_lsn.get() is not None:
             # A position read before this write cannot vouch for it.
             _committed_lsn.set(None)
     return execute(sql, params, many, context)
+
+
+@contextmanager
+def aggregate_counter_write() -> Iterator[None]:
+    """Write operator-only counts without pinning the visitor's next read."""
+    token = _pin_after_write.set(False)
+    try:
+        yield
+    finally:
+        _pin_after_write.reset(token)
 
 
 def request_has_written() -> bool:

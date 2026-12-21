@@ -1,8 +1,11 @@
+import io
 from datetime import datetime
 from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
 
 from community_base.events.models import Event
 from community_base.events.models import EventRegistration as SiteRegistration
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -14,6 +17,7 @@ from courses.models import (
     WrappedShare,
     WrappedStatistics,
 )
+from courses.models.wrapped import WrappedShareCount
 from courses.wrapped_statistics.calculator import calculate_wrapped_statistics
 from courses.wrapped_statistics.share import share_card_tiles
 from event_registrants.models import EventRegistrantIdentity, EventRegistration
@@ -187,6 +191,114 @@ class WrappedShareTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("user_wrapped", args=[2026, self.user.id])).status_code, 404
         )
+
+    def test_campaign_funnel_and_report(self):
+        browser = "Mozilla/5.0 Chrome/131.0.0.0"
+        self.create()
+        self.create()
+        share_url = self.share_url()
+
+        personal = self.client.get(reverse("user_wrapped", args=[2026, self.user.id]))
+        for channel, host in (("x", "x.com"), ("linkedin", "www.linkedin.com")):
+            click_url = reverse("wrapped_share_click", args=[2026, channel])
+            self.assertContains(personal, f'href="{click_url}"')
+            result = self.client.get(click_url, HTTP_USER_AGENT=browser)
+            self.assertEqual(result.status_code, 302)
+            self.assertIn("no-store", result["Cache-Control"])
+            target = urlsplit(result["Location"])
+            self.assertEqual(target.hostname, host)
+            landing = parse_qs(target.query)["url"][0]
+            self.assertEqual(landing, f"http://testserver{share_url}?via={channel}")
+            with self.subTest(channel=channel):
+                anonymous = self.client_class()
+                play = anonymous.get(landing, HTTP_USER_AGENT=browser)
+                self.assertContains(
+                    play, f'<link rel="canonical" href="http://testserver{share_url}">'
+                )
+                self.assertContains(
+                    play,
+                    f'property="og:image" content="http://testserver{share_url}card.png?via={channel}"',
+                )
+                tagged_png = anonymous.get(
+                    share_url + f"card.png?via={channel}&download=1", HTTP_USER_AGENT=browser
+                )
+                self.assertEqual(tagged_png["Content-Type"], "image/png")
+
+        anonymous = self.client_class()
+        anonymous.get(share_url, HTTP_USER_AGENT=browser)
+        anonymous.get(share_url + "?via=unknown", HTTP_USER_AGENT=browser)
+        png = anonymous.get(
+            share_url + "card.png?download=1",
+            HTTP_SEC_FETCH_DEST="document",
+            HTTP_USER_AGENT=browser,
+        )
+        self.assertEqual(png["Content-Disposition"], 'attachment; filename="dtc-wrapped-2026.png"')
+        self.assertEqual(png["Content-Type"], "image/png")
+
+        self.client.post(reverse("wrapped_share_revoke", args=[2026]))
+        self.client.post(reverse("wrapped_share_revoke", args=[2026]))
+        self.assertEqual(anonymous.get(share_url, HTTP_USER_AGENT=browser).status_code, 404)
+        self.assertEqual(
+            anonymous.get(share_url + "card.png", HTTP_USER_AGENT=browser).status_code, 404
+        )
+
+        totals = dict(
+            ((metric, channel), count)
+            for metric, channel, count in WrappedShareCount.objects.values_list(
+                "metric", "channel", "count"
+            )
+        )
+        self.assertEqual(
+            totals,
+            {
+                ("click", "x"): 1,
+                ("click", "linkedin"): 1,
+                ("play", "x"): 1,
+                ("play", "linkedin"): 1,
+                ("play", "direct"): 2,
+                ("download", "x"): 1,
+                ("download", "linkedin"): 1,
+                ("download", "direct"): 1,
+            },
+        )
+        output = io.StringIO()
+        call_command("wrapped_share_totals", 2026, stdout=output)
+        self.assertIn("Public links created: 1", output.getvalue())
+        self.assertIn("Public links stopped: 1", output.getvalue())
+        self.assertEqual(output.getvalue().splitlines()[-1].split(), ["Total", "2", "3", "4"])
+
+    def test_counters_exclude_previews_prefetch_head_and_denied_requests(self):
+        self.create()
+        browser = "Mozilla/5.0 Chrome/131.0.0.0"
+        click = reverse("wrapped_share_click", args=[2026, "x"])
+        share = self.share_url()
+        card = share + "card.png"
+        self.assertEqual(self.client.head(click, HTTP_USER_AGENT=browser).status_code, 302)
+        self.assertEqual(
+            self.client.get(
+                click, HTTP_SEC_PURPOSE="prefetch;prerender", HTTP_USER_AGENT=browser
+            ).status_code,
+            302,
+        )
+        self.client.logout()
+        self.assertEqual(self.client.get(click, HTTP_USER_AGENT=browser).status_code, 302)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(click, HTTP_USER_AGENT=browser).status_code, 404)
+        self.client.logout()
+
+        self.assertEqual(self.client.head(share, HTTP_USER_AGENT=browser).status_code, 200)
+        self.assertEqual(self.client.head(card, HTTP_USER_AGENT=browser).status_code, 200)
+        for url in (share, card):
+            self.assertEqual(self.client.get(url, HTTP_USER_AGENT="LinkedInBot").status_code, 200)
+            self.assertEqual(
+                self.client.get(url, HTTP_PURPOSE="prefetch", HTTP_USER_AGENT=browser).status_code,
+                200,
+            )
+        self.assertEqual(
+            self.client.get(card, HTTP_SEC_FETCH_DEST="image", HTTP_USER_AGENT=browser).status_code,
+            200,
+        )
+        self.assertFalse(WrappedShareCount.objects.exists())
 
     def test_share_survives_recalculation(self):
         self.create()

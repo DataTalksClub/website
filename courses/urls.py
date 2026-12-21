@@ -280,6 +280,11 @@ urlpatterns = [
         wrapped.wrapped_share_revoke_view,
         name="wrapped_share_revoke",
     ),
+    path(
+        "wrapped/<int:year>/share/<slug:channel>/",
+        wrapped.wrapped_share_click_view,
+        name="wrapped_share_click",
+    ),
     path("wrapped/<int:year>/s/<str:token>/", wrapped.shared_wrapped_view, name="wrapped_shared"),
     path(
         "wrapped/<int:year>/s/<str:token>/card.png",

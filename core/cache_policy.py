@@ -569,6 +569,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.wrapped.user_wrapped_view": PRIVATE_DYNAMIC,
     "courses.views.wrapped.wrapped_share_create_view": PRIVATE_DYNAMIC,
     "courses.views.wrapped.wrapped_share_revoke_view": PRIVATE_DYNAMIC,
+    "courses.views.wrapped.wrapped_share_click_view": PRIVATE_DYNAMIC,
     # A share link is public to whoever holds it but revocable, so a response
     # must never be stored: revoking has to take effect on the next request.
     "courses.views.wrapped.shared_wrapped_view": PRIVATE_DYNAMIC,
