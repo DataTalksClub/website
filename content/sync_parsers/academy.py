@@ -220,6 +220,32 @@ LAYOUTS: dict[str, dict[str, Any]] = {
         # The challenge, what the program covers and how the format gets you
         # there.
         "overview": Optional({"heading": "text", "paragraphs": ["text"]}),
+        # The job market behind the program, the figures its syllabus PDF
+        # carries: a stat row, the postings in each monthly snapshot (drawn
+        # as a bar chart), what the postings ask for, the data's source line
+        # and the materials the figures come from.
+        "market": Optional(
+            {
+                "heading": "text",
+                "intro": "text",
+                "stats": [{"label": "text", "value": "text"}],
+                "chart": {
+                    "heading": "text",
+                    "snapshots": [{"label": "text", "postings": "int"}],
+                    "note": "text",
+                },
+                "skills": {"heading": "text", "text": "markdown"},
+                "source": "text",
+                "materials": Optional(
+                    {
+                        "heading": "text",
+                        "items": [
+                            {"title": "text", "text": "text", "label": "text", "href": "url"}
+                        ],
+                    }
+                ),
+            }
+        ),
         # ``project`` says what you ship; the weeks it is built in, like the
         # syllabus weeks, come from the program's own file (SYLLABUS_FILE).
         "project": "text",

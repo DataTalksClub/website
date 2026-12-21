@@ -895,6 +895,51 @@ class AcademyPageTests(TestCase):
         self.assertContains(self.client.get("/academy/impressum/"), "Synthetische Straße 1<br>")
         self.assertContains(self.client.get("/academy/privacy/"), "<code>utm_*</code>")
 
+    def test_the_job_market_block_draws_its_figures_and_materials(self) -> None:
+        market = fixture.MARKET
+        body = self.client.get("/academy/ai-engineering/").content.decode()
+        self.assertEqual(body.count('id="job-market"'), 1)
+        block = body[body.index('id="job-market"') :]
+        block = block[: block.index('id="outcomes"')]
+        # After the overview, before the outcomes, in the same band.
+        self.assertLess(body.index('id="overview"'), body.index('id="job-market"'))
+        for text in (
+            market["heading"],
+            market["intro"],
+            market["chart"]["heading"],
+            market["chart"]["note"],
+            market["skills"]["heading"],
+            market["source"],
+            market["materials"]["heading"],
+        ):
+            self.assertIn(text, block)
+        for stat in market["stats"]:
+            self.assertIn(f"<dd>{stat['value']}</dd>", block)
+            self.assertIn(stat["label"], block)
+        # The chart: one list item per snapshot, sized by its share of the largest.
+        self.assertEqual(block.count('<li style="--share: '), 3)
+        for share, value, label in (
+            ("33.3", "500", "4 Feb"),
+            ("66.7", "1,000", "27 Mar"),
+            ("100.0", "1,500", "6 Nov"),
+        ):
+            self.assertIn(f'<li style="--share: {share}">', block)
+            self.assertIn(f'<span class="academy-chart-bar-value">{value}</span>', block)
+            self.assertIn(f'<span class="academy-chart-bar-label">{label}</span>', block)
+        self.assertNotIn("<img", block)
+        self.assertIn("<strong>71.6%</strong>", block)
+        item = market["materials"]["items"][0]
+        self.assertIn(
+            f'href="{item["href"]}" target="_blank" rel="noopener">{item["label"]}', block
+        )
+        self.assertIn(item["title"], block)
+        self.assertIn(item["text"], block)
+
+    def test_a_program_without_a_market_block_draws_none(self) -> None:
+        body = self.client.get("/academy/agentic-engineering/").content.decode()
+        self.assertNotIn('id="job-market"', body)
+        self.assertNotIn("academy-chart-bars", body.split("</style>")[-1])
+
     def test_the_syllabus_reads_week_by_week(self) -> None:
         body = self.client.get("/academy/agentic-engineering/").content.decode()
         syllabus = body[body.index('id="syllabus-heading"') :]

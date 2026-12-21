@@ -200,6 +200,35 @@ def guide_downloads(pages: Sequence[Record], shared: Record, lang: str) -> list[
     return held
 
 
+def market(held: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A program's job-market block, with each snapshot ready to draw.
+
+    ``share`` is the snapshot's postings as a share (0-100) of the largest
+    snapshot, the size of its bar; ``value_text`` is the count as the page
+    prints it (``1,709``).
+    """
+
+    if not held:
+        return None
+    snapshots = held["chart"]["snapshots"]
+    largest = max((item["postings"] for item in snapshots), default=0)
+    return {
+        **held,
+        "chart": {
+            **held["chart"],
+            "snapshots": [
+                {
+                    "label": item["label"],
+                    "postings": item["postings"],
+                    "value_text": f"{item['postings']:,}",
+                    "share": round(item["postings"] / largest * 100, 1) if largest else 0,
+                }
+                for item in snapshots
+            ],
+        },
+    }
+
+
 def articles(pages: Sequence[Record]) -> list[dict[str, Any]]:
     """The article pages (recaps, guides), newest first.
 
@@ -672,6 +701,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "overview_links": overview_links(page, shared, page["lang"]),
                 "syllabus_form": shared["downloads"]["syllabus_form"].get(page["lang"]),
                 "syllabus_source": SYLLABUS_SOURCE.format(slug=program["slug"]),
+                "market": market(data.get("market")),
             }
         )
         course = data["schema"]

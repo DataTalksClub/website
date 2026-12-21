@@ -48,6 +48,42 @@ SYLLABUS_ANSWERS: dict[str, str] = {
 }
 
 
+#: The job-market block one program carries (academy/ai-engineering.md).
+MARKET: dict[str, Any] = {
+    "heading": "Synthetic job market",
+    "intro": "Synthetic job market intro.",
+    "stats": [
+        {"label": "Synthetic postings", "value": "3,000"},
+        {"label": "Synthetic companies", "value": "1,200"},
+    ],
+    "chart": {
+        "heading": "Synthetic vacancies per snapshot",
+        "snapshots": [
+            {"label": "4 Feb", "postings": 500},
+            {"label": "27 Mar", "postings": 1000},
+            {"label": "6 Nov", "postings": 1500},
+        ],
+        "note": "Synthetic chart note.",
+    },
+    "skills": {
+        "heading": "Synthetic asks",
+        "text": "Synthetic language in **71.6%** of postings.",
+    },
+    "source": "Synthetic data source, 3,000 job postings.",
+    "materials": {
+        "heading": "Synthetic materials",
+        "items": [
+            {
+                "title": "Synthetic field guide",
+                "text": "the synthetic analysis behind the figures",
+                "label": "example.invalid/synthetic-field-guide",
+                "href": "https://example.invalid/synthetic-field-guide",
+            }
+        ],
+    },
+}
+
+
 SHARED: dict[str, Any] = {
     "brand": "Synthetic Academy",
     "contact_email": CONTACT,
@@ -259,6 +295,8 @@ def _program(slug: str, name: str, position: int) -> dict[str, Any]:
             "heading": f"{name} synthetic overview",
             "paragraphs": [f"{name} synthetic overview paragraph."],
         },
+        # One program carries the job-market block; the other draws none.
+        **({"market": copy.deepcopy(MARKET)} if slug == "ai-engineering" else {}),
         "project": f"{name} synthetic project.",
         "related": {
             "heading": f"{name} synthetic related",

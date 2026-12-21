@@ -1,0 +1,65 @@
+{% load academy_text %}
+{% comment %}
+  The job market behind a program: the same figures the syllabus PDF carries.
+  A stat row (the spec strip), a bar chart of the postings in each monthly
+  snapshot, what the postings ask for, the data's source line, and the
+  further materials the figures come from.  Every word and number is the
+  program's synced copy (academy/<slug>.md, `market`).
+
+  The chart is drawn in the page, no image and no script: one list item per
+  snapshot with its value, its bar and its date as text, so a screen reader
+  reads the series as a list.  A bar's size is the snapshot's share of the
+  largest one (`--share`, 0-100, from academy.presentation.market).  The bars
+  stand as columns from a tablet up and lie as rows on a phone, where ten
+  columns would leave no room for the dates.
+
+  market  from academy.presentation.market
+{% endcomment %}
+<div class="academy-chapter academy-market" id="job-market">
+  <div class="band-head band-head-secondary">
+    <div>
+      <h2 id="market-heading">{{ market.heading }}</h2>
+      <p>{{ market.intro }}</p>
+    </div>
+  </div>
+  <dl class="spec-strip academy-market-stats" aria-label="{{ market.heading }}">
+    {% for stat in market.stats %}
+      <div class="spec">
+        <dt class="mono-label">{{ stat.label }}</dt>
+        <dd>{{ stat.value }}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+  <figure class="card academy-market-chart" aria-labelledby="market-chart-heading">
+    <h3 id="market-chart-heading">{{ market.chart.heading }}</h3>
+    <ol class="academy-chart-bars">
+      {% for snapshot in market.chart.snapshots %}
+        <li style="--share: {{ snapshot.share }}">
+          <span class="academy-chart-bar-value">{{ snapshot.value_text }}</span>
+          <span class="academy-chart-bar" aria-hidden="true"></span>
+          <span class="academy-chart-bar-label">{{ snapshot.label }}</span>
+        </li>
+      {% endfor %}
+    </ol>
+    <figcaption>{{ market.chart.note }}</figcaption>
+  </figure>
+  <div class="card academy-market-card">
+    <h3>{{ market.skills.heading }}</h3>
+    <p>{{ market.skills.text|academy_inline }}</p>
+  </div>
+  <p class="academy-market-source">{{ market.source }}</p>
+  {% if market.materials %}
+    <div class="card academy-market-card" id="materials">
+      <h3>{{ market.materials.heading }}</h3>
+      <ul class="academy-market-materials">
+        {% for item in market.materials.items %}
+          <li>
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.text }}</span>
+            <a class="band-link" href="{{ item.href }}" target="_blank" rel="noopener">{{ item.label }}</a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
