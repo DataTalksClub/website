@@ -154,6 +154,17 @@ class WrappedViewTests(TestCase):
         self.assertContains(archive, "<strong>12</strong>")
         self.assertContains(archive, ">Total participants</span>")
 
+    def test_2026_wrap_links_to_community_survey(self):
+        WrappedStatistics.objects.create(year=2026, is_visible=True)
+        survey_url = reverse("surveys:take", kwargs={"slug": "community-survey-2026"})
+
+        current = self.client.get(reverse("wrapped", args=[2026]))
+        archive = self.client.get(reverse("wrapped", args=[2025]))
+
+        self.assertContains(current, f'href="{survey_url}"')
+        self.assertContains(current, "Take the community survey")
+        self.assertNotContains(archive, f'href="{survey_url}"')
+
     def test_user_wrapped_view_shows_shareable_user_stats(self):
         self.client.force_login(self.user)
 

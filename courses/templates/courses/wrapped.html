@@ -336,6 +336,12 @@
                 </div>
               {% endif %}
             </div>
+            {% if year == 2026 %}
+              {% url "surveys:take" slug="community-survey-2026" as community_survey_url %}
+              <div class="wrapped-actions">
+                {% include "core/_button.html" with href=community_survey_url label="Take the community survey" variant="primary" %}
+              </div>
+            {% endif %}
           </div>
         </section>
 
@@ -431,7 +437,11 @@
             <p>Join us for more courses and challenges.</p>
           </div>
           {% url 'course_list' as course_list_url %}
-          {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="primary" %}
+          {% if year == 2026 %}
+            {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="secondary" %}
+          {% else %}
+            {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="primary" %}
+          {% endif %}
         </section>
       {% endif %}
 {% endblock %}
