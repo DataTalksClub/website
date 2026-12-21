@@ -62,6 +62,9 @@ SKIP_DIRS: Final[frozenset[str]] = frozenset(
     {
         ".git",
         ".venv",
+        # Gitignored scratch space: CI builds throwaway virtualenvs here
+        # (.tmp/source-policy-proof-venv) whose third-party HTML is not ours.
+        ".tmp",
         "__pycache__",
         ".pytest_cache",
         ".mypy_cache",
