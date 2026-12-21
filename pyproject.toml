@@ -555,6 +555,8 @@ module = [
     # Wrapped 2026: event sources and the member share service.
     "courses.wrapped_statistics.events",
     "courses.wrapped_statistics.share",
+    "courses.wrapped_statistics.measurement",
+    "courses.management.commands.wrapped_share_totals",
     "courses.tests.test_wrapped_share",
     # Pre-push gate (Hub intake b3b71dc7).
     "scripts.prepush_gate",

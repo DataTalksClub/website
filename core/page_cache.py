@@ -1036,6 +1036,7 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "courses.coursecurriculumimportrun",
         "courses.cmphistoryimportprogress",
         "courses.wrappedshare",
+        "courses.wrappedsharecount",
         "courses.leaderboardcomplaint",
         "cb_curriculum.unitprogress",
         "events.eventaudienceinvitation",

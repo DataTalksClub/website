@@ -50,6 +50,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/services/confirmed_accounts.py",
     "courses/wrapped_statistics/events.py",
     "courses/wrapped_statistics/share.py",
+    "courses/wrapped_statistics/measurement.py",
+    "courses/management/commands/wrapped_share_totals.py",
     "courses/tests/test_wrapped_share.py",
     # The one share-to-X helper (x.com post intent, course share text).
     "courses/share_links.py",
