@@ -91,6 +91,7 @@
         {% include "core/_button.html" with href=registration_self_paced_url label="Start module 1" variant="primary" %}
     </div>
   {% endif %}
+  {% include "account/downloads/_registration_resource.html" %}
   {% if registration_invite_url %}
     <p class="registration-fineprint" data-registration-invite>
       Bring a friend: <a href="{{ registration_invite_url }}">get your invite link</a>, see the rewards and the invite leaderboard.

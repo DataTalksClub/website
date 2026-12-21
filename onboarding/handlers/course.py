@@ -340,6 +340,7 @@ class CourseHandler(HandlerBase):
         from courses.models.cohort import CourseRegistration
         from courses.views.registration_panel import (
             FLASH_CONFIRMED,
+            FLASH_CONFIRMED_VIA_RESULT,
             remember_completed,
             set_flash,
         )
@@ -362,5 +363,9 @@ class CourseHandler(HandlerBase):
         )
         if registration is None:
             return
-        set_flash(request, campaign, FLASH_CONFIRMED)
+        # A different browser account gets the offer on the onboarding
+        # result before opening the course. Keep its confirmation heading.
+        signed_in_owner = request.user.is_authenticated and request.user.pk == user_id
+        flash = FLASH_CONFIRMED if signed_in_owner else FLASH_CONFIRMED_VIA_RESULT
+        set_flash(request, campaign, flash)
         remember_completed(request, campaign, registration)

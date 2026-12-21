@@ -85,6 +85,7 @@ _FLASH_CONSUMED = "_consumed_registration_cookie"
 
 FLASH_REGISTERED = "registered"
 FLASH_CONFIRMED = "confirmed"
+FLASH_CONFIRMED_VIA_RESULT = "confirmed_via_result"
 FLASH_RESENT = "resent"
 FLASH_RESEND_WAIT = "resend_wait"
 
@@ -405,13 +406,13 @@ def _done_heading(campaign, registration, flash) -> str:
     if registration.status == CourseRegistration.Status.REJECTED:
         return "Application not accepted"
     if application and registration.status == CourseRegistration.Status.PENDING:
-        if flash == FLASH_CONFIRMED:
+        if flash in {FLASH_CONFIRMED, FLASH_CONFIRMED_VIA_RESULT}:
             return f"Thanks, your application for {title} is in"
         return "Application received"
     if application and registration.status == CourseRegistration.Status.APPROVED:
         # CMP e4c81a2: an accepted application says so, not just "registered".
         return "Your application is accepted"
-    if flash == FLASH_CONFIRMED:
+    if flash in {FLASH_CONFIRMED, FLASH_CONFIRMED_VIA_RESULT}:
         return f"Thanks for confirming your email, you're registered for {title}"
     if flash == FLASH_REGISTERED:
         return f"You're registered for {title}"
@@ -690,7 +691,18 @@ def registration_panel_context(
         for name in PROFILE_REVIEW_FIELDS:
             if name in form.fields:
                 review_fields.append(form[name])
+    offer = None
+    if (
+        registration is not None
+        and registration.email_confirmed
+        and registration.status != CourseRegistration.Status.REJECTED
+        and panel.flash in {FLASH_REGISTERED, FLASH_CONFIRMED}
+    ):
+        from accounts.services import registration_resource
+
+        offer = registration_resource.offer(request)
     context = {
+        "registration_resource_offer": offer,
         "campaign": campaign,
         "registration_state": panel.state,
         "registration_heading": panel.heading,
@@ -937,9 +949,7 @@ def handle_registration_post(
         response = _redirect(page_path)
         if created:
             _apply_link_source(request, campaign, registration, invite_resolved=True)
-            if registration.email_confirmed and not _registration_is_application(
-                campaign, registration
-            ):
+            if registration.email_confirmed:
                 _set_flash_cookie(response, request, campaign, FLASH_REGISTERED)
         flush_invalidations()
         return response

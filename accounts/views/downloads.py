@@ -23,7 +23,8 @@ from django.utils.http import urlencode
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_safe
 
-from accounts.services import downloads_catalog
+from accounts.models import RegistrationResourceCount
+from accounts.services import downloads_catalog, registration_resource
 from core.schema_ids import SITE_ORIGIN
 
 logger = logging.getLogger(__name__)
@@ -446,8 +447,25 @@ def download_file(request: HttpRequest, slug: str) -> HttpResponse:
     """
 
     _enabled()
-    token = request.GET.get("token")
-    if not downloads_catalog.file_token_authorize(token, slug, user=request.user):
+    stage = request.GET.get("registration_offer")
+    token = request.GET.get("token", "")
+    if stage is not None:
+        if (
+            stage not in {"click", "file"}
+            or slug != registration_resource.SLUG
+            or not registration_resource.authorized(request, token, stage)
+        ):
+            raise Http404
+        if stage == "click":
+            if request.method != "GET":
+                raise Http404
+            registration_resource.count(request, RegistrationResourceCount.Metric.CLICK)
+            response: HttpResponse = HttpResponseRedirect(
+                registration_resource.url(request, "file")
+            )
+            response["Referrer-Policy"] = "no-referrer"
+            return _private(response)
+    elif not downloads_catalog.file_token_authorize(token, slug, user=request.user):
         raise Http404
     from content import catalogue, download_documents
 
@@ -458,12 +476,16 @@ def download_file(request: HttpRequest, slug: str) -> HttpResponse:
 
     target = download_target(slug)
     if target:
-        response: HttpResponse = HttpResponseRedirect(target)
+        if stage == "file":
+            raise Http404
+        response = HttpResponseRedirect(target)
     else:
         response = HttpResponse(
             download_documents.worksheet(record), content_type="application/pdf"
         )
         response["Content-Disposition"] = f'attachment; filename="{slug}.pdf"'
+    if stage == "file":
+        registration_resource.count(request, RegistrationResourceCount.Metric.DOWNLOAD)
     response["X-Content-Type-Options"] = "nosniff"
     response["X-Robots-Tag"] = "noindex"
     response["Referrer-Policy"] = "no-referrer"

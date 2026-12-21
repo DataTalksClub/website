@@ -50,6 +50,7 @@ EXPECTED_COMMANDS = {
     "preview_peer_review_email": "courses",
     "recover_failed_registrations": "courses",
     "referral_rewards": "courses",
+    "registration_resource_totals": "courses",
     "registration_totals_dataops_credential": "courses",
     "seed_local_courses": "courses",
     "seed_local_project_review": "courses",
@@ -62,6 +63,7 @@ EXPECTED_COMMANDS = {
     "shared_curriculum_inventory": "courses",
     "transactional_dead_deliveries": "accounts",
     "verify_development_course_content": "courses",
+    "wrapped_share_totals": "courses",
 }
 EXPECTED_APP_MODULES = {
     "accounts": "accounts",

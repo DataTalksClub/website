@@ -450,3 +450,27 @@ class LoginIdentity(models.Model):
 
     def __str__(self):
         return f"login-key:{self.pk}"
+
+
+class RegistrationResourceCount(models.Model):
+    """Daily post-registration offer totals without learner identifiers."""
+
+    class Metric(models.TextChoices):
+        VIEW = "view", "Card views"
+        CLICK = "click", "Card clicks"
+        DOWNLOAD = "download", "PDF downloads"
+
+    resource_slug = models.SlugField(max_length=120)
+    day = models.DateField()
+    metric = models.CharField(max_length=8, choices=Metric.choices)
+    total = models.PositiveBigIntegerField(default=1)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["resource_slug", "day", "metric"], name="accounts_reg_resource_daily_uniq"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.resource_slug}:{self.day}:{self.metric}"

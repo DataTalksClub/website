@@ -1,0 +1,10 @@
+{% load design_system %}
+{% if registration_resource_offer %}
+  <section class="panel panel-mint panel-outlined" data-registration-resource aria-labelledby="registration-resource-title">
+    <h3 id="registration-resource-title">{{ registration_resource_offer.title }}</h3>
+    <p>Use this free PDF to check your skills and pick what to practice next.</p>
+    <div class="registration-actions">
+      {% button "Download the PDF" variant="secondary" href=registration_resource_offer.url rel="nofollow" %}
+    </div>
+  </section>
+{% endif %}

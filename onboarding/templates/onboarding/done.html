@@ -38,4 +38,10 @@
 {% else %}
   {% button label="Join DataTalks.Club Slack" variant="primary" href=slack_url %}
 {% endif %}
+{% include "account/downloads/_registration_resource.html" %}
+{% endblock %}
+{% block page_styles %}
+  .text-page-actions > [data-registration-resource] {
+    flex-basis: 100%;
+  }
 {% endblock %}

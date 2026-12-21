@@ -126,6 +126,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Deduped registration headcount (intake e8fa168d): the same module,
     # plus the read-only unique-counts command and its tests.
     "courses/management/commands/course_registration_unique_counts.py",
+    "courses/management/commands/registration_resource_totals.py",
     "courses/tests/test_registration_unique_counts.py",
     # Bots-management registration-totals credential (scoped read for dtc totals).
     "courses/management/commands/registration_totals_dataops_credential.py",
@@ -473,6 +474,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Application-gate registration path: the approval-campaign gate tests
     # are new integration code, so lint, format, and typecheck must reach them.
     "courses/tests/test_registration_application_gate.py",
+    "courses/tests/test_registration_resource.py",
     "courses/registration_wall.py",
     "courses/tests/test_public_course_audit.py",
     # Registration double opt-in (mirror of CMP c2f7d87): new integration
@@ -609,6 +611,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_newsletter_relay_sync.py",
     "accounts/views/course_interest.py",
     "accounts/services/downloads_catalog.py",
+    "accounts/services/registration_resource.py",
     "accounts/tests/test_downloads_catalog.py",
     "accounts/tests/test_announcement_relations.py",
     "accounts/views/downloads.py",

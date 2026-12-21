@@ -600,6 +600,15 @@ def done(request: HttpRequest, public_id: Any) -> HttpResponse:
         return redirect("onboarding:sent", public_id=intent.public_id)
     user = _signed_in(request)
     signed_in_owner = user is not None and user.pk == intent.user_id
+    offer = None
+    if (
+        not signed_in_owner
+        and intent.action == "course"
+        and intent.result_url.endswith("#register")
+    ):
+        from accounts.services import registration_resource
+
+        offer = registration_resource.offer(request)
     from .slack_join import join_url
 
     return render(
@@ -609,6 +618,7 @@ def done(request: HttpRequest, public_id: Any) -> HttpResponse:
             "intent": intent,
             "handler": _handler_or_404(intent.action),
             "signed_in_owner": signed_in_owner,
+            "registration_resource_offer": offer,
             "login_url": _login_url(intent.result_url or "/"),
             # The Slack form lives on /slack (intake 2955fb98).
             "slack_url": join_url(),
