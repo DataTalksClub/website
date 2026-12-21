@@ -294,3 +294,7 @@
     width: auto;
   }
 }
+
+.text-page-actions > [data-registration-resource] {
+  flex-basis: 100%;
+}

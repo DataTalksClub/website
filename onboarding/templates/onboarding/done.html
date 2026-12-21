@@ -16,6 +16,9 @@
   never uses.  Robots is the whole head this page needs.
 {% endcomment %}
 {% block document_meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block design_system_css %}
+  {% if registration_resource_offer %}{% design_system_css "downloads" %}{% else %}{{ block.super }}{% endif %}
+{% endblock %}
 {% block title %}Your email is confirmed{% endblock %}
 {% block content %}
 <p data-onboarding-result="{{ intent.action }}">{{ intent.result_message }}</p>
@@ -39,9 +42,4 @@
   {% button label="Join DataTalks.Club Slack" variant="primary" href=slack_url %}
 {% endif %}
 {% include "account/downloads/_registration_resource.html" %}
-{% endblock %}
-{% block page_styles %}
-  .text-page-actions > [data-registration-resource] {
-    flex-basis: 100%;
-  }
 {% endblock %}
