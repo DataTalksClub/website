@@ -59,7 +59,11 @@
     </p>
   {% endif %}
   {% for field in layout.fields %}
-    {% if field.field.widget.input_type == "checkbox" %}
+    {% if field.name == "heard_from" and form.heard_from_other %}
+      {% include "courses/_registration_attribution.html" %}
+    {% elif field.name == "heard_from_other" and form.heard_from %}
+      {# Rendered within the attribution fieldset. #}
+    {% elif field.field.widget.input_type == "checkbox" %}
       {% include "courses/_registration_consent.html" %}
     {% else %}
       {% include "courses/_registration_field.html" %}

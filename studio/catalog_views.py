@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import render
 
 from courses.services.course_catalog_admin import (
     BOOL_FIELDS,
@@ -13,6 +14,7 @@ from courses.services.course_catalog_admin import (
     WRITABLE_FIELDS,
     CourseCatalogError,
 )
+from courses.services.registration_totals_admin import CourseRegistrationTotalsError
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required
 
@@ -45,6 +47,16 @@ def _form_payload(request: HttpRequest) -> dict[str, Any]:
         else:
             payload[field] = value
     return payload
+
+
+@capability_required("courses.registrations.totals")
+def course_registration_totals(request: HttpRequest) -> HttpResponse:
+    capability = CAPABILITY_REGISTRY.require("courses.registrations.totals")
+    try:
+        report = capability.service(request.GET.dict(), context=_context(request))
+    except CourseRegistrationTotalsError as exc:
+        raise Http404(str(exc)) from exc
+    return render(request, "studio/course_registration_totals.html", {"report": report})
 
 
 @capability_required("courses.catalog.list")

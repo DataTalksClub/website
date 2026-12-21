@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
+from django import forms
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -26,6 +28,8 @@ from accounts.models import User
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.learner_profile import LearnerProfile
 from courses.models.pending_registration import PendingCourseRegistration
+from courses.services.registration_totals_admin import course_registration_totals
+from courses.views.registration_form import NewVisitorRegistrationForm
 from onboarding.tests.helpers import answered_member
 from slack_access.models import Application
 
@@ -738,3 +742,84 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
         self.assertEqual(registration.country, "Germany")
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.user, oauth_user)
+
+
+class RegistrationHeardFromTests(RegistrationFlowBase):
+    def test_visitor_confirmation_saves_other_and_accepts_no_answer(self):
+        for index, (answers, expected) in enumerate(
+            (
+                (
+                    {"heard_from": "other", "heard_from_other": "  A study group  "},
+                    ("other", "A study group"),
+                ),
+                ({}, ("", "")),
+            )
+        ):
+            with self.subTest(answers=answers):
+                payload = self.new_visitor_payload(f"visitor{index}@example.com", **answers)
+                path = self.visitor_signup(Client(), payload)
+                browser = Client()
+                self.assertContains(browser.get(path), "Confirm my email")
+                self.assertEqual(browser.post(path).status_code, 302)
+                row = CourseRegistration.objects.get(email=payload["email"])
+                self.assertTrue(row.email_confirmed)
+                self.assertEqual((row.heard_from, row.heard_from_other), expected)
+
+        report = course_registration_totals({"family": self.family.slug})
+        for sources in (report["cohorts"][0]["by_source"], report["totals"]["by_source"]):
+            self.assertEqual(
+                {row["source"]: row["rows"] for row in sources if row["rows"]}, {"other": 1, "": 1}
+            )
+        self.assertNotIn("A study group", str(report))
+
+    def test_signed_in_registration_saves_choice_and_discards_irrelevant_text(self):
+        account = self.member(newsletter_subscribed=True)
+        self.client.force_login(account)
+        self.assertContains(self.client.get(self.page), "How did you hear about this course?")
+        response = self.client.post(
+            self.action,
+            {"page": self.page, "heard_from": "youtube", "heard_from_other": "Do not save"},
+        )
+        self.assertEqual(response.status_code, 302)
+        row = CourseRegistration.objects.get(user=account)
+        self.assertEqual((row.heard_from, row.heard_from_other), ("youtube", ""))
+
+    def test_form_has_eight_optional_radio_choices_and_rejects_unknown_source(self):
+        form = NewVisitorRegistrationForm(campaign=self.campaign)
+        source = form.fields["heard_from"]
+        assert isinstance(source, forms.ChoiceField)
+        self.assertFalse(source.required)
+        self.assertEqual(source.widget.input_type, "radio")
+        self.assertEqual(
+            source.choices,
+            [
+                ("friend", "A friend or colleague recommended it"),
+                ("google", "Google search"),
+                ("youtube", "YouTube"),
+                ("linkedin", "LinkedIn"),
+                ("x", "X (Twitter)"),
+                ("newsletter", "DataTalks.Club newsletter"),
+                ("podcast", "A podcast"),
+                ("other", "Other"),
+            ],
+        )
+        invalid = NewVisitorRegistrationForm(
+            self.new_visitor_payload(heard_from="shortwave"), campaign=self.campaign
+        )
+        self.assertFalse(invalid.is_valid())
+        self.assertIn("heard_from", invalid.errors)
+
+    def test_studio_shows_cohort_sources_to_authorized_staff(self):
+        account = self.member(is_staff=True)
+        self.client.force_login(account)
+        url = reverse("studio:course-registration-totals")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        account.user_permissions.add(
+            Permission.objects.get(content_type__app_label="courses", codename="view_course")
+        )
+        path = self.visitor_signup(Client(), self.new_visitor_payload(heard_from="podcast"))
+        self.assertEqual(Client().post(path).status_code, 302)
+        response = self.client.get(url, {"family": self.family.slug})
+        self.assertContains(response, self.cohort.title)
+        self.assertContains(response, '<th scope="row">A podcast</th>', html=True)
+        self.assertContains(response, "1 saved registration")

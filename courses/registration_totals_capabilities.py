@@ -13,7 +13,7 @@ from courses.services.registration_totals_admin import course_registration_total
 
 COURSE_REGISTRATION_TOTALS = Capability(
     key="courses.registrations.totals",
-    description="Course registration totals grouped by cohort (admin read)",
+    description="Course registration totals and sources",
     service_kind=ServiceKind.QUERY,
     service=course_registration_totals,
     django_permission="courses.view_course",
@@ -21,7 +21,6 @@ COURSE_REGISTRATION_TOTALS = Capability(
         route="studio:course-registration-totals",
         method="GET",
         operation_id="courses.registrations.totals.html",
-        test_only=True,
     ),
     admin_api=AdapterMetadata(
         route="/api/v1/admin/courses/registrations/totals",
@@ -42,6 +41,7 @@ COURSE_REGISTRATION_TOTALS = Capability(
         "null_cohort": None,
         "totals": {
             "rows": 0,
+            "by_source": [],
             "email_confirmed": {"true": 0, "false": 0},
             "status": {"pending": 0, "approved": 0, "rejected": 0},
             "baseline_count": 0,

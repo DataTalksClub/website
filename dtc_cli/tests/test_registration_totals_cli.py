@@ -130,3 +130,29 @@ def test_events_registrations_total_json_and_table() -> None:
         "/api/v1/admin/events/registrations/totals",
         params={"top": "1", "published_only": "true"},
     )
+
+
+def test_courses_registrations_total_by_source_json_and_table() -> None:
+    sources = [
+        {"source": "youtube", "label": "YouTube", "rows": 3},
+        {"source": "", "label": "Unanswered", "rows": 2},
+    ]
+    client = MagicMock()
+    client.get.return_value = {"totals": {"by_source": sources}}
+    runner = CliRunner()
+    command = ["courses", "registrations-total", "--family", "de-zoomcamp", "--by-source"]
+    with patch("dtc_cli.commands.courses.get_client", return_value=client):
+        result = runner.invoke(cli, command)
+        table = runner.invoke(cli, [*command, "--format", "table"])
+        client.get.return_value = {"totals": {"rows": 5}}
+        unsupported = runner.invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == sources
+    assert table.exit_code == 0, table.output
+    assert "YouTube" in table.output and "Unanswered" in table.output
+    assert unsupported.exit_code == 1
+    assert "does not report registration sources" in unsupported.output
+    client.get.assert_called_with(
+        "/api/v1/admin/courses/registrations/totals", params={"family": "de-zoomcamp"}
+    )

@@ -960,6 +960,16 @@ class RegistrationCampaign(models.Model):
 
 
 class CourseRegistration(models.Model):
+    class HeardFrom(models.TextChoices):
+        FRIEND = "friend", "A friend or colleague recommended it"
+        GOOGLE = "google", "Google search"
+        YOUTUBE = "youtube", "YouTube"
+        LINKEDIN = "linkedin", "LinkedIn"
+        X = "x", "X (Twitter)"
+        NEWSLETTER = "newsletter", "DataTalks.Club newsletter"
+        PODCAST = "podcast", "A podcast"
+        OTHER = "other", "Other"
+
     class Role(models.TextChoices):
         DATA_ENGINEER = "data_engineer", "Data Engineer"
         DATA_SCIENTIST = "data_scientist", "Data Scientist"
@@ -1116,6 +1126,10 @@ class CourseRegistration(models.Model):
             "for a suggestion link from the success page or email."
         ),
     )
+    heard_from = models.CharField(
+        max_length=16, choices=HeardFrom.choices, blank=True, default="", db_default=""
+    )
+    heard_from_other = models.CharField(max_length=255, blank=True, default="", db_default="")
     referred_by = models.ForeignKey(
         "self",
         null=True,

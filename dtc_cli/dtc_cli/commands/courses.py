@@ -27,11 +27,20 @@ def courses() -> None:
     default=None,
     help="Only cohorts of this course family slug.",
 )
+@click.option(
+    "--by-source", is_flag=True, help="Show registration rows grouped by discovery source."
+)
 @click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
-def registrations_total_cmd(family_slug: str | None, fmt: str) -> None:
+def registrations_total_cmd(family_slug: str | None, by_source: bool, fmt: str) -> None:
     """Course registration totals grouped by cohort (null course = next cohort)."""
     params = {"family": family_slug} if family_slug else None
     data = get_client().get(f"{API}/courses/registrations/totals", params=params)
+    if by_source:
+        totals = data.get("totals", {})
+        if "by_source" not in totals:
+            raise click.ClickException("The selected server does not report registration sources.")
+        emit(totals["by_source"], fmt, columns=["source", "label", "rows"])
+        return
     if fmt == "table":
         rows = [
             {

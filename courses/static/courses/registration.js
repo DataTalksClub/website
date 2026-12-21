@@ -26,6 +26,22 @@
   updateUkraineRegion();
 })();
 
+/* Keep the optional free text with its radio choice. With JavaScript off,
+   the server still accepts it only when Other is selected. */
+document.querySelectorAll("[data-registration-attribution]").forEach((group) => {
+  const other = group.querySelector('input[value="other"]');
+  const input = group.querySelector('input[name="heard_from_other"]');
+  const field = input.closest("[data-registration-field]");
+
+  function updateOther() {
+    field.hidden = !other.checked;
+    input.disabled = !other.checked;
+  }
+
+  group.addEventListener("change", updateOther);
+  updateOther();
+});
+
 /* Client-side "did you mean ...?" hint for common email domain typos
    (mirror of CMP). Non-blocking: the server still validates. */
 (function () {

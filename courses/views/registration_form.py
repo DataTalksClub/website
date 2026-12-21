@@ -424,7 +424,25 @@ def save_registration_user_profile(user, registration, *, confirmed=False):
     write_learner_profile(user, profile, update_fields)
 
 
+class RegistrationSourceRadioSelect(forms.RadioSelect):
+    def id_for_label(self, id_, index=None):
+        # The error summary links to the first option of the group.
+        return super().id_for_label(id_, index if index is not None else "0")
+
+
 class CourseRegistrationForm(forms.ModelForm):
+    heard_from = forms.ChoiceField(
+        label="How did you hear about this course?",
+        required=False,
+        choices=CourseRegistration.HeardFrom.choices,
+        widget=RegistrationSourceRadioSelect(attrs={"class": "form-check-input"}),
+    )
+    heard_from_other = forms.CharField(
+        label="Other (please specify)",
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
     accepted_newsletter = forms.BooleanField(
         label=("I agree to be added to the DataTalks.Club newsletter and receive course updates."),
         required=True,
@@ -526,6 +544,8 @@ class CourseRegistrationForm(forms.ModelForm):
             "github_url",
             "motivation",
             "comment",
+            "heard_from",
+            "heard_from_other",
             "accepted_newsletter",
             "accepted_nebius_sharing",
             "rollover",
@@ -622,6 +642,11 @@ class CourseRegistrationForm(forms.ModelForm):
             else:
                 cleaned_data["ukraine_region"] = ""
         return cleaned_data
+
+    def clean_heard_from_other(self):
+        if self.cleaned_data.get("heard_from") == CourseRegistration.HeardFrom.OTHER:
+            return self.cleaned_data["heard_from_other"]
+        return ""
 
     def clean_accepted_newsletter(self):
         accepted_newsletter = self.cleaned_data["accepted_newsletter"]

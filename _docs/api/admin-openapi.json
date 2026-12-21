@@ -644,6 +644,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "by_source": {
+            "items": {
+              "$ref": "#/components/schemas/RegistrationSourceCount"
+            },
+            "type": "array"
+          },
           "cohort_id": {
             "type": [
               "integer",
@@ -734,6 +740,7 @@
           "cohort_slug",
           "family_slug",
           "rows",
+          "by_source",
           "email_confirmed",
           "status",
           "baseline_count",
@@ -772,6 +779,12 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "by_source": {
+                "items": {
+                  "$ref": "#/components/schemas/RegistrationSourceCount"
+                },
+                "type": "array"
+              },
               "email_confirmed": {
                 "type": "object"
               },
@@ -801,6 +814,7 @@
             },
             "required": [
               "rows",
+              "by_source",
               "email_confirmed",
               "status",
               "baseline_count",
@@ -3776,6 +3790,27 @@
         },
         "required": [
           "repo_status"
+        ],
+        "type": "object"
+      },
+      "RegistrationSourceCount": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "rows": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "description": "Empty when unanswered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "label",
+          "rows"
         ],
         "type": "object"
       },
@@ -8776,7 +8811,7 @@
             ]
           }
         ],
-        "summary": "Course registration totals grouped by cohort (admin read)",
+        "summary": "Course registration totals and sources",
         "x-audit-action": "courses.registrations.totals",
         "x-capability-key": "courses.registrations.totals",
         "x-concurrency": "none",

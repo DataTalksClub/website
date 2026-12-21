@@ -19,6 +19,7 @@ Output is aggregate counts only -- never emails or learner identities.
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from typing import Any
 
 from django.db.models import Count, Q
@@ -105,6 +106,20 @@ def _row_stats(queryset: Any) -> dict[Any, dict[str, int]]:
     return stats
 
 
+def _source_counts(queryset: Any) -> dict[int | None, Counter[str]]:
+    counts: dict[int | None, Counter[str]] = defaultdict(Counter)
+    for row in queryset.order_by().values("course_id", "heard_from").annotate(rows=Count("id")):
+        counts[row["course_id"]][row["heard_from"]] = row["rows"]
+    return counts
+
+
+def _source_breakdown(counts: Counter[str]) -> list[dict[str, Any]]:
+    return [
+        {"source": source, "label": label, "rows": counts[source]}
+        for source, label in (*CourseRegistration.HeardFrom.choices, ("", "Unanswered"))
+    ]
+
+
 def _family_stats(queryset: Any) -> list[dict[str, Any]]:
     """Rows and distinct emails per course family (null-cohort rows excluded)."""
     families: list[dict[str, Any]] = []
@@ -182,6 +197,10 @@ def course_registration_totals(
     if family is not None:
         rows_qs = rows_qs.filter(course__course=family)
     stats = _row_stats(rows_qs)
+    source_counts = _source_counts(rows_qs)
+    total_sources: Counter[str] = Counter()
+    for counts in source_counts.values():
+        total_sources.update(counts)
     families = _family_stats(rows_qs)
     baselines, excluded = _baseline_adjustments(set(universe))
     distinct = rows_qs.aggregate(people=Count("email_normalized", distinct=True))
@@ -209,6 +228,7 @@ def course_registration_totals(
             {
                 **info,
                 "rows": stat["rows"],
+                "by_source": _source_breakdown(source_counts.get(cohort_id, Counter())),
                 "unique_emails": stat["people"],
                 "email_confirmed": {"true": stat["confirmed"], "false": stat["unconfirmed"]},
                 "status": {
@@ -246,6 +266,7 @@ def course_registration_totals(
             "visible": None,
             "finished": None,
             "rows": null_stat["rows"],
+            "by_source": _source_breakdown(source_counts.get(None, Counter())),
             "unique_emails": null_stat["people"],
             "email_confirmed": {"true": null_stat["confirmed"], "false": null_stat["unconfirmed"]},
             "status": {
@@ -275,6 +296,7 @@ def course_registration_totals(
     site_total = _sum(with_null, "site_total")
     totals = {
         "rows": rows_total,
+        "by_source": _source_breakdown(total_sources),
         "unique_emails": int(distinct["people"] or 0),
         "email_confirmed": confirmed_total,
         "status": status_total,

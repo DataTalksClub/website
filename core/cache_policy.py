@@ -720,6 +720,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.testimonial_views.testimonial_set": PRIVATE_DYNAMIC,
     "management_api.urls.course_catalog": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
+    "studio.catalog_views.course_registration_totals": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_registration_totals": PRIVATE_DYNAMIC,
     "management_api.catalog_views.academy_report": PRIVATE_DYNAMIC,
     # Management credential downloads of a podcast episode's artwork.

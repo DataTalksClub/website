@@ -1077,6 +1077,8 @@ def _fast_one_click_member_form(
         return None
     if campaign_registration_questions(campaign):
         return None
+    if data is not None and (data.get("heard_from") or data.get("heard_from_other")):
+        return None
 
     fields: dict[str, Any] = {}
     cleaned_data: dict[str, Any] = {}

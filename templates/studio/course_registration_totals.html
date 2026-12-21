@@ -1,0 +1,34 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+
+{% block title %}Course registration totals · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
+{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Course registration totals</h1>
+    <p class="admin-lede">Discovery sources count saved registration rows. Unanswered includes registrations made before the question was added.</p>
+  </div>
+{% endblock %}
+{% block content %}
+  {% for cohort in report.cohorts %}
+    <details class="admin-panel">
+      <summary>{{ cohort.cohort_title }}{% if cohort.family_title %} · {{ cohort.family_title }}{% endif %} · {{ cohort.rows }} saved registrations</summary>
+      <table class="admin-table">
+        <caption class="sr-only">Discovery sources for {{ cohort.cohort_title }}</caption>
+        <thead>
+          <tr><th scope="col">Discovery source</th><th scope="col" class="admin-cell-numeric">Registrations</th></tr>
+        </thead>
+        <tbody>
+          {% for source in cohort.by_source %}
+            <tr><th scope="row">{{ source.label }}</th><td class="admin-cell-numeric">{{ source.rows }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  {% empty %}
+    <p class="admin-empty">No course registrations yet.</p>
+  {% endfor %}
+{% endblock %}

@@ -1,0 +1,17 @@
+{% load accessibility %}
+{% with field=form.heard_from %}
+  {% accessibility_error_id field as error_id %}
+  <div data-registration-attribution role="group" aria-labelledby="{{ field.auto_id }}-question"{% if field.errors %} aria-describedby="{{ error_id }}"{% endif %}>
+    <p class="registration-field-label" id="{{ field.auto_id }}-question">{{ field.label }} (optional)</p>
+    {% for option in field %}
+      <label class="form-check">
+        {{ option.tag }}
+        <span class="form-check-label">{{ option.choice_label }}</span>
+      </label>
+    {% endfor %}
+    {% if field.errors %}
+      {% include "forms/_field_error.html" with message=field.errors|join:" " %}
+    {% endif %}
+    {% include "courses/_registration_field.html" with field=form.heard_from_other %}
+  </div>
+{% endwith %}

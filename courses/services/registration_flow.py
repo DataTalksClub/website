@@ -77,7 +77,9 @@ PROFILE_PAYLOAD_KEYS = ("name", "country", "role", "company_name", "ukraine_regi
 #: ``rollover`` and ``intent`` exist only while the campaign promotes no cohort
 #: (``courses.services.self_paced``).
 NEXT_COHORT_PAYLOAD_KEYS = ("rollover", "intent")
+ATTRIBUTION_PAYLOAD_KEYS = ("heard_from", "heard_from_other")
 PAYLOAD_KEYS = (
+    *ATTRIBUTION_PAYLOAD_KEYS,
     *PROFILE_PAYLOAD_KEYS,
     *REGISTRATION_QUESTION_KEYS,
     "accepted_newsletter",
@@ -1502,7 +1504,7 @@ def _confirmed_save(registration: CourseRegistration, now) -> CourseRegistration
 
 
 def _apply_payload(registration: CourseRegistration, payload: dict) -> None:
-    for key in REGISTRATION_QUESTION_KEYS:
+    for key in (*REGISTRATION_QUESTION_KEYS, *ATTRIBUTION_PAYLOAD_KEYS):
         if key in payload:
             setattr(registration, key, payload[key])
 

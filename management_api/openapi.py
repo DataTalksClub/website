@@ -2051,6 +2051,15 @@ def generate_document() -> dict[str, Any]:
                         "aliases": {"type": "object"},
                     },
                 },
+                "RegistrationSourceCount": {
+                    "type": "object",
+                    "required": ["source", "label", "rows"],
+                    "properties": {
+                        "source": {"type": "string", "description": "Empty when unanswered."},
+                        "label": {"type": "string"},
+                        "rows": {"type": "integer", "minimum": 0},
+                    },
+                },
                 "CourseRegistrationTotalsCohort": {
                     "type": "object",
                     "required": [
@@ -2058,6 +2067,7 @@ def generate_document() -> dict[str, Any]:
                         "cohort_slug",
                         "family_slug",
                         "rows",
+                        "by_source",
                         "email_confirmed",
                         "status",
                         "baseline_count",
@@ -2072,6 +2082,10 @@ def generate_document() -> dict[str, Any]:
                         "family_title": {"type": ["string", "null"]},
                         "visible": {"type": ["boolean", "null"]},
                         "finished": {"type": ["boolean", "null"]},
+                        "by_source": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/RegistrationSourceCount"},
+                        },
                         "rows": {"type": "integer", "minimum": 0},
                         "email_confirmed": {
                             "type": "object",
@@ -2152,6 +2166,7 @@ def generate_document() -> dict[str, Any]:
                             "type": "object",
                             "required": [
                                 "rows",
+                                "by_source",
                                 "email_confirmed",
                                 "status",
                                 "baseline_count",
@@ -2161,6 +2176,12 @@ def generate_document() -> dict[str, Any]:
                                 "site_total_excluding_null_cohort",
                             ],
                             "properties": {
+                                "by_source": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/RegistrationSourceCount"
+                                    },
+                                },
                                 "rows": {"type": "integer", "minimum": 0},
                                 "email_confirmed": {"type": "object"},
                                 "status": {"type": "object"},

@@ -159,6 +159,11 @@ urlpatterns = [
         certificate_views.course_certificate_template_write,
         name="course-certificate-template-write",
     ),
+    path(
+        "courses/registrations/totals/",
+        catalog_views.course_registration_totals,
+        name="course-registration-totals",
+    ),
     path("course-catalog/", catalog_views.course_catalog_list, name="course-catalog-list"),
     path("courses/<slug:slug>/catalog/", catalog_views.course_catalog, name="course-catalog"),
     path(
