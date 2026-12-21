@@ -1,4 +1,4 @@
-{% load steps %}
+{% load steps academy_text %}
 {% comment %}
   Limited seats and how you get in, the chapter before the closing
   waitlist on the home and program pages: the seat limit as the band head,
@@ -18,14 +18,14 @@
   <div class="band-head">
     <div>
       <h2 id="admission-heading">{{ shared.admission.heading }}</h2>
-      <p>{{ shared.admission.body }}</p>
+      <p>{{ shared.admission.body|academy_inline }}</p>
     </div>
   </div>
   <h3 class="academy-steps-heading">{{ shared.admission.steps_heading }}</h3>
   {% steps heading_level=4 %}
     {% for step in shared.admission.steps %}
       {% step title=step.title %}
-        {{ step.text }}
+        {{ step.text|academy_inline }}
       {% endstep %}
     {% endfor %}
   {% endsteps %}

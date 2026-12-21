@@ -1,0 +1,79 @@
+{% load academy_text %}
+{% comment %}
+  Optional free-form content sections authored in DataTalksClub/content
+  (``extra_sections`` on the home or program page) so editors can add prose
+  blocks and links without a website deploy.
+
+  sections       list of {anchor_id, heading_id, heading, body (Markdown), links?}
+  band           optional band-* class to wrap the sections in their own band
+  has_preceding  when drawn as chapters inside an existing band, add
+                 band-head-secondary to the first chapter too
+{% endcomment %}
+{% if sections %}
+  {% if band %}
+    <section
+      class="academy-section academy-band {{ band }}"
+      id="{{ sections.0.anchor_id }}"
+      aria-labelledby="{{ sections.0.heading_id }}"
+    >
+      {% for section in sections %}
+        <div
+          class="academy-chapter"
+          {% if not forloop.first %}
+            id="{{ section.anchor_id }}"
+          {% endif %}
+        >
+          <div
+            class="band-head
+              {% if not forloop.first %}
+                band-head-secondary
+              {% endif %}"
+          >
+            <div>
+              <h2 id="{{ section.heading_id }}">{{ section.heading }}</h2>
+            </div>
+          </div>
+          <div class="prose">
+            {{ section.body|academy_markdown }}
+          </div>
+          {% if section.links %}
+            <ul class="academy-related">
+              {% for link in section.links %}
+                <li>
+                  <a class="band-link" href="{{ link.href }}">{{ link.label }}</a>
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </section>
+  {% else %}
+    {% for section in sections %}
+      <div class="academy-chapter" id="{{ section.anchor_id }}">
+        <div
+          class="band-head
+            {% if has_preceding or not forloop.first %}
+              band-head-secondary
+            {% endif %}"
+        >
+          <div>
+            <h2 id="{{ section.heading_id }}">{{ section.heading }}</h2>
+          </div>
+        </div>
+        <div class="prose">
+          {{ section.body|academy_markdown }}
+        </div>
+        {% if section.links %}
+          <ul class="academy-related">
+            {% for link in section.links %}
+              <li>
+                <a class="band-link" href="{{ link.href }}">{{ link.label }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    {% endfor %}
+  {% endif %}
+{% endif %}

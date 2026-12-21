@@ -45,9 +45,9 @@
     <div class="academy-hero-inner">
       <div class="academy-hero-copy">
         <h1 id="academy-heading">{{ data.hero.headline }}</h1>
-        <p class="academy-lede">{{ data.hero.lead }}</p>
+        <p class="academy-lede">{{ data.hero.lead|academy_inline }}</p>
         {% if data.hero.funding %}
-          <p class="academy-note">{{ data.hero.funding }}</p>
+          <p class="academy-note">{{ data.hero.funding|academy_inline }}</p>
         {% endif %}
         <div class="academy-actions">
           {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
@@ -76,7 +76,7 @@
     {% if data.tracks.overview %}
       <div class="prose">
         {% for paragraph in data.tracks.overview %}
-          <p>{{ paragraph }}</p>
+          <p>{{ paragraph|academy_inline }}</p>
         {% endfor %}
       </div>
       {% if data.tracks.curriculum %}
@@ -117,7 +117,7 @@
         </div>
         <div class="prose">
           {% for paragraph in data.funding.paragraphs %}
-            <p>{{ paragraph }}</p>
+            <p>{{ paragraph|academy_inline }}</p>
           {% endfor %}
         </div>
         {% if data.funding.links or data.funding.link %}
@@ -160,7 +160,7 @@
       <div class="band-head">
         <div>
           <h2 id="sessions-heading">{{ data.sessions.heading }}</h2>
-          <p>{{ data.sessions.text }}</p>
+          <p>{{ data.sessions.text|academy_inline }}</p>
         </div>
       </div>
       <ol class="card-grid card-grid-3 academy-session-cards">
@@ -188,7 +188,7 @@
         <div>
           <h2 id="articles-heading">{{ data.articles.heading }}</h2>
           {% if data.articles.intro %}
-            <p>{{ data.articles.intro }}</p>
+            <p>{{ data.articles.intro|academy_inline }}</p>
           {% endif %}
         </div>
       </div>
@@ -217,6 +217,10 @@
   {% endif %}
 
   {% include "academy/_admission.html" with band="band-lavender" %}
+
+  {% if extra_sections %}
+    {% include "academy/_extra_sections.html" with sections=extra_sections band="band-cream" %}
+  {% endif %}
 
   {% if program %}
     {% include "academy/_join.html" with band=True %}

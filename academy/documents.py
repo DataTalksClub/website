@@ -24,7 +24,7 @@ from xml.sax.saxutils import escape
 from reportlab.platypus import Flowable, Paragraph
 
 from . import pdf
-from .presentation import Record, absolute, syllabus_phases, weeks_in
+from .presentation import Record, absolute, plain, syllabus_phases, weeks_in
 
 #: The month names the dates are written with, as the overview texts spell them.
 MONTHS = {
@@ -142,7 +142,7 @@ def overview(record: Record, shared: Record, lang: str) -> bytes:
             link=absolute(record["public_path"]),
         ),
         lang=lang,
-        subject=data["hero"]["lead"],
+        subject=plain(data["hero"]["lead"]),
     )
 
 
@@ -194,14 +194,17 @@ def syllabus_blocks(
         return fallback if english else german.get(key) or fallback
 
     title = data["program"]["name"] if english else german.get("title") or data["program"]["name"]
-    intro = data["hero"]["lead"] if english else german.get("intro") or data["hero"]["lead"]
-    outcomes = (
-        data["outcomes"]["items"]
-        if english
-        else german.get("outcomes") or data["outcomes"]["items"]
-    )
-    project = data["project"] if english else german.get("project") or data["project"]
-    prerequisites = (
+    intro = plain(data["hero"]["lead"] if english else german.get("intro") or data["hero"]["lead"])
+    outcomes = [
+        plain(item)
+        for item in (
+            data["outcomes"]["items"]
+            if english
+            else german.get("outcomes") or data["outcomes"]["items"]
+        )
+    ]
+    project = plain(data["project"] if english else german.get("project") or data["project"])
+    prerequisites = plain(
         data["prerequisites"] if english else german.get("prerequisites") or data["prerequisites"]
     )
 
@@ -277,7 +280,7 @@ def syllabus(record: Record, shared: Record, lang: str) -> bytes:
             link=absolute(record["public_path"]),
         ),
         lang=lang,
-        subject=data["hero"]["lead"],
+        subject=plain(data["hero"]["lead"]),
     )
 
 

@@ -45,7 +45,7 @@
     <div class="academy-hero-inner">
       <div class="academy-hero-copy">
         <h1 id="academy-heading">{{ data.hero.headline }}</h1>
-        <p class="academy-lede">{{ data.hero.lead }}</p>
+        <p class="academy-lede">{{ data.hero.lead|academy_inline }}</p>
         <div class="academy-actions">
           {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
         </div>
@@ -81,7 +81,7 @@
         {% endif %}
         <ul class="academy-checks">
           {% for item in fit_for %}
-            <li>{{ item }}</li>
+            <li>{{ item|academy_inline }}</li>
           {% endfor %}
         </ul>
       </div>
@@ -110,7 +110,7 @@
         </div>
         <div class="prose">
           {% for paragraph in data.overview.paragraphs %}
-            <p>{{ paragraph }}</p>
+            <p>{{ paragraph|academy_inline }}</p>
           {% endfor %}
         </div>
       </div>
@@ -128,14 +128,14 @@
         <div>
           <h2 id="outcomes-heading">{{ data.outcomes.heading }}</h2>
           {% if data.outcomes.intro %}
-            <p>{{ data.outcomes.intro }}</p>
+            <p>{{ data.outcomes.intro|academy_inline }}</p>
           {% endif %}
         </div>
       </div>
       <div class="card academy-outcomes-card">
         <ul class="academy-checks academy-outcomes">
           {% for outcome in data.outcomes.items %}
-            <li>{{ outcome }}</li>
+            <li>{{ outcome|academy_inline }}</li>
           {% endfor %}
         </ul>
       </div>
@@ -146,13 +146,13 @@
     <div class="band-head">
       <div>
         <h2 id="syllabus-heading">{{ shared.syllabus.heading }}</h2>
-        <p>{{ shared.syllabus.intro }}</p>
+        <p>{{ shared.syllabus.intro|academy_inline }}</p>
       </div>
     </div>
     {% if shared.syllabus.paragraphs %}
       <div class="prose">
         {% for paragraph in shared.syllabus.paragraphs %}
-          <p>{{ paragraph }}</p>
+          <p>{{ paragraph|academy_inline }}</p>
         {% endfor %}
       </div>
     {% endif %}
@@ -169,7 +169,7 @@
     <div class="band-head">
       <div>
         <h2 id="project-heading">{{ data.capstone.heading|default:shared.project_heading }}</h2>
-        <p>{{ data.project }}</p>
+        <p>{{ data.project|academy_inline }}</p>
       </div>
     </div>
     {% if capstone_weeks %}
@@ -199,9 +199,9 @@
       <div class="academy-instructor-copy">
         <div class="prose">
           {% for paragraph in shared.instructor.paragraphs %}
-            <p>{{ paragraph }}</p>
+            <p>{{ paragraph|academy_inline }}</p>
           {% endfor %}
-          <p>{{ data.hero.basis }}</p>
+          <p>{{ data.hero.basis|academy_inline }}</p>
         </div>
         <ul class="academy-inline-links">
           {% for link in shared.instructor.proof %}
@@ -214,8 +214,8 @@
     </div>
   </section>
 
-  {% if shared.schedule or data.related %}
-    <section class="academy-section academy-band band-cream" id="details" aria-labelledby="{{ shared.schedule|yesno:'schedule-heading,related-heading' }}">
+  {% if shared.schedule or data.related or extra_sections %}
+    <section class="academy-section academy-band band-cream" id="details" aria-labelledby="{{ details_heading_id }}">
       {% if shared.schedule %}
         <div class="academy-chapter" id="schedule">
           <div class="band-head">
@@ -225,7 +225,7 @@
           </div>
           <div class="prose">
             {% for paragraph in shared.schedule.paragraphs %}
-              <p>{{ paragraph }}</p>
+              <p>{{ paragraph|academy_inline }}</p>
             {% endfor %}
           </div>
           {% if shared.funding %}
@@ -253,6 +253,9 @@
             {% endfor %}
           </ul>
         </div>
+      {% endif %}
+      {% if extra_sections %}
+        {% include "academy/_extra_sections.html" with sections=extra_sections has_preceding=shared.schedule|default:data.related %}
       {% endif %}
     </section>
   {% endif %}

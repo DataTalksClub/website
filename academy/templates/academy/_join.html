@@ -1,3 +1,4 @@
+{% load academy_text %}
 {% comment %}
   The closing waitlist of the home and program pages: the system's closing
   mint panel, the heading, the one sentence on what joining gets you and,
@@ -33,7 +34,7 @@
   >
     <div class="academy-closing-copy">
       <h2 id="join-heading">{{ shared.join.heading }}</h2>
-      <p>{{ shared.join.text }}</p>
+      <p>{{ shared.join.text|academy_inline }}</p>
       {% if other_program and shared.other_track %}
         <p class="academy-other-track">
           {{ shared.other_track }}

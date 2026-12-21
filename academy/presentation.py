@@ -597,13 +597,26 @@ def course_list(slugs: Sequence[str], pages: Sequence[Record]) -> dict[str, Any]
                 "item": {
                     "@type": "Course",
                     "name": data["program"]["name"],
-                    "description": data["hero"]["lead"],
+                    "description": plain(data["hero"]["lead"]),
                     "url": url,
                     "provider": {"@id": CLUB_ID},
                 },
             }
         )
     return {"@context": "https://schema.org", "@type": "ItemList", "itemListElement": elements}
+
+
+def _extra_sections(data: Record) -> list[dict[str, Any]]:
+    """Optional free-form content sections with stable anchor and heading IDs."""
+
+    return [
+        {
+            **section,
+            "anchor_id": section.get("id") or f"extra-section-{index}",
+            "heading_id": f"extra-section-{index}-heading",
+        }
+        for index, section in enumerate(data.get("extra_sections") or [], start=1)
+    ]
 
 
 def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[str, Any]:
@@ -625,6 +638,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         "consent_version": settings.ACADEMY_CONSENT_VERSION,
         "is_home": page["public_path"] == ACADEMY_ROOT,
         "breadcrumbs": page_trail(page, shared, pages),
+        "extra_sections": _extra_sections(data),
     }
     schema: list[dict[str, Any]] = []
 
@@ -702,6 +716,13 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "syllabus_form": shared["downloads"]["syllabus_form"].get(page["lang"]),
                 "syllabus_source": SYLLABUS_SOURCE.format(slug=program["slug"]),
                 "market": market(data.get("market")),
+                "details_heading_id": (
+                    "schedule-heading"
+                    if shared.get("schedule")
+                    else "related-heading"
+                    if data.get("related")
+                    else "extra-section-1-heading"
+                ),
             }
         )
         course = data["schema"]
@@ -712,7 +733,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "@context": "https://schema.org",
                 "@type": "Course",
                 "name": program["name"],
-                "description": data["hero"]["lead"],
+                "description": plain(data["hero"]["lead"]),
                 "url": course_url,
                 "inLanguage": page["lang"],
                 "provider": {"@id": CLUB_ID},

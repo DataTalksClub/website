@@ -88,6 +88,14 @@ class Optional:
 LINK = {"label": "text", "href": "href"}
 QUESTION = {"question": "text", "answer": "markdown"}
 FACTS = {"label": "text", "items": [{"label": "text", "value": "text"}]}
+#: An optional free-form content section authors can add to the home or a
+#: program page in DataTalksClub/content without a website deploy.
+EXTRA_SECTION = {
+    "id": Optional("key"),
+    "heading": "text",
+    "body": "markdown",
+    "links": Optional([LINK]),
+}
 
 #: One syllabus module: the week it is taught in, an action-oriented title
 #: and the one tangible thing it leaves you with.
@@ -200,6 +208,7 @@ LAYOUTS: dict[str, dict[str, Any]] = {
         ),
         # A few questions from the FAQ page, by their place in its list.
         "faq": Optional({"heading": "text", "picks": ["int"], "link_label": "text"}),
+        "extra_sections": Optional([EXTRA_SECTION]),
         "schema": {
             "organization": {"name": "text", "url": "url", "same_as": ["url"]},
             # The programs, by slug, in the order the course list publishes
@@ -252,6 +261,7 @@ LAYOUTS: dict[str, dict[str, Any]] = {
         # The articles a reader of this program goes on to (the comparison
         # guide, the funding guides), above the closing waitlist.
         "related": Optional({"heading": "text", "links": [LINK]}),
+        "extra_sections": Optional([EXTRA_SECTION]),
         "fit_first": "text",
         "prerequisites": "text",
         "schema": {

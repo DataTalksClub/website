@@ -1545,3 +1545,77 @@ class AcademyTemplateContractTests(SimpleTestCase):
                 f"{path.name}:{issue}" for issue in template_readability_issues(path.read_text())
             )
         self.assertEqual(failures, [])
+
+
+class AcademyNoDeployEditingTests(TestCase):
+    """Inline Markdown links and optional extra sections on home and program pages."""
+
+    def setUp(self) -> None:
+        SyncedDocument.objects.filter(source__slug="dtc-content").delete()
+        self.source = fixture.editorial_source()
+
+    def test_inline_links_and_extra_sections_render_on_home_and_program(self) -> None:
+        files = fixture.academy_tree()
+        files["academy/index.md"] = (
+            re.sub(
+                r"(?m)^  lead: .*$",
+                '  lead: "Two full-time programs from [DataTalks.Club](https://datatalks.club)."',
+                files["academy/index.md"].decode(),
+            )
+            .replace(
+                "\nschema:",
+                "\nextra_sections:\n"
+                "  - id: community-resources\n"
+                "    heading: Community resources\n"
+                "    body: Read the [free guides](/academy/guides/) or join Slack.\n"
+                "    links:\n"
+                "      - label: Browse free courses\n"
+                "        href: /courses\n"
+                "schema:",
+            )
+            .encode()
+        )
+        files["academy/ai-engineering.md"] = (
+            re.sub(
+                r"(?m)^  lead: .*$",
+                '  lead: "Build LLM apps with [AI Engineering Buildcamp](https://aishippinglabs.com/courses/ai-buildcamp)."',
+                files["academy/ai-engineering.md"].decode(),
+            )
+            .replace(
+                "\nfit_first:",
+                "\nextra_sections:\n"
+                "  - id: alumni-notes\n"
+                "    heading: What graduates build\n"
+                "    body: See [project examples](/courses/projects) from past cohorts.\n"
+                "    links:\n"
+                "      - label: All guides\n"
+                "        href: /academy/guides/\n"
+                "fit_first:",
+            )
+            .encode()
+        )
+        repo = fixture.git_repository(files)
+        log = sync_content_source(self.source, repo_dir=str(repo), force=True)
+        self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
+
+        home = self.client.get("/academy/")
+        self.assertEqual(home.status_code, 200)
+        self.assertContains(home, '<a href="https://datatalks.club">DataTalks.Club</a>')
+        self.assertContains(home, 'id="community-resources"')
+        self.assertContains(home, "Community resources")
+        self.assertContains(home, '<a href="/academy/guides/">free guides</a>')
+        self.assertContains(home, 'href="/courses"')
+
+        program = self.client.get("/academy/ai-engineering/")
+        self.assertEqual(program.status_code, 200)
+        self.assertContains(
+            program,
+            '<a href="https://aishippinglabs.com/courses/ai-buildcamp">'
+            "AI Engineering Buildcamp</a>",
+        )
+        self.assertContains(program, 'id="alumni-notes"')
+        self.assertContains(program, "What graduates build")
+        self.assertContains(program, '<a href="/courses/projects">project examples</a>')
+        # JSON-LD structured data strips Markdown syntax to plain text.
+        self.assertContains(program, "Build LLM apps with AI Engineering Buildcamp.")
+        self.assertNotContains(program, "[AI Engineering Buildcamp](")
