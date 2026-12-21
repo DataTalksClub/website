@@ -184,6 +184,14 @@
         </section>
       {% endif %}
 
+      {% if request.path == "/courses/llm-zoomcamp" %}
+        {% comment %}
+          LLM Zoomcamp's neighbours at AI Shipping Labs, as one ordinary
+          sentence (owner, 2026-12-21): always the course pages themselves.
+        {% endcomment %}
+        <p class="neighbour-note" data-asl-neighbour>Beyond LLM Zoomcamp, AI Shipping Labs runs <a class="band-link" href="https://aishippinglabs.com/courses/ai-buildcamp">the paid cohort version: AI Engineering Buildcamp</a> and <a class="band-link" href="https://aishippinglabs.com/courses/aihero">AI Hero: a free 7-day agents course</a>.</p>
+      {% endif %}
+
       {% if registration_section %}
         {% comment %}
           The registration lives here (owner decision 2026-12-06): one section,

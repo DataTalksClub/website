@@ -3078,6 +3078,7 @@ html.js .scroller-controls {
 
 /* Quiet inline Academy sentence (core/_academy_inline_note.html): ordinary
    prose, no highlighted box or button. */
+.neighbour-note,
 .academy-inline-note {
   color: var(--muted);
   margin-top: var(--space-5);
@@ -3163,13 +3164,18 @@ html.js .scroller-controls {
 }
 
 .site-footer-nav,
+.site-footer-courses,
 .site-footer-legal,
 .site-footer-social {
   display: flex;
   flex-wrap: wrap;
 }
 
-.site-footer-nav {
+/* The AI Shipping Labs course links: one quiet row under the main row,
+   its title in the tagline's voice and its links the footer's own. */
+.site-footer-nav,
+.site-footer-courses {
+  align-items: center;
   gap: 0 var(--space-4);
 }
 
@@ -3288,6 +3294,7 @@ html.js .scroller-controls {
 
 @media (max-width: 47.99rem) {
   .site-footer-main,
+  .site-footer-courses,
   .site-footer-nav {
     justify-content: center;
   }
