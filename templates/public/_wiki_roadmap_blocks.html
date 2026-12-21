@@ -1,0 +1,10 @@
+{% load design_system %}
+{% for segment in segments %}
+  {% if segment.registration %}
+    <div class="roadmap-registration">
+      {% button segment.registration.label href=segment.registration.href variant="primary" %}
+    </div>
+  {% else %}
+    {% include "public/_prose_body.html" with blocks=segment.prose only %}
+  {% endif %}
+{% endfor %}

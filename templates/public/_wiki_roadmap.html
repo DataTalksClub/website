@@ -1,0 +1,57 @@
+{% load design_system %}
+{% include "public/_prose_body.html" with blocks=intro only %}
+<section class="roadmap" data-roadmap="{{ slug }}" aria-labelledby="{{ heading.id }}">
+  <h2 id="{{ heading.id }}">{{ heading.text }}</h2>
+  <div class="roadmap-controls" data-roadmap-controls hidden>
+    <div class="roadmap-controls-top">
+      <label for="roadmap-background">Your background</label>
+      <select id="roadmap-background">
+        <option value="new">I am new to both</option>
+        <option value="experienced">I already know Python and SQL</option>
+      </select>
+    </div>
+    <div class="roadmap-progress">
+      <label for="roadmap-progress">Your progress</label>
+      <span data-roadmap-count role="status"></span>
+      <progress id="roadmap-progress" value="0" max="{{ nodes|length }}"></progress>
+    </div>
+    <a class="app-link" data-roadmap-continue hidden>Continue</a>
+  </div>
+  <p class="roadmap-privacy">Your progress is stored only in this browser.</p>
+  <ol class="roadmap-nodes">
+    {% for node in nodes %}
+      <li
+        class="roadmap-node"
+        data-roadmap-optional="{{ node.optional|yesno:'true,false' }}"
+        data-roadmap-node="{{ node.heading.id }}"
+        {% if node.heading.id == "prerequisites" %}
+          data-roadmap-prerequisite
+        {% endif %}
+        {% if node.heading.id == "final-project" or node.heading.id == "capstone-project" %}
+          data-roadmap-project
+        {% endif %}
+      >
+        <div class="roadmap-node-heading">
+          <h3 id="{{ node.heading.id }}">{{ node.heading.text }}</h3>
+          <label class="roadmap-check" hidden>
+            <input type="checkbox" aria-label="Mark {{ node.heading.text }} done">
+            Done
+          </label>
+        </div>
+        <p class="roadmap-node-status" data-roadmap-next hidden>Continue here</p>
+        <p class="roadmap-node-status" data-roadmap-skipped hidden>
+          {% if slug == "ai-engineering-roadmap" %}
+            Prerequisites skipped. Check that Git, Docker and your model setup work.
+          {% else %}
+            Prerequisites skipped
+          {% endif %}
+        </p>
+        {% include "public/_wiki_roadmap_blocks.html" with segments=node.content only %}
+      </li>
+    {% endfor %}
+  </ol>
+</section>
+{% include "public/_wiki_roadmap_blocks.html" with segments=after only %}
+<div data-roadmap-reset hidden>
+  {% button "Reset progress" variant="text" %}
+</div>

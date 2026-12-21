@@ -108,20 +108,47 @@
         Boolean(dialog.dataset.umamiScriptUrl);
     }
 
-    // Umami calls this for every send, including calls after consent withdrawal.
-    // Build a fresh allowlisted payload: no title, referrer, query, fragment,
-    // custom events, visitor ID or arbitrary event properties may cross it.
+    var roadmapPaths = ["/wiki/data-engineer-roadmap", "/wiki/ai-engineering-roadmap"];
+    var roadmapEvents = [
+      "roadmap_node_marked",
+      "roadmap_progress_started",
+      "roadmap_progress_past_half",
+      "roadmap_project_done",
+      "roadmap_progress_complete",
+      "roadmap_registration_click",
+      "roadmap_buildcamp_click",
+    ];
+
+    function canMeasureRoadmap(name) {
+      return canMeasure() && roadmapPaths.indexOf(window.location.pathname) !== -1 &&
+        roadmapEvents.indexOf(name) !== -1;
+    }
+
+    window.dtcTrackRoadmapEvent = function (name) {
+      if (canMeasureRoadmap(name) && window.umami && typeof window.umami.track === "function") {
+        window.umami.track(name);
+        return true;
+      }
+      return false;
+    };
+
+    // Rebuild every payload, including sends after consent withdrawal.
+    // Roadmap events carry one fixed name and the canonical path only.
     window.dtcUmamiBeforeSend = function (type, payload) {
-      if (!canMeasure() || type !== "event" || payload.name) {
+      if (!canMeasure() || type !== "event") {
         return null;
       }
-      return {
+      var base = {
         website: dialog.dataset.umamiWebsiteId,
         hostname: window.location.hostname,
         url: window.location.pathname,
-        language: navigator.language,
-        screen: window.screen.width + "x" + window.screen.height,
       };
+      if (payload.name) {
+        return canMeasureRoadmap(payload.name) ? Object.assign(base, { name: payload.name }) : null;
+      }
+      base.language = navigator.language;
+      base.screen = window.screen.width + "x" + window.screen.height;
+      return base;
     };
 
     function measurePage() {

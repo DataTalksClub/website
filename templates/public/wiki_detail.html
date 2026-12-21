@@ -10,6 +10,10 @@
     </script>
     {% include "public/_wiki_head_meta.html" %}
     {% design_system_css "event-art" %}
+    {% if record.roadmap %}
+      <link rel="stylesheet" href="{% static 'core/wiki_roadmap.css' %}">
+      <script src="{% static 'core/wiki_roadmap.js' %}" defer></script>
+    {% endif %}
     <style>
       /* ------------------------------------------------------------------ *
        * Wiki page, design system (issue #179).  One reading column: the trail

@@ -1,0 +1,130 @@
+.roadmap-controls {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.roadmap-controls-top,
+.roadmap-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.roadmap-controls label {
+  font-weight: var(--weight-medium);
+}
+
+.roadmap-controls select {
+  background: var(--cream);
+  border: var(--border-field);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: inherit;
+  max-width: 100%;
+  padding: var(--space-3);
+}
+
+.roadmap-progress {
+  grid-template-columns: 1fr auto;
+}
+
+.roadmap-progress progress {
+  accent-color: var(--green);
+  block-size: var(--space-4);
+  grid-column: 1 / -1;
+  inline-size: 100%;
+}
+
+.wiki-prose .roadmap-privacy {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin-block: var(--space-3) var(--space-5);
+}
+
+.wiki-prose .roadmap-nodes {
+  border-inline-start: var(--border-soft);
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  padding-inline-start: var(--space-3);
+}
+
+.wiki-prose .roadmap-node {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  margin: 0;
+  padding: var(--space-card);
+}
+
+.wiki-prose .roadmap-node[data-roadmap-optional="true"] {
+  border-style: dashed;
+  margin-inline-start: var(--space-3);
+}
+
+.wiki-prose .roadmap-node.is-next {
+  background: var(--cream);
+  border-color: var(--green-text);
+}
+
+.wiki-prose .roadmap-node.is-skipped {
+  background: var(--lavender);
+  color: var(--muted);
+}
+
+.wiki-prose .roadmap-node.is-skipped h3 {
+  color: inherit;
+}
+
+.roadmap-node-heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  justify-content: space-between;
+}
+
+.wiki-prose .roadmap-node-heading h3 {
+  margin: 0;
+}
+
+.roadmap-check {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: var(--text-md);
+  gap: var(--space-2);
+  min-block-size: var(--space-6);
+}
+
+.roadmap-check input {
+  accent-color: var(--green);
+}
+
+.roadmap-controls[hidden],
+.roadmap [hidden],
+[data-roadmap-reset][hidden] {
+  display: none;
+}
+
+.wiki-prose .roadmap-node-status {
+  color: var(--green-text);
+  font-size: var(--text-sm);
+  margin: var(--space-2) 0 0;
+}
+
+.wiki-prose [data-roadmap-skipped] {
+  color: var(--muted);
+}
+
+.roadmap-node > :last-child {
+  margin-block-end: 0;
+}
+
+.roadmap-registration,
+[data-roadmap-reset] {
+  margin-block: var(--space-4);
+}

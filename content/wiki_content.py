@@ -1555,6 +1555,7 @@ def _build_wiki_detail_fragments(
     from .podcast_hub import topic_episodes
     from .topic_reading import articles_citing, topic_reading
     from .wiki_person_links import wiki_person_links
+    from .wiki_roadmaps import render_roadmap
 
     related_cards = _related_cards_from_meta(page)
     blocks = list(page.get("blocks") or ())
@@ -1590,7 +1591,10 @@ def _build_wiki_detail_fragments(
     )
     episodes = topic_episodes(public_path)
 
-    body_html = str(render_to_string("public/_prose_body.html", {"blocks": people_linked.body}))
+    roadmap_html = render_roadmap(str(page.get("slug") or ""), people_linked.body)
+    body_html = roadmap_html or render_to_string(
+        "public/_prose_body.html", {"blocks": people_linked.body}
+    )
     if citations.sources:
         items = "".join(
             f'<li id="{escape(source.note_id)}">'
@@ -1666,6 +1670,7 @@ def _build_wiki_detail_fragments(
     )
     page_meta = {
         "slug": str(page.get("slug") or ""),
+        "roadmap": roadmap_html is not None,
         "public_path": public_path,
         "title": title,
         "summary": str(page.get("summary") or ""),
