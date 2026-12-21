@@ -187,3 +187,15 @@ old web and worker (22:29:56 → 22:30:47 on 2026-12-05), starts the new ones
 dev backend. `start_interval: 2s` in `docker-compose.coolify.yaml` shortens the
 admission part; removing the gap needs a native dev Application fed the same
 way as production (machine-management change).
+
+A dev 502 during `Deploy Website Coolify (Contabo)` is this gap, not a crash,
+when the new `web-wodajblzizrjunwme3ossav3-<ts>` container is running and
+`/health/ready` serves the new `source_sha` afterwards. Run 50699610859
+(21 Dec 2026, contabo-b dockerd journal and web log): old worker stopped
+00:18:52-00:18:57, old web 00:19:05-00:19:25, new containers started
+00:19:32, `web_bootstrap` done 00:19:47, Relay mail-template import 00:19:59,
+Gunicorn listening 00:20:15, first request served 00:20:20. The
+`DTC readiness` probe saw 502 at 00:19:18. The Relay schedule sync and
+mail-template import now run after Gunicorn serves (`core/post_start_sync.py`),
+which takes them out of the gap. `/health/` serves the readiness report, so
+an uptime probe on that path gets 200 instead of 404 when dev is up.

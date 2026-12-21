@@ -14,17 +14,11 @@ case "${1:-web}" in
     # Other deployment controllers continue to own their migration step.
     if [ "${1:-web}" = web-migrate ]; then
       python manage.py web_bootstrap --noinput || exit 21
-      # Relay-owned schedules and mail templates are maintained out of band.
-      # A transient Relay outage must not keep the web process from serving;
-      # failures remain visible so an operator can retry the command.
-      if [ "${RELAY_SYNC_SCHEDULES:-true}" != false ]; then
-        if ! python manage.py sync_relay_schedules; then
-          echo "Relay schedule sync failed; web startup continues; retry manage.py sync_relay_schedules after Relay recovers." >&2
-        fi
-      fi
-      if ! python manage.py import_mail_templates; then
-        echo "Relay mail-template import failed; web startup continues; retry manage.py import_mail_templates after Relay recovers." >&2
-      fi
+      # Relay-owned schedules and mail templates are maintained out of band
+      # and never gate serving. Run them once a worker answers: on staging
+      # (Compose, old web already stopped) they lengthened every dev 502 gap.
+      # Failures stay visible so an operator can retry the command.
+      python -m core.post_start_sync &
     fi
     exec gunicorn website.wsgi:application --config gunicorn.conf.py --bind 0.0.0.0:8000 --workers "${WEB_CONCURRENCY:-4}" --threads "${WEB_THREADS:-2}" --worker-class gthread --timeout 90 --access-logfile - --access-logformat "$GUNICORN_ACCESS_LOG_FORMAT" --logger-class "$GUNICORN_LOGGER_CLASS" --error-logfile -
     ;;

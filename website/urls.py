@@ -368,6 +368,9 @@ urlpatterns = [
     # /api/auth/device start/poll/approve endpoints. Approval mints a
     # management credential (management_auth/device_login.py).
     path("", include("community_base.device_login.urls")),
+    # Uptime probes (DTC readiness dev-web) poll /health/; it answered 404
+    # behind the course-slug catch-all. Serve the readiness report there too.
+    path("health/", core_views.readiness, name="health-index"),
     path("health/live", core_views.liveness, name="health-live"),
     path("health/ready", core_views.readiness, name="health-ready"),
     path("health/mail-canary", mail_canary_health, name="health-mail-canary"),

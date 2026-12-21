@@ -61,6 +61,12 @@ class HealthTests(TestCase):
             },
         )
 
+    def test_health_index_serves_the_readiness_report(self) -> None:
+        # Uptime probes poll /health/; it used to fall through to a 404.
+        response = self.client.get("/health/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ready")
+
     @override_settings(**ALB_READINESS_SECURITY_SETTINGS)
     def test_readiness_accepts_direct_http_alb_probe_with_private_target_host(self) -> None:
         response = self.client.get(
