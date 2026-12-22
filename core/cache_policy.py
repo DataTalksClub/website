@@ -133,6 +133,8 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
 #: classified`` — and the private/dynamic block is the explicit, reviewed
 #: complement of the shareable classes above, not a default.
 ROUTE_CACHE_CLASSES: dict[str, str] = {
+    # The directory updates on content sync, independently of website releases.
+    "content.other_projects.directory": PRIVATE_DYNAMIC,
     "slack_access.studio_views.review": PRIVATE_DYNAMIC,
     "slack_access.studio_views.review_action": PRIVATE_DYNAMIC,
     "slack_access.studio_views.linkedin_review_action": PRIVATE_DYNAMIC,
