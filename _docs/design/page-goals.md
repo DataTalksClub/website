@@ -375,6 +375,15 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   Markdown` is secondary and the SVG/PNG files are plain links. Wearing the
   badge is voluntary: the snippets link `https://datatalks.club/` with no `rel`
   attribute and nothing is asked in return (intake 68f81180).
+- **Agent Evaluation Tool Finder (`/tools/agent-evaluation-tool-finder/`,
+  `templates/core/agent_eval_tool_finder.html`):** Primary goal = LLM Zoomcamp
+  registrations started by visitors who used the finder. Roles: a filter over
+  the tools of the comparison article (the visitor ticks criteria, the list
+  narrows) and, unticked, the complete list. Primary CTA: `Register for LLM
+  Zoomcamp (free)` (`.cta-primary`) in the block under the finder; the
+  Buildcamp link in that block is one plain link, and the Academy is not
+  offered. Every criterion value comes from the synced tool database and
+  counts only where the vendor documentation states it.
 - **Community surveys (`/surveys/`, `surveys/directory.html`):** Primary goal =
   take the open community-survey edition. One row per published edition of the
   `community-survey` series, newest first, read from the survey database (drafts

@@ -132,6 +132,24 @@
       return false;
     };
 
+    // The tool pages under /tools/: each lists the fixed event names it may
+    // send.  A tool's script calls umami.track(name); a name that is not
+    // listed for the page it is sent from never leaves the browser.
+    var finderCriteria = [
+      "open_source", "hosted", "library", "platform", "fully_free", "custom_metrics",
+      "test_dataset", "api_access", "tool_calling", "ab_testing", "built_in_scoring",
+    ];
+    var toolEvents = {
+      "/tools/agent-evaluation-tool-finder/": finderCriteria.map(function (criterion) {
+        return "agent_eval_finder_completed_" + criterion;
+      }).concat(["agent_eval_finder_cta_llm_zoomcamp", "agent_eval_finder_cta_buildcamp"]),
+    };
+
+    function canMeasureTool(name) {
+      var events = toolEvents[window.location.pathname];
+      return canMeasure() && Boolean(events) && events.indexOf(name) !== -1;
+    }
+
     // Rebuild every payload, including sends after consent withdrawal.
     // Roadmap events carry one fixed name and the canonical path only.
     window.dtcUmamiBeforeSend = function (type, payload) {
@@ -143,6 +161,10 @@
         hostname: window.location.hostname,
         url: window.location.pathname,
       };
+      if (payload.name && canMeasureTool(payload.name)) {
+        // A tool event, like a roadmap one: its fixed name and the path only.
+        return Object.assign(base, { name: payload.name });
+      }
       if (payload.name) {
         return canMeasureRoadmap(payload.name) ? Object.assign(base, { name: payload.name }) : null;
       }

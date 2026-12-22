@@ -57,6 +57,7 @@ class UmamiPolicyTests(SimpleTestCase):
             "/events/123/safe-event",
             "/faq/safe-course.html",
             "/books",
+            "/tools/agent-evaluation-tool-finder/",
         ):
             self.assertTrue(umami_public_path(path), path)
         for path in (

@@ -18,8 +18,8 @@ from content import public_views, review_views
 from content.feeds import site_feed
 from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
+from core import agent_eval_finder, public_catalog
 from core import mlops_scan as mlops_scan_views
-from core import public_catalog
 from core import views as core_views
 from core.jobs_ingress import run_job
 from core.mail_canary import mail_canary_health
@@ -247,6 +247,17 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/badge"},
         name="community-badge-slash-redirect",
+    ),
+    path(
+        "tools/agent-evaluation-tool-finder/",
+        agent_eval_finder.agent_eval_tool_finder,
+        name="agent-eval-tool-finder",
+    ),
+    path(
+        "tools/agent-evaluation-tool-finder",
+        public_views.permanent_public_redirect,
+        {"target": "/tools/agent-evaluation-tool-finder/"},
+        name="agent-eval-tool-finder-slash-redirect",
     ),
     path("about", core_views.tour, name="about"),
     path(

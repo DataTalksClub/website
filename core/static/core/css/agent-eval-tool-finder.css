@@ -1,0 +1,216 @@
+/* Agent Evaluation Tool Finder (/tools/agent-evaluation-tool-finder/).
+   Uses only canonical design-system tokens (_docs/design/tokens.md). */
+
+.finder-hero {
+  display: grid;
+  gap: var(--space-stack);
+}
+
+.finder-lede {
+  color: var(--body-text);
+  font-size: var(--text-lede);
+  line-height: var(--leading-body);
+  margin: 0;
+}
+
+.finder-chapters {
+  display: grid;
+  gap: var(--space-section);
+}
+
+.finder {
+  display: grid;
+  gap: var(--space-5);
+}
+
+/* The criteria form: hidden until the script that makes it work has run. */
+.finder-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.finder-form[hidden],
+.finder-tool[hidden],
+.finder-tool-match[hidden],
+.finder-note[hidden],
+.finder-form-foot [hidden] {
+  display: none;
+}
+
+.finder-group {
+  border: 0;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.finder-legend {
+  color: var(--ink);
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-normal);
+  margin: 0;
+  padding: 0;
+}
+
+.finder-checks {
+  gap: var(--space-1) 0;
+}
+
+.finder-checks .form-check-label {
+  line-height: var(--leading-snug);
+}
+
+.finder-hint {
+  padding-top: var(--space-2);
+}
+
+@media (min-width: 48rem) {
+  .finder-checks {
+    column-gap: var(--space-5);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .finder-checks .finder-legend,
+  .finder-hint {
+    grid-column: 1 / -1;
+  }
+}
+
+.finder-hint,
+.finder-note {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  margin: 0;
+}
+
+.finder-form-foot {
+  display: flex;
+  min-height: var(--space-2);
+}
+
+/* Results */
+.finder-results {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.finder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.finder-tool {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finder-tool-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+}
+
+.finder-tool-name {
+  color: var(--ink);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  margin: 0;
+}
+
+.finder-tool-vendor,
+.finder-tool-vendor {
+  margin: 0;
+}
+
+.finder-tool-reason {
+  color: var(--body-text);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  margin: 0;
+}
+
+.finder-tool-match {
+  color: var(--green-deep);
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-normal);
+  margin: 0;
+}
+
+.finder-tool-match.is-unmet {
+  color: var(--danger-text);
+}
+
+.finder-tool-details {
+  border-top: var(--rule);
+  padding-top: var(--space-3);
+}
+
+.finder-tool-summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  min-height: var(--space-5);
+}
+
+.finder-tool-body {
+  color: var(--body-text);
+  display: grid;
+  font-size: var(--text-md);
+  gap: var(--space-2);
+  line-height: var(--leading-body);
+  padding-top: var(--space-3);
+}
+
+.finder-tool-body p {
+  margin: 0;
+}
+
+.finder-tool-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* The course block under the finder */
+.finder-cta {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.finder-cta-title {
+  color: var(--ink);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-heading);
+  margin: 0;
+}
+
+.finder-cta-copy,
+.finder-cta-secondary {
+  color: var(--body-text);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+  margin: 0;
+}
+
+.finder-cta-secondary {
+  font-size: var(--text-md);
+}
+
+.finder-cta-actions {
+  display: grid;
+  justify-items: start;
+  row-gap: var(--space-3);
+}

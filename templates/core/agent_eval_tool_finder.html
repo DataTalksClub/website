@@ -1,0 +1,126 @@
+{% extends "core/content_page.html" %}
+{% load static design_system %}
+{% comment %}
+  Agent Evaluation Tool Finder (/tools/agent-evaluation-tool-finder/).
+  Spec: bots-management context/research/agent-evaluation-tool-finder-brief-2026-12-22.md.
+  Primary goal and sole primary CTA: LLM Zoomcamp registration.
+  The whole tool list is drawn here from the synced tool database; the filter
+  form is hidden until the script runs, because without it the controls would
+  do nothing, and the script swaps it for the note that says so.  The script
+  shows, hides and annotates these same cards.
+{% endcomment %}
+
+{% block document_title %}{{ finder.title }} — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ finder.lead }}">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "agent-eval-tool-finder" %}
+{% endblock %}
+
+{% block page_header %}
+  <div class="finder-hero">
+    <h1 class="page-title">{{ finder.title }}</h1>
+    <p class="finder-lede">{{ finder.lead }}</p>
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <div class="finder-chapters">
+    <section class="finder" aria-labelledby="finder-results-heading" data-finder data-checks-key="{{ checks_key }}">
+      <form class="finder-form panel panel-outlined" aria-label="Criteria" data-finder-form hidden>
+        {% for choice in choices %}
+          <div class="finder-group">
+            <p class="finder-legend" id="finder-{{ choice.key }}-legend">{{ choice.legend }}</p>
+            <div class="filter-pills" role="group" aria-labelledby="finder-{{ choice.key }}-legend" data-finder-choice="{{ choice.key }}">
+              <button class="filter-pill interactive-lift" type="button" aria-pressed="true" data-token="">Any</button>
+              {% for criterion in choice.criteria %}
+                <button class="filter-pill interactive-lift" type="button" aria-pressed="false" data-token="{{ criterion.token }}" data-met="{{ criterion.met }}" data-unmet="{{ criterion.unmet }}">{{ criterion.label }}</button>
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+        <fieldset class="finder-group finder-checks">
+          <legend class="finder-legend">What the tool must do</legend>
+          {% for criterion in checks %}
+            <div class="form-check">
+              <input class="form-check-input" id="finder-{{ criterion.token }}" type="checkbox" data-token="{{ criterion.token }}" data-met="{{ criterion.met }}" data-unmet="{{ criterion.unmet }}">
+              <label class="form-check-label" for="finder-{{ criterion.token }}">{{ criterion.label }}</label>
+            </div>
+          {% endfor %}
+          <p class="finder-hint">Building your own benchmark? Tick custom metrics together with your own test dataset.</p>
+        </fieldset>
+        <div class="finder-form-foot">
+          {% button label="Clear criteria" variant="secondary" compact=True id="finder-clear" %}
+        </div>
+      </form>
+      <p class="finder-note" data-finder-fallback>The criteria filter needs JavaScript. The full list of tools is below, with what each one's documentation states.</p>
+
+      <div class="finder-results">
+        <div class="band-head">
+          <h2 id="finder-results-heading" data-finder-heading>All {{ tools|length }} tools</h2>
+          <p data-finder-status role="status" aria-live="polite">Nothing ticked yet, so this is the complete list, in the order of our comparison article.</p>
+        </div>
+        <ol class="finder-list">
+          {% for tool in tools %}
+            <li class="finder-tool card" id="tool-{{ tool.slug }}" data-finder-tool data-tokens="{{ tool.tokens }}" data-tokens-hosted="{{ tool.tokens_hosted }}">
+              <div class="finder-tool-head">
+                <h3 class="finder-tool-name">{{ tool.name }}</h3>
+                <p class="finder-tool-vendor">by {{ tool.vendor }}</p>
+              </div>
+              <ul class="archive-tags" aria-label="At a glance">
+                {% for fact in tool.facts %}
+                  <li class="chip chip-plain">{{ fact }}</li>
+                {% endfor %}
+                <li class="chip chip-green">{{ tool.pricing_label }}</li>
+              </ul>
+              <p class="finder-tool-reason">{{ tool.reason }}</p>
+              <p class="finder-tool-match" data-finder-match hidden></p>
+              <details class="finder-tool-details">
+                <summary class="finder-tool-summary">More about {{ tool.name }}</summary>
+                <div class="finder-tool-body">
+                  <p>{{ tool.summary }}</p>
+                  {% if tool.pricing_note %}
+                    <p><strong>Pricing:</strong> {{ tool.pricing_note }}</p>
+                  {% endif %}
+                  <p><strong>Stated in the vendor documentation:</strong> {{ tool.documented|join:", " }}.</p>
+                  {% if tool.not_stated %}
+                    <p><strong>Not stated in the vendor documentation:</strong> {{ tool.not_stated|join:", " }}.</p>
+                  {% endif %}
+                  <p class="finder-tool-links">
+                    <a href="{{ tool.site_url }}" rel="noopener">{{ tool.name }} website</a>
+                    <a href="{{ tool.docs_url }}" rel="noopener">Documentation</a>
+                  </p>
+                  <p class="finder-tool-verified">Checked against the vendor documentation on {{ tool.verified_label }}.</p>
+                </div>
+              </details>
+            </li>
+          {% endfor %}
+        </ol>
+        <p class="finder-note">Tags checked against vendor documentation, {{ verified_month }}. A capability counts only where the vendor's own documentation states it; anything else is marked as not stated.</p>
+        <p class="band-more">
+          <a class="band-link" href="{{ long_read_path }}">How these tools compare, in full →</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="panel panel-mint panel-outlined finder-cta" aria-labelledby="finder-cta-heading">
+      <h2 class="finder-cta-title" id="finder-cta-heading">Learn to evaluate agents hands-on</h2>
+      <p class="finder-cta-copy">Evaluating agents is module work in the free <strong>LLM Zoomcamp</strong>: evaluation and monitoring are taught on a running agent project.</p>
+      <div class="finder-cta-actions">
+        {% button label="Register for LLM Zoomcamp (free)" variant="primary" href=course_cta_url id="finder-cta-course" %}
+        <p class="finder-cta-secondary">
+          The paid cohort version, with live evaluation sessions and code review:
+          <a href="{{ buildcamp_url }}" rel="noopener" id="finder-cta-buildcamp">AI Engineering Buildcamp</a>.
+        </p>
+      </div>
+    </section>
+  </div>
+{% endblock %}
+
+{% block page_scripts %}
+  <script src="{% static 'core/agent_eval_tool_finder.js' %}" defer></script>
+{% endblock %}

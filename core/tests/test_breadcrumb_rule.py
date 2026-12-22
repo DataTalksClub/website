@@ -110,6 +110,7 @@ UNTRAILED = (
     "templates/core/home.html",
     "templates/core/member_home.html",
     "templates/core/community_badge.html",
+    "templates/core/agent_eval_tool_finder.html",
     "templates/core/newsletter.html",
     "templates/core/sponsors.html",
     "templates/core/tour.html",

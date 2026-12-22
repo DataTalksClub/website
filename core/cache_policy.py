@@ -126,6 +126,13 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # anonymous page cache only; the route stays private at the edge.  An
     # out-of-range or malformed page makes the response private.
     "courses.views.site_project_gallery.project_gallery_view": frozenset({"page"}),
+    # The Agent Evaluation Tool Finder keeps its ticked criteria in the query
+    # so an article can link to a pre-set state.  The page script reads them;
+    # the view renders the same list for every state and makes any value
+    # outside the page's own vocabulary private, so the key space is bounded.
+    "core.agent_eval_finder.agent_eval_tool_finder": frozenset(
+        {"deployment", "interface", "criteria"}
+    ),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review
@@ -292,6 +299,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.review_views.slack": EDITORIAL_DETAIL,
     "content.review_views.welcome": EDITORIAL_DETAIL,
     "core.views.community_badge": EDITORIAL_DETAIL,
+    "core.agent_eval_finder.agent_eval_tool_finder": EDITORIAL_DETAIL,
     # never_cache, and the recipient sees an owner-only share panel (f814dfab).
     "courses.views.certificate_page.certificate_page": PRIVATE_DYNAMIC,
     "core.mlops_scan.mlops_maturity_scan": EDITORIAL_DETAIL,

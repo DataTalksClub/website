@@ -3556,12 +3556,19 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     # must not pay a synced-table read (nor the content family) for it.
     if section == "main":
         slack_entries = ((SLACK_PUBLIC_PATH, ""),) if catalogue.slack_page() is not None else ()
+        # The tool finder is database-owned the same way: listed while its row exists.
+        finder_entries = (
+            (("/tools/agent-evaluation-tool-finder/", ""),)
+            if catalogue.agent_eval_tool_finder() is not None
+            else ()
+        )
         return (
             ("/", ""),
             ("/newsletter", ""),
             ("/tools/mlops-maturity-scan/", ""),
             # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
+            *finder_entries,
             *_downloads_entries(),
         )
     if section == "docs":
