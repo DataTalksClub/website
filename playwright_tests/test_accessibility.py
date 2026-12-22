@@ -167,7 +167,7 @@ def _public_rendered_states(
     docs = next(
         page
         for page in docs_pages()
-        if page["public_path"] == "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
+        if page["public_path"].rstrip("/") == "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
     )
 
     return (
@@ -375,7 +375,7 @@ def accessibility_environment() -> AccessibilityEnvironment:
         "courses": Surface("/courses"),
         "wiki": Surface("/wiki"),
         "docs": Surface("/docs"),
-        "faq": Surface("/faq/"),
+        "faq": Surface("/faq"),
         "slack": Surface("/slack"),
         "article": Surface(article["public_path"]),
         "podcast-detail": Surface(podcast["public_path"]),

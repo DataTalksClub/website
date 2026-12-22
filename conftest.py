@@ -84,7 +84,9 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_a_code_sample_uses_language_tokens_in_both_themes": (
         (re.compile(r"^/images/_w/[0-9]+/[0-9a-f]{12}/posts/[^/]+/[^/]+\.webp$"), 404),
     ),
-    "test_alias_query_and_safe_denial_browser_matrix": ((re.compile(r"^/podcast/s[0-9]+/$"), 404),),
+    "test_alias_query_and_safe_denial_browser_matrix": (
+        (re.compile(r"^/podcast/s[0-9]+/?$"), 404),
+    ),
     "test_complete_accessibility_registry": (
         (re.compile(r"^/_accessibility/identity-conflict/$"), 409),
         (re.compile(r"^/__accessibility_missing__$"), 404),

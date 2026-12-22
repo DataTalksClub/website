@@ -17,8 +17,8 @@ from slack_access.models import Application, Membership
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
-CHOICE = "/community/slack/join/"
-VOUCH = "/community/slack/join/vouch/"
+CHOICE = "/community/slack/join"
+VOUCH = "/community/slack/join/vouch"
 NAME = "Synthetic Person"
 BIO = "I study data pipelines and want to learn with the community."
 

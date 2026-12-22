@@ -33,7 +33,7 @@ class AslInterlinkTests(TestCase):
                 response = self.client.get(path, follow=True)
                 self.assertContains(
                     response,
-                    link("/projects/", "Our other projects", "site-footer-nav-link app-link"),
+                    link("/projects", "Our other projects", "site-footer-nav-link app-link"),
                     count=1,
                     html=True,
                 )
@@ -72,7 +72,10 @@ class AslInterlinkTests(TestCase):
 
 class OtherProjectsTests(TestCase):
     def test_directory_renders_the_synced_project(self) -> None:
-        self.assertEqual(self.client.get("/projects/").status_code, 404)
+        self.assertEqual(self.client.get("/projects").status_code, 404)
+        slash_missing = self.client.get("/projects/")
+        self.assertEqual(slash_missing.status_code, 301)
+        self.assertEqual(slash_missing["Location"], "/projects")
         source, _ = ContentSource.objects.get_or_create(
             slug="dtc-content", defaults={"repo_name": "DataTalksClub/content"}
         )
@@ -89,13 +92,14 @@ class OtherProjectsTests(TestCase):
                 [item] = parser.discover(checkout, source)
                 parser.upsert(item, source, None)
 
-        response = self.client.get("/projects/")
+        response = self.client.get("/projects")
         self.assertContains(response, "<h1 class='page-title'>Our other projects</h1>", html=True)
         self.assertContains(
             response, '<a href="https://example.com/project">Example project</a>', html=True
         )
         self.assertContains(response, "An example description.")
-        self.assertContains(response, 'rel="canonical" href="https://datatalks.club/projects/"')
+        self.assertContains(response, 'rel="canonical" href="https://datatalks.club/projects"')
+        self.assertEqual(self.client.post("/projects").status_code, 405)
         self.assertEqual(self.client.post("/projects/").status_code, 405)
 
     def test_sync_rejects_an_unsafe_project_link(self) -> None:

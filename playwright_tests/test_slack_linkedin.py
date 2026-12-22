@@ -29,7 +29,7 @@ SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "w5-slac
 POST = "https://www.linkedin.com/posts/synthetic-person_dtc-activity-7100000000000000000-abcd"
 PROFILE = "https://www.linkedin.com/in/synthetic-person/"
 BIO = "I build synthetic data pipelines and help other learners debug their projects."
-VOUCH_METHOD = "/community/slack/join/vouch/"
+VOUCH_METHOD = "/community/slack/join/vouch"
 
 
 def _person(name, *, staff=False):
@@ -99,10 +99,10 @@ def test_slack_page_explains_both_approval_routes(page, live_server, width):
     expect(section.get_by_role("heading", name="A Slack member vouches for you")).to_be_visible()
     expect(section.get_by_role("heading", name="A verified LinkedIn profile")).to_be_visible()
     expect(section.get_by_role("link", name="How vouching works →")).to_have_attribute(
-        "href", "/docs/general/slack/vouching/"
+        "href", "/docs/general/slack/vouching"
     )
     expect(section.get_by_role("link", name="How LinkedIn verification works →")).to_have_attribute(
-        "href", "/docs/general/slack/linkedin-verification/"
+        "href", "/docs/general/slack/linkedin-verification"
     )
     # No new action: the section explains, the one Join Slack action stays.
     assert section.locator("a.cta").count() == 0
@@ -128,7 +128,9 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     # No request yet: the old Join Slack entry lands on the method chooser
     # (#670); an entry marker alone carries no link context.
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
-    expect(page).to_have_url(re.compile(re.escape(live_server.url + "/community/slack/join/")))
+    expect(page).to_have_url(
+        re.compile(re.escape(live_server.url + "/community/slack/join") + r"(?:[?#].*)?$")
+    )
     _shot(page, f"{width}-application-no-request")
     services.apply(applicant)
     # The request page shows the request's status; the LinkedIn method's own
