@@ -129,6 +129,9 @@ ACADEMY_SHARED_KIND = "academy_shared"
 #: The printable worksheets (one row per ``downloads/<slug>.yaml``) the site
 #: lists under Resources.
 DOWNLOAD_WORKSHEET_KIND = "download_worksheet"
+#: The Agent Evaluation Tool Finder's tool database (one row), authored in
+#: ``tools/agent-evaluation-tool-finder.yaml``.
+AGENT_EVAL_TOOL_FINDER_KIND = "agent_eval_tool_finder"
 SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
     SLACK_PAGE_KIND,
@@ -137,6 +140,7 @@ SITE_PAGE_SYNCED_KINDS = (
     ACADEMY_PAGE_KIND,
     ACADEMY_SHARED_KIND,
     DOWNLOAD_WORKSHEET_KIND,
+    AGENT_EVAL_TOOL_FINDER_KIND,
 )
 
 #: The kind the course catalogue copies are stored under. Each course
@@ -1010,6 +1014,13 @@ def slack_page() -> Record | None:
     """The ``/slack`` page's record, or ``None`` when no row publishes it."""
 
     held = records(SLACK_PAGE_KIND)
+    return held[0] if held else None
+
+
+def agent_eval_tool_finder() -> Record | None:
+    """The Agent Evaluation Tool Finder's record, or ``None`` when no row publishes it."""
+
+    held = records(AGENT_EVAL_TOOL_FINDER_KIND)
     return held[0] if held else None
 
 

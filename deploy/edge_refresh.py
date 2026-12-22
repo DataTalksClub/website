@@ -432,6 +432,7 @@ _DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
     "academy": ACADEMY_PATHS,
     "newsletter.yaml": ("/newsletter",),
     "slack.yaml": ("/slack",),
+    "tools": ("/tools/*",),
     "images": (),
 }
 #: dtc-docs (DataTalksClub/docs): documentation pages and their assets render

@@ -25,4 +25,5 @@ from . import (  # noqa: F401
     podcasts,
     podwiki,
     slack,
+    tool_finder,
 )
