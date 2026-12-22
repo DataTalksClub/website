@@ -3164,17 +3164,13 @@ html.js .scroller-controls {
 }
 
 .site-footer-nav,
-.site-footer-courses,
 .site-footer-legal,
 .site-footer-social {
   display: flex;
   flex-wrap: wrap;
 }
 
-/* The AI Shipping Labs course links: one quiet row under the main row,
-   its title in the tagline's voice and its links the footer's own. */
-.site-footer-nav,
-.site-footer-courses {
+.site-footer-nav {
   align-items: center;
   gap: 0 var(--space-4);
 }
@@ -3293,52 +3289,107 @@ html.js .scroller-controls {
 }
 
 @media (max-width: 47.99rem) {
-  .site-footer-main,
-  .site-footer-courses,
-  .site-footer-nav {
-    justify-content: center;
+  .site-footer-inner {
+    padding-block: var(--space-2);
   }
 
-  .site-footer-aside {
-    width: 100%;
+  .site-footer-main {
+    flex-direction: column;
+    gap: 0;
+    justify-content: center;
+    padding-bottom: var(--space-1);
   }
 
   .site-footer-identity {
-    justify-items: center;
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    justify-content: center;
     text-align: center;
   }
 
-  .site-footer-aside,
-  .site-footer-base {
-    flex-direction: column;
-    gap: 0;
+  .site-footer-name {
+    font-size: var(--text-base);
   }
 
-  .site-footer-inner {
-    container-type: inline-size;
+  .site-footer-tagline {
+    font-size: var(--text-xs);
+  }
+
+  .site-footer-identity .site-footer-tagline::before {
+    content: "·";
+    margin-inline-end: var(--space-2);
+  }
+
+  .site-footer-aside {
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+  }
+
+  .site-footer-nav,
+  .site-footer-social,
+  .site-footer-legal {
+    justify-content: center;
+  }
+
+  .site-footer-nav,
+  .site-footer-legal {
+    gap: 0 var(--space-3);
+  }
+
+  /* Keep the real 44px element box for accessibility checks, while pulling
+     stacked rows visually closer with symmetric negative block margins. */
+  .site-footer :is(.site-footer-nav-link, .site-footer-legal-control, .footer-version) {
+    margin-block: calc(var(--space-2) * -1);
+    min-height: var(--control-height);
+  }
+
+  .site-footer .site-footer-nav-link {
+    font-size: var(--text-sm);
   }
 
   .site-footer-social {
     margin-inline: 0;
+    width: 100%;
+  }
+
+  .site-footer .site-footer-icon {
+    height: var(--control-height);
+    margin-block: calc(var(--space-1) * -1);
+    width: var(--control-height-sm);
+  }
+
+  .site-footer-icon svg {
+    height: 1.125rem;
+    width: 1.125rem;
+  }
+
+  .site-footer-base {
+    flex-direction: column;
+    gap: 0;
+    padding-top: var(--space-2);
   }
 
   .site-footer-legal {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-inline: 0;
+    font-size: var(--text-xs);
+    margin-inline: auto;
+    max-width: 17.5rem;
+    row-gap: var(--space-2);
     width: 100%;
-    gap: 0;
   }
 
   .site-footer .site-footer-legal-control {
     justify-content: center;
+    padding: 0 var(--space-1);
     text-align: center;
   }
-}
 
-@container (width < 22rem) {
-  .site-footer-social {
-    width: 11rem;
+  .site-footer .footer-version {
+    font-size: var(--text-2xs);
+    justify-content: center;
+    margin-top: calc(var(--space-1) * -1);
   }
 }
 

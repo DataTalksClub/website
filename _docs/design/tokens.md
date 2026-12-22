@@ -61,14 +61,14 @@ Every `font-size` is one of these steps or a fluid step below.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--text-2xs` | `0.72rem` | the smallest label: chart ticks, dense table captions | 0 |
-| `--text-xs` | `0.8rem` | status pills, chips, metadata rows | 0 |
-| `--text-sm` | `0.85rem` | fineprint, hints, sublines, banner text | 2 |
-| `--text-md` | `0.92rem` | compact body: card copy, list rows, form help | 0 |
-| `--text-base` | `1rem` | body copy | 0 |
-| `--text-lg` | `1.05rem` | card titles, reading body, prose h4 | 0 |
-| `--text-xl` | `1.1rem` | larger card titles, prose h3 | 0 |
-| `--text-2xl` | `1.35rem` | prose h2, panel headings | 0 |
+| `--text-2xs` | `0.72rem` | the smallest label: chart ticks, dense table captions | 1 |
+| `--text-xs` | `0.8rem` | status pills, chips, metadata rows | 7 |
+| `--text-sm` | `0.85rem` | fineprint, hints, sublines, banner text | 18 |
+| `--text-md` | `0.92rem` | compact body: card copy, list rows, form help | 20 |
+| `--text-base` | `1rem` | body copy | 7 |
+| `--text-lg` | `1.05rem` | card titles, reading body, prose h4 | 3 |
+| `--text-xl` | `1.1rem` | larger card titles, prose h3 | 5 |
+| `--text-2xl` | `1.35rem` | prose h2, panel headings | 3 |
 | `--text-3xl` | `1.6rem` | stat numbers | 0 |
 
 One value in both themes.
@@ -79,10 +79,10 @@ Headings and ledes that scale with the viewport.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--text-lede` | `clamp(0.95rem, 1.5vw, 1.05rem)` | hero and page lede paragraphs | 0 |
+| `--text-lede` | `clamp(0.95rem, 1.5vw, 1.05rem)` | hero and page lede paragraphs | 3 |
 | `--text-lede-lg` | `clamp(1.05rem, 2vw, 1.2rem)` | the prose standfirst (.prose-lede) | 0 |
-| `--text-h3` | `clamp(1.15rem, 2.4vw, 1.55rem)` | section h3, featured sub-headings | 0 |
-| `--text-h2` | `clamp(1.4rem, 3vw, 1.87rem)` | band h2 (.band-head h2) | 0 |
+| `--text-h3` | `clamp(1.15rem, 2.4vw, 1.55rem)` | section h3, featured sub-headings | 1 |
+| `--text-h2` | `clamp(1.4rem, 3vw, 1.87rem)` | band h2 (.band-head h2) | 2 |
 | `--text-title` | `clamp(1.7rem, 3.4vw, 2.5rem)` | compact page titles: account, dashboard, entrance | 0 |
 | `--text-h1-detail` | `clamp(1.9rem, 4.2vw, 2.75rem)` | detail-page h1: article, event, episode | 0 |
 | `--text-h1` | `clamp(2.1rem, 4.9vw, 3.4rem)` | hero and index page h1 | 0 |
@@ -96,10 +96,10 @@ Quicksand is a 300-700 face; 800 renders as 700, so `--weight-bold` is the top.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--weight-regular` | `400` | quiet text: blockquotes, counts, repository meta | 0 |
+| `--weight-regular` | `400` | quiet text: blockquotes, counts, repository meta | 1 |
 | `--weight-body` | `500` | body copy, the base weight | 0 |
-| `--weight-medium` | `600` | labels, links, emphasised metadata | 0 |
-| `--weight-bold` | `700` | headings, buttons, strong labels | 0 |
+| `--weight-medium` | `600` | labels, links, emphasised metadata | 9 |
+| `--weight-bold` | `700` | headings, buttons, strong labels | 23 |
 
 One value in both themes.
 
@@ -110,10 +110,10 @@ Unitless, so it scales with the size it is set on.
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
 | `--leading-none` | `1` | single-line marks: discs, badges, icons | 0 |
-| `--leading-heading` | `1.12` | headings | 0 |
-| `--leading-snug` | `1.3` | card titles, short multi-line labels | 0 |
-| `--leading-normal` | `1.5` | compact body, metadata, form help | 0 |
-| `--leading-body` | `1.6` | body copy | 0 |
+| `--leading-heading` | `1.12` | headings | 2 |
+| `--leading-snug` | `1.3` | card titles, short multi-line labels | 7 |
+| `--leading-normal` | `1.5` | compact body, metadata, form help | 13 |
+| `--leading-body` | `1.6` | body copy | 7 |
 | `--leading-reading` | `1.75` | long-form reading body (.prose-reading) | 0 |
 
 One value in both themes.
@@ -136,13 +136,13 @@ Every margin, padding and gap. Reach for a role first.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--space-1` | `0.25rem` | spacing step 1 | 186 |
-| `--space-2` | `0.5rem` | spacing step 2 | 486 |
-| `--space-3` | `0.75rem` | spacing step 3 | 432 |
-| `--space-4` | `1rem` | spacing step 4 | 319 |
-| `--space-5` | `1.5rem` | spacing step 5 | 273 |
-| `--space-6` | `2rem` | spacing step 6 | 110 |
-| `--space-7` | `3rem` | spacing step 7 | 23 |
+| `--space-1` | `0.25rem` | spacing step 1 | 201 |
+| `--space-2` | `0.5rem` | spacing step 2 | 516 |
+| `--space-3` | `0.75rem` | spacing step 3 | 474 |
+| `--space-4` | `1rem` | spacing step 4 | 350 |
+| `--space-5` | `1.5rem` | spacing step 5 | 283 |
+| `--space-6` | `2rem` | spacing step 6 | 116 |
+| `--space-7` | `3rem` | spacing step 7 | 24 |
 | `--space-8` | `4rem` | spacing step 8 | 2 |
 
 One value in both themes.
@@ -153,14 +153,14 @@ Why two things are apart; each aliases a scale step.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--space-inline` | `var(--space-2)` | icon to label, chip row gap | 4 |
-| `--space-tight` | `var(--space-2)` | heading to its subline, label to value | 12 |
+| `--space-inline` | `var(--space-2)` | icon to label, chip row gap | 5 |
+| `--space-tight` | `var(--space-2)` | heading to its subline, label to value | 14 |
 | `--space-eyebrow` | `var(--space-3)` | a page header's eyebrow, pill or trail to its h1 | 37 |
-| `--space-stack` | `var(--space-4)` | paragraph to paragraph, items in a card | 24 |
-| `--space-head` | `var(--space-5)` | a heading block to the content it introduces | 26 |
-| `--space-grid` | `var(--space-5)` | between cards in a grid or list of cards | 20 |
-| `--space-card` | `var(--space-5)` | card and panel padding | 8 |
-| `--space-section` | `var(--space-7)` | between sections inside one band | 29 |
+| `--space-stack` | `var(--space-4)` | paragraph to paragraph, items in a card | 26 |
+| `--space-head` | `var(--space-5)` | a heading block to the content it introduces | 29 |
+| `--space-grid` | `var(--space-5)` | between cards in a grid or list of cards | 23 |
+| `--space-card` | `var(--space-5)` | card and panel padding | 15 |
+| `--space-section` | `var(--space-7)` | between sections inside one band | 35 |
 | `--space-band` | `2.5rem` | a band's `padding-block`, and the page header's (`var(--space-7)` from 62rem up) | 7 |
 
 One value in both themes.
@@ -183,7 +183,7 @@ A page column is one of these; pages do not invent a width.
 | `--measure-narrow` | `32rem` | ledes, short copy blocks, narrow panels | 0 |
 | `--entrance-width` | `27rem` | the account entrance column | 0 |
 | `--panel-width-sm` | `12rem` | small fixed panels: menus, legends, key columns | 0 |
-| `--panel-width` | `20rem` | side panels, popovers, rails | 0 |
+| `--panel-width` | `20rem` | side panels, popovers, rails | 1 |
 
 One value in both themes.
 
@@ -193,10 +193,10 @@ The fixed sizes of things you press and of drawn marks.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--step-badge-size` | `2.1rem` | the drawn step badge's diameter (`.step-number`, `.steps-badge`) | 3 |
-| `--control-height` | `2.75rem` | the 44px tap target: buttons, inputs, nav links | 0 |
+| `--step-badge-size` | `2.1rem` | the drawn step badge's diameter (`.step-number`, `.steps-badge`) | 4 |
+| `--control-height` | `2.75rem` | the 44px tap target: buttons, inputs, nav links | 3 |
 | `--control-height-lg` | `3.25rem` | the search row and other hero controls | 0 |
-| `--control-height-sm` | `2.25rem` | compact controls inside a dense row | 0 |
+| `--control-height-sm` | `2.25rem` | compact controls inside a dense row | 1 |
 | `--icon-sm` | `1rem` | inline glyphs beside text | 0 |
 | `--icon-md` | `1.25rem` | standalone icons in buttons and links | 0 |
 | `--icon-lg` | `1.5rem` | feature and section icons | 0 |
@@ -215,12 +215,12 @@ Content sits in soft frames; only what you press is drawn in ink.
 | --- | --- | --- | --- |
 | `--edge-thin` | `1px` | a state-coloured hairline edge (the --border-* tokens carry theirs) | 0 |
 | `--edge-thick` | `2px` | a state-coloured drawn edge | 0 |
-| `--border-soft` | `1px solid var(--line-soft)` | every card, panel, popover, media frame, chip and portrait | 130 |
-| `--border-strong` | `2px solid var(--line)` | things you press or that are drawn: buttons, pill controls, discs | 29 |
-| `--border-field` | `1px solid var(--field-edge)` | text inputs, selects and textareas | 10 |
-| `--border-quiet` | `1.5px dashed var(--line-soft)` | a placeholder or the quietest notice (dashed box) | 8 |
-| `--rule` | `1px solid var(--line-soft)` | a divider between rows or parts inside one block | 70 |
-| `--seam` | `2px dashed var(--line-soft)` | the dashed seam between bands and page sections | 43 |
+| `--border-soft` | `1px solid var(--line-soft)` | every card, panel, popover, media frame, chip and portrait | 144 |
+| `--border-strong` | `2px solid var(--line)` | things you press or that are drawn: buttons, pill controls, discs | 30 |
+| `--border-field` | `1px solid var(--field-edge)` | text inputs, selects and textareas | 11 |
+| `--border-quiet` | `1.5px dashed var(--line-soft)` | a placeholder or the quietest notice (dashed box) | 10 |
+| `--rule` | `1px solid var(--line-soft)` | a divider between rows or parts inside one block | 78 |
+| `--seam` | `2px dashed var(--line-soft)` | the dashed seam between bands and page sections | 46 |
 
 One value in both themes.
 
@@ -233,11 +233,11 @@ The corner of every box; drawn discs use the drawn circle.
 | `--drawn-circle` | `50% 44% 55% 46%` | the lopsided radius of every hand-drawn round mark | 13 |
 | `--drawn-circle-b` | `46% 55% 44% 50%` | the drawn circle, second rotation | 9 |
 | `--drawn-circle-c` | `55% 46% 50% 44%` | the drawn circle, third rotation | 9 |
-| `--radius-sm` | `0.4rem` | status pills, small marks, the focus ring | 29 |
-| `--radius-control` | `0.6rem` | CTAs, inputs, square buttons, nav links | 59 |
-| `--radius-media` | `0.75rem` | images, tables, charts, code, quotes, callouts | 34 |
-| `--radius-card` | `1rem` | cards, panels, popovers | 53 |
-| `--radius-pill` | `999px` | pills, chips, round buttons, portraits | 43 |
+| `--radius-sm` | `0.4rem` | status pills, small marks, the focus ring | 30 |
+| `--radius-control` | `0.6rem` | CTAs, inputs, square buttons, nav links | 61 |
+| `--radius-media` | `0.75rem` | images, tables, charts, code, quotes, callouts | 42 |
+| `--radius-card` | `1rem` | cards, panels, popovers | 60 |
+| `--radius-pill` | `999px` | pills, chips, round buttons, portraits | 47 |
 
 One value in both themes.
 
@@ -247,10 +247,10 @@ One shadow, the popover blur. No raised shadow on a control.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--focus-offset` | `2px` | the gap between a control and its focus ring | 0 |
+| `--focus-offset` | `2px` | the gap between a control and its focus ring | 1 |
 | `--focus-offset-inset` | `-3px` | a focus ring drawn inside a clipped box | 0 |
 | `--shadow-popover` | `0 0.75rem 1.75rem var(--shadow-soft)` | the one shadow: the blur under menus, popovers and dialogs | 11 |
-| `--outline-focus` | `3px solid var(--focus)` | every focus ring | 14 |
+| `--outline-focus` | `3px solid var(--focus)` | every focus ring | 15 |
 
 One value in both themes.
 
@@ -263,7 +263,7 @@ Every `z-index`.
 | `--z-below` | `-1` | a decoration behind its own box | 0 |
 | `--z-base` | `0` | a new stacking context at rest | 0 |
 | `--z-raised` | `1` | a part lifted above its siblings inside one component | 0 |
-| `--z-sticky` | `20` | sticky bars and rails inside the page | 0 |
+| `--z-sticky` | `20` | sticky bars and rails inside the page | 1 |
 | `--z-dropdown` | `30` | a listbox or menu opened from a field | 0 |
 | `--z-docked` | `40` | a bar docked to the viewport edge: the podcast player | 0 |
 | `--z-banner` | `50` | the analytics choice shown as a non-modal banner | 0 |
@@ -280,10 +280,10 @@ Durations and easings of every transition and animation.
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
 | `--motion-stagger` | `25ms` | the per-item delay of a staggered entrance | 0 |
-| `--motion-fast` | `120ms` | hover and focus changes: colour, border, small transforms | 0 |
-| `--motion-base` | `180ms` | opacity and position changes of a revealed part | 0 |
+| `--motion-fast` | `120ms` | hover and focus changes: colour, border, small transforms | 2 |
+| `--motion-base` | `180ms` | opacity and position changes of a revealed part | 2 |
 | `--motion-enter` | `240ms` | an element entering the page | 0 |
-| `--ease-standard` | `ease` | state changes | 0 |
+| `--ease-standard` | `ease` | state changes | 4 |
 | `--ease-out` | `ease-out` | entrances | 0 |
 
 One value in both themes.
@@ -296,7 +296,7 @@ One value in both themes.
 | --- | --- | --- | --- |
 | `--opacity-disabled` | `0.45` | disabled and unavailable controls | 0 |
 | `--opacity-pending` | `0.78` | a control waiting on its request | 0 |
-| `--underline-offset` | `0.2em` | every underlined link | 0 |
+| `--underline-offset` | `0.2em` | every underlined link | 2 |
 
 One value in both themes.
 
@@ -306,16 +306,16 @@ What things sit on.
 
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
-| `--cream` | `#fdfaf3` | `#222530` | page and band background, the paper ground | 22 |
-| `--lavender` | `#eff1fc` | `#1b1f2d` | content band, tinted panels | 83 |
-| `--mint` | `#eff5ea` | `#1c2d26` | events band, build panels | 22 |
-| `--card` | `#ffffff` | `#2a2f40` | card and control surfaces | 123 |
+| `--cream` | `#fdfaf3` | `#222530` | page and band background, the paper ground | 27 |
+| `--lavender` | `#eff1fc` | `#1b1f2d` | content band, tinted panels | 85 |
+| `--mint` | `#eff5ea` | `#1c2d26` | events band, build panels | 25 |
+| `--card` | `#ffffff` | `#2a2f40` | card and control surfaces | 130 |
 | `--band-ink-bg` | `var(--ink)` | `#131620` | the ground of the ink closing band | 5 |
 | `--backdrop` | `rgba(15, 23, 42, 0.48)` | `rgba(15, 23, 42, 0.48)` | the dim behind a modal dialog | 2 |
 | `--page-dark` | `#222530` | `#222530` | the dark theme's page ground, named so the root can paint it before boot | 2 |
 | `--page` | `var(--cream)` | `var(--page-dark)` | the body background | 2 |
-| `--lavender-deep` | `#dfe2f7` | `#333a54` | status pills, player stripes | 29 |
-| `--sand` | `#f3f0e8` | `#33302b` | waitlist and past pills, readonly fields | 36 |
+| `--lavender-deep` | `#dfe2f7` | `#333a54` | status pills, player stripes | 31 |
+| `--sand` | `#f3f0e8` | `#33302b` | waitlist and past pills, readonly fields | 39 |
 
 ## Colour: text
 
@@ -323,17 +323,17 @@ Text and the colours named for the surface they sit on.
 
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
-| `--ink` | `#1e2136` | `#f4f1ea` | headings, strong text, the dark band | 290 |
-| `--body-text` | `#4c5066` | `#cbd0de` | body copy | 178 |
-| `--muted` | `#5c6076` | `#aab0c4` | secondary copy, metadata | 187 |
-| `--green-deep` | `#41704e` | `#96d9a2` | quiet green notes | 8 |
+| `--ink` | `#1e2136` | `#f4f1ea` | headings, strong text, the dark band | 312 |
+| `--body-text` | `#4c5066` | `#cbd0de` | body copy | 194 |
+| `--muted` | `#5c6076` | `#aab0c4` | secondary copy, metadata | 206 |
+| `--green-deep` | `#41704e` | `#96d9a2` | quiet green notes | 10 |
 | `--on-green` | `#ffffff` | `#ffffff` | text on a green fill | 20 |
-| `--on-ink` | `#ffffff` | `#ffffff` | heading text on the ink closing band | 16 |
-| `--on-ink-muted` | `#d7d9e6` | `#d7d9e6` | the quieter subline on the ink closing band | 6 |
-| `--green-text` | `var(--green)` | `#96d9a2` | green in its text role | 10 |
-| `--olive` | `#6b6034` | `#e2d3a6` | text on `--sand` | 34 |
-| `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text; validation only | 14 |
-| `--green-ship` | `#1f6b2c` | `#96d9a2` | "you'll ship" lines, text on mint pills | 12 |
+| `--on-ink` | `#ffffff` | `#ffffff` | heading text on the ink closing band | 14 |
+| `--on-ink-muted` | `#d7d9e6` | `#d7d9e6` | the quieter subline on the ink closing band | 5 |
+| `--green-text` | `var(--green)` | `#96d9a2` | green in its text role | 13 |
+| `--olive` | `#6b6034` | `#e2d3a6` | text on `--sand` | 37 |
+| `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text; validation only | 17 |
+| `--green-ship` | `#1f6b2c` | `#96d9a2` | "you'll ship" lines, text on mint pills | 13 |
 | `--on-bubble` | `#1e2136` | `#f4f1ea` | glyphs and digits on `--bubble` | 9 |
 
 ## Colour: brand, edges and marks
@@ -342,17 +342,17 @@ Actions, links, edges and the fixed marks.
 
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
-| `--line` | `#1e2136` | `#767f9c` | the ink edge of `--border-strong` (buttons, drawn marks) | 30 |
+| `--line` | `#1e2136` | `#767f9c` | the ink edge of `--border-strong` (buttons, drawn marks) | 29 |
 | `--line-soft` | `#d6d9e8` | `rgba(203, 208, 222, 0.24)` | soft frames, rules and seams | 19 |
-| `--green` | `#2b7a35` | `#2d7d38` | primary action fill, hub accents | 36 |
+| `--green` | `#2b7a35` | `#2d7d38` | primary action fill, hub accents | 41 |
 | `--green-bright` | `#3ea94b` | `#42b350` | live markers, progress fill | 6 |
-| `--indigo` | `#5a62c4` | `#b5bdf8` | links, time marks | 113 |
+| `--indigo` | `#5a62c4` | `#b5bdf8` | links, time marks | 121 |
 | `--indigo-soft` | `#c9cdf2` | `#38405c` | soft indigo fills, avatars | 35 |
 | `--shadow-soft` | `rgba(30, 33, 54, 0.16)` | `rgba(10, 12, 20, 0.42)` | the colour of the popover blur (`--shadow-popover`) | 1 |
 | `--focus` | `#1e2136` | `#f4f1ea` | the focus outline's colour | 2 |
 | `--field-edge` | `color-mix(in srgb, var(--line) 52%, var(--card))` | `var(--line)` | the edge colour of `--border-field`: ink at 52% on the card | 1 |
 | `--bubble` | `#b9bff0` | `#3c4463` | the brand bubble: play discs, number discs | 12 |
-| `--clay` | `#e0847a` | same | the YouTube platform dot | 2 |
+| `--clay` | `#e0847a` | same | the YouTube platform dot | 3 |
 | `--gold` | `#e2c67a` | same | the RSS platform dot | 4 |
 
 ## Colour: charts and graph
@@ -362,7 +362,7 @@ Data marks, checked for contrast in both themes.
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
 | `--chart-ground` | `var(--card)` | `#f7f7f5` | the plate behind a chart image drawn in dark ink; light in both themes | 6 |
-| `--chart-bar` | `var(--indigo)` | `#7f88e6` | the bar of an article's survey chart | 2 |
+| `--chart-bar` | `var(--indigo)` | `#7f88e6` | the bar of an article's survey chart | 3 |
 | `--chart-tone-1` | `var(--chart-bar)` | `#7f88e6` | pie chart answer 1 (brand indigo) | 2 |
 | `--chart-tone-2` | `#3a9a47` | same | pie chart answer 2 (green) | 2 |
 | `--chart-tone-3` | `#9b5fb5` | same | pie chart answer 3 (plum) | 2 |
