@@ -259,6 +259,7 @@ module = [
     "scripts.tests.test_reviewed_release_import",
     "scripts.ops.server_log_segmentation",
     "scripts.tests.test_server_log_segmentation",
+    "scripts.tests.test_security_vulnerability_scan",
     "scripts.ci",
     "scripts.content",
     "scripts.production_data",

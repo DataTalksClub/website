@@ -1083,6 +1083,10 @@ def _mapping() -> dict[
             # Cross-sell attribution is site funnel state.
             "source": _STAYS,
             "referred_by": _STAYS,
+            # "How did you hear about us" discovery attribution is site
+            # funnel reporting with no shared-package columns.
+            "heard_from": _STAYS,
+            "heard_from_other": _STAYS,
             # GenMedia approval and regional eligibility are site workflow
             # state with no shared-package columns.
             "auto_approved_at": _STAYS,

@@ -131,6 +131,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Server-log AI agent segmentation (Hub 14bb1888).
     "scripts/ops/server_log_segmentation.py",
     "scripts/tests/test_server_log_segmentation.py",
+    # Dependency advisory scan exceptions (#776).
+    "scripts/tests/test_security_vulnerability_scan.py",
     # Bots-management registration-totals credential (scoped read for dtc totals).
     "courses/management/commands/registration_totals_dataops_credential.py",
     "courses/tests/test_registration_totals_credential.py",

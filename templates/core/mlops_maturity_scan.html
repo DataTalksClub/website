@@ -173,19 +173,7 @@
       </ol>
     </section>
 
-    <section class="scan-section" aria-labelledby="scan-faq-heading">
-      <div class="scan-section-head">
-        <h2 id="scan-faq-heading">Frequently asked questions</h2>
-      </div>
-      <div class="scan-faq-grid">
-        {% for item in scan_faq %}
-          <article class="card scan-faq-card">
-            <h3>{{ item.question }}</h3>
-            <p>{{ item.answer }}</p>
-          </article>
-        {% endfor %}
-      </div>
-    </section>
+    {% include "core/_faq.html" with items=scan_faq heading="Frequently asked questions" heading_id="scan-faq-heading" section_class="scan-section" more_questions=False request=request only %}
 
     <section class="scan-cta-panel" aria-labelledby="scan-bottom-cta-heading">
       <div class="scan-cta-copy">
