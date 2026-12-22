@@ -49,6 +49,7 @@ from .podcast_routes import podcast_canonical_path
 from .public_graph import validate_wiki_graph
 from .public_text import strip_leaked_target_attributes
 from .sync_parsers.course import COURSE_SOURCE_SLUGS
+from .sync_parsers.other_projects import OTHER_PROJECTS_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
     SLACK_PAGE_KIND,
     NEWSLETTER_PAGE_KIND,
+    OTHER_PROJECTS_KIND,
     ACADEMY_PAGE_KIND,
     ACADEMY_SHARED_KIND,
     DOWNLOAD_WORKSHEET_KIND,

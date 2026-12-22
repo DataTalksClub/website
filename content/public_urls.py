@@ -2,7 +2,7 @@ from django.urls import path, re_path
 
 from event_qna import views as qna_views
 
-from . import download_views, legal_views, public_views
+from . import download_views, legal_views, other_projects, public_views
 from .book_routes import DATED_BOOK_SLUG_PATTERN
 from .podcast_routes import EPISODE_PATTERN, SEASON_PATTERN
 from .social_images import views as social_views
@@ -49,6 +49,7 @@ social_urlpatterns.append(
 
 urlpatterns = [
     *social_urlpatterns,
+    path("projects/", other_projects.directory, name="other-projects"),
     path("terms", legal_views.terms, name="terms"),
     path("terms/", public_views.permanent_public_redirect, {"target": "/terms"}),
     path("privacy", legal_views.privacy, name="privacy"),

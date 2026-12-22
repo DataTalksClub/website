@@ -10,10 +10,8 @@
   <div class="shell site-footer-inner">
     {% comment %}
       A compact footer (owner, 2026-11): the masthead already carries every
-      section, so the footer does not repeat it.  It keeps Sponsors (not in the
-      masthead) and a quiet plain Academy link alongside the social icons, on
-      one row with the brand.  Legal links and the version share the bottom
-      line.
+      section, so the footer keeps a short row of links alongside the social
+      icons and brand. Legal links and the version share the bottom line.
     {% endcomment %}
     <div class="site-footer-main">
       <div class="site-footer-identity">
@@ -28,6 +26,7 @@
             {% comment %}The sponsorship article, as a literal path: this footer also renders under the compatibility urlconf.{% endcomment %}
             <a class="site-footer-nav-link app-link" href="/blog/sponsor-datatalks-club.html">Sponsor us</a>
           {% endif %}
+          <a class="site-footer-nav-link app-link" href="/projects/">Our other projects</a>
         </nav>
         <nav class="site-footer-social" aria-label="DataTalks.Club elsewhere">
           <a
@@ -113,17 +112,6 @@
         </nav>
       </div>
     </div>
-
-    {% comment %}
-      Sitewide links to the AI Shipping Labs course pages (owner, 2026-12-21):
-      always the course page itself, never GitHub or the checkout.  Plain
-      followed links, so the referrer and the link both count.
-    {% endcomment %}
-    <nav class="site-footer-courses" aria-labelledby="site-footer-courses-heading" data-asl-courses>
-      <p class="site-footer-tagline" id="site-footer-courses-heading">Free and paid AI courses</p>
-      <a class="site-footer-nav-link app-link" href="https://aishippinglabs.com/courses/ai-buildcamp">AI Engineering Buildcamp</a>
-      <a class="site-footer-nav-link app-link" href="https://aishippinglabs.com/courses/aihero">AI Hero</a>
-    </nav>
 
     <div class="site-footer-base">
       <nav class="site-footer-legal" aria-label="Legal">

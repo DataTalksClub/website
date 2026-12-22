@@ -19,6 +19,7 @@ from . import (  # noqa: F401
     faq,
     media,
     newsletter,
+    other_projects,
     people,
     platforms,
     podcasts,
