@@ -61,8 +61,8 @@ Every `font-size` is one of these steps or a fluid step below.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--text-2xs` | `0.72rem` | the smallest label: chart ticks, dense table captions | 1 |
-| `--text-xs` | `0.8rem` | status pills, chips, metadata rows | 7 |
+| `--text-2xs` | `0.72rem` | the smallest label: chart ticks, dense table captions | 2 |
+| `--text-xs` | `0.8rem` | status pills, chips, metadata rows | 6 |
 | `--text-sm` | `0.85rem` | fineprint, hints, sublines, banner text | 18 |
 | `--text-md` | `0.92rem` | compact body: card copy, list rows, form help | 20 |
 | `--text-base` | `1rem` | body copy | 7 |
@@ -96,7 +96,7 @@ Quicksand is a 300-700 face; 800 renders as 700, so `--weight-bold` is the top.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--weight-regular` | `400` | quiet text: blockquotes, counts, repository meta | 1 |
+| `--weight-regular` | `400` | quiet text: blockquotes, counts, repository meta | 2 |
 | `--weight-body` | `500` | body copy, the base weight | 0 |
 | `--weight-medium` | `600` | labels, links, emphasised metadata | 9 |
 | `--weight-bold` | `700` | headings, buttons, strong labels | 23 |
@@ -109,7 +109,7 @@ Unitless, so it scales with the size it is set on.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--leading-none` | `1` | single-line marks: discs, badges, icons | 0 |
+| `--leading-none` | `1` | single-line marks: discs, badges, icons | 1 |
 | `--leading-heading` | `1.12` | headings | 2 |
 | `--leading-snug` | `1.3` | card titles, short multi-line labels | 7 |
 | `--leading-normal` | `1.5` | compact body, metadata, form help | 13 |
@@ -136,11 +136,11 @@ Every margin, padding and gap. Reach for a role first.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--space-1` | `0.25rem` | spacing step 1 | 201 |
-| `--space-2` | `0.5rem` | spacing step 2 | 516 |
+| `--space-1` | `0.25rem` | spacing step 1 | 203 |
+| `--space-2` | `0.5rem` | spacing step 2 | 514 |
 | `--space-3` | `0.75rem` | spacing step 3 | 474 |
 | `--space-4` | `1rem` | spacing step 4 | 350 |
-| `--space-5` | `1.5rem` | spacing step 5 | 283 |
+| `--space-5` | `1.5rem` | spacing step 5 | 285 |
 | `--space-6` | `2rem` | spacing step 6 | 116 |
 | `--space-7` | `3rem` | spacing step 7 | 24 |
 | `--space-8` | `4rem` | spacing step 8 | 2 |
@@ -194,7 +194,7 @@ The fixed sizes of things you press and of drawn marks.
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
 | `--step-badge-size` | `2.1rem` | the drawn step badge's diameter (`.step-number`, `.steps-badge`) | 4 |
-| `--control-height` | `2.75rem` | the 44px tap target: buttons, inputs, nav links | 3 |
+| `--control-height` | `2.75rem` | the 44px tap target: buttons, inputs, nav links | 5 |
 | `--control-height-lg` | `3.25rem` | the search row and other hero controls | 0 |
 | `--control-height-sm` | `2.25rem` | compact controls inside a dense row | 1 |
 | `--icon-sm` | `1rem` | inline glyphs beside text | 0 |
