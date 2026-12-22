@@ -67,6 +67,8 @@ class MLOpsMaturityScanTests(TestCase):
                 self.assertIn(q["prompt"], html)
         for lvl in SCAN_LEVELS:
             self.assertIn(f"Level {lvl['level']} — {lvl['name']}", html)
+        self.assertTemplateUsed(response, "core/_faq.html")
+        self.assertContains(response, '<details class="faq-list-item"', count=len(SCAN_FAQ))
         for faq in SCAN_FAQ:
             self.assertIn(faq["question"], html)
 

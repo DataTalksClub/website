@@ -1083,6 +1083,8 @@ def _mapping() -> dict[
             # Cross-sell attribution is site funnel state.
             "source": _STAYS,
             "referred_by": _STAYS,
+            "heard_from": _STAYS,
+            "heard_from_other": _STAYS,
             # GenMedia approval and regional eligibility are site workflow
             # state with no shared-package columns.
             "auto_approved_at": _STAYS,
@@ -1094,7 +1096,7 @@ def _mapping() -> dict[
             "created_at": "copied verbatim (decision 13)",
             "updated_at": "copied verbatim (decision 13)",
         },
-        written(site.CourseRegistration, {"course"}) | {"cohort"},
+        written(site.CourseRegistration, {"course", "heard_from", "heard_from_other"}) | {"cohort"},
         frozenset(),
     )
 

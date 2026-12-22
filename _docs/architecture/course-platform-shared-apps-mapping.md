@@ -167,7 +167,7 @@ and `C5.2g` added afterwards (decision 18). All verdicts **maps**.
 | `Project`, `ProjectSubmission`, `ProjectVote`, `ReviewCriteria`, `ProjectCriteriaAssignment`, `PeerReview`, `CriteriaResponse`, `ProjectEvaluationScore`, `ProjectStatistics` | same names | `Project.course` → `cohort` |
 | `LeaderboardComplaint` | same | identical |
 | `RegistrationCampaign` | same | `current_course` → `current_cohort` |
-| `CourseRegistration` | same | `course` → `cohort` |
+| `CourseRegistration` | same | `course` → `cohort`. The website keeps its acquisition survey fields (`heard_from`, `heard_from_other`). |
 | `Testimonial` | same | `homepage` and `course` placements identical; the site-only `tour` placement (course `NULL`) has no package value and stays site-side (decision 19) |
 | `WrappedStatistics`, `UserWrappedStatistics` | same | identical |
 | `StatRow`/`StatSection` (`courses/models/stat_display.py`, dataclasses) | `coursework/stat_display.py` | helpers, not models; already ported |
