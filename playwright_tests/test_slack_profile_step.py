@@ -168,7 +168,7 @@ def test_signed_out_landing_and_chooser_offer_account_creation(page: Page, live_
     page.goto(live_server.url + "/slack")
     hero = page.locator(".slack-hero-actions")
     expect(hero.get_by_role("link", name="Join Slack", exact=True)).to_have_attribute(
-        "href", "/community/slack/join/"
+        "href", "/community/slack/join"
     )
     expect(page.locator("form[data-onboarding-form]")).to_have_count(0)
     _no_sideways_scroll(page)
@@ -298,7 +298,7 @@ def test_existing_member_sees_workspace_access(page: Page, live_server, settings
     # The chooser hands a current member to the request page, which is the
     # workspace-access page: no questionnaire, nothing written or sent.
     _open(page, live_server, CHOICE)
-    _at(page, "/community/slack/")
+    _at(page, "/community/slack")
     expect(page.get_by_role("heading", name="You're already in Slack")).to_be_visible()
     expect(page.get_by_role("link", name="Open Slack", exact=True)).to_have_attribute(
         "href", WORKSPACE_URL

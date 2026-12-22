@@ -24,7 +24,7 @@ class CertificateAddressTests(TestCase):
             certificate_pages.certificate_page_path(
                 "https://certificate.datatalks.club/mlops-zoomcamp/2025/9f8e7d.pdf"
             ),
-            "/certificates/mlops-zoomcamp/2025/9f8e7d/",
+            "/certificates/mlops-zoomcamp/2025/9f8e7d",
         )
         self.assertEqual(
             certificate_pages.certificate_image_url("https://c.example/a/2025/x.pdf"),
@@ -93,7 +93,10 @@ class CertificatePageTests(CourseDetailViewTestBase):
         self.assertEqual(response.context["share"].image_url, "")
 
     def test_unknown_certificate_is_404(self):
-        self.assertEqual(self.client.get("/certificates/nope/2025/abc/").status_code, 404)
+        self.assertEqual(self.client.get("/certificates/nope/2025/abc").status_code, 404)
+        slash = self.client.get("/certificates/nope/2025/abc/")
+        self.assertEqual(slash.status_code, 301)
+        self.assertEqual(slash["Location"], "/certificates/nope/2025/abc")
 
     def test_course_page_links_to_certificate_page(self):
         response = self.get_course_response(login=True)

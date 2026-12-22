@@ -165,8 +165,8 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
     for final_path, alias_path, heading, self_links in (
         # The hub's own path appears once: the masthead link (the compact footer no
         # longer repeats the sections); FAQ deliberately left the primary navigation.
-        ("/docs", "/docs", "DataTalks.Club Docs", 1),
-        ("/faq/", "/faq", "Frequently Asked Questions", 0),
+        ("/docs", "/docs/", "DataTalks.Club Docs", 1),
+        ("/faq", "/faq/", "Frequently Asked Questions", 0),
     ):
         alias = page.request.get(f"{origin}{alias_path}?{query}", max_redirects=0)
         assert alias.status == 301
@@ -205,7 +205,7 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
 
     faq_home = page.goto(f"{origin}/courses/ai-dev-tools-zoomcamp/faq", wait_until="networkidle")
     assert faq_home is not None and faq_home.status == 200
-    assert page.locator('a[href="/faq/"]').count() >= 1
+    assert page.locator('a[href="/faq"]').count() >= 1
     faq_search = page.goto(
         f"{origin}/courses/ai-dev-tools-zoomcamp/faq?q=modules", wait_until="networkidle"
     )
@@ -215,7 +215,7 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
         wait_until="networkidle",
     )
     assert faq_module is not None and faq_module.status == 200
-    assert page.locator('a[href="/faq/"]').count() >= 1
+    assert page.locator('a[href="/faq"]').count() >= 1
     retired = page.goto(f"{origin}/faq/ai-dev-tools-zoomcamp.html", wait_until="networkidle")
     assert retired is not None and retired.status == 200
     expect(page).to_have_url(f"{origin}/courses/ai-dev-tools-zoomcamp/faq")
@@ -300,8 +300,8 @@ def test_podcast_latest_middle_and_oldest_seasons(
     assert len({latest, middle, oldest}) == 3, numbers
     scenarios = (
         (latest, "/podcast"),
-        (middle, f"/podcast/s{middle:02d}/"),
-        (oldest, f"/podcast/s{oldest:02d}/"),
+        (middle, f"/podcast/s{middle:02d}"),
+        (oldest, f"/podcast/s{oldest:02d}"),
     )
     for season, path in scenarios:
         response = page.goto(f"{origin}{path}")
@@ -423,6 +423,11 @@ def test_all_public_hub_aliases_redirect_once_with_query(page: Page, live_server
             # The Wiki hub has no query state, so it drops the alias's query in
             # a second permanent hop to the clean hub.
             expect(page).to_have_url(f"{origin}/wiki")
+            continue
+        if source == "/events/" and query == "filter=past":
+            # /events/ redirects to /events?filter=past, which forwards the
+            # retired ?filter=past query to /events/past in a second hop.
+            expect(page).to_have_url(f"{origin}/events/past")
             continue
         expected_url = (
             f"{origin}{expected_target}?{expected_query}"

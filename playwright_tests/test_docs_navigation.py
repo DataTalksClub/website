@@ -153,7 +153,8 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         expect(page.locator(".docs-home-header a[href='/docs/general/slack']")).to_have_count(0)
         for guide in hub.families:
             card = page.locator(
-                ".docs-course-card", has=page.locator(f'a[href="{guide.public_path}"]')
+                ".docs-course-card",
+                has=page.locator(f'a[href="{guide.public_path.rstrip("/")}"]'),
             )
             expect(card.locator(".docs-card-pages a")).to_have_count(len(guide.card_pages))
         _assert_repository_chrome_absent(page)
@@ -168,7 +169,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         expect(page.locator("main h1")).to_have_count(1)
         expect(page.get_by_role("heading", name="Curriculum", exact=True)).to_be_visible()
         rail = page.locator("#docs-rail")
-        guide_rail = docs_rail(docs_navigation_tree(), "/docs/courses/ml-zoomcamp/curriculum")
+        guide_rail = docs_rail(docs_navigation_tree(), "/docs/courses/ml-zoomcamp/curriculum/")
         assert guide_rail is not None
         expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(guide_rail.units))
         expect(rail.locator('a[aria-current="page"]')).to_have_attribute(
@@ -205,7 +206,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         assert response is not None and response.status == 200
         expect(page.locator("main h1")).to_have_count(1)
         rail = page.locator("#docs-rail")
-        general_rail = docs_rail(docs_navigation_tree(), "/docs/general/guidelines/ai-usage")
+        general_rail = docs_rail(docs_navigation_tree(), "/docs/general/guidelines/ai-usage/")
         assert general_rail is not None
         expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(general_rail.units))
         _assert_rail_shows_the_guide_without_a_click(page, viewport)
@@ -266,7 +267,7 @@ def test_docs_routes_and_source_anchors_remain_exact(
 
 
 def test_docs_alias_remains_one_hop(page: Page, live_server) -> None:
-    alias = page.request.get(f"{live_server.url}/docs?source=test", max_redirects=0)
+    alias = page.request.get(f"{live_server.url}/docs/?source=test", max_redirects=0)
     assert alias.status == 301
     assert alias.headers["location"] == "/docs?source=test"
 
@@ -275,7 +276,7 @@ def test_docs_alias_remains_one_hop(page: Page, live_server) -> None:
 def test_long_breadcrumbs_keep_mobile_docs_search_in_the_header(
     page: Page, live_server, width: int
 ) -> None:
-    guide = KnowledgeBasePage.objects.get(public_path="/docs/courses/ml-zoomcamp")
+    guide = KnowledgeBasePage.objects.get(public_path="/docs/courses/ml-zoomcamp/")
     guide.title = "An extensive guide to the Machine Learning Engineering Zoomcamp"
     guide.save(update_fields=["title", "updated_at"])
     page.set_viewport_size({"width": width, "height": 800})

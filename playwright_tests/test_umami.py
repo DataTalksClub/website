@@ -79,7 +79,7 @@ def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy
         "/courses/safe-course",
         "/events/123/safe-event",
         "/faq/safe-course.html",
-        "/tools/parquet-viewer/",
+        "/tools/parquet-viewer",
     ],
 )
 def test_consent_allow_minimizes_payload_and_withdrawal_blocks_later_sends(page: Page, path: str):
@@ -138,7 +138,7 @@ def test_unknown_or_denied_consent_does_not_load_provider(page: Page, value: str
 
 
 def test_parquet_viewer_file_opened_event_carries_zero_file_metadata(page: Page):
-    requests = install_page(page, path="/tools/parquet-viewer/")
+    requests = install_page(page, path="/tools/parquet-viewer")
     assert page.evaluate("window.dtcTrackToolEvent('file_opened')") is False
     assert requests == []
 
@@ -157,7 +157,7 @@ def test_parquet_viewer_file_opened_event_carries_zero_file_metadata(page: Page)
     assert requests[-1] == {
         "website": UMAMI_WEBSITE_ID,
         "hostname": "datatalks.club",
-        "url": "/tools/parquet-viewer/",
+        "url": "/tools/parquet-viewer",
         "name": "file_opened",
     }
 

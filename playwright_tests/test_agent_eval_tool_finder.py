@@ -11,7 +11,7 @@ from core.tests.test_agent_eval_tool_finder import _publish
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
-PATH = "/tools/agent-evaluation-tool-finder/"
+PATH = "/tools/agent-evaluation-tool-finder"
 VIEWPORTS = (
     ({"width": 390, "height": 844}, "phone-390"),
     ({"width": 1440, "height": 900}, "desktop-1440"),

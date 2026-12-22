@@ -15,7 +15,7 @@ SOURCE_SLUG = "dtc-content"
 OTHER_PROJECTS_KIND = "other_projects_page"
 SOURCE_FILE = "other-projects.yaml"
 STABLE_KEY = "other-projects"
-PUBLIC_PATH = "/projects/"
+PUBLIC_PATH = "/projects"
 _validate_url = URLValidator(schemes=["https"])
 
 

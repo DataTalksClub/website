@@ -54,13 +54,13 @@ SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "slack-j
 WIDTHS = (390, 1440, 1920)
 VIEWPORT = {"width": 1280, "height": 900}
 
-CHOICE = "/community/slack/join/"
-VOUCH = "/community/slack/join/vouch/"
-LINKEDIN = "/community/slack/join/linkedin/"
-CODE = "/community/slack/join/code/"
+CHOICE = "/community/slack/join"
+VOUCH = "/community/slack/join/vouch"
+LINKEDIN = "/community/slack/join/linkedin"
+CODE = "/community/slack/join/code"
 METHODS = {"vouch": VOUCH, "linkedin": LINKEDIN, "code": CODE}
 LOGIN = "/accounts/login/"
-REQUEST = "/community/slack/"
+REQUEST = "/community/slack"
 
 #: The owner's wording for the profile step and each page's one action.
 ONE_MORE_STEP = re.compile(r"^one more step$", re.I)
@@ -270,19 +270,19 @@ _CLIPBOARD_LINK = (
 
 #: Every same-origin ``/community/slack/…`` address the page shows that is not one of
 #: the applicant's own pages: what is left is a link meant for other people.
-_LINKS_FOR_OTHERS = """
+_LINKS_FOR_OTHERS = r"""
 () => {
-  const own = /^\\/community\\/slack\\/(?:$|join\\/|appeal\\/?$|invite\\/?$|redeem\\/)/;
+  const own = /^\/community\/slack(?:\/?$|\/join(?:\/|$)|\/appeal\/?$|\/invite\/?$|\/redeem\/)/;
   const shown = [];
   const take = (value) => String(value || "").trim();
   for (const node of document.querySelectorAll("main [data-copy-value]")) {
     shown.push(take(node.value ?? node.textContent));
   }
-  for (const node of document.querySelectorAll('main a[href*="/community/slack/"]')) {
+  for (const node of document.querySelectorAll('main a[href*="/community/slack"]')) {
     shown.push(take(node.href));
   }
   const text = (document.querySelector("main") || document.body).innerText;
-  for (const match of text.matchAll(/https?:\\/\\/[^\\s<>"'`]+/g)) shown.push(take(match[0]));
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/g)) shown.push(take(match[0]));
   return [...new Set(shown.filter(Boolean))].filter((value) => {
     try {
       const url = new URL(value, location.href);
@@ -934,12 +934,12 @@ def test_links_shared_before_the_change_keep_working(page: Page, live_server):
         _at(page, CHOICE)
         assert _query(page) == carried, page.url
 
-    # A page addressed without its slash is the same page, wherever it ends up.
+    # A page addressed with a trailing slash lands on the same canonical page.
     for path in (CHOICE, VOUCH, LINKEDIN, CODE):
         _open(page, live_server, path)
-        slashed = page.url
-        _open(page, live_server, path.rstrip("/"))
-        assert page.url == slashed, f"{path.rstrip('/')} did not land on {slashed}"
+        canonical = page.url
+        _open(page, live_server, f"{path}/")
+        assert page.url == canonical, f"{path}/ did not land on {canonical}"
 
     # The link the page hands out is the one that existed before, and a member can vouch.
     _sign_in(page, live_server, applicant)

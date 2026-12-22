@@ -35,7 +35,7 @@ def _season_scenarios() -> tuple[tuple[int, str, int | None, int | None], ...]:
     return tuple(
         (
             numbers[index],
-            "/podcast" if index == 0 else f"/podcast/s{numbers[index]:02d}/",
+            "/podcast" if index == 0 else f"/podcast/s{numbers[index]:02d}",
             numbers[index - 1] if index else None,
             numbers[index + 1] if index + 1 < len(numbers) else None,
         )
@@ -263,7 +263,7 @@ def test_latest_middle_oldest_light_dark_and_keyboard_contract(
             expect(more_seasons.locator('a[rel="prev"]')).to_have_count(0)
             expect(page.locator('link[rel="prev"]')).to_have_count(0)
         else:
-            newer_path = "/podcast" if newer == latest_number else f"/podcast/s{newer:02d}/"
+            newer_path = "/podcast" if newer == latest_number else f"/podcast/s{newer:02d}"
             expect(more_seasons.get_by_role("link", name="← Newer season")).to_have_attribute(
                 "href",
                 newer_path,
@@ -277,7 +277,7 @@ def test_latest_middle_oldest_light_dark_and_keyboard_contract(
             expect(more_seasons.locator('a[rel="next"]')).to_have_count(0)
             expect(page.locator('link[rel="next"]')).to_have_count(0)
         else:
-            older_path = f"/podcast/s{older:02d}/"
+            older_path = f"/podcast/s{older:02d}"
             expect(more_seasons.get_by_role("link", name="Older season →")).to_have_attribute(
                 "href",
                 older_path,
@@ -370,11 +370,11 @@ def test_season_controls_activate_direct_normalized_destinations(page: Page, liv
         return pill
 
     page.get_by_role("link", name="Older season →").click()
-    expect(page).to_have_url(f"{origin}/podcast/s{second:02d}/")
+    expect(page).to_have_url(f"{origin}/podcast/s{second:02d}")
     expect(_season_heading(page, second)).to_be_visible()
     expect(page.locator('link[rel="canonical"]')).to_have_attribute(
         "href",
-        f"https://datatalks.club/podcast/s{second:02d}/",
+        f"https://datatalks.club/podcast/s{second:02d}",
     )
 
     page.get_by_role("link", name="← Newer season").click()
@@ -382,11 +382,11 @@ def test_season_controls_activate_direct_normalized_destinations(page: Page, liv
     expect(_season_heading(page, latest)).to_be_visible()
 
     season_pill(middle).click()
-    expect(page).to_have_url(f"{origin}/podcast/s{middle:02d}/")
+    expect(page).to_have_url(f"{origin}/podcast/s{middle:02d}")
     expect(_season_heading(page, middle)).to_be_visible()
 
     season_pill(oldest).click()
-    expect(page).to_have_url(f"{origin}/podcast/s{oldest:02d}/")
+    expect(page).to_have_url(f"{origin}/podcast/s{oldest:02d}")
     expect(_season_heading(page, oldest)).to_be_visible()
     expect(page.get_by_role("link", name="Older season →")).to_have_count(0)
 
@@ -519,8 +519,8 @@ def test_alias_query_and_safe_denial_browser_matrix(page: Page, live_server) -> 
         assert ride_along.text() == latest_html
 
     denials = (
-        ("GET", f"/podcast/s{absent_season:02d}/", 404),
-        ("POST", f"/podcast/s{published_season:02d}/", 405),
+        ("GET", f"/podcast/s{absent_season:02d}", 404),
+        ("POST", f"/podcast/s{published_season:02d}", 405),
     )
     for method, path, status in denials:
         response = (
@@ -537,7 +537,7 @@ def test_alias_query_and_safe_denial_browser_matrix(page: Page, live_server) -> 
         if method == "POST":
             assert response.headers["allow"] == "GET, HEAD"
 
-    browser_error = page.goto(f"{origin}/podcast/s{absent_season:02d}/")
+    browser_error = page.goto(f"{origin}/podcast/s{absent_season:02d}")
     assert browser_error is not None and browser_error.status == 404
     expect(page.locator('link[rel="canonical"]')).to_have_count(0)
     expect(page.locator('link[rel="prev"]')).to_have_count(0)

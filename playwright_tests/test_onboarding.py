@@ -97,18 +97,18 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     user = User.objects.create_user(username=f"onboarding-slack-{width}", email=email)
     EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     page.set_viewport_size({"width": width, "height": 900})
-    page.goto(live_server.url + "/community/slack/")
-    # A visitor goes to the method chooser (/community/slack/join/), which
+    page.goto(live_server.url + "/community/slack")
+    # A visitor goes to the method chooser (/community/slack/join), which
     # offers each method on its own page and asks nothing itself.
-    expect(page).to_have_url(re.compile(r"/community/slack/join/$"))
+    expect(page).to_have_url(re.compile(r"/community/slack/join$"))
     for method in ("vouch", "linkedin", "code"):
-        link = page.locator("main").locator(f'a[href="/community/slack/join/{method}/"]')
+        link = page.locator("main").locator(f'a[href="/community/slack/join/{method}"]')
         expect(link).to_be_visible()
     expect(page.locator("main form")).to_have_count(0)
     # The vouch method sends a visitor to sign in and back to that method.
-    page.locator("main").locator('a[href="/community/slack/join/vouch/"]').click()
+    page.locator("main").locator('a[href="/community/slack/join/vouch"]').click()
     expect(page).to_have_url(re.compile(r"/accounts/login/\?next="))
-    assert parse_qs(urlsplit(page.url).query).get("next") == ["/community/slack/join/vouch/"], (
+    assert parse_qs(urlsplit(page.url).query).get("next") == ["/community/slack/join/vouch"], (
         page.url
     )
 
@@ -126,7 +126,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     )
     # The account has no community profile yet: the "One more step" comes
     # before any link, and nothing is asked or shared before it is done.
-    page.goto(live_server.url + "/community/slack/join/vouch/")
+    page.goto(live_server.url + "/community/slack/join/vouch")
     expect(page.get_by_role("heading", name="One more step")).to_be_visible()
     step = page.get_by_role("link", name="Complete community profile")
     expect(step).to_be_visible()
@@ -155,7 +155,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     page.get_by_label("LinkedIn URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
     _shot(page, "community-profile", width)
     page.get_by_role("button", name="Save and continue").click()
-    expect(page).to_have_url(re.compile(r"/community/slack/join/vouch/(#.*)?$"))
+    expect(page).to_have_url(re.compile(r"/community/slack/join/vouch(#.*)?$"))
 
     # The one form: the rules and the consent. The old request-page profile
     # editor is gone, and nothing opens without the boxes ticked.
@@ -174,7 +174,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     assert_accessible_page(page, f"onboarding.sent.{width}")
     _shot(page, "check-your-email", width)
     expect(page.get_by_role("link", name="Start again")).to_have_attribute(
-        "href", "/community/slack/join/"
+        "href", "/community/slack/join"
     )
     assert not Application.objects.exists()
     _email_shot(page, services.VERIFY_PURPOSE, email, "email-verify", width)
@@ -184,7 +184,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     assert_accessible_page(page, f"onboarding.confirm.{width}")
     _shot(page, "confirm", width)
     page.get_by_role("button", name="Confirm my email", exact=True).click()
-    expect(page).to_have_url(re.compile(r"/community/slack/(#[\w-]*)?$"))
+    expect(page).to_have_url(re.compile(r"/community/slack(#[\w-]*)?$"))
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     _shot(page, "slack-request", width)
     application = Application.objects.get(user__email=email)
@@ -201,7 +201,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
 
     # Back on the vouch page the link is ready: the consent was recorded once,
     # with the request, so no second form and no editor step come back.
-    page.goto(live_server.url + "/community/slack/join/vouch/")
+    page.goto(live_server.url + "/community/slack/join/vouch")
     expect(page.get_by_role("heading", name="Your vouch link")).to_be_visible()
     expect(page.get_by_role("heading", name="One more step")).to_have_count(0)
     expect(page.locator('[name="public_profile_consent"]')).to_have_count(0)
@@ -242,7 +242,7 @@ def test_newsletter_signup_goes_through_onboarding(page: Page, live_server, sett
     result = page.get_by_text(re.compile("subscribed to the weekly DataTalks.Club newsletter"))
     expect(result).to_be_visible()
     join = page.get_by_role("link", name="Join DataTalks.Club Slack", exact=True)
-    expect(join).to_have_attribute("href", "/community/slack/join/")
+    expect(join).to_have_attribute("href", "/community/slack/join")
     assert_accessible_page(page, f"onboarding.done.newsletter.{width}")
     _shot(page, "result-newsletter", width)
     # The one newsletter pipeline: the queued Relay signup (its welcome email
