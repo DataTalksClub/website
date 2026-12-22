@@ -45,11 +45,10 @@
 }
 
 .wiki-prose .roadmap-nodes {
-  border-inline-start: var(--border-soft);
   display: grid;
   gap: var(--space-3);
   list-style: none;
-  padding-inline-start: var(--space-3);
+  padding-inline-start: 0;
 }
 
 .wiki-prose .roadmap-node {

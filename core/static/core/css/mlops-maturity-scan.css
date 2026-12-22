@@ -509,8 +509,7 @@ html.no-js .scan-js-only {
   margin: 0;
 }
 
-.scan-levels-grid,
-.scan-faq-grid {
+.scan-levels-grid {
   display: grid;
   gap: var(--space-grid);
   list-style: none;
@@ -518,8 +517,7 @@ html.no-js .scan-js-only {
   padding-inline-start: 0;
 }
 
-.scan-level-card,
-.scan-faq-card {
+.scan-level-card {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-card);
@@ -533,8 +531,7 @@ html.no-js .scan-js-only {
   justify-content: space-between;
 }
 
-.scan-level-card h3,
-.scan-faq-card h3 {
+.scan-level-card h3 {
   font-size: var(--text-lg);
   margin: 0;
 }
@@ -545,8 +542,7 @@ html.no-js .scan-js-only {
   font-weight: var(--weight-bold);
 }
 
-.scan-level-card p,
-.scan-faq-card p {
+.scan-level-card p {
   color: var(--body-text);
   font-size: var(--text-md);
   margin: 0;
@@ -559,8 +555,7 @@ html.no-js .scan-js-only {
 }
 
 @media (min-width: 48rem) {
-  .scan-levels-grid,
-  .scan-faq-grid {
+  .scan-levels-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
