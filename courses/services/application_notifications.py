@@ -100,6 +100,54 @@ def validate_operator_recipients(recipients) -> None:
             raise MailError(f"invalid operator recipient: {recipient!r}")
 
 
+def _send_decision_mail(
+    *,
+    purpose: str,
+    registration,
+    context: dict[str, str],
+    key_prefix: str,
+):
+    """Send a decision email once per (decision, registration), replaying any existing delivery.
+
+    ``community_base.mail.send`` raises ``MailConflict`` if a repeated decision
+    builds a different context hash or recipient/user than the original send
+    (for example after a campaign's ``current_course`` changes or a course
+    title is edited). Because the decision email for this registration and
+    purpose was already recorded, replay that existing delivery instead of
+    failing the review or nightly approval job.
+    """
+
+    from community_base.mail.models import EmailDelivery
+    from community_base.mail.service import MailConflict
+
+    key = mail_idempotency_key(key_prefix, str(registration.pk))
+    try:
+        return send_package_mail(
+            purpose=purpose,
+            to=registration_email(registration),
+            context=context,
+            idempotency_key=key,
+            category=APPLICATION_CATEGORY,
+            user=registration.user,
+        )
+    except MailConflict:
+        existing = EmailDelivery.objects.filter(
+            idempotency_key=key,
+            purpose=purpose,
+        ).first()
+        if existing is None:
+            raise
+        logger.info(
+            "application_decision_mail_already_sent",
+            extra={
+                "registration_id": registration.pk,
+                "purpose": purpose,
+                "delivery_id": str(existing.pk),
+            },
+        )
+        return existing
+
+
 def notify_application_approved(registration):
     """Email the applicant about an approval decision, once per decision."""
 
@@ -110,21 +158,16 @@ def notify_application_approved(registration):
     urls = registration_confirmation_urls(campaign, course)
     course_context = registration_confirmation_course_context(course)
     course_title = course_context["course_title"] or campaign.title
-    return send_package_mail(
+    return _send_decision_mail(
         purpose=PURPOSE_APPLICATION_APPROVED,
-        to=registration_email(registration),
+        registration=registration,
         context={
             "applicant_email": registration_email(registration),
             "course_title": course_title,
             "course_url": urls["course_url"] or urls["registration_url"],
             "login_url": public_route_url("login"),
         },
-        idempotency_key=mail_idempotency_key(
-            "application-approved",
-            str(registration.pk),
-        ),
-        category=APPLICATION_CATEGORY,
-        user=registration.user,
+        key_prefix="application-approved",
     )
 
 
@@ -135,18 +178,13 @@ def notify_application_rejected(registration):
     course = registration.course or campaign.current_course
     course_context = registration_confirmation_course_context(course)
     course_title = course_context["course_title"] or campaign.title
-    return send_package_mail(
+    return _send_decision_mail(
         purpose=PURPOSE_APPLICATION_REJECTED,
-        to=registration_email(registration),
+        registration=registration,
         context={
             "course_title": course_title,
         },
-        idempotency_key=mail_idempotency_key(
-            "application-rejected",
-            str(registration.pk),
-        ),
-        category=APPLICATION_CATEGORY,
-        user=registration.user,
+        key_prefix="application-rejected",
     )
 
 

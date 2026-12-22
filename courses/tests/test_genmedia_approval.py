@@ -164,6 +164,28 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         eligible.refresh_from_db()
         self.assertEqual(eligible.auto_approved_at, first_approved_at)
 
+    def test_reapproving_pending_row_after_course_cleared_replays_delivery_without_error(self):
+        eligible = self.registration(email="eligible@example.test", country="Germany")
+        first = decide_pending_registrations(now=self.BERLIN_EVENING)
+        self.assertEqual((first["approved"], first["failed"]), (1, 0))
+        self.assertEqual(approved_deliveries().count(), 1)
+
+        # Cohort cleared on campaign + registration reset to pending: re-running
+        # builds a different course_url context hash for the same idempotency key.
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+        CourseRegistration.objects.filter(pk=eligible.pk).update(
+            course=None,
+            status=CourseRegistration.Status.PENDING,
+        )
+
+        second = decide_pending_registrations(now=self.BERLIN_EVENING)
+
+        self.assertEqual((second["approved"], second["failed"]), (1, 0))
+        eligible.refresh_from_db()
+        self.assertEqual(eligible.status, CourseRegistration.Status.APPROVED)
+        self.assertEqual(approved_deliveries().count(), 1)
+
     def test_a_row_decided_by_an_overlapping_run_is_left_alone(self):
         row = self.registration(email="eligible@example.test", country="Germany")
         original = genmedia_approval._decide

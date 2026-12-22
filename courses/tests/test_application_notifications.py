@@ -149,6 +149,50 @@ class ReviewDecisionTests(RegistrationCampaignBase):
         self.assertEqual(approved_deliveries().count(), 1)
 
     @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
+    def test_repeated_approve_after_course_context_changes_replays_original_delivery(self):
+        _, _, first = review_registration(self.registration, CourseRegistration.Status.APPROVED)
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+        CourseRegistration.objects.filter(pk=self.registration.pk).update(
+            course=None,
+            status=CourseRegistration.Status.PENDING,
+        )
+        self.registration.refresh_from_db()
+
+        registration, changed, second = review_registration(
+            self.registration, CourseRegistration.Status.APPROVED
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
+        self.assertEqual(second.pk, first.pk)
+        self.assertEqual(approved_deliveries().count(), 1)
+
+    @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
+    def test_repeated_reject_after_campaign_title_changes_replays_original_delivery(self):
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+        CourseRegistration.objects.filter(pk=self.registration.pk).update(course=None)
+        self.registration.refresh_from_db()
+
+        _, _, first = review_registration(self.registration, CourseRegistration.Status.REJECTED)
+        self.campaign.title = "Updated Campaign Title"
+        self.campaign.save(update_fields=["title"])
+        CourseRegistration.objects.filter(pk=self.registration.pk).update(
+            status=CourseRegistration.Status.PENDING,
+        )
+        self.registration.refresh_from_db()
+
+        registration, changed, second = review_registration(
+            self.registration, CourseRegistration.Status.REJECTED
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(registration.status, CourseRegistration.Status.REJECTED)
+        self.assertEqual(second.pk, first.pk)
+        self.assertEqual(rejected_deliveries().count(), 1)
+
+    @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
     def test_changed_decision_sends_anew(self):
         review_registration(self.registration, CourseRegistration.Status.APPROVED)
         registration, changed, delivery = review_registration(
