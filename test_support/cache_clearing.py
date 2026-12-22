@@ -135,3 +135,17 @@ def clear_all_read_caches() -> None:
         clear_management_rate()
     except Exception:
         pass
+
+    # Process-local LocMemCache wrappers outside CACHES.
+    try:
+        from core.context_processors import _GALLERY_CHROME
+
+        _GALLERY_CHROME.clear()
+    except Exception:
+        pass
+    try:
+        from courses.views.site_project_gallery import _GALLERY_LOCAL_VALUES
+
+        _GALLERY_LOCAL_VALUES.clear()
+    except Exception:
+        pass

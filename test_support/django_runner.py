@@ -223,8 +223,8 @@ class ResilientParallelTestSuite(ParallelTestSuite):
     runner_class = ResilientRemoteTestRunner
 
 
-class IsolatedDiscoverRunner(DiscoverRunner):
-    """Django runner with owned SQLite clones, sharding, and external-network denial."""
+class _CacheIsolatedDiscoverRunner(DiscoverRunner):
+    """Base runner providing sharding, per-test read-cache clearing, and network denial."""
 
     parallel_test_suite = ResilientParallelTestSuite
     _network_guard: NetworkGuard | None = None
@@ -276,10 +276,11 @@ class IsolatedDiscoverRunner(DiscoverRunner):
 
         ``manage.py test`` does not run pytest fixtures, so without this a
         test that writes rows directly (``update()``, ``delete()``, disabling
-        a source) leaves its stamp/TTL/lru entries for the next test (see
-        ``test_support/cache_clearing.py``). Clearing in the result's
-        ``startTest``/``stopTest`` covers every ``TestCase`` even when a test
-        class overrides ``setUp`` without ``super()``.
+        a source) or renders public chrome leaves its stamp/TTL/lru entries for
+        the next test (see ``test_support/cache_clearing.py``). Clearing in the
+        result's ``startTest``/``stopTest`` covers every ``TestCase`` and
+        ``TransactionTestCase`` even when a test class overrides ``setUp``
+        without ``super()``.
         """
 
         from test_support.cache_clearing import clear_all_read_caches
@@ -313,7 +314,17 @@ class IsolatedDiscoverRunner(DiscoverRunner):
                 self._network_guard.__exit__(None, None, None)
                 self._network_guard = None
             connections.close_all()
-            settings.TEST_RUNTIME.cleanup()
+            runtime = getattr(settings, "TEST_RUNTIME", None)
+            if runtime is not None:
+                runtime.cleanup()
+
+    @staticmethod
+    def _validate_connections() -> None:
+        raise NotImplementedError
+
+
+class IsolatedDiscoverRunner(_CacheIsolatedDiscoverRunner):
+    """Django runner with owned SQLite clones, sharding, and external-network denial."""
 
     def setup_databases(self, **kwargs: Any) -> Any:
         self._validate_connections()
@@ -331,3 +342,15 @@ class IsolatedDiscoverRunner(DiscoverRunner):
                 connection.settings_dict["NAME"],
                 worker_id=connection.settings_dict.get("DTC_WORKER_ID", "main"),
             )
+
+
+class PostgresDiscoverRunner(_CacheIsolatedDiscoverRunner):
+    """PostgreSQL regression runner with per-test read-cache clearing and network denial."""
+
+    @staticmethod
+    def _validate_connections() -> None:
+        for connection in connections.all():
+            if connection.vendor != "postgresql":
+                raise TestRuntimeSafetyError(
+                    "PostgreSQL regression tests require a postgresql database connection"
+                )

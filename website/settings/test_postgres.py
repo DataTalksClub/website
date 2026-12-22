@@ -24,5 +24,6 @@ DATABASES = {
     }
 }
 
-# The owned runner clones SQLite files per worker; unusable on PostgreSQL.
-TEST_RUNNER = "django.test.runner.DiscoverRunner"
+# The SQLite file-cloning runner is unusable on PostgreSQL, so use the
+# PostgreSQL sibling that preserves per-test TTL/read-cache isolation.
+TEST_RUNNER = "test_support.django_runner.PostgresDiscoverRunner"

@@ -42,6 +42,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from accounts.tests.test_signin_phases import routed_statements
+from core.ttl_cache import clear_all_ttl_caches
 from course_management.observability.events import event_schema_version
 from courses.email_validation import clear_mx_cache
 from courses.models import (
@@ -160,6 +161,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         """A first POST fills the per-process campaign and settings caches."""
 
         cache.clear()
+        clear_all_ttl_caches()
         client = Client()
         client.force_login(answered_member(self._member(email="warm-921b@example.com")))
         response, _routed = self._post(client, self._data())
@@ -503,6 +505,8 @@ class RegistrationGetPostCostTests(TransactionTestCase):
 
     def setUp(self) -> None:
         cache.clear()
+        clear_all_ttl_caches()
+        self.addCleanup(clear_all_ttl_caches)
         clear_mx_cache()
         self.addCleanup(clear_mx_cache)
         mx = patch(
@@ -663,6 +667,65 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         body = response.content.decode()
         self.assertIn(self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY, body)
         self.assertIn(f'value="{self_paced.INTENT_SELF_PACED}"', body)
+
+    def test_standalone_get_stays_within_standby_budget_across_chrome_ttl_rollover(self) -> None:
+        """Regression (intake a834e331): local 5 s chrome TTL rollover after setUp cache clear.
+
+        Without clearing process-local ``MonotonicTTLCache`` entries alongside
+        ``cache.clear()``, a render from a prior test ~4.99 s earlier satisfied
+        the warmup GET from process memory without refilling the wiped 3600 s
+        shared ``site-announcement`` / ``site-primary-navigation`` entries, and
+        the measured GET a moment later expired both local entries and added
+        ``cb_config_setting`` + ``core_sitenavigationmenu`` reads (6 > 4).
+        """
+        from core import ttl_cache
+        from core.navigation import public_primary_navigation
+        from core.site_settings import public_announcement
+
+        clock = {"now": 100.0}
+        with patch.object(ttl_cache, "_monotonic", lambda: clock["now"]):
+            # Prior test rendered public chrome at t=100.0 (local expires_at=105.0).
+            public_announcement()
+            public_primary_navigation()
+
+            # Next test starts at t=104.99: setUp clears both CACHES["default"] and TTL caches.
+            clock["now"] = 104.99
+            cache.clear()
+            clear_all_ttl_caches()
+
+            # Warmup GET at t=104.99 refills both local (5 s) and shared (3600 s) tiers.
+            Client().get(self.solo_action)
+
+            # Measured GET at t=105.01 (crossing the prior test's 105.0 deadline)
+            # hits the fresh local tier: <= 4 standby queries and <= 2 cache calls.
+            clock["now"] = 105.01
+            response, routed, calls = self._measure(lambda: Client().get(self.solo_action))
+
+            # Measured GET at t=110.5 (past the 5 s local TTL) refills from the shared
+            # tier in one prefetched get_many without hitting cb_config_setting or
+            # core_sitenavigationmenu on the standby.
+            clock["now"] = 110.5
+            later_response, later_routed, later_calls = self._measure(
+                lambda: Client().get(self.solo_action)
+            )
+
+        for resp, rtd, cache_calls, max_calls in (
+            (response, routed, calls, 2),
+            (later_response, later_routed, later_calls, 3),
+        ):
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(_real(rtd.primary), [], rtd.describe())
+            standby = self._standby(rtd)
+            self.assertLessEqual(len(standby), 4, rtd.describe())
+            self.assertFalse(
+                [
+                    sql
+                    for sql in standby
+                    if '"cb_config_setting"' in sql or '"core_sitenavigationmenu"' in sql
+                ],
+                rtd.describe(),
+            )
+            self.assertLessEqual(cache_calls.total, max_calls, cache_calls)
 
     def test_new_visitor_post_for_a_campaign_without_a_cohort_reads_no_family(self) -> None:
         Client().get(self.solo_action)
