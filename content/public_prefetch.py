@@ -16,7 +16,7 @@ def _stamp_entries(path: str, *, editorial_only: bool, event_detail: bool) -> li
     entries: list[SharedRead] = [(catalogue._SYNCED_STAMPS_CACHE._shared, "all")]
     if editorial_only or path.startswith("/books/"):
         return entries
-    if path.startswith("/docs/"):
+    if path == "/docs" or path.startswith("/docs/"):
         from content.docs_reader import docs_stamp_shared_read
 
         entries.append(docs_stamp_shared_read())
@@ -72,7 +72,8 @@ def warm_prefetched_docs_chrome() -> None:
     memo = current_memo()
     if not memo or not memo.get("core.ttl_cache:prefetched"):
         return
-    if not str(memo.get(READ_PATH_MEMO_KEY, "")).startswith("/docs/"):
+    path = str(memo.get(READ_PATH_MEMO_KEY, ""))
+    if path != "/docs" and not path.startswith("/docs/"):
         return
 
     # Docs render through review_views, so they bypass the chrome warm-up in

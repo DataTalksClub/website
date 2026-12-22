@@ -339,7 +339,7 @@
     }
 
     lines.push("");
-    lines.push("Take the scan: https://datatalks.club/tools/mlops-maturity-scan/");
+    lines.push("Take the scan: https://datatalks.club/tools/mlops-maturity-scan");
     return lines.join("\n");
   }
 

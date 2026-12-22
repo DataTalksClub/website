@@ -28,8 +28,8 @@ from slack_access.models import Application, Membership, RosterMember
 
 User = get_user_model()
 WORKSPACE = "TSYNTHJOIN"
-CHOOSER = "/community/slack/join/"
-VOUCH = "/community/slack/join/vouch/"
+CHOOSER = "/community/slack/join"
+VOUCH = "/community/slack/join/vouch"
 JOIN = "/slack?join=1"
 BIO = "A private synthetic bio 7f3a"
 RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
@@ -77,24 +77,24 @@ class RetiredOnboardingSlackTests(TestCase):
         from onboarding import services as onboarding_services
 
         # The email button and the course checklist open the chooser directly.
-        self.assertTrue(email_join_url().endswith("/community/slack/join/"))
+        self.assertTrue(email_join_url().endswith("/community/slack/join"))
         self.assertEqual(checklist_join_url(), CHOOSER)
         # Onboarding's own copy points at the chooser directly.
         self.assertEqual(
             onboarding_services.slack_join_url(),
-            f"{onboarding_services.site_url()}/community/slack/join/",
+            f"{onboarding_services.site_url()}/community/slack/join",
         )
         # The Slack request's own follow-up still opens the request page.
-        self.assertTrue(onboarding_services.slack_request_url().endswith("/community/slack/"))
+        self.assertTrue(onboarding_services.slack_request_url().endswith("/community/slack"))
         # The confirmation page's unusable-link state (a 404 page that still
         # explains itself) offers the old entry, which redirects to the
         # chooser -- never the request page itself.
         response = self.client.get("/onboarding/confirm/not-a-real-token/")
         self.assertEqual(response.status_code, 404)
         self.assertContains(
-            response, 'href="/community/slack/join/">Join DataTalks.Club Slack', status_code=404
+            response, 'href="/community/slack/join">Join DataTalks.Club Slack', status_code=404
         )
-        self.assertNotContains(response, 'href="/community/slack/"', status_code=404)
+        self.assertNotContains(response, 'href="/community/slack"', status_code=404)
 
 
 class SlackLandingJoinTests(TestCase):
@@ -179,7 +179,7 @@ class SlackLandingJoinTests(TestCase):
         services.apply(user)
         self.client.force_login(user)
         response = self.client.get(JOIN, follow=True)
-        self.assertEqual(response.request["PATH_INFO"], "/community/slack/")
+        self.assertEqual(response.request["PATH_INFO"], "/community/slack")
         self.assertContains(response, "Status: Awaiting approval")
         # The status is followed by the same chooser, never a second form.
         self.assertContains(response, f'href="{VOUCH}"')
@@ -205,7 +205,7 @@ class SlackLandingJoinTests(TestCase):
         self.assertEqual(redirect.status_code, 302)
         self.assertIn("no-store", redirect["Cache-Control"])
         response = self.client.get(redirect["Location"], follow=True)
-        self.assertEqual(response.request["PATH_INFO"], "/community/slack/")
+        self.assertEqual(response.request["PATH_INFO"], "/community/slack")
         self.assertContains(response, "You're already in Slack")
         self.assertContains(response, f'href="{WORKSPACE_URL}"')
         self.assertNotContains(response, "Short bio")
@@ -219,7 +219,7 @@ class SlackLandingJoinTests(TestCase):
             ("", {}),
         ):
             with self.subTest(query=query):
-                response = self.client.get("/community/slack/" + query)
+                response = self.client.get("/community/slack" + query)
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(urlsplit(response["Location"]).path, CHOOSER)
                 self.assertEqual(parse_qs(urlsplit(response["Location"]).query), carried)
@@ -229,7 +229,7 @@ class SlackLandingJoinTests(TestCase):
         sponsor_user = _person("sponsor")
         sponsor = Membership.objects.create(user=sponsor_user, slack_user_id="USPONSOR1")
         self.client.force_login(sponsor_user)
-        page = self.client.post("/community/slack/invite/", {"acknowledge": "on"})
+        page = self.client.post("/community/slack/invite", {"acknowledge": "on"})
         token = signing.dumps(sponsor.pk, salt="slack-member-invite")
         # The invitation opens the vouch method's page; the signed token rides
         # the query percent-encoded, and parsing the link's query returns it
@@ -249,7 +249,7 @@ class SlackLandingJoinTests(TestCase):
         PartnerCode.objects.create(
             partner_name="Synthetic Partner",
             code="SYNTH-JOIN",
-            destination="/community/slack/",
+            destination="/community/slack",
             expires_at=timezone.now() + timedelta(days=30),
         )
         # The partner link still lands on the old entry, which redirects to

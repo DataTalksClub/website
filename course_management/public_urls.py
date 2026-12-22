@@ -75,4 +75,4 @@ def slack_join_url() -> str:
     invitation.
     """
 
-    return f"{public_url('/community/slack/join/')}"
+    return f"{public_url('/community/slack/join')}"

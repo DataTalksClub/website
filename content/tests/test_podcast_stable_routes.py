@@ -36,8 +36,8 @@ class PodcastRoutePathTests(TestCase):
             podcast_canonical_path(season=18, episode=9, slug="dataops-for-data-engineering"),
             "/podcast/s18/e09-dataops-for-data-engineering",
         )
-        self.assertEqual(podcast_season_canonical_path(18), "/podcast/s18/")
-        self.assertEqual(podcast_season_canonical_path(3), "/podcast/s03/")
+        self.assertEqual(podcast_season_canonical_path(18), "/podcast/s18")
+        self.assertEqual(podcast_season_canonical_path(3), "/podcast/s03")
 
     def test_own_stable_id_prefix_is_not_repeated(self) -> None:
         self.assertEqual(
@@ -83,7 +83,7 @@ class PodcastEpisodeRouteTests(TestCase):
         self.assertContains(response, f'<meta property="og:url" content="{absolute}">', count=1)
         self.assertContains(response, f'"url": "{absolute}"')
         # The breadcrumb's season step is the season page.
-        self.assertContains(response, "https://datatalks.club/podcast/s24/")
+        self.assertContains(response, "https://datatalks.club/podcast/s24")
 
     def test_episode_graph_uses_the_canonical_path(self) -> None:
         episode = _episode("s24e04-from-genai-pilots-to-production")
@@ -173,7 +173,7 @@ class PodcastEpisodeRouteTests(TestCase):
             "/podcast/s99/e99",
             "/podcast/s24/e99-whatever",
             "/podcast/s24/e99/",
-            "/podcast/s99/",
+            "/podcast/s99",
         ):
             with self.subTest(path=path):
                 response = self.client.get(path, follow=False)
@@ -198,6 +198,13 @@ class PodcastEpisodeRouteTests(TestCase):
 
 
 class PodcastSeasonRouteTests(TestCase):
+    def test_season_slash_redirect_preserves_query(self) -> None:
+        older = min(record["season"] for record in catalogue.podcasts())
+        path = podcast_season_canonical_path(older)
+        response = self.client.head(f"{path}/?{QUERY}")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.headers["Location"], f"{path}?{QUERY}")
+
     def test_season_page_renders_at_its_path(self) -> None:
         latest = max(record["season"] for record in catalogue.podcasts())
         older = min(record["season"] for record in catalogue.podcasts())
@@ -223,7 +230,7 @@ class PodcastSeasonRouteTests(TestCase):
 
     def test_non_canonical_season_spelling_is_not_found(self) -> None:
         older = min(record["season"] for record in catalogue.podcasts())
-        for path in (f"/podcast/s{older:03d}/", f"/podcast/s/{older}/"):
+        for path in (f"/podcast/s{older:03d}", f"/podcast/s/{older}/"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
 

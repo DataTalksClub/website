@@ -51,12 +51,12 @@ class WelcomePageTests(TestCase):
         # Cited, not restated: the full guidelines, every guideline page, and
         # the Slack page's rules.
         for doc_path in (
-            "general/guidelines/",
-            "general/guidelines/code-of-conduct/",
-            "general/guidelines/discussions/",
-            "general/guidelines/asking-for-help/",
-            "general/guidelines/promotion/",
-            "general/guidelines/ai-usage/",
+            "general/guidelines",
+            "general/guidelines/code-of-conduct",
+            "general/guidelines/discussions",
+            "general/guidelines/asking-for-help",
+            "general/guidelines/promotion",
+            "general/guidelines/ai-usage",
         ):
             with self.subTest(doc_path=doc_path):
                 guidelines = reverse("docs-page", args=[doc_path])

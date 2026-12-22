@@ -26,7 +26,7 @@ from django.views.decorators.http import require_safe
 
 from content import catalogue
 
-PUBLIC_PATH = "/tools/agent-evaluation-tool-finder/"
+PUBLIC_PATH = "/tools/agent-evaluation-tool-finder"
 CANONICAL_URL = f"https://datatalks.club{PUBLIC_PATH}"
 LONG_READ_PATH = "/blog/open-source-free-ai-agent-evaluation-tools.html"
 CAMPAIGN_QUERY = "utm_source=datatalks&utm_medium=tool&utm_campaign=agent-eval-finder"

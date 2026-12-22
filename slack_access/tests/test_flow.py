@@ -186,6 +186,20 @@ class FlowTests(TestCase):
                 self.assertEqual(self.client.post(url, {"acknowledge": "on"}).status_code, 403)
         self.assertFalse(Decision.objects.filter(application=application, action="vouch").exists())
 
+    def test_fresh_vouch_uses_the_bare_page_and_the_old_form_action_still_works(self):
+        application = self.apply(sponsor=False)
+        url = reverse("slack-access:vouch", args=[application.vouch_key])
+        self.assertFalse(url.endswith("/"))
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.get(f"{url}/?x=%2F&x=")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], f"{url}?x=%2F&x=")
+
+        self.client.force_login(self.sponsor)
+        response = self.client.post(f"{url}/", {"acknowledge": "on"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Decision.objects.filter(application=application, action="vouch").exists())
+
     def test_staff_permission_and_vouch_required(self):
         application = self.apply(sponsor=False)
         with self.assertRaises(PermissionDenied):
@@ -337,7 +351,7 @@ class FlowTests(TestCase):
         invite_url = response.context["invite_url"]
         # The invitation opens the vouch method's page (#670).
         self.assertTrue(
-            invite_url.startswith("http://testserver/community/slack/join/vouch/?invite=")
+            invite_url.startswith("http://testserver/community/slack/join/vouch?invite=")
         )
         query = urlsplit(invite_url).query
         token = parse_qs(query)["invite"][0]
@@ -349,11 +363,11 @@ class FlowTests(TestCase):
 
         request_details.save_profile(self.applicant, dict(self.profile))
         self.assertContains(
-            self.client.get(f"/community/slack/join/vouch/?{query}"),
+            self.client.get(f"/community/slack/join/vouch?{query}"),
             f'name="invite" value="{token}"',
         )
         response = self.client.post(
-            f"/community/slack/join/vouch/?{query}", {**self.profile, "invite": token}
+            f"/community/slack/join/vouch?{query}", {**self.profile, "invite": token}
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Application.objects.get(user=self.applicant).sponsor, self.member)
@@ -461,10 +475,10 @@ class FlowTests(TestCase):
             __file__,
             1,
             "Internal Server Error: %s",
-            (f"/community/slack/redeem/{token}/",),
+            (f"/community/slack/redeem/{token}",),
             None,
         )
-        record.route = {"path": f"/community/slack/vouch/{token}/"}
+        record.route = {"path": f"/community/slack/vouch/{token}"}
         output = SafeJsonFormatter().format(record)
         self.assertNotIn(token, output)
         self.assertIn("[token]", output)

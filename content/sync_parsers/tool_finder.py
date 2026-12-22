@@ -33,7 +33,7 @@ CONTENT_KIND = "agent_eval_tool_finder"
 REPOSITORY = "DataTalksClub/content"
 SOURCE_FILE = "tools/agent-evaluation-tool-finder.yaml"
 STABLE_KEY = "agent-evaluation-tool-finder"
-PUBLIC_PATH = "/tools/agent-evaluation-tool-finder/"
+PUBLIC_PATH = "/tools/agent-evaluation-tool-finder"
 
 STATED = "stated"
 NOT_STATED = "not stated"

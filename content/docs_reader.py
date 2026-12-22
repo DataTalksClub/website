@@ -460,6 +460,8 @@ def docs_children(parent_path: str | None) -> tuple[dict[str, Any], ...]:
     if tree is None:
         return ()
     effective_parent = DOCS_ROOT_PATH if parent_path is None else parent_path
+    if not effective_parent.endswith("/"):
+        effective_parent += "/"
     parent = tree.by_path.get(effective_parent)
     if parent is None:
         return ()

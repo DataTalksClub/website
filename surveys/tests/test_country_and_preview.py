@@ -229,7 +229,7 @@ class CountryValidationTests(TestCase):
         )
         self.assertEqual(SurveyResponse.objects.get().answers, {"country": "Germany"})
         match = re.search(
-            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+)</textarea>", page.content.decode()
         )
         assert match, "the confirmation shows the private edit link"
         path = match.group(1)
@@ -252,9 +252,9 @@ class DraftPreviewTests(TestCase):
         self.client.force_login(member)
         self.assertNotEqual(self.client.get(self.preview).status_code, 200)
         self.client.logout()
-        self.assertEqual(self.client.get("/surveys/syn-draft/").status_code, 404)
+        self.assertEqual(self.client.get("/surveys/syn-draft").status_code, 404)
         self.client.force_login(self.staff)
-        self.assertEqual(self.client.get("/surveys/syn-draft/").status_code, 404)
+        self.assertEqual(self.client.get("/surveys/syn-draft").status_code, 404)
 
     def test_preview_uses_the_take_template_and_never_stores(self):
         self.client.force_login(self.staff)
@@ -332,7 +332,7 @@ class LoadSurveyDraftCommandTests(TestCase):
         self.assertEqual(survey.status, Survey.Status.DRAFT)
         self.assertEqual(survey.draft_definition, COUNTRY_DEFINITION)
         self.assertFalse(survey.versions.exists())
-        self.assertEqual(self.client.get("/surveys/syn-load/").status_code, 404)
+        self.assertEqual(self.client.get("/surveys/syn-load").status_code, 404)
         self.assertEqual(self._run(COUNTRY_DEFINITION, "--apply")["outcome"], "unchanged")
 
     def test_staff_edits_are_kept_unless_replace_is_asked(self):

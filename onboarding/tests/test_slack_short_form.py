@@ -25,7 +25,7 @@ from onboarding.models import PendingIntent
 from slack_access.models import Application
 
 User = get_user_model()
-VOUCH = "/community/slack/join/vouch/"
+VOUCH = "/community/slack/join/vouch"
 EDITOR = "/accounts/welcome/"
 VOUCH_RETURN = f"{VOUCH}#vouch-link"
 CONSENT = {
@@ -166,7 +166,7 @@ class VouchProfileStepTests(TestCase):
         page = self.client.get(VOUCH)
         self.assertEqual(page.context["state"], "ready")
         self.assertContains(page, "data-vouch-copy")
-        self.assertContains(page, f"/community/slack/vouch/{application.vouch_key}/")
+        self.assertContains(page, f"/community/slack/vouch/{application.vouch_key}")
 
     def test_generic_onboarding_asks_the_same_profile_step(self):
         # The questionnaire is the profile step for every signup (intake 2955fb98).

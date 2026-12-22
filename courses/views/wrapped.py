@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 
+from core.mail_context import site_url
 from courses.share_links import linkedin_share_url, x_share_url
 from courses.views.wrapped_context import (
     get_user_wrapped_statistics,
@@ -45,11 +46,13 @@ def wrapped_view(request: HttpRequest, year: int) -> HttpResponse:
 
     Note: Only displays data if WrappedStatistics exists with is_visible=True
     """
+    canonical_url = f"{site_url()}{reverse('wrapped', args=[year])}"
     wrapped_stats = visible_wrapped_statistics(year)
     if wrapped_stats is None:
         context = {
             "year": year,
             "no_data": True,
+            "canonical_url": canonical_url,
         }
         response = render(
             request,
@@ -59,6 +62,7 @@ def wrapped_view(request: HttpRequest, year: int) -> HttpResponse:
         return response
 
     context = wrapped_page_context(request, year, wrapped_stats)
+    context["canonical_url"] = canonical_url
     response = render(
         request,
         "courses/wrapped.html",

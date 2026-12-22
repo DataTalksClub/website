@@ -26,7 +26,7 @@ class ParquetViewerViewTests(TestCase):
         )
         self.assertIn("Parquet File Viewer: open a .parquet file in your browser", html)
         self.assertIn("never uploaded", html)
-        self.assertIn('href="https://datatalks.club/tools/parquet-viewer/"', html)
+        self.assertIn('href="https://datatalks.club/tools/parquet-viewer"', html)
 
         # Static explainer headings and teaching content (readable with JS disabled)
         self.assertIn("What you see in a Parquet file", html)
@@ -63,14 +63,14 @@ class ParquetViewerViewTests(TestCase):
         # Only one primary CTA button on the entire page
         self.assertEqual(html.count("cta-primary"), 1)
 
-    def test_slashless_path_permanently_redirects_to_canonical_trailing_slash(self) -> None:
-        response = self.client.get("/tools/parquet-viewer")
+    def test_trailing_slash_permanently_redirects_to_canonical(self) -> None:
+        response = self.client.get("/tools/parquet-viewer/")
         self.assertEqual(response.status_code, 301)
-        self.assertEqual(response["Location"], "/tools/parquet-viewer/")
+        self.assertEqual(response["Location"], "/tools/parquet-viewer")
 
     def test_post_is_rejected_so_no_file_upload_endpoint_exists(self) -> None:
         response = self.client.post(
-            "/tools/parquet-viewer/",
+            "/tools/parquet-viewer",
             data={"file": b"PAR1"},
         )
         self.assertEqual(response.status_code, 405)
@@ -95,5 +95,5 @@ class ParquetViewerViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            "<loc>https://datatalks.club/tools/parquet-viewer/</loc>",
+            "<loc>https://datatalks.club/tools/parquet-viewer</loc>",
         )

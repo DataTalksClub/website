@@ -193,7 +193,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.studio_join_codes.code_disable": PRIVATE_DYNAMIC,
     # The join pages' slashless twins: a code-owned 301 that preserves the
     # link's own query (invitation or partner context).
-    "slack_access.views.slash_redirect": PERMANENT_REDIRECT,
     "onboarding.views.slack_entry": PRIVATE_DYNAMIC,
     "onboarding.views.start": PRIVATE_DYNAMIC,
     "onboarding.views.sent": PRIVATE_DYNAMIC,
@@ -202,7 +201,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # The directory and the pending-results page are read on every request so
     # that a survey opening, closing or publishing its results shows at once.
     "surveys.views.directory": PRIVATE_DYNAMIC,
-    "surveys.views.results_slash_redirect": PERMANENT_REDIRECT,
     "surveys.views.take": PRIVATE_DYNAMIC,
     "surveys.views.thanks": PRIVATE_DYNAMIC,
     "surveys.views.continue_response": PRIVATE_DYNAMIC,

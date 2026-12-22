@@ -51,7 +51,7 @@ class SiteWideEmailConfirmBannerTests(TestCase):
         )
         self.assertContains(home, reverse("account_email_verification_sent"))
         self.assertContains(home, "Resend confirmation email")
-        self.assertContains(home, "/docs/general/email-verification/")
+        self.assertContains(home, "/docs/general/email-verification")
         self.assertContains(home, "Haven't received it?")
 
         confirm_page = self.client.get(reverse("account_email_verification_sent"))

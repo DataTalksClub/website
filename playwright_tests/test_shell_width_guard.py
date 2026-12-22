@@ -42,9 +42,9 @@ PAGES = (
     "/slack",
     "/about",
     "/newsletter",
-    "/academy/",
-    "/academy/ai-engineering/",
-    "/academy/bildungsgutschein/",
+    "/academy",
+    "/academy/ai-engineering",
+    "/academy/bildungsgutschein",
 )
 # A detail page of each kind, found from its index so the guard follows the
 # reference data instead of naming one record.
@@ -112,7 +112,7 @@ def test_no_page_content_is_wider_than_the_home_shell(
     # A wide table and a chart are the elements most tempted to break out, so
     # the guard always includes at least one article and one docs page.
     assert any(path.startswith("/blog/") for path in paths), paths
-    assert any(path.startswith("/docs/") for path in paths), paths
+    assert any(path.startswith("/docs") for path in paths), paths
 
     failures: list[str] = []
     for path in paths:

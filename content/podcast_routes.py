@@ -1,6 +1,6 @@
 """Canonical public paths for podcast seasons and episodes.
 
-A season answers at ``/podcast/s18/`` and an episode at
+A season answers at ``/podcast/s18`` and an episode at
 ``/podcast/s18/e09-<slug>``.  The season and episode numbers are the episode's
 identity; the title slug after ``e09-`` is cosmetic.  Any other slug, and the
 short ``/podcast/s18/e09`` form, redirect permanently to the canonical
@@ -34,9 +34,9 @@ def podcast_episode_token(episode: int) -> str:
 
 
 def podcast_season_canonical_path(season: int) -> str:
-    """Return the ``/podcast/s18/`` path of one season's page."""
+    """Return the ``/podcast/s18`` path of one season's page."""
 
-    return f"/podcast/{podcast_season_token(season)}/"
+    return f"/podcast/{podcast_season_token(season)}"
 
 
 def podcast_canonical_path(*, season: int, episode: int, slug: str) -> str:

@@ -24,7 +24,7 @@ This module narrows the refresh to what can have changed:
   CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
 * **Content sync**: compare the content repository's last synced commit with
   the synced head and refresh only the URL families those files render
-  (articles -> ``/blog*``, FAQ questions -> ``/faq/*`` and so on).
+  (articles -> ``/blog*``, FAQ questions -> ``/faq*`` and so on).
 
 Anything the module cannot classify (no previous source, a failed diff, an
 unknown content file) refreshes every HTML document family: that is still a
@@ -70,9 +70,9 @@ BLOG_PATHS = ("/blog*",)
 BOOK_PATHS = ("/books*",)
 PODCAST_PATHS = ("/podcast*",)
 PEOPLE_PATHS = ("/people*",)
-ACADEMY_PATHS = ("/academy/*",)
-DOCS_PATHS = ("/docs/*",)
-FAQ_PATHS = ("/faq/*",)
+ACADEMY_PATHS = ("/academy*",)
+DOCS_PATHS = ("/docs*",)
+FAQ_PATHS = ("/faq*",)
 WIKI_PATHS = ("/wiki*",)
 #: Old ``datatalks.club/podwiki/...`` addresses redirect to wiki pages or to
 #: the archive copy (content/public_views.py ``podwiki_redirect``).
@@ -102,13 +102,13 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
 HUB_PATHS: tuple[str, ...] = (
     HOME_PATH,
     *EDITORIAL_PATHS,
-    "/academy/",
+    "/academy",
     "/blog",
     "/books",
     "/courses",
-    "/docs/",
+    "/docs",
     "/events",
-    "/faq/",
+    "/faq",
     "/people",
     "/podcast",
     "/resources",

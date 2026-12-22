@@ -360,7 +360,7 @@ class StudioTests(TestCase):
         self.client.post(detail, {"definition": json.dumps(DEFINITION)})
         self.client.post(reverse("studio:survey-action", args=["synthetic-2026", "publish"]))
         self.assertEqual(Survey.objects.get().status, "open")
-        self.assertEqual(self.client.get("/surveys/synthetic-2026/").status_code, 200)
+        self.assertEqual(self.client.get("/surveys/synthetic-2026").status_code, 200)
         self.client.post(reverse("studio:survey-action", args=["synthetic-2026", "close"]))
         self.assertEqual(Survey.objects.get().status, "closed")
 
@@ -375,7 +375,7 @@ def _extract_edit_path(page) -> str:
     import re
 
     match = re.search(
-        r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+        r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+)</textarea>", page.content.decode()
     )
     assert match, "confirmation must show the private link"
     return match.group(1)
@@ -423,8 +423,8 @@ class EditLinkTests(TestCase):
         self.assertNotIn(token, str(row.__dict__))
         for guess in (str(row.pk), str(row.submission_token), "1", token[:-1] + "x"):
             for method in (self.client.get, lambda u: self.client.post(u, {"q_role": "ds"})):
-                self.assertEqual(method(f"/surveys/syn-edit/edit/{guess}/").status_code, 404)
-        self.assertEqual(self.client.get(f"/surveys/other-slug/edit/{token}/").status_code, 404)
+                self.assertEqual(method(f"/surveys/syn-edit/edit/{guess}").status_code, 404)
+        self.assertEqual(self.client.get(f"/surveys/other-slug/edit/{token}").status_code, 404)
         self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds", "mood": 3})
 
     def test_edit_revalidates_branching_and_values(self):
@@ -522,7 +522,7 @@ class PrivacyTests(TestCase):
     def test_survey_and_edit_paths_are_never_measured(self):
         from core.source_policy import umami_public_path
 
-        for path in ("/surveys/x/", "/surveys/x/edit/abc/", "/surveys/x/results/"):
+        for path in ("/surveys/x", "/surveys/x/edit/abc", "/surveys/x/results"):
             self.assertFalse(umami_public_path(path), path)
 
 

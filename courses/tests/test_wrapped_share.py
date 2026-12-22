@@ -103,7 +103,7 @@ class WrappedShareTests(TestCase):
             'content="noindex, nofollow"',
             'property="og:title"',
             'name="twitter:card" content="summary_large_image"',
-            f'property="og:image" content="http://testserver{self.share_url()}card.png"',
+            f'property="og:image" content="http://testserver{self.share_url()}/card.png"',
         ):
             self.assertContains(response, detail)
         for private in (
@@ -120,11 +120,11 @@ class WrappedShareTests(TestCase):
     def test_card_is_a_full_size_png_with_the_headline_metrics(self):
         self.create()
         self.client.logout()
-        card = self.client.get(self.share_url() + "card.png")
+        card = self.client.get(self.share_url() + "/card.png")
         self.assertEqual(card["Content-Type"], "image/png")
         with Image.open(BytesIO(card.content)) as image:
             self.assertEqual((image.format, image.size), ("PNG", (1200, 630)))
-        self.assertEqual(self.client.head(self.share_url() + "card.png").status_code, 200)
+        self.assertEqual(self.client.head(self.share_url() + "/card.png").status_code, 200)
         self.assertEqual(
             share_card_tiles(self.row),
             [
@@ -142,7 +142,7 @@ class WrappedShareTests(TestCase):
         self.client.post(reverse("wrapped_share_revoke", args=[2026]))
         self.client.logout()
         self.assertEqual(self.client.get(old_url).status_code, 404)
-        self.assertEqual(self.client.get(old_url + "card.png").status_code, 404)
+        self.assertEqual(self.client.get(old_url + "/card.png").status_code, 404)
         self.create()
         self.assertNotEqual(self.share_url(), old_url)
         self.client.logout()
@@ -217,10 +217,10 @@ class WrappedShareTests(TestCase):
                 )
                 self.assertContains(
                     play,
-                    f'property="og:image" content="http://testserver{share_url}card.png?via={channel}"',
+                    f'property="og:image" content="http://testserver{share_url}/card.png?via={channel}"',
                 )
                 tagged_png = anonymous.get(
-                    share_url + f"card.png?via={channel}&download=1", HTTP_USER_AGENT=browser
+                    share_url + f"/card.png?via={channel}&download=1", HTTP_USER_AGENT=browser
                 )
                 self.assertEqual(tagged_png["Content-Type"], "image/png")
 
@@ -228,7 +228,7 @@ class WrappedShareTests(TestCase):
         anonymous.get(share_url, HTTP_USER_AGENT=browser)
         anonymous.get(share_url + "?via=unknown", HTTP_USER_AGENT=browser)
         png = anonymous.get(
-            share_url + "card.png?download=1",
+            share_url + "/card.png?download=1",
             HTTP_SEC_FETCH_DEST="document",
             HTTP_USER_AGENT=browser,
         )
@@ -239,7 +239,7 @@ class WrappedShareTests(TestCase):
         self.client.post(reverse("wrapped_share_revoke", args=[2026]))
         self.assertEqual(anonymous.get(share_url, HTTP_USER_AGENT=browser).status_code, 404)
         self.assertEqual(
-            anonymous.get(share_url + "card.png", HTTP_USER_AGENT=browser).status_code, 404
+            anonymous.get(share_url + "/card.png", HTTP_USER_AGENT=browser).status_code, 404
         )
 
         totals = dict(
@@ -288,7 +288,7 @@ class WrappedShareTests(TestCase):
         browser = "Mozilla/5.0 Chrome/131.0.0.0"
         click = reverse("wrapped_share_click", args=[2026, "x"])
         share = self.share_url()
-        card = share + "card.png"
+        card = share + "/card.png"
         self.assertEqual(self.client.head(click, HTTP_USER_AGENT=browser).status_code, 302)
         self.assertEqual(
             self.client.get(

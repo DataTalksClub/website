@@ -1,5 +1,6 @@
 from django.urls import path, re_path
 
+from core.page_routes import page_routes
 from event_qna import views as qna_views
 
 from . import download_views, legal_views, other_projects, public_views
@@ -49,7 +50,7 @@ social_urlpatterns.append(
 
 urlpatterns = [
     *social_urlpatterns,
-    path("projects/", other_projects.directory, name="other-projects"),
+    *page_routes("projects", other_projects.directory, name="other-projects"),
     path("terms", legal_views.terms, name="terms"),
     path("terms/", public_views.permanent_public_redirect, {"target": "/terms"}),
     path("privacy", legal_views.privacy, name="privacy"),
@@ -78,7 +79,7 @@ urlpatterns = [
     path(
         "blog/ai-engineering-with-alexey.html",
         public_views.permanent_public_redirect,
-        {"target": "/academy/guides/ai-engineering-vs-agentic-engineering/"},
+        {"target": "/academy/guides/ai-engineering-vs-agentic-engineering"},
     ),
     path("blog/<path:slug>.html", public_views.article_detail, name="public-article"),
     path(
@@ -126,14 +127,14 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/events/428/from-theme-parks-to-tesla-building-data-products-that-work"},
     ),
-    # Podcast seasons and episodes (``content.podcast_routes``): ``/podcast/s18/`` and
+    # Podcast seasons and episodes (``content.podcast_routes``): ``/podcast/s18`` and
     # ``/podcast/s18/e09-<slug>``.  The season and episode numbers are the identity and
     # the slug is cosmetic, so the short ``/podcast/s18/e09`` form and any other slug
     # redirect permanently to the canonical.  The retired flat and fused episode
     # spellings below resolve through the same catalogue; the four explicit
     # aliases above stay for the two backlinks that predate the catalogue.
     re_path(
-        rf"^podcast/{SEASON_PATTERN}/$",
+        rf"^podcast/{SEASON_PATTERN}/?$",
         public_views.podcast_hub,
         name="podcast-season",
     ),
@@ -232,7 +233,7 @@ urlpatterns = [
     ),
     path("events", public_views.events, name="events"),
     path("events.html", public_views.legacy_events_redirect),
-    path("events/", public_views.legacy_events_redirect),
+    path("events/", public_views.permanent_public_redirect, {"target": "/events"}),
     path("events/past", public_views.events_past, name="events-past"),
     path("events/past/", public_views.permanent_public_redirect, {"target": "/events/past"}),
     path(

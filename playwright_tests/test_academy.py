@@ -88,7 +88,7 @@ def test_guide_index_wraps_long_titles_on_mobile(page: Page, live_server) -> Non
     pages["guides-synthetic"][0]["heading"] = title
     publish(academy_tree(pages=pages))
     page.set_viewport_size({"width": 360, "height": 800})
-    response = page.goto(f"{live_server.url}/academy/guides/")
+    response = page.goto(f"{live_server.url}/academy/guides")
     assert response is not None and response.status == 200
     heading = page.get_by_role("heading", name=title)
     expect(heading).to_be_visible()
@@ -105,16 +105,16 @@ def test_guide_index_wraps_long_titles_on_mobile(page: Page, live_server) -> Non
 
 
 ACADEMY_PAGES = (
-    "/academy/",
-    "/academy/agentic-engineering/",
-    "/academy/ai-engineering/",
-    "/academy/sessions/",
-    "/academy/bildungsgutschein/",
-    "/academy/faq/",
-    "/academy/privacy/",
-    "/academy/impressum/",
-    "/academy/confirm/",
-    "/academy/sessions/materials/?session=1",
+    "/academy",
+    "/academy/agentic-engineering",
+    "/academy/ai-engineering",
+    "/academy/sessions",
+    "/academy/bildungsgutschein",
+    "/academy/faq",
+    "/academy/privacy",
+    "/academy/impressum",
+    "/academy/confirm",
+    "/academy/sessions/materials?session=1",
 )
 #: German compounds and the funding line are the long words a narrow phone meets.
 LONG_GERMAN_LINE = (
@@ -147,7 +147,7 @@ def test_waitlist_signup_and_quick_questions(
 ) -> None:
     page.set_viewport_size(viewport)
     calls = backend(page, {})
-    page.goto(f"{academy.url}/academy/?utm_source=synthetic&utm_campaign=test")
+    page.goto(f"{academy.url}/academy?utm_source=synthetic&utm_campaign=test")
     expect(page.get_by_role("heading", level=1)).to_have_text("Synthetic home headline")
     no_overflow(page)
     card = page.locator("#signup-hero")
@@ -212,7 +212,7 @@ def test_program_page_failure_then_success(
 ) -> None:
     page.set_viewport_size(viewport)
     calls = backend(page, {"/signup": {"ok": False}})
-    page.goto(f"{academy.url}/academy/agentic-engineering/")
+    page.goto(f"{academy.url}/academy/agentic-engineering")
     no_overflow(page)
     # The page's one waitlist form, in the closing panel.
     card = page.locator("#signup-hero")
@@ -260,7 +260,7 @@ def test_session_registration(page: Page, academy, viewport: dict[str, int], suf
         paths[number] = f"/events/{event.public_id}/{event.slug}"
     page.set_viewport_size(viewport)
     calls = backend(page, {})
-    page.goto(f"{academy.url}/academy/sessions/?utm_source=synthetic")
+    page.goto(f"{academy.url}/academy/sessions?utm_source=synthetic")
     no_overflow(page)
     register = page.locator("#register")
     expect(register.locator("form")).to_have_count(0)
@@ -280,7 +280,7 @@ def test_session_materials_from_the_qr_code(
 ) -> None:
     page.set_viewport_size(viewport)
     calls = backend(page, {})
-    page.goto(f"{academy.url}/academy/sessions/materials/?session=2&utm_medium=qr")
+    page.goto(f"{academy.url}/academy/sessions/materials?session=2&utm_medium=qr")
     no_overflow(page)
     form = page.locator("#register")
     form.get_by_label("Synthetic session email").fill("synthetic@example.invalid")
@@ -303,22 +303,22 @@ def test_double_opt_in_confirmation(
     page.set_viewport_size(viewport)
     calls = backend(
         page,
-        {"/confirm": {"ok": True, "state": "confirmed", "back": "/academy/ai-engineering/"}},
+        {"/confirm": {"ok": True, "state": "confirmed", "back": "/academy/ai-engineering"}},
     )
-    response = page.goto(f"{academy.url}/academy/confirm/?token=synthetic-token")
+    response = page.goto(f"{academy.url}/academy/confirm?token=synthetic-token")
     assert response is not None
     assert "no-store" in response.headers["cache-control"]
     heading = page.get_by_role("heading", level=1)
     expect(heading).to_have_text("Synthetic confirmed title")
     expect(page.get_by_text("Synthetic confirmed message.")).to_be_visible()
     back = page.get_by_role("link", name="Synthetic back")
-    expect(back).to_have_attribute("href", "/academy/ai-engineering/")
+    expect(back).to_have_attribute("href", "/academy/ai-engineering")
     assert [(call["method"], call["path"], call["body"]) for call in calls] == [
         ("POST", "/confirm", {"token": "synthetic-token"})
     ]
     no_overflow(page)
     shot(page, f"confirm-done-{suffix}")
-    page.goto(f"{academy.url}/academy/confirm/")
+    page.goto(f"{academy.url}/academy/confirm")
     expect(page.get_by_role("heading", level=1)).to_have_text("Synthetic missing title")
     assert len(calls) == 1
 
@@ -332,7 +332,7 @@ def test_the_qr_form_reaches_the_real_endpoint(page: Page, academy) -> None:
     with page.expect_request_finished(
         lambda request: request.url.endswith("/academy/api/pageview")
     ):
-        page.goto(f"{academy.url}/academy/sessions/materials/?session=1")
+        page.goto(f"{academy.url}/academy/sessions/materials?session=1")
     form = page.locator("#register")
     form.get_by_label("Synthetic session email").fill("synthetic@example.invalid")
     form.get_by_role("button", name="Synthetic send recording").click()
@@ -351,7 +351,7 @@ def test_the_syllabus_form_asks_its_questionnaire(
 
     page.set_viewport_size(viewport)
     page.route("**/academy/api/pageview", lambda route: route.fulfill(json={"ok": True}))
-    page.goto(f"{academy.url}/academy/ai-engineering/")
+    page.goto(f"{academy.url}/academy/ai-engineering")
     card = page.locator("#syllabus[data-academy-syllabus]")
     send = card.get_by_role("button", name="Synthetic syllabus button en")
     send.click()

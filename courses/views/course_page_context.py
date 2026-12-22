@@ -51,7 +51,6 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
-from courses.registration_questions import campaign_asks_application
 from courses.course_state import (
     FamilyCourseState,
     cohort_facts_line,
@@ -76,6 +75,7 @@ from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
+from courses.registration_questions import campaign_asks_application
 from courses.registration_wall import application_status, registration_wall_context
 from courses.services.attempt_flow import has_projects_section
 from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
@@ -1476,7 +1476,7 @@ def family_docs_path(family: Course) -> str:
     path = parsed.path
     if not path.startswith("/docs/") or docs_page(path) is None:
         return ""
-    return path
+    return path.rstrip("/")
 
 
 #: The general Zoomcamp logistics pages the family landing links for every
@@ -1487,15 +1487,15 @@ def family_docs_path(family: Course) -> str:
 #: a renamed page drops its link instead of 404ing.  Labels are site-wide
 #: vocabulary, never per-course copy.
 FAMILY_GENERAL_DOCS_LINKS = (
-    ("How Zoomcamps work", "/docs/courses/zoomcamp-logistics/"),
-    ("Homework", "/docs/courses/zoomcamp-logistics/homework/"),
-    ("Final project", "/docs/courses/zoomcamp-logistics/project/"),
-    ("Peer review", "/docs/courses/zoomcamp-logistics/peer-review/"),
-    ("Certificates", "/docs/courses/zoomcamp-logistics/certification/"),
-    ("Learning in public", "/docs/courses/zoomcamp-logistics/learning-in-public/"),
-    ("Slack", "/docs/courses/zoomcamp-logistics/slack/"),
-    ("Asking questions", "/docs/courses/zoomcamp-logistics/asking-questions/"),
-    ("Quick lookup", "/docs/courses/zoomcamp-logistics/quick-lookup/"),
+    ("How Zoomcamps work", "/docs/courses/zoomcamp-logistics"),
+    ("Homework", "/docs/courses/zoomcamp-logistics/homework"),
+    ("Final project", "/docs/courses/zoomcamp-logistics/project"),
+    ("Peer review", "/docs/courses/zoomcamp-logistics/peer-review"),
+    ("Certificates", "/docs/courses/zoomcamp-logistics/certification"),
+    ("Learning in public", "/docs/courses/zoomcamp-logistics/learning-in-public"),
+    ("Slack", "/docs/courses/zoomcamp-logistics/slack"),
+    ("Asking questions", "/docs/courses/zoomcamp-logistics/asking-questions"),
+    ("Quick lookup", "/docs/courses/zoomcamp-logistics/quick-lookup"),
 )
 
 
@@ -1549,7 +1549,7 @@ def family_course_docs_links(
     if guide_path:
         for child in docs_children(guide_path):
             title = str(child.get("title") or "").strip()
-            path = str(child.get("public_path") or "").strip()
+            path = str(child.get("public_path") or "").strip().rstrip("/")
             if title and path:
                 links.append({"title": title, "url": path, "external": False})
     if front_cohort is not None:

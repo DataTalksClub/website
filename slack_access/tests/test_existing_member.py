@@ -172,7 +172,7 @@ class AlreadyMemberEntryPointTests(TestCase):
 
     def test_slack_entry_shows_workspace_access_without_writes(self):
         before = _snapshot()
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assert_already_member_page(response)
         self.assertEqual(_snapshot(), before)
 
@@ -184,17 +184,17 @@ class AlreadyMemberEntryPointTests(TestCase):
         if response.status_code == 404:
             self.skipTest("The Slack landing record is not seeded in this database.")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/community/slack/join/")
+        self.assertEqual(response["Location"], "/community/slack/join")
         # The chooser hands a current member straight to workspace access.
         self.assert_already_member_page(self.client.get("/slack?join=1", follow=True))
         response = self.client.post("/slack?join=1", {"about_me": "Synthetic bio"})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/community/slack/join/")
+        self.assertEqual(response["Location"], "/community/slack/join")
         self.assertEqual(_snapshot(), before)
 
     def test_direct_request_post_creates_nothing(self):
         before = _snapshot()
-        response = self.client.post("/community/slack/", {"about_me": "Synthetic bio"})
+        response = self.client.post("/community/slack", {"about_me": "Synthetic bio"})
         self.assert_already_member_page(response)
         self.assertEqual(_snapshot(), before)
 
@@ -227,7 +227,7 @@ class AlreadyMemberEntryPointTests(TestCase):
         application = services.apply(self.user)
         Membership.objects.filter(pk=self.membership.pk).update(user=self.user)
         before = _snapshot()
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assert_already_member_page(response)
         self.assertEqual(_snapshot(), before)
         application.refresh_from_db()
@@ -238,7 +238,7 @@ class AlreadyMemberEntryPointTests(TestCase):
         application = services.apply(self.user)
         Application.objects.filter(pk=application.pk).update(state=Application.State.REJECTED)
         Membership.objects.filter(pk=self.membership.pk).update(user=self.user)
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assertContains(response, "Your application was declined.")
         self.assertNotContains(response, "Open Slack")
 
@@ -246,7 +246,7 @@ class AlreadyMemberEntryPointTests(TestCase):
         Membership.objects.filter(pk=self.membership.pk).update(
             banned_at=timezone.now(), suspension=Suspension.ABUSE
         )
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assertNotContains(response, "Open Slack", status_code=response.status_code)
         with self.assertRaises(PermissionDenied):
             services.apply(self.user)

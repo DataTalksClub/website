@@ -24,10 +24,10 @@ from slack_access.models import (
     RulesAcknowledgement,
 )
 
-CHOOSER = "/community/slack/join/"
-VOUCH_PAGE = "/community/slack/join/vouch/"
-LINKEDIN_PAGE = "/community/slack/join/linkedin/"
-REQUEST = "/community/slack/"
+CHOOSER = "/community/slack/join"
+VOUCH_PAGE = "/community/slack/join/vouch"
+LINKEDIN_PAGE = "/community/slack/join/linkedin"
+REQUEST = "/community/slack"
 RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
 CONSENT = {"public_profile_consent": "on"}
 
@@ -97,7 +97,7 @@ class ChooserTests(JoinPagesTests):
         self.assertNotContains(response, "<form")
         # The cards are their own links: no method carries a second button.
         self.assertNotContains(response, "slack-join-method-title</button")
-        for path in (VOUCH_PAGE, LINKEDIN_PAGE, "/community/slack/join/code/"):
+        for path in (VOUCH_PAGE, LINKEDIN_PAGE, "/community/slack/join/code"):
             self.assertContains(response, f'href="{path}"')
         methods = response.context["methods"]
         self.assertEqual([m["key"] for m in methods], ["vouch", "linkedin", "code"])
@@ -110,17 +110,17 @@ class ChooserTests(JoinPagesTests):
                 url = urlsplit(method["url"])
                 self.assertEqual(parse_qs(url.query), {"invite": ["abc"], "partner": ["COURSE10"]})
 
-    def test_slashless_links_redirect_with_their_query(self):
+    def test_trailing_slash_links_redirect_with_their_query(self):
         for path in (
             "/community/slack/join",
-            VOUCH_PAGE[:-1],
-            LINKEDIN_PAGE[:-1],
+            VOUCH_PAGE,
+            LINKEDIN_PAGE,
             "/community/slack/join/code",
         ):
             with self.subTest(path=path):
-                response = self.client.get(f"{path}?partner=COURSE10")
+                response = self.client.get(f"{path}/?partner=COURSE10")
                 self.assertEqual(response.status_code, 301)
-                self.assertEqual(response["Location"], f"{path}/?partner=COURSE10")
+                self.assertEqual(response["Location"], f"{path}?partner=COURSE10")
 
     def test_the_old_join_links_land_on_the_chooser_with_their_context(self):
         response = self.client.get("/slack?join=1&invite=abc&partner=COURSE10")
@@ -140,7 +140,7 @@ class ChooserTests(JoinPagesTests):
                 response = self.client.get(REQUEST + "?code=COURSE10")
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(
-                    unquote(response["Location"]), "/community/slack/join/?code=COURSE10"
+                    unquote(response["Location"]), "/community/slack/join?code=COURSE10"
                 )
 
     def test_a_visitor_is_sent_to_sign_in_and_back_to_the_method(self):
@@ -160,7 +160,7 @@ class ChooserTests(JoinPagesTests):
         self.client.force_login(self.applicant)
         response = self.client.get(CHOOSER + "?partner=COURSE10")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(unquote(response["Location"]), "/community/slack/?partner=COURSE10")
+        self.assertEqual(unquote(response["Location"]), "/community/slack?partner=COURSE10")
         page = self.client.get(REQUEST + "?partner=COURSE10")
         self.assertContains(page, "Status: Awaiting approval")
         self.assertTrue(page.context["show_methods"])
@@ -211,7 +211,7 @@ class VouchMethodTests(JoinPagesTests):
         self.assertContains(page, "data-vouch-copy")
         self.assertContains(page, 'id="vouch-share-url"')
         self.assertContains(
-            page, f"http://testserver/community/slack/vouch/{application.vouch_key}/"
+            page, f"http://testserver/community/slack/vouch/{application.vouch_key}"
         )
         self.assertNotContains(page, 'name="public_profile_consent"')
         self.assertNotContains(page, 'name="rules_guidelines"')
@@ -297,7 +297,7 @@ class VouchMethodTests(JoinPagesTests):
         self.assertEqual(page.context["state"], "ready")
         self.assertContains(page, "One more step")
         self.assertContains(page, "data-vouch-copy")
-        self.assertContains(page, f"/community/slack/vouch/{application.vouch_key}/")
+        self.assertContains(page, f"/community/slack/vouch/{application.vouch_key}")
         self.assertNotContains(page, 'name="public_profile_consent"')
 
         # A direct consent POST without a bio is refused: the record and its

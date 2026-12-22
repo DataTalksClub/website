@@ -60,7 +60,7 @@ SYLLABUS_FILE = "academy/{slug}-syllabus.yaml"
 #: Where the overview texts take their week count from the program's weeks.
 WEEKS_SLOT = "{{ weeks }}"
 
-_PATH = re.compile(r"/academy/(?:[a-z0-9][a-z0-9-]*/){0,2}\Z")
+_PATH = re.compile(r"/academy(?:/[a-z0-9][a-z0-9-]*){0,2}/?\Z")
 #: Any other page of this site a link may name: a root-relative path of plain
 #: segments (the homepage, /courses/, /blog/<post>.html), never "//host".
 _SITE_PATH = re.compile(r"/(?:[A-Za-z0-9][A-Za-z0-9._-]*/?)*\Z")
@@ -866,7 +866,12 @@ def parse_page(checkout, relative: str, files: frozenset[str]) -> dict[str, Any]
     data = validator.value({**COMMON, **LAYOUTS[layout]}, metadata, "page")
     if (layout in BODY_LAYOUTS) != bool(body.strip()):
         base.fail("academy page body rejected", relative)
-    if layout == "program" and data["path"] != f"/academy/{data['program']['slug']}/":
+    data["path"] = data["path"].rstrip("/")
+    if data.get("planned_updates"):
+        data["planned_updates"] = data["planned_updates"].rstrip("/")
+    for alternate in data.get("alternates") or []:
+        alternate["path"] = alternate["path"].rstrip("/")
+    if layout == "program" and data["path"] != f"/academy/{data['program']['slug']}":
         base.fail("academy program path does not match its slug", relative)
     if layout == "sessions":
         ids = [session["id"] for session in data["sessions"]]

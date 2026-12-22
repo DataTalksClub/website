@@ -31,6 +31,7 @@ un-ingested database should do.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from functools import lru_cache
@@ -341,6 +342,8 @@ def _synced_records(stamp: tuple[int, str], source_slug: str, kind: str) -> tupl
                 str(record.get("slug", "")),
             )
         )
+    elif kind in {ACADEMY_PAGE_KIND, ACADEMY_SHARED_KIND}:
+        held = [_academy_page_links(record) for record in held]
     elif kind == "wiki_graph":
         for record in held:
             validate_wiki_graph(record)
@@ -1052,6 +1055,23 @@ def download_worksheet(slug: str) -> Record | None:
     )
 
 
+_ACADEMY_PAGE_LINK = re.compile(
+    r"(?<![\w.-])((?:https://(?:www\.)?datatalks\.club)?/academy"
+    r"(?:/[a-z0-9][a-z0-9-]*){0,2})/(?=$|[?#\s)\"'])"
+)
+
+
+def _academy_page_links(value: Any) -> Any:
+    """Use website URLs in imported Academy copy and nested navigation data."""
+    if isinstance(value, str):
+        return _ACADEMY_PAGE_LINK.sub(r"\1", value)
+    if isinstance(value, dict):
+        return {key: _academy_page_links(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_academy_page_links(item) for item in value]
+    return value
+
+
 def academy_pages() -> tuple[Record, ...]:
     """Every published Academy page, in path order."""
 
@@ -1071,7 +1091,7 @@ def academy_page(public_path: str, pages: tuple[Record, ...] | None = None) -> R
         (
             record
             for record in (academy_pages() if pages is None else pages)
-            if record.get("public_path") == public_path
+            if str(record.get("public_path", "")).rstrip("/") == public_path.rstrip("/")
         ),
         None,
     )

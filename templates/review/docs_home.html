@@ -94,7 +94,7 @@
                   <p class="mono-note docs-result-trail">{{ result.trail }}</p>
                 {% endif %}
                 <h3 class="docs-row-title">
-                  <a href="{{ result.public_path }}">{{ result.title_html|safe }}</a>
+                  <a href="{{ result.public_path|page_path }}">{{ result.title_html|safe }}</a>
                 </h3>
                 {% if result.snippet_html %}
                   <p class="docs-row-meta">{{ result.snippet_html|safe }}</p>
@@ -150,7 +150,7 @@
           {% for section in docs_hub.community %}
             <article class="card stretched-card-link docs-section-card">
               <h3>
-                <a class="course-link" href="{{ section.public_path }}">{{ section.title }}</a>
+                <a class="course-link" href="{{ section.public_path|page_path }}">{{ section.title }}</a>
               </h3>
               {% if section.summary %}
                 <p>{{ section.summary }}</p>
@@ -182,7 +182,7 @@
           {% for section in guide.sections %}
             <article class="card stretched-card-link docs-section-card">
               <h3>
-                <a class="course-link" href="{{ section.public_path }}">{{ section.title }}</a>
+                <a class="course-link" href="{{ section.public_path|page_path }}">{{ section.title }}</a>
               </h3>
               {% if section.description %}
                 <p>{{ section.description }}</p>
@@ -192,7 +192,7 @@
           {% endfor %}
         </div>
         <p class="band-more">
-          <a class="band-link" href="{{ guide.public_path }}">open the guide →</a>
+          <a class="band-link" href="{{ guide.public_path|page_path }}">open the guide →</a>
         </p>
       </section>
     {% endfor %}
@@ -218,7 +218,7 @@
                 {% include "core/_course_illustration.html" with family_slug=guide.family_slug sizes="96px" loading="lazy" only %}
               </div>
               <h3>
-                <a class="course-link" href="{{ guide.public_path }}">{{ guide.title }}</a>
+                <a class="course-link" href="{{ guide.public_path|page_path }}">{{ guide.title }}</a>
               </h3>
               <p class="docs-course-summary">{{ guide.description }}</p>
               {% include "review/_docs_page_list.html" with pages=guide.card_pages list_class="docs-card-pages" only %}
@@ -227,7 +227,7 @@
         </div>
         {% if docs_hub.courses %}
           <p class="band-more">
-            <a class="band-link" href="{{ docs_hub.courses.public_path }}">all course guides →</a>
+            <a class="band-link" href="{{ docs_hub.courses.public_path|page_path }}">all course guides →</a>
           </p>
         {% endif %}
       </section>

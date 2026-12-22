@@ -71,7 +71,7 @@ class SignupTestCase(TestCase):
     def token_of(self, delivery: EmailDelivery) -> str:
         url = delivery.context_data["confirm_url"]
         self.assertTrue(url.startswith("https://") or url.startswith("http://"))
-        self.assertIn("/academy/confirm/?token=", url)
+        self.assertIn("/academy/confirm?token=", url)
         return parse_qs(urlsplit(url).query)["token"][0]
 
 
@@ -123,7 +123,7 @@ class WaitlistTests(SignupTestCase):
                 "ok": True,
                 "state": "confirmed",
                 "kind": "waitlist",
-                "back": "/academy/ai-engineering/",
+                "back": "/academy/ai-engineering",
             },
         )
         row.refresh_from_db()
@@ -225,7 +225,7 @@ class SyllabusTests(SignupTestCase):
         self.assertEqual(row.answers, fixture.SYLLABUS_ANSWERS)
         self.assertFalse(self.deliveries(signups.SYLLABUS_PURPOSE).exists())
         token = self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).get())
-        self.assertEqual(self.confirm(token).json()["back"], "/academy/agentic-engineering/")
+        self.assertEqual(self.confirm(token).json()["back"], "/academy/agentic-engineering")
         (delivery,) = self.deliveries(signups.SYLLABUS_PURPOSE)
         self.assertEqual(delivery.context_data["lang"], "de")
         self.assertEqual(delivery.sender_id, "courses")
@@ -346,7 +346,7 @@ class RecordingTests(SignupTestCase):
         self.assertEqual(delivery.sender_id, "alexey")
         self.assertEqual(delivery.transport_options.get("reply_to"), ["alexey@datatalks.club"])
         result = self.confirm(self.token_of(delivery)).json()
-        self.assertEqual(result["back"], "/academy/sessions/")
+        self.assertEqual(result["back"], "/academy/sessions")
 
     def test_the_recording_mail_reaches_confirmed_requests_and_seats_once(self) -> None:
         from community_base.events.models import Event, EventRegistration, EventSeries
@@ -421,7 +421,7 @@ class RecordingTests(SignupTestCase):
 @override_settings(ALLOWED_HOSTS=["datatalks.club"], NOINDEX=True, APEX_CUTOVER_ENABLED=True)
 class FormPagesTests(SignupTestCase):
     def test_the_forms_post_to_the_site_and_the_pages_admit_no_backend(self) -> None:
-        response = self.client.get("/academy/", HTTP_HOST="datatalks.club", secure=True)
+        response = self.client.get("/academy", HTTP_HOST="datatalks.club", secure=True)
         body = response.content.decode()
         self.assertIn('data-api="/academy/api"', body)
         self.assertNotIn("lambda-url", body)
@@ -585,7 +585,7 @@ class QueryBudgetAndUpsertRegressionTests(SignupTestCase):
                 "payment_plan": "Self-funded",
                 "utm_source": "newsletter",
                 "referrer": "https://chatgpt.com/c/1",
-                "page": "/academy/ai-engineering/",
+                "page": "/academy/ai-engineering",
                 "lang": "en-US",
                 "consent_version": "v1",
             }
@@ -621,7 +621,7 @@ class QueryBudgetAndUpsertRegressionTests(SignupTestCase):
         self.assertEqual(row.attribution["first_utm"], {"utm_source": "newsletter"})
         self.assertEqual(row.attribution["last_utm"], {"utm_source": "linkedin"})
         self.assertEqual(row.attribution["referrer"], "https://chatgpt.com/c/1")
-        self.assertEqual(row.attribution["page"], "/academy/ai-engineering/")
+        self.assertEqual(row.attribution["page"], "/academy/ai-engineering")
         self.assertEqual(row.attribution["source_tag"], "ai")
         self.assertEqual(row.answers, {"q1": "a1", "q2": "a2"})
 

@@ -1292,7 +1292,7 @@ class AcademyLinkTests(TestCase):
         footer = re.search(r"<footer\b.*?</footer>", body, re.S)
         assert footer is not None, "the shared footer is missing"
         self.assertIn(
-            '<a class="site-footer-nav-link app-link" href="/academy/">Academy</a>',
+            '<a class="site-footer-nav-link app-link" href="/academy">Academy</a>',
             footer.group(0),
         )
 
@@ -1300,7 +1300,7 @@ class AcademyLinkTests(TestCase):
         from academy.tests.content import publish
 
         publish()
-        response = self.client.get("/academy/")
+        response = self.client.get("/academy")
         self.assertContains(response, "Synthetic home headline")
         self.assertEqual(response.resolver_match.app_name, "academy")
 
@@ -1385,7 +1385,7 @@ class HomepageSchemaTests(TestCase):
 
 
 class ClubOrganizationEverywhereTests(TestCase):
-    PAGES = ("/", "/events", "/academy/", "/academy/ai-engineering/", "/slack")
+    PAGES = ("/", "/events", "/academy", "/academy/ai-engineering", "/slack")
 
     def test_every_page_carries_the_identical_club_node_exactly_once(self) -> None:
         from core.schema_ids import club_organization

@@ -93,7 +93,7 @@ class Command(BaseCommand):
                 "session_title": session["title"],
                 "recording_url": options["recording_url"],
                 "materials_url": options["materials_url"],
-                "sessions_url": signups.academy_url("sessions/"),
+                "sessions_url": signups.academy_url("sessions"),
             }
             for email, name in sorted(found.items()):
                 with transaction.atomic():

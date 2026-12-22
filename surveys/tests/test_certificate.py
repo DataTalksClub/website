@@ -52,7 +52,7 @@ def _path(url):
 
 
 def _edit_path(thanks):
-    found = re.search(r"https?://[^<\s]+/edit/[^<\s]+/", thanks.content.decode())
+    found = re.search(r"https?://[^<\s\"]+/edit/[^<\s\"]+", thanks.content.decode())
     assert found is not None
     return _path(found[0])
 
@@ -299,7 +299,7 @@ class SignedOutTests(CertificateTestCase):
         self.submit(certificate="yes")
         path = _path(_deliveries().get().context_data["certificate_url"])
         token = path.rstrip("/").rsplit("/", 1)[1]
-        self.assertEqual(self.client.get(path[:-4] + "xyz/").status_code, 404)
+        self.assertEqual(self.client.get(path[:-4] + "xyz").status_code, 404)
         other = services.create_survey(slug="syn-other", title="Other")
         services.save_draft(other, DEFINITION)
         services.publish(other)

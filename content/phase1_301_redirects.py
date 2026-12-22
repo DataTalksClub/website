@@ -80,6 +80,6 @@ PHASE1_301_REDIRECTS: tuple[tuple[str, str], ...] = (
         "/blog/guide-to-free-online-courses-at-datatalks.html",
         "/blog/guide-to-free-online-courses-at-datatalks-club.html",
     ),
-    ("/faq/index.html", "/faq/"),
+    ("/faq/index.html", "/faq"),
     ("/books/20241104-llm-engineer-handbook.html", "/books/llm-engineer-s-handbook.html"),
 )

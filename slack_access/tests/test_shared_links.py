@@ -26,8 +26,8 @@ from slack_access import services, shared_links
 from slack_access.forms import JoinRulesForm
 from slack_access.models import Application, LinkedInEvidence, Membership, SharedLink
 
-REQUEST = "/community/slack/"
-VOUCH_PAGE = "/community/slack/join/vouch/"
+REQUEST = "/community/slack"
+VOUCH_PAGE = "/community/slack/join/vouch"
 BIO = "A synthetic applicant builds data pipelines."
 NAME = "Synthetic Public Name"
 LINKEDIN = "https://www.linkedin.com/in/synthetic-public/"

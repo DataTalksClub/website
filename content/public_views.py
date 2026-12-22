@@ -278,12 +278,12 @@ def editorial_detail_alias_redirect(
         "book": lambda public_slug: catalogue.book_at(f"/books/{public_slug}.html"),
         "person": catalogue.person,
     }[collection]
-    record = resolver(slug.removesuffix("/"))
+    record = resolver(slug.removesuffix("/").removesuffix(".html"))
     if record is None:
         raise Http404
     target = record["public_path"]
     clean_alias = target.removesuffix(".html")
-    if request.path_info not in {clean_alias, f"{clean_alias}/"}:
+    if request.path_info not in {clean_alias, f"{clean_alias}/", f"{target}/"}:
         raise Http404
     return permanent_public_redirect(request, target=target)
 
@@ -2263,7 +2263,7 @@ def collection_hub(request: HttpRequest, *, collection: str) -> HttpResponse:
 # unsafe methods reach the explicit 405 response; it performs no mutation.
 @csrf_exempt
 def podcast_hub(request: HttpRequest, season: str | None = None) -> HttpResponse:
-    """The podcast index: the newest season at ``/podcast``, any other at ``/podcast/s<NN>/``.
+    """The podcast index: the newest season at ``/podcast``, any other at ``/podcast/s<NN>``.
 
     One season per page, drawn as the /events timeline (``content.podcast_hub``).
     The query string carries nothing; the season lives in the path.
@@ -2306,10 +2306,13 @@ def podcast_hub(request: HttpRequest, season: str | None = None) -> HttpResponse
         (index for index, available in enumerate(seasons) if available.number == selected_number),
         None,
     )
+    season_path = podcast_season_canonical_path(selected_number)
     if season_index is None or (
-        season is not None and request.path_info != podcast_season_canonical_path(selected_number)
+        season is not None and request.path_info.rstrip("/") != season_path
     ):
         return _no_store(HttpResponse("Page not found.", status=404))
+    if season is not None and request.path_info.endswith("/"):
+        return permanent_public_redirect(request, target=season_path)
 
     newer_season = seasons[season_index - 1] if season_index > 0 else None
     older_season = seasons[season_index + 1] if season_index + 1 < len(seasons) else None
@@ -3558,15 +3561,15 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         slack_entries = ((SLACK_PUBLIC_PATH, ""),) if catalogue.slack_page() is not None else ()
         # The tool finder is database-owned the same way: listed while its row exists.
         finder_entries = (
-            (("/tools/agent-evaluation-tool-finder/", ""),)
+            (("/tools/agent-evaluation-tool-finder", ""),)
             if catalogue.agent_eval_tool_finder() is not None
             else ()
         )
         return (
             ("/", ""),
             ("/newsletter", ""),
-            ("/tools/mlops-maturity-scan/", ""),
-            ("/tools/parquet-viewer/", ""),
+            ("/tools/mlops-maturity-scan", ""),
+            ("/tools/parquet-viewer", ""),
             # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
             *finder_entries,
@@ -3579,14 +3582,14 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         seen_paths: set[str] = set()
         docs_records: list[tuple[str, str]] = []
         for page in docs_pages():
-            public_path = str(page["public_path"])
+            public_path = str(page["public_path"]).rstrip("/")
             if public_path in seen_paths:
                 continue
             seen_paths.add(public_path)
             docs_records.append((public_path, ""))
         return tuple(docs_records)
     if section == "faq":
-        entries = [("/faq/", "")]
+        entries = [("/faq", "")]
         for faq in faq_courses():
             entries.append((faq["public_path"], ""))
             entries.extend((part["path"], "") for part in faq["sections"])
@@ -3727,7 +3730,7 @@ _SITEMAP_ROW_PREFIXES = {
     "podcast": "/podcast/",
     "books": "/books/",
     "people": "/people/",
-    "faq": "/faq/",
+    "faq": "/faq",
 }
 
 
@@ -3766,7 +3769,7 @@ def _content_lastmods(section: str) -> dict[str, str]:
             public_path__startswith=prefix
         ).values_list("public_path", "updated_at"):
             if path and updated_at:
-                stamps[path] = updated_at
+                stamps[path.rstrip("/") if section == "docs" else path] = updated_at
     elif section == "events":
         from community_base.events.models import Event, EventSeries
 

@@ -319,8 +319,8 @@ class ToolFinderPageTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("private", response.headers.get("Cache-Control", ""))
 
-    def test_slashless_path_redirects(self) -> None:
-        response = self.client.get(PUBLIC_PATH.rstrip("/"))
+    def test_trailing_slash_redirects(self) -> None:
+        response = self.client.get(f"{PUBLIC_PATH}/")
         self.assertEqual(response.status_code, 301)
         self.assertEqual(response.headers["Location"], PUBLIC_PATH)
 

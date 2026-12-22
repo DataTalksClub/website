@@ -125,8 +125,8 @@ class DtcInviteTests(Base):
         token = self.token()
         context = delivery.context_data
         self.assertEqual(set(context), {"invite_url", "request_url", "expires_at"})
-        self.assertTrue(context["invite_url"].endswith(f"/community/slack/redeem/{token}/"))
-        self.assertTrue(context["request_url"].endswith("/community/slack/"))
+        self.assertTrue(context["invite_url"].endswith(f"/community/slack/redeem/{token}"))
+        self.assertTrue(context["request_url"].endswith("/community/slack"))
         # The upstream Slack destination never enters the message.
         self.assertNotIn("join.slack.com", json.dumps(context))
         self.assertNotIn(token, application.redirect_digest)

@@ -6,7 +6,7 @@ from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
-PARQUET_VIEWER_CANONICAL_URL = "https://datatalks.club/tools/parquet-viewer/"
+PARQUET_VIEWER_CANONICAL_URL = "https://datatalks.club/tools/parquet-viewer"
 DE_ZOOMCAMP_UTM_URL = (
     "/courses/de-zoomcamp?utm_source=datatalks&utm_medium=tool&utm_campaign=parquet-viewer"
 )

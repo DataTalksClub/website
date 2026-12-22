@@ -61,7 +61,9 @@ SYLLABUS_SOURCE = "syllabus-{slug}"
 
 
 def absolute(path: str) -> str:
-    return f"{SITE_ORIGIN}{path}" if path else ""
+    if not path:
+        return ""
+    return f"{SITE_ORIGIN}{path if path == '/' else path.rstrip('/')}"
 
 
 def plain(text: str) -> str:
@@ -170,7 +172,7 @@ def overview_pdf_urls(pages: Sequence[Record]) -> list[str]:
     """The public program PDFs of every program, both languages, as absolute URLs."""
 
     return [
-        f"{absolute(record['public_path'])}{name}"
+        f"{absolute(record['public_path'])}/{name}"
         for record in program_pages(pages)
         for name in OVERVIEW_FILES.values()
     ]
@@ -191,7 +193,7 @@ def guide_downloads(pages: Sequence[Record], shared: Record, lang: str) -> list[
             {
                 "name": record["data"]["program"]["name"],
                 "path": record["public_path"],
-                "overview_href": f"{record['public_path']}{OVERVIEW_FILES[lang]}",
+                "overview_href": f"{record['public_path']}/{OVERVIEW_FILES[lang]}",
                 "overview_label": label,
                 "form": copy,
                 "source": SYLLABUS_SOURCE.format(slug=slug),
@@ -548,15 +550,15 @@ def page_trail(page: Record, shared: Record, pages: Sequence[Record]) -> Trail |
     parents = [
         item
         for item in pages
-        if item["public_path"] != ACADEMY_ROOT
+        if item["public_path"] != ACADEMY_ROOT.rstrip("/")
         and item["public_path"] != path
-        and path.startswith(item["public_path"])
+        and path.startswith(f"{item['public_path']}/")
         and item["layout"] not in UNTRAILED_LAYOUTS
     ]
     # The root is the Academy's short name, the way every other trail names
     # its section ("Blog", "Courses"), not the brand.
     root_label = (shared.get("header") or {}).get("wordmark") or shared["brand"]
-    levels = [(root_label, ACADEMY_ROOT)]
+    levels = [(root_label, ACADEMY_ROOT.rstrip("/"))]
     if parents:
         parent = max(parents, key=lambda item: len(item["public_path"]))
         levels.append((crumb_label(parent), parent["public_path"]))
@@ -631,12 +633,12 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         "html_lang": page["lang"],
         "canonical_url": absolute(page["public_path"]),
         "og_image_url": absolute(page["og_image"]),
-        "academy_root": ACADEMY_ROOT,
+        "academy_root": ACADEMY_ROOT.rstrip("/"),
         "programs": all_programs,
         "program_slugs": " ".join(item["slug"] for item in all_programs),
         "api_base": API_BASE,
         "consent_version": settings.ACADEMY_CONSENT_VERSION,
-        "is_home": page["public_path"] == ACADEMY_ROOT,
+        "is_home": page["public_path"] == ACADEMY_ROOT.rstrip("/"),
         "breadcrumbs": page_trail(page, shared, pages),
         "extra_sections": _extra_sections(data),
     }
@@ -769,7 +771,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                         "name": (
                             f"{program['name']}: {shared['downloads']['overview']['label'][lang]}"
                         ),
-                        "url": f"{absolute(page['public_path'])}{name}",
+                        "url": f"{absolute(page['public_path'])}/{name}",
                         "inLanguage": lang,
                         "encodingFormat": "application/pdf",
                     }
@@ -818,7 +820,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
 
     elif layout == "guide":
         context["guide_programs"] = [
-            {**item, "path": f"{ACADEMY_ROOT}{item['slug']}/"} for item in data["programs"]["items"]
+            {**item, "path": f"{ACADEMY_ROOT}{item['slug']}"} for item in data["programs"]["items"]
         ]
         # The German page offers each program's overview and syllabus form.
         context["guide_downloads"] = guide_downloads(pages, shared, page["lang"])
@@ -881,7 +883,8 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                     "actions": data["join"].get("actions")
                     or [
                         {
-                            "href": data["join"].get("href") or f"{ACADEMY_ROOT}#signup-hero",
+                            "href": data["join"].get("href")
+                            or f"{ACADEMY_ROOT.rstrip('/')}#signup-hero",
                             "label": data["join"].get("label") or shared["waitlist_button"],
                         }
                     ],
@@ -974,5 +977,5 @@ def sessions_context(page: Record) -> dict[str, Any]:
         # offers no "Choose my sessions" action and no registration slab.
         "sessions_open": any(not session["past"] for session in sessions),
         "session_ids": " ".join(session["id"] for session in sessions),
-        "calendar_all_path": f"{page['public_path']}{data['series']['calendar_slug']}.ics",
+        "calendar_all_path": f"{page['public_path']}/{data['series']['calendar_slug']}.ics",
     }

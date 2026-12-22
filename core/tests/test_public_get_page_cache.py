@@ -45,7 +45,7 @@ class PublicGetPageCacheTests(TestCase):
 
     def test_academy_pages_are_stored(self) -> None:
         academy_fixture.publish()
-        self._assert_second_request_is_a_hit("/academy/", "text/html")
+        self._assert_second_request_is_a_hit("/academy", "text/html")
 
     def test_legacy_course_redirect_is_cacheable(self) -> None:
         family = Course.objects.create(slug="alias-family", title="Alias Zoomcamp", visible=True)

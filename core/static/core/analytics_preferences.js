@@ -120,7 +120,7 @@
     ];
 
     var toolEvents = {
-      "/tools/parquet-viewer/": ["file_opened"],
+      "/tools/parquet-viewer": ["file_opened"],
     };
 
     function canMeasureRoadmap(name) {
@@ -149,10 +149,10 @@
       "test_dataset", "api_access", "tool_calling", "ab_testing", "built_in_scoring",
     ];
     var toolEvents = {
-      "/tools/agent-evaluation-tool-finder/": finderCriteria.map(function (criterion) {
+      "/tools/agent-evaluation-tool-finder": finderCriteria.map(function (criterion) {
         return "agent_eval_finder_completed_" + criterion;
       }).concat(["agent_eval_finder_cta_llm_zoomcamp", "agent_eval_finder_cta_buildcamp"]),
-      "/tools/parquet-viewer/": ["file_opened"],
+      "/tools/parquet-viewer": ["file_opened"],
     };
 
     function canMeasureTool(name) {

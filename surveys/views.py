@@ -17,19 +17,18 @@ from django.contrib.auth import login
 from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponsePermanentRedirect
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.http.request import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods, require_safe
+from django.views.decorators.http import require_http_methods
 
 from accounts.navigation import login_url_for_path
 from accounts.services.email_verification import email_address_for_verification
 from accounts.views.login import get_available_providers
 from accounts.views.verification_sent import remember_verification_sent
-from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import country_combobox_widget
 
 from . import respondents, services, tree
@@ -860,14 +859,6 @@ def directory(request):
             "canonical_url": f"https://datatalks.club{reverse('surveys:directory')}",
         },
     )
-
-
-@require_safe
-def results_slash_redirect(request, slug):
-    """``/surveys/<slug>/results`` is the address people type; the page has a slash."""
-    response = HttpResponsePermanentRedirect(reverse("surveys:results", args=[slug]))
-    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
-    return response
 
 
 @never_cache

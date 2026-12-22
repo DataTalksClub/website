@@ -112,7 +112,7 @@ def hub_body(client) -> str:
 
 
 def page_body(client, path: str) -> str:
-    response = client.get(path)
+    response = client.get(path.rstrip("/") or path)
     assert response.status_code == 200, path
     return response.content.decode("utf-8").split("</head>", 1)[1]
 
@@ -120,26 +120,26 @@ def page_body(client, path: str) -> str:
 class DocsHubTests(TestCase):
     def test_every_page_is_on_the_hub_or_one_click_from_a_page_that_is(self) -> None:
         body = hub_body(self.client)
-        linked = set(re.findall(r'href="(/docs/[^"]*)"', body))
+        linked = {href.rstrip("/") for href in re.findall(r'href="(/docs/[^"]*)"', body)}
         tree = docs_navigation_tree()
         _families, support = docs_home_course_groups(tree)
         # A flat support guide (the course platform pages, the course FAQ pointer)
         # has no hub entry: its pages are being merged into Zoomcamp Logistics,
         # and the FAQ is linked from "Start here".
         retired = {
-            item.public_path
+            item.public_path.rstrip("/")
             for guide in support
             if not any(child.children for child in guide.children)
             for item in (guide, *guide.children)
         }
-        areas = {item.public_path for item in tree.root.children}
+        areas = {item.public_path.rstrip("/") for item in tree.root.children}
         stranded = [
             item.public_path
             for item in tree.documents
-            if item.public_path not in linked
-            and item.public_path not in areas
-            and item.public_path not in retired
-            and str(item.page.get("parent_path")) not in linked
+            if item.public_path.rstrip("/") not in linked
+            and item.public_path.rstrip("/") not in areas
+            and item.public_path.rstrip("/") not in retired
+            and str(item.page.get("parent_path")).rstrip("/") not in linked
         ]
         # A course card links the same core pages on every guide; the guide's
         # extras are one click further, from the guide the card links to.
@@ -162,12 +162,12 @@ class DocsHubTests(TestCase):
             with self.subTest(public_path=guide.public_path):
                 titles = [page.title for page in guide.card_pages]
                 self.assertEqual(titles, [title for title in listed if title in titles])
-                self.assertIn(f'href="{guide.public_path}"', body)
+                self.assertIn(f'href="{guide.public_path.rstrip("/")}"', body)
                 for page in guide.card_pages:
-                    self.assertIn(f'href="{page.public_path}"', body)
+                    self.assertIn(f'href="{page.public_path.rstrip("/")}"', body)
         ml = next(guide for guide in hub.families if guide.public_path == FAMILY)
         self.assertNotIn("FAQ", [page.title for page in ml.card_pages])
-        self.assertIn('href="/docs/courses/ml-zoomcamp/faq/"', page_body(self.client, FAMILY))
+        self.assertIn('href="/docs/courses/ml-zoomcamp/faq"', page_body(self.client, FAMILY))
         # Every card carries a drawing: the hub used to be the one index page on
         # the site with no illustration at all, while the six course files sat on
         # disk for the homepage, the tour and the catalogue to draw.
@@ -222,7 +222,7 @@ class DocsHubTests(TestCase):
                 self.assertTrue(any(section.pages for section in guide.sections))
                 self.assertIn(f">{guide.title}</h2>", body)
                 for section in guide.sections:
-                    self.assertIn(f'href="{section.public_path}"', body)
+                    self.assertIn(f'href="{section.public_path.rstrip("/")}"', body)
                     self.assertTrue(section.pages)
 
     def test_chapters_use_the_shared_band_head_not_a_local_restatement(self) -> None:
@@ -262,8 +262,8 @@ class DocsHubTests(TestCase):
         self.assertIn('id="docs-start-heading"', body)
         self.assertEqual(body.count('docs-start-card"'), 3)
         start = body.split('id="docs-start-heading"', 1)[1].split("</section>", 1)[0]
-        self.assertIn('href="/docs/general/slack/"', start)
-        self.assertIn('href="/faq/"', start)
+        self.assertIn('href="/docs/general/slack"', start)
+        self.assertIn('href="/faq"', start)
 
     def test_hub_chapters_place_community_then_logistics_before_course_guides(self) -> None:
         tree = docs_navigation_tree()
@@ -342,7 +342,7 @@ class DocsSearchTests(TestCase):
                 self.assertNotIn("<", unmarked)
 
     def test_results_render_as_one_link_per_row_under_a_band_head(self) -> None:
-        response = self.client.get(DOCS_ROOT_PATH, query_params={"q": "certificate"})
+        response = self.client.get(DOCS_ROOT_PATH.rstrip("/"), query_params={"q": "certificate"})
 
         self.assertEqual(response.status_code, 200)
         body = response.content.decode("utf-8").split("</head>", 1)[1]
@@ -358,7 +358,7 @@ class DocsSearchTests(TestCase):
         self.assertIn('class="band-head"', body)
 
     def test_the_search_field_is_labelled_and_shows_real_examples(self) -> None:
-        response = self.client.get(DOCS_ROOT_PATH)
+        response = self.client.get(DOCS_ROOT_PATH.rstrip("/"))
 
         self.assertContains(response, 'class="field-label" for="docs-query"')
         self.assertContains(response, 'placeholder="e.g. GCP credits"')
@@ -572,7 +572,7 @@ class DocsDetailNavigationTests(TestCase):
         self.assertEqual(following["public_path"], "/docs/guide/section-b/")
 
     def test_the_article_foot_shares_the_lesson_pages_prev_next_row(self) -> None:
-        response = self.client.get(LEAF)
+        response = self.client.get(LEAF.rstrip("/"))
         previous = response.context["docs_guide_previous"]
         following = response.context["docs_guide_next"]
         body = response.content.decode("utf-8").split("</head>", 1)[1]
@@ -593,7 +593,7 @@ class DocsDetailNavigationTests(TestCase):
         ):
             if neighbor is None:
                 continue
-            self.assertIn(f'href="{neighbor["public_path"]}"', navigation)
+            self.assertIn(f'href="{neighbor["public_path"].rstrip("/")}"', navigation)
             self.assertIn(f'aria-label="{direction}: {neighbor["title"]}"', navigation)
             self.assertIn(neighbor["title"], navigation)
         # `edit_url` has been in the page data since the first sync and was drawn
@@ -613,7 +613,7 @@ class DocsDetailNavigationTests(TestCase):
         self.assertIn("breadcrumbs", header)
 
     def test_on_this_page_opens_and_says_how_many_sections_it_holds(self) -> None:
-        response = self.client.get(LEAF)
+        response = self.client.get(LEAF.rstrip("/"))
         sections = response.context["docs_sections"]
         body = response.content.decode("utf-8").split("</head>", 1)[1]
 

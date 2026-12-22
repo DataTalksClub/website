@@ -275,7 +275,7 @@ def _retire_duplicate_intent(code: PartnerCode, ref: str) -> None:
 
 
 #: Destinations that mean "join the Slack": the request page and the landing.
-SLACK_JOIN_PATHS = frozenset({"/community/slack/", "/slack"})
+SLACK_JOIN_PATHS = frozenset({"/community/slack", "/community/slack/", "/slack"})
 
 
 def destination_url(code: PartnerCode) -> str:

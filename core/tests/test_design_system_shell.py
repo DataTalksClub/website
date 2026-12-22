@@ -254,7 +254,7 @@ class PublicPageFixtures(TestCase):
             # The documentation index and one page below it, because the docs
             # pages are two templates sharing one section tree.
             "docs index": reverse("docs-home"),
-            "docs page": "/docs/courses/ai-dev-tools-zoomcamp/getting-started/",
+            "docs page": "/docs/courses/ai-dev-tools-zoomcamp/getting-started",
             # The FAQ hub, the smallest course FAQ and one of its modules,
             # because the three are separate templates rather than one page in
             # several states.
@@ -327,7 +327,7 @@ class DesignFiveAShellTests(PublicPageFixtures):
                     if label == "Academy":
                         continue
                     self.assertNotIn(f'href="{reverse(route)}">{label}</a>', footer)
-                self.assertIn('href="/academy/">Academy</a>', footer)
+                self.assertIn('href="/academy">Academy</a>', footer)
                 self.assertIn('href="/blog/sponsor-datatalks-club.html">Sponsor us</a>', footer)
                 for href in (
                     "https://www.youtube.com/@DataTalksClub",
@@ -428,7 +428,7 @@ class DesignFiveAShellTests(PublicPageFixtures):
                 academy = [
                     href for label, href, _ in navigation_entries(body) if label == "Academy"
                 ]
-                self.assertEqual(academy, ["/academy/"])
+                self.assertEqual(academy, ["/academy"])
                 if name in stripe_pages:
                     self.assertIn("data-academy-cta", body)
                     self.assertIn("Full-time courses at DataTalks.Club Academy", body)

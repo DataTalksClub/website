@@ -74,8 +74,8 @@ SLACK_RULES = {
     "rules_asking": "on",
     "rules_promotion": "on",
 }
-SLACK_LINKEDIN = "/community/slack/join/linkedin/"
-SLACK_VOUCH = "/community/slack/join/vouch/"
+SLACK_LINKEDIN = "/community/slack/join/linkedin"
+SLACK_VOUCH = "/community/slack/join/vouch"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 #: Confirming course & Slack-member requests at most 4 primary statements on PostgreSQL
@@ -1631,7 +1631,7 @@ class ReplicaRouteNameTests(TestCase):
     def test_another_apps_confirm_route_is_not_affected(self) -> None:
         factory = RequestFactory()
         survey_confirm = reverse("surveys:confirm", args=["a-survey", "a-token"])
-        self.assertTrue(survey_confirm.endswith("/confirm/a-token/"))
+        self.assertTrue(survey_confirm.endswith("/confirm/a-token"))
         self.assertFalse(_reads_replica_until_write(factory.post(survey_confirm)))
         done_url = reverse("onboarding:done", args=["00000000-0000-0000-0000-000000000000"])
         self.assertFalse(_reads_replica_until_write(factory.post(done_url)))
@@ -1685,7 +1685,7 @@ class OnboardingMailOnceTests(TestCase):
             token_hash="f" * 64,
             expires_at=timezone.now() + timedelta(days=1),
             completed_at=timezone.now(),
-            result_url="/community/slack/",
+            result_url="/community/slack",
             result_message="Your request is in.",
         )
         with self.captureOnCommitCallbacks(execute=True):

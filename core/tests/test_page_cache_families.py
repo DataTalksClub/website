@@ -135,14 +135,14 @@ class _PageFixture(TestCase):
             "content.public_views.podcast_transcript": (
                 f"{transcripts[0]['public_path']}/transcript"
             ),
-            "content.review_views.docs_home": "/docs/",
-            "content.review_views.docs_page": docs.public_path,
-            "content.review_views.faq_home": "/faq/",
+            "content.review_views.docs_home": "/docs",
+            "content.review_views.docs_page": docs.public_path.rstrip("/"),
+            "content.review_views.faq_home": "/faq",
             "content.review_views.course_faq": "/courses/de-zoomcamp/faq",
             "content.review_views.course_faq_module": "/courses/de-zoomcamp/faq/templating",
             "content.public_views.wiki_graph": "/wiki/graph",
             "content.public_views.wiki_search": "/wiki/search",
-            "academy.views.page": "/academy/",
+            "academy.views.page": "/academy",
             "courses.views.shared_course.shared_lesson_view": (
                 f"/courses/{course.slug}/{module.slug}/{lesson.slug}"
             ),

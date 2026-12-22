@@ -103,7 +103,7 @@ class CanonicalRouteTests(TestCase):
 
     def test_slack_guidelines_alias_redirects_once_to_the_guidelines(self) -> None:
         query = "x=%2F&x=&q=A+B&q=A%20B"
-        target = "/docs/general/guidelines/"
+        target = "/docs/general/guidelines"
         for alias in ("/slack/guidelines.html", "/slack/guidelines", "/slack/guidelines/"):
             with self.subTest(alias=alias):
                 legacy = self.client.get(f"{alias}?{query}", follow=False)
@@ -210,7 +210,7 @@ class CanonicalRouteTests(TestCase):
                 self.assertEqual(self.client.get(unknown).status_code, 404)
 
     def test_docs_and_faq_replace_legacy_slack_links_when_rendered(self) -> None:
-        docs = self.client.get("/docs/general/slack/")
+        docs = self.client.get("/docs/general/slack")
         self.assertEqual(docs.status_code, 200)
         self.assertNotIn("datatalks.club/slack.html", visible_html(docs))
         self.assertContains(docs, 'href="/slack"')
@@ -220,7 +220,7 @@ class CanonicalRouteTests(TestCase):
         self.assertNotIn("datatalks.club/slack.html", visible_html(faq))
 
     def test_docs_and_faq_send_workspace_slack_links_to_the_slack_hub(self) -> None:
-        docs = self.client.get("/docs/general/slack/")
+        docs = self.client.get("/docs/general/slack")
         self.assertEqual(docs.status_code, 200)
         self.assertNotContains(docs, "app.slack.com")
         self.assertNotContains(docs, "datatalks-club.slack.com")
@@ -228,7 +228,7 @@ class CanonicalRouteTests(TestCase):
         self.assertContains(docs, 'href="/slack"')
         self.assertContains(docs, 'href="https://slack.com/help/articles/205239967-Join-a-channel"')
 
-        getting_started = self.client.get("/docs/courses/ml-zoomcamp/getting-started/")
+        getting_started = self.client.get("/docs/courses/ml-zoomcamp/getting-started")
         self.assertEqual(getting_started.status_code, 200)
         self.assertNotContains(getting_started, "app.slack.com")
         self.assertContains(getting_started, 'href="/slack"')
@@ -262,7 +262,7 @@ class CanonicalRouteTests(TestCase):
             ("/blog/guide-to-", "/blog/guide-to-free-online-courses-at-datatalks-club.html"),
             (
                 "/docs/courses/data-engineering-zoomcamp/resources/github/",
-                "/docs/courses/data-engineering-zoomcamp/resources/",
+                "/docs/courses/data-engineering-zoomcamp/resources",
             ),
             (
                 "/podcast/s10e04-lessons-learned-about-data-&-ai-at-enterprises.html",
@@ -278,9 +278,8 @@ class CanonicalRouteTests(TestCase):
             ),
             (
                 "/blog/ai-engineering-with-alexey.html",
-                "/academy/guides/ai-engineering-vs-agentic-engineering/",
+                "/academy/guides/ai-engineering-vs-agentic-engineering",
             ),
-            ("/surveys", "/surveys/"),
             ("/surveys/2025-2026/ml-mlops", "/courses"),
             (
                 "/podcast/s21e09-from-theme-parks-to-tesla-building-data-products-that-work.html",

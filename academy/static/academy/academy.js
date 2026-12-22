@@ -49,7 +49,10 @@
 
   function pagePath() {
     var path = window.location.pathname;
-    return path.indexOf(BASE) === 0 ? path.slice(BASE.length) || '/' : path;
+    if (path === BASE || path.indexOf(BASE + '/') === 0) {
+      return path.slice(BASE.length).replace(/\/$/, '') + '/';
+    }
+    return path;
   }
 
   function referrer() {
@@ -149,7 +152,8 @@
       } catch (error) {
         return;
       }
-      if (target.origin !== window.location.origin || target.pathname.indexOf(BASE + '/') !== 0) {
+      if (target.origin !== window.location.origin ||
+          (target.pathname !== BASE && target.pathname.indexOf(BASE + '/') !== 0)) {
         return;
       }
       Object.keys(campaign).forEach(function (key) {
@@ -507,11 +511,11 @@
     var titleNode = one('[data-confirm-title]');
     var message = one('[data-confirm-message]', confirmCard);
     var back = one('[data-confirm-back]', confirmCard);
-    var root = copy.root || BASE + '/';
+    var root = copy.root || BASE;
 
     var backPath = function (data) {
       var target = data && typeof data.back === 'string' ? data.back : '';
-      return target.indexOf(root) === 0 ? target : root;
+      return target === root || target.indexOf(root + '/') === 0 ? target : root;
     };
 
     var show = function (title, text, path) {

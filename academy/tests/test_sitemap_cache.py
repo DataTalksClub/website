@@ -131,13 +131,13 @@ class AcademySitemapBodyCacheTests(TestCase):
 
     def test_a_sync_moves_the_stamp_and_rebuilds_the_body(self) -> None:
         before = self.client.get(SITEMAP).content.decode()
-        self.assertIn("/academy/faq/", before)
+        self.assertIn("/academy/faq", before)
         pages = fixture.pages_copy()
         pages["faq"][0]["noindex"] = True
         _clear_academy()
         fixture.publish(fixture.academy_tree(pages=pages))
         after = self.client.get(SITEMAP).content.decode()
-        self.assertNotIn("<loc>https://datatalks.club/academy/faq/</loc>", after)
+        self.assertNotIn("<loc>https://datatalks.club/academy/faq</loc>", after)
 
     def test_an_emptied_academy_answers_404_again(self) -> None:
         self.assertEqual(self.client.get(SITEMAP).status_code, 200)

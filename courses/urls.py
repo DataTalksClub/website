@@ -2,6 +2,7 @@ import re
 
 from django.urls import path
 
+from core.page_routes import page_routes
 from courses.views.homework_solution import homework_solution
 
 from .views import (
@@ -114,8 +115,8 @@ urlpatterns = [
         homework.homework_view,
         name="cohort_homework_step",
     ),
-    path(
-        "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>/",
+    *page_routes(
+        "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>",
         course_leaderboard.leaderboard_score_breakdown_view,
         name="cohort_leaderboard_score_breakdown",
     ),
@@ -268,8 +269,10 @@ urlpatterns = [
         registration.registration_campaign_view,
         name="registration_campaign",
     ),
-    path("wrapped/<int:year>/", wrapped.wrapped_view, name="wrapped"),
-    path("wrapped/<int:year>/<int:student_id>/", wrapped.user_wrapped_view, name="user_wrapped"),
+    *page_routes("wrapped/<int:year>", wrapped.wrapped_view, name="wrapped"),
+    *page_routes(
+        "wrapped/<int:year>/<int:student_id>", wrapped.user_wrapped_view, name="user_wrapped"
+    ),
     path(
         "wrapped/<int:year>/share/create/",
         wrapped.wrapped_share_create_view,
@@ -285,7 +288,9 @@ urlpatterns = [
         wrapped.wrapped_share_click_view,
         name="wrapped_share_click",
     ),
-    path("wrapped/<int:year>/s/<str:token>/", wrapped.shared_wrapped_view, name="wrapped_shared"),
+    *page_routes(
+        "wrapped/<int:year>/s/<str:token>", wrapped.shared_wrapped_view, name="wrapped_shared"
+    ),
     path(
         "wrapped/<int:year>/s/<str:token>/card.png",
         wrapped.shared_wrapped_card_view,
@@ -340,8 +345,8 @@ urlpatterns = [
         course_leaderboard.leaderboard_view,
         name="leaderboard",
     ),
-    path(
-        "<slug:course_slug>/leaderboard/<int:enrollment_id>/",
+    *page_routes(
+        "<slug:course_slug>/leaderboard/<int:enrollment_id>",
         course_leaderboard.leaderboard_score_breakdown_view,
         name="leaderboard_score_breakdown",
     ),
@@ -462,6 +467,8 @@ def _has_literal_segment(pattern: str) -> bool:
 
 
 def _route_group(pattern: str) -> int:
+    if pattern.startswith("wrapped/"):
+        return 0
     if "/cohorts/" in pattern:
         return 0
     literal = _has_literal_segment(pattern)

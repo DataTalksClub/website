@@ -92,7 +92,7 @@ class FakeTransientRelay:
 class PendingReminderCopyTests(SimpleTestCase):
     def test_the_owners_copy_reaches_text_and_html_verbatim(self):
         url = pending_reminder.request_url()
-        self.assertEqual(url, "https://datatalks.club/community/slack/")
+        self.assertEqual(url, "https://datatalks.club/community/slack")
         delivery = EmailDelivery(
             template_key=PURPOSE, category="account", recipient_email="preview@example.invalid"
         )

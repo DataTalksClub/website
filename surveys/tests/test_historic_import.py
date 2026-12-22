@@ -109,12 +109,12 @@ class ImporterTests(TestCase):
         self.assertContains(page, "fewer than 5 each")
         self.assertNotContains(page, "free text")
         self.assertNotContains(page, "example.test")
-        self.assertEqual(self.client.get("/surveys/community-survey-2099-2100/").status_code, 200)
+        self.assertEqual(self.client.get("/surveys/community-survey-2099-2100").status_code, 200)
         self.assertEqual(
-            self.client.post("/surveys/community-survey-2099-2100/", {}).status_code, 200
+            self.client.post("/surveys/community-survey-2099-2100", {}).status_code, 200
         )
         self.assertEqual(SurveyResponse.objects.count(), 3)
 
     def test_results_not_public_for_other_surveys(self):
         Survey.objects.create(slug="private-one", title="x", status="closed")
-        self.assertEqual(self.client.get("/surveys/private-one/results/").status_code, 404)
+        self.assertEqual(self.client.get("/surveys/private-one/results").status_code, 404)

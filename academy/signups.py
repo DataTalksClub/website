@@ -1119,7 +1119,7 @@ def send_confirmation_mail(row: AcademySignup, token: str, *, request_title: str
         context={
             "user_name": row.name,
             "request_title": request_title if request_title is not None else _request_title(row),
-            "confirm_url": f"{academy_url('confirm/')}?token={token}",
+            "confirm_url": f"{academy_url('confirm')}?token={token}",
         },
         idempotency_key=mail_idempotency_key(CONFIRM_PURPOSE, str(row.pk), digest(token)[:16]),
         **_sender(row),

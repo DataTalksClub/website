@@ -1,8 +1,8 @@
 """Survey take query budgets: anon GET <=1 SQL, POST coalesced writes (intake 98520ed0).
 
 Production (11:00 Berlin / 10:00 UTC VictoriaLogs) logged anon
-``GET /surveys/<slug>/`` at 2.5 SQL / 0.3 cache / 258 ms CPU and user
-``POST /surveys/<slug>/`` at 7.0 primary statements.  The take payload
+``GET /surveys<slug>/`` at 2.5 SQL / 0.3 cache / 258 ms CPU and user
+``POST /surveys<slug>/`` at 7.0 primary statements.  The take payload
 (survey row + frozen version definition) is immutable while cached --
 versions are append-only and publish()/close()/reopen() invalidate the key --
 so a warm GET reads no survey table, and the submit stores the owner in the

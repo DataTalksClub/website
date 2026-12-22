@@ -13,7 +13,7 @@ from typing import Any
 SITE_ORIGIN = "https://datatalks.club"
 
 CLUB_ID = f"{SITE_ORIGIN}/#organization"
-ACADEMY_ID = f"{SITE_ORIGIN}/academy/#organization"
+ACADEMY_ID = f"{SITE_ORIGIN}/academy#organization"
 ALEXEY_PATH = "/people/alexeygrigorev.html"
 ALEXEY_ID = f"{SITE_ORIGIN}{ALEXEY_PATH}"
 
@@ -98,7 +98,7 @@ def academy_organization() -> dict[str, Any]:
         "@type": "EducationalOrganization",
         "@id": ACADEMY_ID,
         "name": "DataTalks.Club Academy",
-        "url": f"{SITE_ORIGIN}/academy/",
+        "url": f"{SITE_ORIGIN}/academy",
         "parentOrganization": {"@id": CLUB_ID},
     }
 

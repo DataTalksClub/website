@@ -49,9 +49,9 @@ EXPANSION_TABLE = {
 OFF_PATHS = (
     "/",
     "/academy",
-    "/academy/",
-    "/academy/ai-engineering/",
-    "/academy/bildungsgutschein/",
+    "/academy",
+    "/academy/ai-engineering",
+    "/academy/bildungsgutschein",
     "/blog/data-engineering-zoomcamp.html",
     "/blog/mlops-zoomcamp.html",
     "/blog/slack-communities.html",
@@ -93,7 +93,7 @@ def inline_href(utm_content: str) -> str:
     """The link as the browser reads it: the ampersands Django escaped, decoded."""
 
     return (
-        "/academy/ai-engineering/?utm_source=datatalks.club&utm_medium=banner"
+        "/academy/ai-engineering?utm_source=datatalks.club&utm_medium=banner"
         f"&utm_campaign=academy-ai-eng-2027&utm_content={utm_content}"
     )
 
@@ -129,7 +129,7 @@ class AcademyInlineAllowlistTests(SimpleTestCase):
         self.assertNotIn("academy-banner", head)
 
     def test_the_excluded_trees_win_over_an_allowlist_entry(self) -> None:
-        mistakes = {"/academy/": "x", "/academy/ai-engineering/": "x", "/accounts/login/": "x"}
+        mistakes = {"/academy": "x", "/academy/ai-engineering": "x", "/accounts/login/": "x"}
         with mock.patch.dict(ACADEMY_INLINE_LINK_PATHS, mistakes):
             for path in mistakes:
                 with self.subTest(path=path):
@@ -174,7 +174,7 @@ class AcademyInlineNoteTests(TestCase):
             self.assertNotIn(forbidden, inner)
         self.assertTrue(
             urljoin("https://datatalks.club/", link_href(inner)).startswith(
-                "https://datatalks.club/academy/"
+                "https://datatalks.club/academy"
             ),
             link_href(inner),
         )
@@ -184,7 +184,7 @@ class AcademyInlineNoteTests(TestCase):
         parts = urlsplit(link_href(markup))
         self.assertEqual(
             (parts.scheme, parts.netloc, parts.path, parts.fragment),
-            ("", "", "/academy/ai-engineering/", ""),
+            ("", "", "/academy/ai-engineering", ""),
         )
         self.assertEqual(
             parse_qs(parts.query),
@@ -256,7 +256,7 @@ class AcademyInlineNoteTests(TestCase):
             for article in catalogue.articles()
             if article["public_path"] not in ACADEMY_INLINE_LINK_PATHS
         )
-        for path in (off_article, "/academy/ai-engineering/", "/blog/not-a-real-article.html"):
+        for path in (off_article, "/academy/ai-engineering", "/blog/not-a-real-article.html"):
             with self.subTest(path=path):
                 page = self.client.get(path).content.decode()
                 self.assertNotIn("data-academy-banner", page)

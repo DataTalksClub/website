@@ -110,8 +110,8 @@ class ModelAndRegistryTests(TestCase):
             handler.validate({"invite": "x" * 600})
 
 
-CHOOSER = "/community/slack/join/"
-JOIN = "/community/slack/join/vouch/"
+CHOOSER = "/community/slack/join"
+JOIN = "/community/slack/join/vouch"
 
 
 def _join(client, data, query: str = ""):
@@ -149,7 +149,7 @@ class SlackEntryTests(TestCase):
         )
 
     def test_anonymous_entry_goes_to_the_join_section_and_asks_to_sign_in(self):
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], CHOOSER)
         self.assertIn("no-store", response["Cache-Control"])
@@ -260,7 +260,7 @@ class UnverifiedSlackJourneyTests(TestCase):
         # recorded when the job runs after commit.
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url)
-        self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
+        self.assertRedirects(response, "/community/slack", fetch_redirect_response=False)
         self.assertTrue(EmailAddress.objects.get(user=self.member).verified)
         # The request opens without a profile step: the answers carried are
         # the vouch page's consent, and the profile is never written here.
@@ -276,10 +276,10 @@ class UnverifiedSlackJourneyTests(TestCase):
         # live intent into the completion, and the record is on the request.
         self.assertEqual(intent.answers, {})
         followup = _deliveries(services.FOLLOWUP_PURPOSE).get()
-        self.assertTrue(followup.context_data["slack_url"].endswith("/community/slack/"))
+        self.assertTrue(followup.context_data["slack_url"].endswith("/community/slack"))
         self.assertTrue(followup.context_data["slack_request"])
         self.assertNotIn("slack.com", str(followup.context_data))
-        page = self.client.get("/community/slack/")
+        page = self.client.get("/community/slack")
         self.assertContains(page, "Status: Awaiting approval")
 
     def test_repeated_confirmation_completes_exactly_once(self):
@@ -361,7 +361,7 @@ class UnverifiedSlackJourneyTests(TestCase):
             PartnerCode.objects.create(
                 partner_name="Synthetic",
                 code=f"CODE{position}",
-                destination="/community/slack/",
+                destination="/community/slack",
                 expires_at=timezone.now() + timedelta(days=30),
             )
             services.start_intent(
@@ -412,7 +412,7 @@ class UnverifiedSlackJourneyTests(TestCase):
         sponsor_user = _member("sponsor")
         sponsor = Membership.objects.create(user=sponsor_user, slack_user_id="USYNTHONB")
         token = signing.dumps(sponsor.pk, salt="slack-member-invite")
-        response = self.client.get(f"/community/slack/?invite={token}")
+        response = self.client.get(f"/community/slack?invite={token}")
         self.assertEqual(response["Location"], f"{CHOOSER}?{urlencode({'invite': token})}")
         from slack_access import request_details
 
@@ -428,7 +428,7 @@ class MemberJourneyTests(TestCase):
     def test_verified_member_completes_at_once_and_writes_no_profile(self):
         member = _member("returning", bio=True)
         self.client.force_login(member)
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         self.assertEqual(response["Location"], CHOOSER)
         page = self.client.get(JOIN)
         self.assertContains(page, "Get my vouch link")
@@ -452,7 +452,7 @@ class MemberJourneyTests(TestCase):
         self.assertIsNone(intent.verified_at)
         # The request now exists: the Slack page is the request page itself,
         # and the vouch method's page shows the ready-to-copy link.
-        self.assertContains(self.client.get("/community/slack/"), "Status: Awaiting approval")
+        self.assertContains(self.client.get("/community/slack"), "Status: Awaiting approval")
         self.assertContains(self.client.get(JOIN), "Your vouch link")
 
     def test_a_second_post_with_a_request_writes_nothing(self):
@@ -684,10 +684,10 @@ class PartnerHookTests(TestCase):
         PartnerCode.objects.create(
             partner_name="Synthetic Acme",
             code="ACME-2027",
-            destination="/community/slack/",
+            destination="/community/slack",
             expires_at=timezone.now() + timedelta(days=30),
         )
-        redirect = self.client.get("/community/slack/?code=ACME-2027")
+        redirect = self.client.get("/community/slack?code=ACME-2027")
         self.assertEqual(redirect["Location"], f"{CHOOSER}?code=ACME-2027")
         partner = _member("partner", verified=False, bio=True)
         self.client.force_login(partner)
@@ -715,7 +715,7 @@ class HandlerContractTests(TestCase):
         intent = PendingIntent(action="slack", context={})
         result = handler.complete(member, intent)
         self.assertIsInstance(result, CompletionResult)
-        self.assertEqual(result.url, "/community/slack/")
+        self.assertEqual(result.url, "/community/slack")
 
     def test_banned_account_gets_the_request_page_explanation_not_a_loop(self):
         member = _member("banned", bio=True)
@@ -724,7 +724,7 @@ class HandlerContractTests(TestCase):
         _join(self.client, PROFILE)
         self.assertFalse(Application.objects.exists())
         self.assertIn("could not open", PendingIntent.objects.get().result_message)
-        response = self.client.get("/community/slack/")
+        response = self.client.get("/community/slack")
         # No loop back to the join form: the request page explains.
         self.assertNotIn("join=1", response.get("Location", ""))
         self.assertNotEqual(response.get("Location"), "/onboarding/slack/")

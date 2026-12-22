@@ -65,7 +65,7 @@ def _writes(ctx):
 
 JOIN = "/slack?join=1"
 VOUCH = reverse("slack-access:join-vouch")
-CHOOSER = "/community/slack/join/"
+CHOOSER = "/community/slack/join"
 RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
 CONSENT = {**RULES, "public_profile_consent": "on"}
 #: Measured when the request moved to the Join Slack form (AC revisions 4-5;

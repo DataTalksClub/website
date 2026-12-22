@@ -24,6 +24,7 @@ from core import tools_views as parquet_tools_views
 from core import views as core_views
 from core.jobs_ingress import run_job
 from core.mail_canary import mail_canary_health
+from core.page_routes import page_routes
 from courses import urls as course_urls
 from courses.mcp_catalog import mcp_catalog
 from courses.views import certificate_page as certificate_page_views
@@ -86,30 +87,12 @@ urlpatterns = [
         name="embedded_homework_answer",
     ),
     *public_catalog.urlpatterns,
-    path(
-        "community/slack",
-        public_views.permanent_public_redirect,
-        {"target": "/community/slack/"},
-        name="community-slack-slash-redirect",
-    ),
     # Anyone without a Slack request starts on the onboarding questionnaire;
     # the request page itself stays slack_access's (issue #670).
-    path("community/slack/", onboarding_views.slack_entry, name="community-slack-entry"),
-    path("community/slack/", include("slack_access.urls")),
+    *page_routes("community/slack", onboarding_views.slack_entry, name="community-slack-entry"),
+    path("", include("slack_access.urls")),
     path("onboarding/", include("onboarding.urls")),
-    path(
-        "academy",
-        public_views.permanent_public_redirect,
-        {"target": "/academy/"},
-        name="academy-slash-redirect",
-    ),
-    path(
-        "academy/faq",
-        public_views.permanent_public_redirect,
-        {"target": "/academy/faq/"},
-        name="academy-faq-slash-redirect",
-    ),
-    path("academy/", include("academy.urls")),
+    path("", include("academy.urls")),
     *(
         path(
             source_path.lstrip("/"),
@@ -118,12 +101,6 @@ urlpatterns = [
             name=f"phase1-301-{idx}",
         )
         for idx, (source_path, target_path) in enumerate(PHASE1_301_REDIRECTS, start=1)
-    ),
-    path(
-        "surveys",
-        public_views.permanent_public_redirect,
-        {"target": "/surveys/"},
-        name="surveys-slash-redirect",
     ),
     path(
         "surveys/2025-2026/ml-mlops",
@@ -137,7 +114,7 @@ urlpatterns = [
         {"target": "/courses"},
         name="surveys-2025-2026-ai-engineering-redirect",
     ),
-    path("surveys/", include("surveys.urls")),
+    path("", include("surveys.urls")),
     path("p/", include("partners.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
@@ -174,8 +151,8 @@ urlpatterns = [
     path("", core_views.home, name="home"),
     # Public page of a course certificate; the path mirrors the certificate file's address
     # (courses/certificate_pages.py), so every certificate ever issued has one.
-    path(
-        "certificates/<slug:course_slug>/<int:year>/<str:cert_id>/",
+    *page_routes(
+        "certificates/<slug:course_slug>/<int:year>/<str:cert_id>",
         certificate_page_views.certificate_page,
         name="course_certificate_page",
     ),
@@ -193,16 +170,10 @@ urlpatterns = [
         {"target": "/newsletter"},
         name="newsletter-html-redirect",
     ),
-    path(
-        "tools/mlops-maturity-scan/",
+    *page_routes(
+        "tools/mlops-maturity-scan",
         mlops_scan_views.mlops_maturity_scan,
         name="mlops-maturity-scan",
-    ),
-    path(
-        "tools/mlops-maturity-scan",
-        public_views.permanent_public_redirect,
-        {"target": "/tools/mlops-maturity-scan/"},
-        name="mlops-maturity-scan-slash-redirect",
     ),
     # The optional Weekly signup beside a course's printable download
     # (accounts.services.course_interest); the PDF itself is content's route.
@@ -225,8 +196,8 @@ urlpatterns = [
     ),
     # The Resources catalogue (accounts.services.downloads_catalog), 404 while
     # DOWNLOADS_CATALOG_ENABLED is off.
-    path("resources", downloads_index, name="resources"),
-    path("resources/<slug:slug>", download_detail, name="download_detail"),
+    *page_routes("resources", downloads_index, name="resources"),
+    *page_routes("resources/<slug:slug>", download_detail, name="download_detail"),
     path(
         "resources/<slug:slug>/providers",
         download_providers_fragment,
@@ -249,24 +220,12 @@ urlpatterns = [
         {"target": "/badge"},
         name="community-badge-slash-redirect",
     ),
-    path(
-        "tools/agent-evaluation-tool-finder/",
+    *page_routes(
+        "tools/agent-evaluation-tool-finder",
         agent_eval_finder.agent_eval_tool_finder,
         name="agent-eval-tool-finder",
     ),
-    path(
-        "tools/agent-evaluation-tool-finder",
-        public_views.permanent_public_redirect,
-        {"target": "/tools/agent-evaluation-tool-finder/"},
-        name="agent-eval-tool-finder-slash-redirect",
-    ),
-    path(
-        "tools/parquet-viewer",
-        public_views.permanent_public_redirect,
-        {"target": "/tools/parquet-viewer/"},
-        name="parquet-viewer-slash-redirect",
-    ),
-    path("tools/parquet-viewer/", parquet_tools_views.parquet_viewer, name="parquet-viewer"),
+    *page_routes("tools/parquet-viewer", parquet_tools_views.parquet_viewer, name="parquet-viewer"),
     path("about", core_views.tour, name="about"),
     path(
         "about/",
@@ -327,17 +286,17 @@ urlpatterns = [
         name="shared-course-asset",
     ),
     path("unified/", core_views.home, name="unified-home"),
-    path("docs/", review_views.docs_home, name="docs-home"),
-    path("docs", public_views.permanent_public_redirect, {"target": "/docs/"}),
+    path("docs", review_views.docs_home, name="docs-home"),
+    path("docs/", public_views.permanent_public_redirect, {"target": "/docs"}),
     path("docs/assets/<path:asset>", review_views.docs_asset, name="docs-asset"),
     path(
         "docs/courses/data-engineering-zoomcamp/resources/github/",
         public_views.permanent_public_redirect,
-        {"target": "/docs/courses/data-engineering-zoomcamp/resources/"},
+        {"target": "/docs/courses/data-engineering-zoomcamp/resources"},
     ),
     path("docs/<path:doc_path>", review_views.docs_page, name="docs-page"),
-    path("faq/", review_views.faq_home, name="faq-home"),
-    path("faq", public_views.permanent_public_redirect, {"target": "/faq/"}),
+    path("faq", review_views.faq_home, name="faq-home"),
+    path("faq/", public_views.permanent_public_redirect, {"target": "/faq"}),
     path("faq/json/courses.json", review_views.faq_courses_json, name="faq-courses-json"),
     path(
         "faq/json/<slug:course_slug>.json",
@@ -376,17 +335,17 @@ urlpatterns = [
     path(
         "slack/guidelines",
         public_views.permanent_public_redirect,
-        {"target": "/docs/general/guidelines/"},
+        {"target": "/docs/general/guidelines"},
     ),
     path(
         "slack/guidelines/",
         public_views.permanent_public_redirect,
-        {"target": "/docs/general/guidelines/"},
+        {"target": "/docs/general/guidelines"},
     ),
     path(
         "slack/guidelines.html",
         public_views.permanent_public_redirect,
-        {"target": "/docs/general/guidelines/"},
+        {"target": "/docs/general/guidelines"},
     ),
     # Relay renders these three paths into every message it sends, from its own
     # PUBLIC_BASE_URL. They are declared before the course aliases so a legacy

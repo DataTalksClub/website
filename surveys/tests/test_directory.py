@@ -56,7 +56,7 @@ class DirectoryTests(TestCase):
         make_survey("other-series", status="closed", series="partner-poll", public=True)
 
     def test_root_is_a_page_not_a_redirect(self):
-        page = self.client.get("/surveys/")
+        page = self.client.get("/surveys")
         self.assertEqual(page.status_code, 200)
         self.assertTemplateUsed(page, "surveys/directory.html")
 
@@ -105,15 +105,15 @@ class DirectoryTests(TestCase):
 
     def test_empty_directory_says_so(self):
         Survey.objects.filter(series=COMMUNITY_SERIES).update(status="draft")
-        self.assertContains(self.client.get("/surveys/"), "No survey is published yet.")
+        self.assertContains(self.client.get("/surveys"), "No survey is published yet.")
 
-    def test_unslashed_addresses_redirect_permanently(self):
-        response = self.client.get("/surveys")
+    def test_trailing_slash_addresses_redirect_permanently(self):
+        response = self.client.get("/surveys/")
         self.assertEqual(response.status_code, 301)
-        self.assertEqual(response["Location"], "/surveys/")
-        response = self.client.get("/surveys/community-survey-2099/results")
+        self.assertEqual(response["Location"], "/surveys")
+        response = self.client.get("/surveys/community-survey-2099/results/")
         self.assertEqual(response.status_code, 301)
-        self.assertEqual(response["Location"], "/surveys/community-survey-2099/results/")
+        self.assertEqual(response["Location"], "/surveys/community-survey-2099/results")
 
     def test_deep_legacy_survey_redirects_are_kept(self):
         for path in ("/surveys/2025-2026/ml-mlops", "/surveys/2025-2026/ai-engineering"):

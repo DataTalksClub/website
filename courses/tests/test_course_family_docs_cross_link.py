@@ -20,12 +20,12 @@ class FamilyGeneralDocsLinksTests(TestCase):
         links = family_general_docs_links()
         urls = [link["url"] for link in links]
 
-        self.assertIn("/docs/courses/zoomcamp-logistics/", urls)
+        self.assertIn("/docs/courses/zoomcamp-logistics", urls)
         self.assertIn(reverse("faq-home"), urls)
         # Curated pages the synthetic docs tree does not publish are dropped,
         # never dead links.
-        self.assertNotIn("/docs/courses/zoomcamp-logistics/homework/", urls)
-        self.assertNotIn("/docs/courses/zoomcamp-logistics/slack/", urls)
+        self.assertNotIn("/docs/courses/zoomcamp-logistics/homework", urls)
+        self.assertNotIn("/docs/courses/zoomcamp-logistics/slack", urls)
         for link in links:
             self.assertFalse(link["external"])
 
@@ -44,7 +44,7 @@ class FamilyDocsHubTests(TestCase):
             slug="ai-dev-tools-zoomcamp",
             title="AI Dev Tools Zoomcamp",
             outcome="Build and ship an AI-native application.",
-            docs_url="https://datatalks.club/docs/courses/ai-dev-tools-zoomcamp/",
+            docs_url="https://datatalks.club/docs/courses/ai-dev-tools-zoomcamp",
             github_repo_url="https://github.com/DataTalksClub/ai-dev-tools-zoomcamp",
         )
         make_cohort(self.family, 2026, project_count=1)
@@ -58,12 +58,12 @@ class FamilyDocsHubTests(TestCase):
         self.assertContains(response, "<h3>This course</h3>", html=True)
         self.assertNotContains(response, "Open course docs")
         # General group: the logistics guide home and the FAQ hub.
-        self.assertContains(response, 'href="/docs/courses/zoomcamp-logistics/"')
+        self.assertContains(response, 'href="/docs/courses/zoomcamp-logistics"')
         self.assertContains(response, f'href="{reverse("faq-home")}"')
         # Course group: the per-course FAQ home, the guide's setup page,
         # the front cohort's leaderboard and the repository.
         self.assertContains(response, f'href="{reverse("course_faq", args=[self.family.slug])}"')
-        self.assertContains(response, 'href="/docs/courses/ai-dev-tools-zoomcamp/getting-started/"')
+        self.assertContains(response, 'href="/docs/courses/ai-dev-tools-zoomcamp/getting-started"')
         self.assertContains(
             response,
             f'href="{reverse("cohort_leaderboard", args=[self.family.slug, "2026"])}"',
@@ -121,7 +121,7 @@ class FamilyDocsHubTests(TestCase):
         family = Course.objects.create(
             slug="stale-docs-course",
             title="Stale Docs Course",
-            docs_url="https://datatalks.club/docs/courses/does-not-exist/",
+            docs_url="https://datatalks.club/docs/courses/does-not-exist",
         )
         make_cohort(family, 2026, project_count=1)
 

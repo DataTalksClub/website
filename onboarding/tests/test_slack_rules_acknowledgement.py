@@ -13,8 +13,8 @@ from django.test import TestCase
 from slack_access.forms import RULES_DOCUMENT_PATHS, RULES_FIELD_NAMES
 from slack_access.models import Application, RulesAcknowledgement
 
-VOUCH_PAGE = "/community/slack/join/vouch/"
-CHOOSER = "/community/slack/join/"
+VOUCH_PAGE = "/community/slack/join/vouch"
+CHOOSER = "/community/slack/join"
 BIO = "Synthetic bio"
 CONSENT = {"public_profile_consent": "on"}
 RULES = dict.fromkeys(RULES_FIELD_NAMES, "on")

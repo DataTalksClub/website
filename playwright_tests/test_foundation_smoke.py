@@ -165,7 +165,7 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
     for final_path, alias_path, heading, self_links in (
         # The hub's own path appears once: the masthead link (the compact footer no
         # longer repeats the sections); FAQ deliberately left the primary navigation.
-        ("/docs/", "/docs", "DataTalks.Club Docs", 1),
+        ("/docs", "/docs", "DataTalks.Club Docs", 1),
         ("/faq/", "/faq", "Frequently Asked Questions", 0),
     ):
         alias = page.request.get(f"{origin}{alias_path}?{query}", max_redirects=0)
@@ -194,11 +194,11 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
         expect(page).to_have_url(f"{origin}{final_path}?{query}")
 
     docs_detail = page.goto(
-        f"{origin}/docs/courses/ai-dev-tools-zoomcamp/getting-started/",
+        f"{origin}/docs/courses/ai-dev-tools-zoomcamp/getting-started",
         wait_until="networkidle",
     )
     assert docs_detail is not None and docs_detail.status == 200
-    assert page.locator('a[href="/docs/"]').count() >= 1
+    assert page.locator('a[href="/docs"]').count() >= 1
     docs_asset_path = docs_assets()[0]["public_path"]
     docs_asset = page.request.get(f"{origin}{docs_asset_path}")
     assert docs_asset.status == 200
@@ -363,9 +363,9 @@ def test_all_public_hub_aliases_redirect_once_with_query(page: Page, live_server
         "/events/": "/events",
         "/courses.html": "/courses",
         "/courses/": "/courses",
-        "/slack/guidelines": "/docs/general/guidelines/",
-        "/slack/guidelines/": "/docs/general/guidelines/",
-        "/slack/guidelines.html": "/docs/general/guidelines/",
+        "/slack/guidelines": "/docs/general/guidelines",
+        "/slack/guidelines/": "/docs/general/guidelines",
+        "/slack/guidelines.html": "/docs/general/guidelines",
         "/tools": "/wiki",
         "/tools/": "/wiki",
         "/tools/modelstore.html": "/wiki",
@@ -407,14 +407,10 @@ def test_all_public_hub_aliases_redirect_once_with_query(page: Page, live_server
             max_redirects=0,
         )
         expected_target = (
-            "/events/past"
-            if source in {"/events.html", "/events/"} and query == "filter=past"
-            else target
+            "/events/past" if source == "/events.html" and query == "filter=past" else target
         )
         expected_query = (
-            ""
-            if source in {"/events.html", "/events/"} and expected_target == "/events/past"
-            else query
+            "" if source == "/events.html" and expected_target == "/events/past" else query
         )
         assert response.status == 301
         expected_location = (

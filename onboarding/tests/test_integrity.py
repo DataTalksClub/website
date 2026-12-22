@@ -36,7 +36,7 @@ class AnswerIntegrityTests(TestCase):
     def test_a_signed_out_post_to_a_method_page_writes_nothing(self):
         victim = _member("nobody")
         response = self.client.post(
-            "/community/slack/join/vouch/", {**ATTACKER, "email": victim.email}
+            "/community/slack/join/vouch", {**ATTACKER, "email": victim.email}
         )
         # The method pages are signed-in only, and the retired landing form
         # redirects to the chooser: either way nothing is written.
@@ -72,7 +72,7 @@ class AnswerIntegrityTests(TestCase):
         LearnerProfile.objects.filter(user=member).update(about_me="Old bio")
         self.client.force_login(member)
         self.client.post(
-            "/community/slack/join/vouch/",
+            "/community/slack/join/vouch",
             {
                 **PROFILE,
                 "public_profile_consent": "on",

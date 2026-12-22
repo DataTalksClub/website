@@ -136,7 +136,7 @@ slug ascending as deterministic tie-breakers; genuine gaps and duplicates are pr
 `/podcast` path is a moving latest-season representation selected from the maximum validated numeric
 season, never a hard-coded season.
 
-The season lives in the path: an existing older season is `/podcast/sNN/`
+The season lives in the path: an existing older season is `/podcast/sNN`
 (`content.podcast_routes.podcast_season_canonical_path`), and the query string selects nothing --
 any query on `/podcast` serves the clean latest-season page. The paragraphs below that describe a
 `?season=N` selector are historical (#196); the path replaced it. An older season page is an exact
@@ -144,9 +144,10 @@ self-canonical, the title
 `DataTalks.Club Podcast — Season N — DataTalks.Club`, and sequence relations in descending catalogue
 order: `prev` targets the adjacent newer actual season and `next` targets the adjacent older actual
 season. Relations and navigation skip gaps in the actual inventory. A relation or control for the
-latest season uses clean `/podcast`; all older controls use their `/podcast/sNN/` path. The latest
-season's own `/podcast/sNN/` renders with the clean `/podcast` canonical, and a non-canonical
-spelling (`/podcast/s018/`) or an absent season returns `404`.
+latest season uses clean `/podcast`; all older controls use their `/podcast/sNN` path. The latest
+season's own `/podcast/sNN` renders with the clean `/podcast` canonical. The trailing-slash form
+redirects to the address without a slash. An unpadded or overpadded spelling such as
+`/podcast/s018`, or an absent season, returns `404`.
 
 An explicit query for the current latest season returns `200` but uses the clean canonical and
 latest-season title, and no internal link emits that query. Season controls list every actual season

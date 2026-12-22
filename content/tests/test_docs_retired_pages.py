@@ -13,26 +13,26 @@ from django.test import SimpleTestCase
 from content.legacy_redirects import DOCS_RETIRED_PAGES, docs_retired_target
 
 RETIRED = {
-    "/docs/courses/course-management-platform/": "/docs/courses/zoomcamp-logistics/",
+    "/docs/courses/course-management-platform/": "/docs/courses/zoomcamp-logistics",
     "/docs/courses/course-management-platform/homework/": (
-        "/docs/courses/zoomcamp-logistics/homework/#how-to-submit"
+        "/docs/courses/zoomcamp-logistics/homework#how-to-submit"
     ),
     "/docs/courses/course-management-platform/projects/": (
-        "/docs/courses/zoomcamp-logistics/project/#how-to-submit"
+        "/docs/courses/zoomcamp-logistics/project#how-to-submit"
     ),
     "/docs/courses/course-management-platform/peer-review/": (
-        "/docs/courses/zoomcamp-logistics/peer-review/#how-to-review"
+        "/docs/courses/zoomcamp-logistics/peer-review#how-to-review"
     ),
     "/docs/courses/course-management-platform/leaderboard/": (
-        "/docs/courses/zoomcamp-logistics/leaderboard/#where-to-find-it"
+        "/docs/courses/zoomcamp-logistics/leaderboard#where-to-find-it"
     ),
     "/docs/courses/course-management-platform/dashboard/": (
-        "/docs/courses/zoomcamp-logistics/leaderboard/#cohort-dashboard"
+        "/docs/courses/zoomcamp-logistics/leaderboard#cohort-dashboard"
     ),
     "/docs/courses/course-management-platform/learning-in-public/": (
-        "/docs/courses/zoomcamp-logistics/learning-in-public/"
+        "/docs/courses/zoomcamp-logistics/learning-in-public"
     ),
-    "/docs/courses/course-management-platform/contributing/": ("/docs/courses/zoomcamp-logistics/"),
+    "/docs/courses/course-management-platform/contributing/": ("/docs/courses/zoomcamp-logistics"),
 }
 
 

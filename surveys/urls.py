@@ -1,30 +1,39 @@
 from django.urls import path
 
+from core.page_routes import page_routes
+
 from . import views
 
 app_name = "surveys"
 urlpatterns = [
-    path("", views.directory, name="directory"),
-    path("<slug:slug>/", views.take, name="take"),
-    path("<slug:slug>/results/", views.results, name="results"),
-    path("<slug:slug>/results", views.results_slash_redirect, name="results-slash-redirect"),
-    path("<slug:slug>/edit/<str:token>/", views.edit, name="edit"),
-    path(
-        "<slug:slug>/edit/account/<uuid:share_id>/",
+    *page_routes("surveys", views.directory, name="directory"),
+    *page_routes("surveys/<slug:slug>", views.take, name="take"),
+    *page_routes("surveys/<slug:slug>/results", views.results, name="results"),
+    *page_routes("surveys/<slug:slug>/edit/<str:token>", views.edit, name="edit"),
+    *page_routes(
+        "surveys/<slug:slug>/edit/account/<uuid:share_id>",
         views.edit_account_response,
         name="edit-account-response",
     ),
-    path("<slug:slug>/thanks/", views.thanks, name="thanks"),
-    path("<slug:slug>/certificate-request/", views.request_certificate, name="request-certificate"),
-    path("<slug:slug>/thanks/<uuid:share_id>/", views.continue_response, name="continue"),
-    path("<slug:slug>/confirm/<str:token>/", views.confirm, name="confirm"),
-    path("<slug:slug>/certificate/<str:token>/", views.certificate, name="certificate"),
+    *page_routes("surveys/<slug:slug>/thanks", views.thanks, name="thanks"),
     path(
-        "<slug:slug>/certificate/<str:token>/preview.png",
+        "surveys/<slug:slug>/certificate-request/",
+        views.request_certificate,
+        name="request-certificate",
+    ),
+    *page_routes(
+        "surveys/<slug:slug>/thanks/<uuid:share_id>", views.continue_response, name="continue"
+    ),
+    *page_routes("surveys/<slug:slug>/confirm/<str:token>", views.confirm, name="confirm"),
+    *page_routes(
+        "surveys/<slug:slug>/certificate/<str:token>", views.certificate, name="certificate"
+    ),
+    path(
+        "surveys/<slug:slug>/certificate/<str:token>/preview.png",
         views.certificate,
         {"preview": True},
         name="certificate-preview",
     ),
-    path("<slug:slug>/tree/<uuid:share_id>/", views.tree_page, name="tree"),
-    path("<slug:slug>/tree/<uuid:share_id>/<str:kind>/", views.tree_file, name="tree-file"),
+    *page_routes("surveys/<slug:slug>/tree/<uuid:share_id>", views.tree_page, name="tree"),
+    path("surveys/<slug:slug>/tree/<uuid:share_id>/<str:kind>/", views.tree_file, name="tree-file"),
 ]

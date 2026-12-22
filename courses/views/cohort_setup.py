@@ -88,7 +88,7 @@ def slack_join_url() -> str:
     """The Slack join method chooser: the vouch page opens the request
     (#670); staff approval, then the invite."""
 
-    return "/community/slack/join/"
+    return "/community/slack/join"
 
 
 @dataclass(frozen=True)

@@ -79,15 +79,15 @@ class DocsReadModelTests(TestCase):
         self.assertEqual(page["parent_path"], "/docs/courses/ai-dev-tools-zoomcamp/")
 
     def test_docs_home_and_detail_emit_source_content_and_canonicals(self) -> None:
-        home = self.client.get("/docs/")
+        home = self.client.get("/docs")
         self.assertEqual(home.status_code, 200)
         self.assertNotIn("Location", home.headers)
-        self.assertContains(home, '<link rel="canonical" href="https://datatalks.club/docs/">')
-        self.assertContains(home, '<meta property="og:url" content="https://datatalks.club/docs/">')
+        self.assertContains(home, '<link rel="canonical" href="https://datatalks.club/docs">')
+        self.assertContains(home, '<meta property="og:url" content="https://datatalks.club/docs">')
         self.assertContains(home, "DataTalks.Club Docs")
         self.assertContains(home, "/docs/courses/")
 
-        detail_path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        detail_path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
         detail = self.client.get(detail_path)
         self.assertEqual(detail.status_code, 200)
         self.assertContains(
@@ -97,7 +97,7 @@ class DocsReadModelTests(TestCase):
         self.assertContains(detail, "For the cross-course onboarding")
         self.assertContains(detail, 'id="getting-started"')
         self.assertContains(detail, 'id="star-the-github-repository"')
-        self.assertContains(detail, 'href="/docs/courses/zoomcamp-logistics/joining/"')
+        self.assertContains(detail, 'href="/docs/courses/zoomcamp-logistics/joining"')
         self.assertNotContains(detail, "3f23e006ffdaa498bbc69697408853b6f5eb37dc")
         self.assertNotContains(detail, "Search documentation on GitHub")
 
@@ -110,7 +110,7 @@ class DocsReadModelTests(TestCase):
         from core.navigation import _NAVIGATION_CACHE
         from core.site_settings import _ANNOUNCEMENT_CACHE
 
-        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
         self.assertEqual(self.client.get(path).status_code, 200)
         for cache in (_DOCS_STAMP_CACHE, _NAVIGATION_CACHE, _ANNOUNCEMENT_CACHE):
             cache.clear()
@@ -132,7 +132,7 @@ class DocsReadModelTests(TestCase):
         from content.templatetags.docs_fragments import _FRAGMENTS
         from core.page_cache import KNOWLEDGE_BASE_FAMILY, invalidate_anonymous_page_cache
 
-        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
         user = get_user_model().objects.create_user(
             username="docs-reader", email="docs-reader@example.invalid"
         )
@@ -146,7 +146,7 @@ class DocsReadModelTests(TestCase):
             self.client.force_login(user)
             with patch.object(_FRAGMENTS, "set", wraps=_FRAGMENTS.set) as write_fragment:
                 signed_in = self.client.get(path)
-            read.assert_called_once_with(path)
+            read.assert_called_once_with(f"{path}/")
             write_fragment.assert_not_called()
             invalidate_anonymous_page_cache(family=KNOWLEDGE_BASE_FAMILY)
             self.assertContains(self.client.get(path), 'id="getting-started"')
@@ -190,8 +190,8 @@ class DocsReadModelTests(TestCase):
         self.assertIn("AI Dev Tools Zoomcamp", aidt_title)
         self.assertIn("Machine Learning Zoomcamp", ml_title)
 
-        aidt_response = self.client.get("/docs/courses/ai-dev-tools-zoomcamp/getting-started/")
-        ml_response = self.client.get("/docs/courses/ml-zoomcamp/getting-started/")
+        aidt_response = self.client.get("/docs/courses/ai-dev-tools-zoomcamp/getting-started")
+        ml_response = self.client.get("/docs/courses/ml-zoomcamp/getting-started")
         self.assertContains(aidt_response, html_escape(aidt_title))
         self.assertContains(ml_response, html_escape(ml_title))
 
@@ -240,7 +240,7 @@ class DocsReadModelTests(TestCase):
         rendered = stored_html(general)
         _heading_id, rendered_body = docs_body_without_primary_heading(rendered)
         expected = docs_meta_description(general, rendered_body)
-        response = self.client.get(general["public_path"])
+        response = self.client.get(str(general["public_path"]).rstrip("/"))
         self.assertContains(
             response,
             f'<meta name="description" content="{html_escape(expected)}">',
@@ -337,7 +337,7 @@ class DocsReadModelTests(TestCase):
         ).delete()
         _clear_docs_caches()
 
-        response = self.client.get(DOCS_ROOT_PATH)
+        response = self.client.get(DOCS_ROOT_PATH.rstrip("/"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "DataTalks.Club Docs")
         self.assertContains(response, "No documentation sections are available yet.")
@@ -364,14 +364,14 @@ class DocsReadModelTests(TestCase):
                     if item is last
                     else tree.documents[tree.documents.index(item) + 1].public_path,
                 )
-                response = self.client.get(item.public_path)
+                response = self.client.get(item.public_path.rstrip("/"))
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.context["docs_parent"], docs_parent(page))
                 self.assertEqual(response.context["docs_previous"], previous)
                 self.assertEqual(response.context["docs_next"], following)
 
     def test_detail_marks_current_once_in_the_rail_and_not_in_the_trail(self) -> None:
-        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
         response = self.client.get(path)
         html = response.content.decode("utf-8").split("</head>", 1)[1]
         breadcrumb = html.split('aria-label="Breadcrumb"', 1)[1].split("</nav>", 1)[0]
@@ -386,7 +386,7 @@ class DocsReadModelTests(TestCase):
             page = docs_page(path)
             if page is None:
                 self.fail(f"published Docs page is missing: {path}")
-            response = self.client.get(path)
+            response = self.client.get(path.rstrip("/"))
             self.assertNotContains(response, "Search documentation on GitHub")
             self.assertNotContains(response, DOCS_SOURCE_REVISION)
 
@@ -412,7 +412,7 @@ class DocsReadModelTests(TestCase):
         self.assertIn("Setup, basic Python", curriculum.items[0].details_html)
         self.assertIn('id="learning-philosophy"', curriculum.remainder_html)
 
-        response = self.client.get(str((page or {})["public_path"]))
+        response = self.client.get(str((page or {})["public_path"]).rstrip("/"))
         self.assertContains(
             response,
             'href="https://github.com/DataTalksClub/machine-learning-zoomcamp/tree/main/01-intro"',
@@ -460,18 +460,18 @@ class DocsReadModelTests(TestCase):
         )
 
     def test_route_alias_unknown_search_and_query_behavior_remain_bounded(self) -> None:
-        alias = self.client.get("/docs", query_params={"source": "test"})
+        alias = self.client.get("/docs/", query_params={"source": "test"})
         self.assertEqual(alias.status_code, 301)
-        self.assertEqual(alias.headers["Location"], "/docs/?source=test")
+        self.assertEqual(alias.headers["Location"], "/docs?source=test")
         self.assertEqual(self.client.get("/docs/search").status_code, 404)
         self.assertEqual(self.client.get("/docs/not-a-projected-page/").status_code, 404)
-        queried = self.client.get(DOCS_ROOT_PATH, query_params={"q": "unchanged"})
+        queried = self.client.get("/docs", query_params={"q": "unchanged"})
         self.assertEqual(queried.status_code, 200)
-        self.assertContains(queried, '<link rel="canonical" href="https://datatalks.club/docs/">')
+        self.assertContains(queried, '<link rel="canonical" href="https://datatalks.club/docs">')
 
-    def test_every_projected_page_is_a_trailing_slash_public_page(self) -> None:
+    def test_every_projected_page_is_a_no_slash_public_page(self) -> None:
         for page in docs_pages():
-            public_path = page["public_path"]
+            public_path = str(page["public_path"]).rstrip("/")
             with self.subTest(public_path=public_path):
                 response = self.client.get(public_path)
                 self.assertEqual(response.status_code, 200)

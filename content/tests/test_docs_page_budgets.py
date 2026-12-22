@@ -55,17 +55,17 @@ def _corpus_scans(ctx: CaptureQueriesContext) -> list[str]:
 class DocsPageBudgetTests(TestCase):
     def _leaf_path(self) -> str:
         tree = docs_navigation_tree()
-        return tree.documents[len(tree.documents) // 2].public_path
+        return tree.documents[len(tree.documents) // 2].public_path.rstrip("/")
 
     def test_cold_home_scans_the_corpus_once(self) -> None:
         _clear_docs_caches()
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.get("/docs/")
+            response = self.client.get("/docs")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             len(_corpus_scans(ctx)),
             1,
-            f"cold /docs/ scanned the corpus {len(_corpus_scans(ctx))}x",
+            f"cold /docs scanned the corpus {len(_corpus_scans(ctx))}x",
         )
 
     def test_cold_detail_scans_the_corpus_once(self) -> None:
@@ -84,7 +84,7 @@ class DocsPageBudgetTests(TestCase):
         # search corpus): the request-memoized scan must serve both.
         _clear_docs_caches()
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.get("/docs/", query_params={"q": "certificate"})
+            response = self.client.get("/docs", query_params={"q": "certificate"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             len(_corpus_scans(ctx)),
@@ -95,11 +95,11 @@ class DocsPageBudgetTests(TestCase):
     def test_warm_home_and_detail_stay_within_tight_budgets(self) -> None:
         leaf = self._leaf_path()
         _clear_docs_caches()
-        self.assertEqual(self.client.get("/docs/").status_code, 200)
+        self.assertEqual(self.client.get("/docs").status_code, 200)
         with CaptureQueriesContext(connection) as ctx:
-            self.assertEqual(self.client.get("/docs/").status_code, 200)
+            self.assertEqual(self.client.get("/docs").status_code, 200)
         self.assertLessEqual(
-            len(ctx), 2, f"warm /docs/ spent {len(ctx)}: {[q['sql'][:120] for q in ctx]}"
+            len(ctx), 2, f"warm /docs spent {len(ctx)}: {[q['sql'][:120] for q in ctx]}"
         )
         self.assertEqual(self.client.get(leaf).status_code, 200)
         with CaptureQueriesContext(connection) as ctx:
@@ -116,19 +116,19 @@ class DocsPageBudgetTests(TestCase):
         )
         self.client.force_login(member)
         _clear_docs_caches()
-        self.assertEqual(self.client.get("/docs/").status_code, 200)
+        self.assertEqual(self.client.get("/docs").status_code, 200)
         self.assertEqual(self.client.get(leaf).status_code, 200)
         with CaptureQueriesContext(connection) as ctx:
-            self.assertEqual(self.client.get("/docs/").status_code, 200)
+            self.assertEqual(self.client.get("/docs").status_code, 200)
         # Session + account reads ride along; the docs work itself adds none.
-        self.assertLessEqual(len(ctx), 4, f"signed-in warm /docs/ spent {len(ctx)}")
+        self.assertLessEqual(len(ctx), 4, f"signed-in warm /docs spent {len(ctx)}")
         with CaptureQueriesContext(connection) as ctx:
             self.assertEqual(self.client.get(leaf).status_code, 200)
         self.assertLessEqual(len(ctx), 4, f"signed-in warm detail spent {len(ctx)}")
 
     def test_warm_hub_skips_the_catalogue_and_the_rebuild(self) -> None:
         _clear_docs_caches()
-        self.assertEqual(self.client.get("/docs/").status_code, 200)
+        self.assertEqual(self.client.get("/docs").status_code, 200)
         with (
             mock.patch(
                 "core.home_content.course_catalog",
@@ -138,7 +138,7 @@ class DocsPageBudgetTests(TestCase):
                 docs_presentation, "_build_hub", wraps=docs_presentation._build_hub
             ) as spy_hub,
         ):
-            self.assertEqual(self.client.get("/docs/").status_code, 200)
+            self.assertEqual(self.client.get("/docs").status_code, 200)
         self.assertEqual(spy_catalog.call_count, 0)
         self.assertEqual(spy_hub.call_count, 0)
 

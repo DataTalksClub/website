@@ -587,12 +587,3 @@ def redeem(request, token):
     # once it has replayed it. A plain GET never wrote, so this is inert.
     with caught_up_replica_reads():
         return render(request, "slack_access/redeem.html", {"error": error}, status=status)
-
-
-def slash_redirect(request, name):
-    """A join page's slashless twin: the same page with its trailing slash."""
-
-    target = reverse(name)
-    if request.META.get("QUERY_STRING"):
-        target = f"{target}?{request.META['QUERY_STRING']}"
-    return HttpResponseRedirect(target, status=301)

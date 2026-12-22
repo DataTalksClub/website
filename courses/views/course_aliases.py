@@ -533,12 +533,12 @@ def _legacy_redirect(request: HttpRequest, target: str) -> HttpResponse:
 def _page_behind_courses_prefix(path: str) -> str | None:
     """``/courses`` + ``path`` in the slash spelling a real page answers to, else ``None``.
 
-    ``path`` is tried as received first, then with the trailing slash flipped, because the
-    adopted URLconf mixes both (``leaderboard`` has none, ``register/<campaign>/`` has one).
+    Try the canonical page spelling first, then the slashed operational routes
+    such as ``register/<campaign>/``.
     """
 
     stripped = path.rstrip("/")
-    for candidate in (f"/courses/{path}", f"/courses/{stripped}", f"/courses/{stripped}/"):
+    for candidate in (f"/courses/{stripped}", f"/courses/{stripped}/"):
         try:
             match = resolve(candidate)
         except Resolver404:

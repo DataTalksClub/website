@@ -216,7 +216,7 @@ class ProfileResumeTests(JoinCodeBase):
         response = self.client.get(URL)
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse("account_welcome"), response["Location"])
-        self.assertIn("next=%2Fcommunity%2Fslack%2Fjoin%2Fcode%2F", response["Location"])
+        self.assertIn("next=%2Fcommunity%2Fslack%2Fjoin%2Fcode", response["Location"])
         self.assertEqual(Application.objects.count(), 0)
         self.assertEqual(self.deliveries().count(), 0)
 

@@ -44,7 +44,7 @@ VERIFICATION_SENT_SESSION_KEY = "dtc_verification_sent"
 RESEND_COOLDOWN_SECONDS = 60
 RESEND_MAX_ATTEMPTS = 5
 RESEND_WINDOW_SECONDS = 3600
-EMAIL_VERIFICATION_DOCS_URL = "/docs/general/email-verification/"
+EMAIL_VERIFICATION_DOCS_URL = "/docs/general/email-verification"
 
 
 def remember_verification_sent(

@@ -1,3 +1,4 @@
+{% load seo %}
 {% comment %}
   One chapter's rows on the docs hub: the page's name in the left column, and
   beside it either the pages it holds or, for a single page, its one-line
@@ -8,7 +9,7 @@
     <article class="list-row docs-index-row">
       <div>
         <h3>
-          <a href="{{ row.public_path }}">{{ row.title }}</a>
+          <a href="{{ row.public_path|page_path }}">{{ row.title }}</a>
         </h3>
         {% if row.pages %}
           <span class="mono-note">{{ row.page_count }} page{{ row.page_count|pluralize }}</span>

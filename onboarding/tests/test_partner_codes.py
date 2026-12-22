@@ -18,7 +18,7 @@ from slack_access.models import Application
 
 from .test_engine import _address, _last_token, _member
 
-VOUCH = "/community/slack/join/vouch/"
+VOUCH = "/community/slack/join/vouch"
 RULES = {"rules_guidelines": "on", "rules_asking": "on", "rules_promotion": "on"}
 CONSENT = {"public_profile_consent": "on"}
 
@@ -27,7 +27,7 @@ def _code(**overrides) -> PartnerCode:
     values = {
         "partner_name": "Synthetic Partner",
         "code": "SYNTH-ONB",
-        "destination": "/community/slack/",
+        "destination": "/community/slack",
         "expires_at": timezone.now() + timedelta(days=30),
     }
     values.update(overrides)
@@ -49,8 +49,8 @@ class PartnerCodeOnboardingTests(TestCase):
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
         _code()
-        redirect = self.client.get("/community/slack/?partner=SYNTH-ONB")
-        self.assertEqual(urlsplit(redirect["Location"]).path, "/community/slack/join/")
+        redirect = self.client.get("/community/slack?partner=SYNTH-ONB")
+        self.assertEqual(urlsplit(redirect["Location"]).path, "/community/slack/join")
         self.assertEqual(parse_qs(urlsplit(redirect["Location"]).query), {"partner": ["SYNTH-ONB"]})
         self.client.force_login(_member("viewer", bio=True))
         page = self.client.get(f"{VOUCH}?partner=SYNTH-ONB")

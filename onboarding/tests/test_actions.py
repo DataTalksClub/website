@@ -107,7 +107,7 @@ def _slack_join(client: Client, email: str, **extra: str) -> Any:
     LearnerProfile.objects.get_or_create(user=user, defaults={"about_me": "A synthetic bio"})
     client.force_login(user)
     return client.post(
-        "/community/slack/join/vouch/",
+        "/community/slack/join/vouch",
         {
             "public_profile_consent": "on",
             "rules_guidelines": "on",
@@ -170,7 +170,7 @@ class EventOnEngineTests(RegistrantMailTestCase):
         confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
         # The one follow-up: the Zoom link, the Slack button and the ICS invite.
         self.assertIn("join_url", confirmed.context_data)
-        self.assertTrue(confirmed.context_data["slack_url"].endswith("/community/slack/join/"))
+        self.assertTrue(confirmed.context_data["slack_url"].endswith("/community/slack/join"))
         calendar = confirmed.transport_options.get("calendar_alternative")
         self.assertIsNotNone(calendar)
         assert calendar is not None
@@ -507,7 +507,7 @@ class CourseOnEngineTests(TestCase):
         self.assertTrue(account.newsletter_subscribed)
         self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, COURSE_REGISTERED]))
         registered = EmailDelivery.objects.get(purpose=COURSE_REGISTERED)
-        self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/join/"))
+        self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/join"))
         section = self.client.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
 

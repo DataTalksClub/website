@@ -194,7 +194,7 @@ class OverviewDocumentTests(SimpleTestCase):
                     self.shared["syllabus_pdf"]["funding"][lang],
                     self.shared["syllabus_pdf"]["weeks_heading"][lang],
                     self.shared["syllabus_pdf"]["teacher"][lang],
-                    "https://datatalks.club/academy/ai-engineering/",
+                    "https://datatalks.club/academy/ai-engineering",
                 ):
                     self.assertIn(text, drawn)
                 tables = [block for block in blocks if isinstance(block, Table)]
@@ -264,7 +264,7 @@ class SyllabusDocumentTests(SimpleTestCase):
             self.shared["syllabus_pdf"]["funding"]["en"],
             held["syllabus"][0]["title"]["en"],
             held["syllabus"][0]["modules"][0]["produce"]["en"],
-            "https://datatalks.club/academy/ai-engineering/",
+            "https://datatalks.club/academy/ai-engineering",
         ):
             self.assertIn(text, drawn)
 
@@ -304,7 +304,7 @@ class SyllabusDocumentTests(SimpleTestCase):
             line,
             "Synthetic footer 28 November 2026 "
             + self.record["checksum"][:8]
-            + " https://datatalks.club/academy/ai-engineering/",
+            + " https://datatalks.club/academy/ai-engineering",
         )
         self.assertIn("28. November 2026", documents.standing(self.record, self.shared, "de"))
 
@@ -491,7 +491,7 @@ class SuppliedFileTests(TestCase):
         self.assertTrue(german.content.startswith(b"%PDF"))
         self.assertNotEqual(german.content, self.FILE)
         # No page names the file, and the public overview is still drawn.
-        body = self.client.get("/academy/ai-engineering/").content.decode()
+        body = self.client.get("/academy/ai-engineering").content.decode()
         self.assertNotIn("ai-engineering-syllabus-en.pdf", body)
         self.assertNotEqual(
             self.client.get("/academy/ai-engineering/overview.pdf").content, self.FILE
@@ -517,7 +517,7 @@ class DownloadLinkTests(TestCase):
         label = self.shared["downloads"]["overview"]["label"]["en"]
         for slug in PROGRAMS:
             with self.subTest(program=slug):
-                body = self.client.get(f"/academy/{slug}/").content.decode()
+                body = self.client.get(f"/academy/{slug}").content.decode()
                 self.assertEqual(body.count(f">{label}<"), 1)
                 self.assertIn(f'href="/academy/{slug}/overview.pdf"', body)
                 self.assertIn(
@@ -553,14 +553,14 @@ class DownloadLinkTests(TestCase):
                     form.index('name="work_situation"'),
                 )
                 self.assertIn(self.shared["downloads"]["syllabus_form"]["en"]["button"], form)
-                self.assertIn('href="/academy/privacy/"', form)
+                self.assertIn('href="/academy/privacy"', form)
                 self.assertIn(self.shared["downloads"]["syllabus_form"]["en"]["micro"], form)
                 # The page's copy names the backend only for the confirm link.
                 self.assertEqual(body.count("data-academy-syllabus"), 1)
 
     def test_the_german_guide_offers_both_programs_ai_engineering_first(self) -> None:
         copy = self.shared["downloads"]["syllabus_form"]["de"]
-        body = self.client.get("/academy/bildungsgutschein/").content.decode()
+        body = self.client.get("/academy/bildungsgutschein").content.decode()
         self.assertEqual(body.count("Synthetischer Überblick (PDF)"), 2)
         self.assertLess(
             body.index('href="/academy/ai-engineering/overview-de.pdf"'),
@@ -587,7 +587,7 @@ class DownloadLinkTests(TestCase):
         pages["bildungsgutschein"][0]["lang"] = "en"
         _clear_academy()
         fixture.publish(fixture.academy_tree(pages=pages))
-        body = self.client.get("/academy/bildungsgutschein/").content.decode()
+        body = self.client.get("/academy/bildungsgutschein").content.decode()
         self.assertEqual(body.count("data-academy-syllabus"), 2)
         self.assertEqual(body.count("Synthetic overview (PDF)"), 2)
         self.assertNotIn("Synthetischer Überblick (PDF)", body)
@@ -601,7 +601,7 @@ class DownloadLinkTests(TestCase):
             fixture.publish(fixture.academy_tree(pages=pages))
 
     def test_structured_data_names_the_overviews_and_no_syllabus(self) -> None:
-        body = self.client.get("/academy/ai-engineering/").content.decode()
+        body = self.client.get("/academy/ai-engineering").content.decode()
         held = "\n".join(re.findall(r'application/ld\+json">(.*?)</script>', body, re.S))
         self.assertIn('"associatedMedia":[', held)
         self.assertIn("https://datatalks.club/academy/ai-engineering/overview-de.pdf", held)

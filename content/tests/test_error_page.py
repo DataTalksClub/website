@@ -176,8 +176,6 @@ class MissingPageTests(TestCase):
 
     def test_legacy_unmatched_paths_301_to_canonical_destinations(self) -> None:
         expected = {
-            "/academy": "/academy/",
-            "/academy/faq": "/academy/faq/",
             "/blog.html": "/blog",
             "/llm-zoomcamp.html": "/courses/llm-zoomcamp",
             "/de-zoomcamp.html": "/courses/de-zoomcamp",
@@ -186,7 +184,6 @@ class MissingPageTests(TestCase):
             "/feed": "/feed.xml",
             "/sitemap_index.xml": "/sitemap.xml",
             "/joinslack": "/slack",
-            "/community/slack": "/community/slack/",
             "/surveys/2025-2026/ai-engineering": "/courses",
             "/register/de-zoomcamp": "/courses/register/de-zoomcamp/",
         }

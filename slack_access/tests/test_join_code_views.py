@@ -55,7 +55,7 @@ class PageTests(JoinCodeBase):
         self.assertContains(response, 'name="code"')
         self.assertContains(response, 'value="DTCLIVE26"')
         self.assertContains(response, "Continue")
-        self.assertContains(response, 'href="/community/slack/join/"')
+        self.assertContains(response, 'href="/community/slack/join"')
         self.assertContains(response, "Choose another way to join")
         for name in RULES_FIELDS:
             with self.subTest(rules=name):
@@ -228,7 +228,7 @@ class SubmitTests(JoinCodeBase):
         response = self.post()
         self.assertRefused(response, "Confirm your email address")
         self.assertContains(response, "verify=account", status_code=403)
-        self.assertContains(response, "next=%2Fcommunity%2Fslack%2Fjoin%2Fcode%2F", status_code=403)
+        self.assertContains(response, "next=%2Fcommunity%2Fslack%2Fjoin%2Fcode", status_code=403)
         # The intent survives for the account, and the session keeps the
         # resume: confirming the address (any browser) completes the join.
         intent = join_code_pending.carried(self.client)
@@ -281,8 +281,8 @@ class AnonymousTests(JoinCodeBase):
         self.assertContains(page, "Sign in")
         self.assertContains(page, "data-join-code-signup")
         self.assertContains(page, "data-join-code-signin")
-        self.assertContains(page, "/accounts/signup/?next=%2Fcommunity%2Fslack%2Fjoin%2Fcode%2F")
-        self.assertContains(page, "/accounts/login/?next=%2Fcommunity%2Fslack%2Fjoin%2Fcode%2F")
+        self.assertContains(page, "/accounts/signup/?next=%2Fcommunity%2Fslack%2Fjoin%2Fcode")
+        self.assertContains(page, "/accounts/login/?next=%2Fcommunity%2Fslack%2Fjoin%2Fcode")
         self.assertNotContains(page, "<form")
         self.assertNotContains(page, 'name="code"')
         self.assertNotContains(page, CODE)
@@ -419,7 +419,7 @@ class ResumeTests(JoinCodeBase):
         response = self.client.post(URL, {"resume": "1"})
         self.assertEqual(response.status_code, 302)
         self.assertIn("verify=account", response["Location"])
-        self.assertIn("next=%2Fcommunity%2Fslack%2Fjoin%2Fcode%2F", response["Location"])
+        self.assertIn("next=%2Fcommunity%2Fslack%2Fjoin%2Fcode", response["Location"])
         row = SlackPendingCodeJoin.objects.get(user=user)
         self.assertEqual(row.digest, self.code_row.digest)
         self.assertTrue(row.rules_accepted)

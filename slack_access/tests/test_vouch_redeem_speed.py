@@ -614,7 +614,7 @@ class RequestPageStandbyTests(TransactionTestCase):
     def test_without_a_request_or_signup_the_page_still_leads_to_the_join_form(self):
         response, _routed = self._get(_person("rp-stranger"))
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/community/slack/join/")
+        self.assertEqual(response["Location"], "/community/slack/join")
 
     def test_request_row_rides_the_caught_up_standby_after_a_write(self):
         """A GET that already wrote reads its request row from the caught-up standby."""

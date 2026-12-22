@@ -167,7 +167,7 @@ def _public_rendered_states(
     docs = next(
         page
         for page in docs_pages()
-        if page["public_path"] == "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        if page["public_path"] == "/docs/courses/ai-dev-tools-zoomcamp/getting-started"
     )
 
     return (
@@ -374,7 +374,7 @@ def accessibility_environment() -> AccessibilityEnvironment:
         "events": Surface("/events"),
         "courses": Surface("/courses"),
         "wiki": Surface("/wiki"),
-        "docs": Surface("/docs/"),
+        "docs": Surface("/docs"),
         "faq": Surface("/faq/"),
         "slack": Surface("/slack"),
         "article": Surface(article["public_path"]),
@@ -384,7 +384,7 @@ def accessibility_environment() -> AccessibilityEnvironment:
         "person": Surface(person_path),
         "course": Surface(public_course["public_path"]),
         "wiki-detail": Surface(wiki["public_path"]),
-        "docs-detail": Surface("/docs/courses/ai-dev-tools-zoomcamp/getting-started/"),
+        "docs-detail": Surface("/docs/courses/ai-dev-tools-zoomcamp/getting-started"),
         "faq-anchor": Surface(faq["permalink"]),
         "wiki-results": Surface("/wiki?q=machine+learning"),
         "wiki-zero": Surface("/wiki?q=no-such-public-topic"),

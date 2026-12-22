@@ -111,9 +111,9 @@ def confirm(request: HttpRequest) -> HttpResponse:
     body = {"ok": outcome.ok, "state": outcome.state, "kind": outcome.kind}
     if outcome.kind == "recording":
         # The confirmation page sends the reader back where the request came from.
-        body["back"] = f"{ACADEMY_ROOT}sessions/"
+        body["back"] = f"{ACADEMY_ROOT}sessions"
     elif outcome.program:
-        body["back"] = f"{ACADEMY_ROOT}{outcome.program}/"
+        body["back"] = f"{ACADEMY_ROOT}{outcome.program}"
     return _reply(200 if outcome.ok else 400, body)
 
 

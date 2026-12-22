@@ -1,7 +1,7 @@
 {% extends "core/content_page.html" %}
 {% load static design_system %}
 {% comment %}
-  The double opt-in confirmation (/academy/confirm/?token=...).  academy.js reads
+  The double opt-in confirmation (/academy/confirm?token=...).  academy.js reads
   the token, posts it to the site's /academy/api/confirm endpoint, and writes the
   outcome into the heading and message below; every state's words are
   synced copy (academy/confirm.md) carried on the card.  The token never leaves

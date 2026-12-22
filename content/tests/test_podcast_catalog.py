@@ -1187,7 +1187,7 @@ class PodcastSeasonNavigationTests(TestCase):
 
         with patch("content.catalogue.podcasts", return_value=()):
             response = self.client.get("/podcast")
-            season = self.client.get("/podcast/s03/")
+            season = self.client.get("/podcast/s03")
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "No episodes are published yet.")
@@ -1205,7 +1205,7 @@ class PodcastSeasonNavigationTests(TestCase):
 
         for season in seasons:
             path = (
-                "/podcast" if season.number == latest_season else f"/podcast/s{season.number:02d}/"
+                "/podcast" if season.number == latest_season else f"/podcast/s{season.number:02d}"
             )
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200)
@@ -1394,7 +1394,7 @@ class PodcastSeasonNavigationTests(TestCase):
         other_season_count = len(seasons) - 1
 
         def _season_path(number: int) -> str:
-            return "/podcast" if number == latest.number else f"/podcast/s{number:02d}/"
+            return "/podcast" if number == latest.number else f"/podcast/s{number:02d}"
 
         scenarios = (
             (
@@ -1468,7 +1468,7 @@ class PodcastSeasonNavigationTests(TestCase):
                     response.context["season_links"][0]["path"],
                     "/podcast",
                 )
-                self.assertNotContains(response, f'"/podcast/s{latest.number:02d}/"')
+                self.assertNotContains(response, f'"/podcast/s{latest.number:02d}"')
                 self.assertNotContains(response, "Podcast pagination")
                 self.assertNotContains(response, "Previous")
                 self.assertNotContains(response, "Next")
@@ -1495,7 +1495,7 @@ class PodcastSeasonNavigationTests(TestCase):
                     self.assertNotContains(response, "Older season →")
                     self.assertNotContains(response, 'rel="next"')
                 else:
-                    older_path = f"/podcast/s{older:02d}/"
+                    older_path = f"/podcast/s{older:02d}"
                     self.assertContains(response, "Older season →", count=1)
                     self.assertContains(response, f'href="{older_path}" rel="next"', count=1)
                     self.assertContains(
@@ -1506,7 +1506,7 @@ class PodcastSeasonNavigationTests(TestCase):
 
     def test_explicit_latest_season_uses_clean_metadata_and_is_not_linked(self) -> None:
         latest_number = podcast_seasons()[0].number
-        response = self.client.get(f"/podcast/s{latest_number:02d}/")
+        response = self.client.get(f"/podcast/s{latest_number:02d}")
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
@@ -1518,7 +1518,7 @@ class PodcastSeasonNavigationTests(TestCase):
             "<title>DataTalks.Club Podcast — DataTalks.Club</title>",
             html=True,
         )
-        self.assertNotContains(response, f'"/podcast/s{latest_number:02d}/"')
+        self.assertNotContains(response, f'"/podcast/s{latest_number:02d}"')
 
     def test_higher_season_becomes_clean_default_and_real_adjacency_skips_gaps(self) -> None:
         former_latest_number = podcast_seasons()[0].number
@@ -1545,7 +1545,7 @@ class PodcastSeasonNavigationTests(TestCase):
             self.assertContains(latest, "Synthetic future episode")
             self.assertContains(latest, "Older season →", count=1)
             self.assertContains(
-                latest, f'href="/podcast/s{former_latest_number:02d}/" rel="next"', count=1
+                latest, f'href="/podcast/s{former_latest_number:02d}" rel="next"', count=1
             )
             self.assertNotContains(latest, f"Season {gap_number}")
             self.assertContains(
@@ -1554,10 +1554,10 @@ class PodcastSeasonNavigationTests(TestCase):
                 count=1,
             )
 
-            former_latest = self.client.get(f"/podcast/s{former_latest_number:02d}/")
+            former_latest = self.client.get(f"/podcast/s{former_latest_number:02d}")
             self.assertContains(
                 former_latest,
-                f'<link rel="canonical" href="https://datatalks.club/podcast/s{former_latest_number:02d}/">',
+                f'<link rel="canonical" href="https://datatalks.club/podcast/s{former_latest_number:02d}">',
                 count=1,
             )
             self.assertContains(former_latest, "← Newer season", count=1)
@@ -1567,7 +1567,7 @@ class PodcastSeasonNavigationTests(TestCase):
                 '<link rel="prev" href="https://datatalks.club/podcast">',
                 count=1,
             )
-            absent = self.client.get(f"/podcast/s{gap_number:02d}/")
+            absent = self.client.get(f"/podcast/s{gap_number:02d}")
             self.assertEqual(absent.status_code, 404)
             self.assertIn("no-store", cache_directives(absent))
 
@@ -1634,7 +1634,7 @@ class PodcastSeasonNavigationTests(TestCase):
         for season in (absent_season, 999_999_999):
             with self.subTest(season=season):
                 for method in ("GET", "HEAD"):
-                    response = self.client.generic(method, f"/podcast/s{season:02d}/")
+                    response = self.client.generic(method, f"/podcast/s{season:02d}")
                     self.assertEqual(response.status_code, 404)
                     if season < 10_000:
                         # Only a season the path pattern admits reaches the view.
@@ -1673,7 +1673,7 @@ class PodcastSeasonNavigationTests(TestCase):
         self.assertContains(latest, f"Season {latest_season.number}")
         self.assertContains(latest, f'aria-label="Episode {latest_episode["episode"]}"')
 
-        oldest_path = f"/podcast/s{oldest_season.number:02d}/"
+        oldest_path = f"/podcast/s{oldest_season.number:02d}"
         oldest = self.client.get(oldest_path)
         episode = oldest_season.episodes[0]
         self.assertContains(oldest, str(conditional_escape(episode["title"])))
@@ -1693,7 +1693,7 @@ class PodcastSeasonNavigationTests(TestCase):
 
         episode = ordered_podcasts()[0]
         other_season = podcast_seasons()[-1].number
-        for path in ("/podcast", f"/podcast/s{other_season:02d}/", episode["public_path"]):
+        for path in ("/podcast", f"/podcast/s{other_season:02d}", episode["public_path"]):
             with self.subTest(path=path):
                 body = self.client.get(path).content.decode()
                 self.assertIn("<style>", body)
@@ -1717,7 +1717,7 @@ class PodcastSeasonNavigationTests(TestCase):
             for season in podcast_seasons()
             if any(episode["published"] for episode in season.episodes)
         )
-        body = self.client.get(f"/podcast/s{season.number:02d}/").content.decode()
+        body = self.client.get(f"/podcast/s{season.number:02d}").content.decode()
 
         # One /events-style timeline; every episode is one dated rail entry
         # holding one card, with no row-list or play disc.
@@ -1867,8 +1867,8 @@ class PodcastSeasonNavigationTests(TestCase):
     def test_get_head_post_and_credential_cache_boundaries(self) -> None:
         season = podcast_seasons()[-1].number
         csrf_client = Client(enforce_csrf_checks=True)
-        get_response = csrf_client.get(f"/podcast/s{season:02d}/")
-        head_response = csrf_client.head(f"/podcast/s{season:02d}/")
+        get_response = csrf_client.get(f"/podcast/s{season:02d}")
+        head_response = csrf_client.head(f"/podcast/s{season:02d}")
         self.assertEqual(get_response.status_code, 200)
         self.assertEqual(head_response.status_code, 200)
         self.assertEqual(head_response.content, b"")
@@ -1878,14 +1878,14 @@ class PodcastSeasonNavigationTests(TestCase):
         )
         self.assertEqual(
             head_response.context["canonical_url"],
-            f"https://datatalks.club/podcast/s{season:02d}/",
+            f"https://datatalks.club/podcast/s{season:02d}",
         )
 
         with patch(
             "content.public_views.podcast_seasons",
             side_effect=AssertionError("POST reached catalogue work"),
         ):
-            post_response = csrf_client.post(f"/podcast/s{season:02d}/")
+            post_response = csrf_client.post(f"/podcast/s{season:02d}")
         self.assertEqual(post_response.status_code, 405)
         self.assertEqual(post_response.headers["Allow"], "GET, HEAD")
         self.assertEqual(
@@ -1894,7 +1894,7 @@ class PodcastSeasonNavigationTests(TestCase):
         )
 
         credentialed = self.client.get(
-            f"/podcast/s{season:02d}/",
+            f"/podcast/s{season:02d}",
             HTTP_AUTHORIZATION="Bearer synthetic-not-a-secret",
         )
         self.assertEqual(credentialed.status_code, 200)

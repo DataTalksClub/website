@@ -18,9 +18,7 @@ from courses.models import (
 
 from .util import join_possible_answers
 
-credentials = dict(
-    username="test@test.com", email="test@test.com", password="12345"
-)
+credentials = dict(username="test@test.com", email="test@test.com", password="12345")
 
 
 @dataclass(frozen=True)
@@ -42,9 +40,7 @@ class AnswerPostData:
 
 class HomeworkOptionalFieldsBase(TestCase):
     def create_course(self):
-        return Cohort.objects.create(
-            title="Test Course", slug="test-course"
-        )
+        return Cohort.objects.create(title="Test Course", slug="test-course")
 
     def create_homework(self):
         return Homework.objects.create(
@@ -207,9 +203,7 @@ class HomeworkOptionalFieldsBase(TestCase):
             time_spent_lectures="5",
             time_spent_homework="3",
             problems_comments="Some problems and comments",
-            faq_contribution_url=(
-                "https://github.com/DataTalksClub/faq/pull/266"
-            ),
+            faq_contribution_url=("https://github.com/DataTalksClub/faq/pull/266"),
         )
         return post_data
 
@@ -234,11 +228,11 @@ class HomeworkOptionalFieldsBase(TestCase):
     def assert_submission_help_links(self, response):
         self.assertContains(
             response,
-            'href="/docs/courses/course-management-platform/learning-in-public/"',
+            'href="/docs/courses/course-management-platform/learning-in-public"',
         )
         self.assertContains(
             response,
-            'href="/docs/courses/faq/"',
+            'href="/docs/courses/faq"',
         )
 
     def assert_full_optional_submission(self, submission, post_data):
@@ -306,9 +300,7 @@ class HomeworkOptionalFullFieldsTests(HomeworkOptionalFieldsBase):
 class HomeworkOptionalEmptyFieldsTests(HomeworkOptionalFieldsBase):
     @mock.patch("requests.head")
     @mock.patch("requests.get")
-    def test_submit_homework_with_all_fields_optional_empty(
-        self, mock_get, mock_head
-    ):
+    def test_submit_homework_with_all_fields_optional_empty(self, mock_get, mock_head):
         self.mock_successful_url_checks(mock_get, mock_head)
         self.enable_empty_optional_submission_fields()
         post_data = self.empty_optional_post_data()

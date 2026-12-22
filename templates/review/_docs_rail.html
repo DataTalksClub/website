@@ -1,3 +1,4 @@
+{% load seo %}
 {% comment %}
   "In this guide", drawn as the course lesson pages draw their module rail --
   the same `.module-sidebar.module-rail` component, rows, ordinals and current
@@ -15,7 +16,7 @@
   </div>
   <a
     class="rail-guide-title"
-    href="{{ docs_rail.root.public_path }}"
+    href="{{ docs_rail.root.public_path|page_path }}"
     {% if docs_rail.root_is_current %}
       aria-current="page"
     {% endif %}

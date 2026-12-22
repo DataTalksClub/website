@@ -62,7 +62,7 @@ SLACK_PROFILE = {
     "rules_asking": "on",
     "rules_promotion": "on",
 }
-SLACK_JOIN = "/community/slack/join/vouch/"
+SLACK_JOIN = "/community/slack/join/vouch"
 
 #: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 3 lower).
 SUBMIT_BUDGET = 8

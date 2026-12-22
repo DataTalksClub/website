@@ -11,6 +11,12 @@ from core.seo import validated_canonical_url
 register = template.Library()
 
 
+@register.filter
+def page_path(value: str) -> str:
+    """Format a stored page path as a canonical browser link."""
+    return value.rstrip("/") or "/"
+
+
 @register.simple_tag
 def canonical_link(value: object) -> SafeString:
     canonical = validated_canonical_url(value)

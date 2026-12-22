@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from time import monotonic
 from typing import Any
@@ -23,6 +24,7 @@ from django.views.decorators.http import require_safe
 from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.page_cache import CONTENT_FAMILY, KNOWLEDGE_BASE_FAMILY, cache_generation
+from core.page_routes import without_trailing_slash
 from core.sensitive_query import has_sensitive_query_key
 
 from . import catalogue
@@ -138,12 +140,17 @@ def docs_home(request: HttpRequest) -> HttpResponse:
     return _render(
         request,
         "review/docs_home.html",
-        path="/docs/",
+        path="/docs",
         title="Documentation — DataTalks.Club",
         description=document.get("description")
         or "Guides for DataTalks.Club courses and community learning.",
         context=context,
     )
+
+
+# Synced documentation HTML contains legacy linked paths. Assets and external
+# URLs have their own contracts and are left as authored.
+_DOCS_PAGE_HREF = re.compile(r'(href="(/docs(?:/(?!assets(?:/|"))[a-zA-Z0-9_-]+)*)/)(?=["?#])')
 
 
 def _stored_html(document: dict[str, Any]) -> tuple[str, tuple[dict[str, Any], ...]]:
@@ -154,7 +161,11 @@ def _stored_html(document: dict[str, Any]) -> tuple[str, tuple[dict[str, Any], .
     metadata the table of contents reads travels in the page's record.
     """
 
-    return str(document.get("body_html") or ""), tuple(document.get("headings") or ())
+    rendered = _DOCS_PAGE_HREF.sub(
+        lambda match: match[1].removesuffix("/"), str(document.get("body_html") or "")
+    )
+    rendered = re.sub(r'href="/faq/(?=["?#])', 'href="/faq', rendered)
+    return rendered, tuple(document.get("headings") or ())
 
 
 def _docs_detail_context(
@@ -186,10 +197,10 @@ def _docs_detail_context(
         # source file wrote, which is not always the navigation title.
         "docs_trail": trail(
             *(
-                (str(item["title"]), str(item["public_path"]))
+                (str(item["title"]), str(item["public_path"]).rstrip("/"))
                 for item in docs_breadcrumbs(document)
             ),
-            (str(document["title"]), public_path),
+            (str(document["title"]), public_path.rstrip("/")),
         ),
         "docs_rail": docs_rail(navigation, public_path),
         "docs_siblings": docs_sibling_family_pages(navigation, public_path),
@@ -213,9 +224,13 @@ def _docs_detail_context(
         # neighbor the way `{{ }}` can, so the titles and paths travel beside
         # the neighbor dicts, empty when there is no neighbor.
         "docs_guide_previous_title": guide_previous["title"] if guide_previous else "",
-        "docs_guide_previous_url": (guide_previous["public_path"] if guide_previous else ""),
+        "docs_guide_previous_url": (
+            guide_previous["public_path"].rstrip("/") if guide_previous else ""
+        ),
         "docs_guide_next_title": guide_following["title"] if guide_following else "",
-        "docs_guide_next_url": guide_following["public_path"] if guide_following else "",
+        "docs_guide_next_url": guide_following["public_path"].rstrip("/")
+        if guide_following
+        else "",
         "primary_navigation_current": "docs",
     }
 
@@ -263,12 +278,14 @@ def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
     except Http404:
         retired = docs_retired_target(doc_path)
         if retired is not None:
-            return HttpResponsePermanentRedirect(retired)
+            return HttpResponsePermanentRedirect(retired.rstrip("/"))
         raise
+    if request.path_info.endswith("/"):
+        return without_trailing_slash(request)
     return _render(
         request,
         "review/docs_detail_cached.html",
-        path=context["docs"]["public_path"],
+        path=context["docs"]["public_path"].rstrip("/"),
         title=context["seo_title"],
         description=context["seo_description"],
         context=context,
@@ -296,7 +313,7 @@ def faq_home(request: HttpRequest) -> HttpResponse:
     return _render(
         request,
         "review/faq_home.html",
-        path="/faq/",
+        path="/faq",
         title="Frequently Asked Questions — DataTalks.Club",
         description="Answers to common questions about DataTalks.Club courses.",
         context={
@@ -324,7 +341,7 @@ def _faq_breadcrumb_data(course: dict[str, Any], module: dict[str, Any] | None =
             "@type": "ListItem",
             "position": 2,
             "name": "FAQ",
-            "item": _canonical("/faq/"),
+            "item": _canonical("/faq"),
         },
         {
             "@type": "ListItem",
@@ -372,7 +389,7 @@ def _course_faq_trail(course: dict[str, Any], module: dict[str, Any] | None = No
     page it describes, so the trail carries the page's own level too.
     """
 
-    levels = [("FAQ", "/faq/"), (str(course["name"]), str(course["public_path"]))]
+    levels = [("FAQ", "/faq"), (str(course["name"]), str(course["public_path"]))]
     if module is not None:
         levels.append((str(module["name"]), str(module["path"])))
     return trail(*levels)

@@ -34,6 +34,7 @@ from content import catalogue
 from content.public_views import permanent_public_redirect
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.middleware import mark_cookie_independent
+from core.page_routes import without_trailing_slash
 from core.ttl_cache import TieredTTLCache
 
 from . import documents, presentation, supplied
@@ -90,19 +91,12 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     return response
 
 
+@require_safe
 def page_slash_redirect(request: HttpRequest, path: str) -> HttpResponse:
-    """Answer the slashless spelling of a published page with one 301 to its canonical.
-
-    Every Academy page lives at a slashed address (``/academy/guides/<slug>/``);
-    the slashless spelling redirects there in one hop, the way ``/faq`` and
-    ``/docs`` do, only when that page is published -- any other path is a real
-    404 and no target is ever inferred.
-    """
-
-    target = f"{ACADEMY_ROOT}{path}/"
-    if catalogue.academy_page(target) is None:
+    """Redirect only published Academy pages."""
+    if catalogue.academy_page(f"{ACADEMY_ROOT}{path}") is None:
         raise Http404
-    return permanent_public_redirect(request, target=target)
+    return without_trailing_slash(request)
 
 
 def session_slides_redirect(request: HttpRequest, path: str) -> HttpResponse:
@@ -163,7 +157,7 @@ def _clear_overview_cache() -> None:
 def _build_overview_entry(name: str, filename: str, lang: str) -> _OverviewEntry:
     """Draw one overview file; raises ``Http404`` when no program publishes it."""
 
-    record = catalogue.academy_page(f"{ACADEMY_ROOT}{name}/")
+    record = catalogue.academy_page(f"{ACADEMY_ROOT}{name}")
     if record is None or record.get("layout") != "program":
         raise Http404
     shared = _shared_or_404()
@@ -172,7 +166,7 @@ def _build_overview_entry(name: str, filename: str, lang: str) -> _OverviewEntry
         body=body,
         etag=_etag(body),
         checksum=str(record.get("checksum") or ""),
-        public_path=str(record.get("public_path") or f"{ACADEMY_ROOT}{name}/"),
+        public_path=str(record.get("public_path") or f"{ACADEMY_ROOT}{name}"),
     )
 
 
@@ -203,7 +197,7 @@ def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse
     response["ETag"] = entry.etag
     response["X-Content-Type-Options"] = "nosniff"
     # A PDF has no <head>, so its canonical address travels in a Link header.
-    response["Link"] = f'<{presentation.absolute(entry.public_path)}{filename}>; rel="canonical"'
+    response["Link"] = f'<{presentation.absolute(entry.public_path)}/{filename}>; rel="canonical"'
     if request.META.get("HTTP_IF_NONE_MATCH") == response["ETag"]:
         # Not modified: the body is dropped with the status.
         response.status_code = 304
@@ -299,7 +293,9 @@ def _page_lastmods() -> dict[str, str]:
         content_kind=catalogue.ACADEMY_PAGE_KIND, is_published=True, source__is_enabled=True
     ).values_list("public_path", "updated_at")
     return {
-        presentation.absolute(path): updated_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        presentation.absolute(path.rstrip("/")): updated_at.astimezone(UTC).strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00"
+        )
         for path, updated_at in rows
         if path and updated_at
     }
@@ -308,7 +304,7 @@ def _page_lastmods() -> dict[str, str]:
 def _lastmod_xml(location: str, lastmods: dict[str, str]) -> str:
     """A page's lastmod; an overview PDF takes its programme page's."""
 
-    lastmod = lastmods.get(location) or lastmods.get(location.rsplit("/", 1)[0] + "/", "")
+    lastmod = lastmods.get(location) or lastmods.get(location.rsplit("/", 1)[0], "")
     return f"<lastmod>{lastmod}</lastmod>" if lastmod else ""
 
 

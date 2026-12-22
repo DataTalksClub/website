@@ -1,3 +1,4 @@
+{% load seo %}
 {% comment %}
   The pages one guide holds, drawn inline: in the foot of a card, or beside a
   row's name column.  One component for every "its pages" line on the hub, so a
@@ -11,7 +12,7 @@
   <ul class="docs-pages {{ list_class }}">
     {% for page in pages %}
       <li>
-        <a href="{{ page.public_path }}">{{ page.title }}</a>
+        <a href="{{ page.public_path|page_path }}">{{ page.title }}</a>
       </li>
     {% endfor %}
   </ul>

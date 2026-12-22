@@ -1,3 +1,4 @@
+{% load seo %}
 {% comment %}
   One row of the documentation guide rail, and -- only under the group the
   reader is actually inside -- that group's own pages.
@@ -16,7 +17,7 @@
 >
   <a
     class="rail-unit-link"
-    href="{{ unit.item.public_path }}"
+    href="{{ unit.item.public_path|page_path }}"
     {% if unit.is_current %}
       aria-current="page"
     {% endif %}

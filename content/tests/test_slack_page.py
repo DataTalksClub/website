@@ -104,7 +104,7 @@ class SlackPageTests(TestCase):
         # Visitors pick a join method before the site asks them to sign in.
         joins = re.findall(
             r'<a class="cta cta-primary interactive-lift" '
-            r'href="/community/slack/join/">\s*Join Slack\s*</a>',
+            r'href="/community/slack/join">\s*Join Slack\s*</a>',
             self.body,
         )
         self.assertEqual(len(joins), 2)
@@ -162,8 +162,8 @@ class SlackPageTests(TestCase):
             self.assertIn(escape(benefit["title"]), self.body)
 
     def test_the_benefits_link_to_the_slack_guide_in_the_docs(self) -> None:
-        guide = reverse("docs-page", args=["general/slack/"])
-        self.assertEqual(guide, "/docs/general/slack/")
+        guide = reverse("docs-page", args=["general/slack"])
+        self.assertEqual(guide, "/docs/general/slack")
         self.assertIn(
             f'<a class="band-link slack-guide-link" href="{guide}">Read the Slack guide', self.body
         )
@@ -225,8 +225,8 @@ class SlackPageTests(TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIn(text, card)
-        vouch_doc = reverse("docs-page", args=["general/slack/vouching/"])
-        self.assertEqual(vouch_doc, "/docs/general/slack/vouching/")
+        vouch_doc = reverse("docs-page", args=["general/slack/vouching"])
+        self.assertEqual(vouch_doc, "/docs/general/slack/vouching")
         self.assertIn(f'href="{vouch_doc}"', card_html)
 
     def test_the_linkedin_card_summarises_verification_and_links_to_docs(self) -> None:
@@ -243,8 +243,8 @@ class SlackPageTests(TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIn(escape(text), card)
-        linkedin_doc = reverse("docs-page", args=["general/slack/linkedin-verification/"])
-        self.assertEqual(linkedin_doc, "/docs/general/slack/linkedin-verification/")
+        linkedin_doc = reverse("docs-page", args=["general/slack/linkedin-verification"])
+        self.assertEqual(linkedin_doc, "/docs/general/slack/linkedin-verification")
         self.assertIn(f'href="{linkedin_doc}"', card_html)
 
     def test_the_three_joining_steps_render(self) -> None:
@@ -277,9 +277,9 @@ class SlackPageTests(TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.body)
         for doc_path in (
-            "general/guidelines/",
-            "general/guidelines/code-of-conduct/",
-            "general/guidelines/asking-for-help/",
+            "general/guidelines",
+            "general/guidelines/code-of-conduct",
+            "general/guidelines/asking-for-help",
         ):
             with self.subTest(doc_path=doc_path):
                 self.assertIn(f'href="{reverse("docs-page", args=[doc_path])}"', self.body)

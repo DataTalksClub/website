@@ -153,7 +153,7 @@ class SpecifyTests(TestCase):
         import re
 
         path = re.search(
-            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+)</textarea>", page.content.decode()
         ).group(1)
         edit = _parse(self.client.get(path))
         box = [i for i in edit.inputs if i.get("name") == "q_status_specify"][0]
@@ -205,7 +205,7 @@ class SpecifyTests(TestCase):
         )
         self.assertEqual(SurveyResponse.objects.get().answers["tools.specify"], "dbt, Airflow")
         path = re.search(
-            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+)</textarea>", page.content.decode()
         ).group(1)
         box = [
             i for i in _parse(self.client.get(path)).inputs if i.get("name") == "q_tools_specify"

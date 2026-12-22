@@ -69,7 +69,7 @@ def _capture(page: Page, name: str, size: str, theme: str) -> None:
 def curriculum_items() -> tuple:
     """The modules the source curriculum actually holds, read from the page itself."""
 
-    page = docs_page("/docs/courses/ml-zoomcamp/curriculum/")
+    page = docs_page("/docs/courses/ml-zoomcamp/curriculum")
     assert page is not None
     _heading_id, body = docs_body_without_primary_heading(str(page["body_html"]))
     curriculum = docs_curriculum(body)
@@ -130,7 +130,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
     origin = live_server.url
 
     try:
-        response = page.goto(f"{origin}/docs/", wait_until="domcontentloaded")
+        response = page.goto(f"{origin}/docs", wait_until="domcontentloaded")
         assert response is not None and response.status == 200
         _dismiss_analytics_preferences(page)
         expect(page.get_by_role("heading", name="DataTalks.Club Docs")).to_be_visible()
@@ -146,11 +146,11 @@ def test_docs_system_hierarchy_and_responsive_evidence(
             *(row.title for row in hub.community),
         ):
             expect(page.get_by_role("link", name=title, exact=False).first).to_be_visible()
-        expect(page.locator('main a[href="/docs/activities/workshops/"]')).to_be_visible()
+        expect(page.locator('main a[href="/docs/activities/workshops"]')).to_be_visible()
         # "Start here" is its own row of three cards under the hero, not prose
         # inside it, and every course card links the same declared pages.
         expect(page.locator(".docs-start-card")).to_have_count(3)
-        expect(page.locator(".docs-home-header a[href='/docs/general/slack/']")).to_have_count(0)
+        expect(page.locator(".docs-home-header a[href='/docs/general/slack']")).to_have_count(0)
         for guide in hub.families:
             card = page.locator(
                 ".docs-course-card", has=page.locator(f'a[href="{guide.public_path}"]')
@@ -161,18 +161,18 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         _capture(page, "docs-home", size, "light")
 
         response = page.goto(
-            f"{origin}/docs/courses/ml-zoomcamp/curriculum/",
+            f"{origin}/docs/courses/ml-zoomcamp/curriculum",
             wait_until="domcontentloaded",
         )
         assert response is not None and response.status == 200
         expect(page.locator("main h1")).to_have_count(1)
         expect(page.get_by_role("heading", name="Curriculum", exact=True)).to_be_visible()
         rail = page.locator("#docs-rail")
-        guide_rail = docs_rail(docs_navigation_tree(), "/docs/courses/ml-zoomcamp/curriculum/")
+        guide_rail = docs_rail(docs_navigation_tree(), "/docs/courses/ml-zoomcamp/curriculum")
         assert guide_rail is not None
         expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(guide_rail.units))
         expect(rail.locator('a[aria-current="page"]')).to_have_attribute(
-            "href", "/docs/courses/ml-zoomcamp/curriculum/"
+            "href", "/docs/courses/ml-zoomcamp/curriculum"
         )
         _assert_rail_shows_the_guide_without_a_click(page, viewport)
         docs_main_box = page.locator(".docs-main").bounding_box()
@@ -199,13 +199,13 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         _capture(page, "ml-curriculum", size, "light")
 
         response = page.goto(
-            f"{origin}/docs/general/guidelines/ai-usage/",
+            f"{origin}/docs/general/guidelines/ai-usage",
             wait_until="domcontentloaded",
         )
         assert response is not None and response.status == 200
         expect(page.locator("main h1")).to_have_count(1)
         rail = page.locator("#docs-rail")
-        general_rail = docs_rail(docs_navigation_tree(), "/docs/general/guidelines/ai-usage/")
+        general_rail = docs_rail(docs_navigation_tree(), "/docs/general/guidelines/ai-usage")
         assert general_rail is not None
         expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(general_rail.units))
         _assert_rail_shows_the_guide_without_a_click(page, viewport)
@@ -223,14 +223,14 @@ def test_docs_system_hierarchy_and_responsive_evidence(
 
         assert_accessible_page(page, f"public.docs-ai-usage-{size}")
 
-        page.goto(f"{origin}/docs/", wait_until="domcontentloaded")
+        page.goto(f"{origin}/docs", wait_until="domcontentloaded")
         page.locator("#dark-mode-toggle").click()
         expect(page.locator("body")).to_have_attribute("data-dark-mode", "true")
         _assert_no_page_overflow(page)
         _capture(page, "docs-home", size, "dark")
 
         page.goto(
-            f"{origin}/docs/courses/ml-zoomcamp/curriculum/",
+            f"{origin}/docs/courses/ml-zoomcamp/curriculum",
             wait_until="domcontentloaded",
         )
         expect(page.locator("body")).to_have_attribute("data-dark-mode", "true")
@@ -243,9 +243,9 @@ def test_docs_system_hierarchy_and_responsive_evidence(
 @pytest.mark.parametrize(
     ("path", "heading_id"),
     (
-        ("/docs/", "datatalks-club-docs"),
-        ("/docs/courses/ml-zoomcamp/curriculum/", "curriculum"),
-        ("/docs/general/guidelines/ai-usage/", "ai-usage"),
+        ("/docs", "datatalks-club-docs"),
+        ("/docs/courses/ml-zoomcamp/curriculum", "curriculum"),
+        ("/docs/general/guidelines/ai-usage", "ai-usage"),
     ),
 )
 def test_docs_routes_and_source_anchors_remain_exact(
@@ -268,18 +268,18 @@ def test_docs_routes_and_source_anchors_remain_exact(
 def test_docs_alias_remains_one_hop(page: Page, live_server) -> None:
     alias = page.request.get(f"{live_server.url}/docs?source=test", max_redirects=0)
     assert alias.status == 301
-    assert alias.headers["location"] == "/docs/?source=test"
+    assert alias.headers["location"] == "/docs?source=test"
 
 
 @pytest.mark.parametrize("width", (320, 360))
 def test_long_breadcrumbs_keep_mobile_docs_search_in_the_header(
     page: Page, live_server, width: int
 ) -> None:
-    guide = KnowledgeBasePage.objects.get(public_path="/docs/courses/ml-zoomcamp/")
+    guide = KnowledgeBasePage.objects.get(public_path="/docs/courses/ml-zoomcamp")
     guide.title = "An extensive guide to the Machine Learning Engineering Zoomcamp"
     guide.save(update_fields=["title", "updated_at"])
     page.set_viewport_size({"width": width, "height": 800})
-    response = page.goto(f"{live_server.url}/docs/courses/ml-zoomcamp/curriculum/")
+    response = page.goto(f"{live_server.url}/docs/courses/ml-zoomcamp/curriculum")
     assert response is not None and response.status == 200
     header = page.locator(".docs-detail-header")
     expect(header.get_by_role("link", name=guide.title)).to_have_count(1)
@@ -306,7 +306,7 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
         reduced_motion="no-preference",
     )
     page = context.new_page()
-    page.goto(f"{origin}/docs/", wait_until="domcontentloaded")
+    page.goto(f"{origin}/docs", wait_until="domcontentloaded")
     _dismiss_analytics_preferences(page)
 
     # The course card is the catalogue's own whole-card destination: one real
@@ -346,7 +346,7 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
     assert title.evaluate("el => getComputedStyle(el).color") != rest_title
 
     page.goto(
-        f"{origin}/docs/courses/ml-zoomcamp/curriculum/",
+        f"{origin}/docs/courses/ml-zoomcamp/curriculum",
         wait_until="domcontentloaded",
     )
     # The module row is not a card and not an anchor: the title is the link, and
@@ -367,7 +367,7 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
         reduced_motion="reduce",
     )
     reduced_page = reduced_context.new_page()
-    reduced_page.goto(f"{origin}/docs/", wait_until="domcontentloaded")
+    reduced_page.goto(f"{origin}/docs", wait_until="domcontentloaded")
     reduced_course = reduced_page.locator(".docs-course-card").first
     reduced_course.hover()
     reduced_course_state = _interactive_state(reduced_course)

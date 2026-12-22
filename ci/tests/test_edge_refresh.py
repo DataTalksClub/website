@@ -225,13 +225,13 @@ def test_root_icon_change_refreshes_hub_pages_and_icon_objects() -> None:
 
 def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
     plan = plan_content({"dtc-faq": ["_questions/de-zoomcamp/general/001_q.md", "README.md"]})
-    assert plan.paths == ["/faq/*"]
+    assert plan.paths == ["/faq*"]
 
     plan = plan_content({"dtc-docs": ["general/guidelines/promotion.md", "README.md"]})
-    assert plan.paths == ["/docs/*"]
+    assert plan.paths == ["/docs*"]
 
     plan = plan_content({"dtc-docs": ["index.md"]})
-    assert plan.paths == ["/docs/*"]
+    assert plan.paths == ["/docs*"]
 
     plan = plan_content(
         {"dtc-content": ["articles/2025/25-04-28-x.md", "images/x.png", ".github/workflows/a.yml"]}

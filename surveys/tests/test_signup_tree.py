@@ -149,7 +149,7 @@ class SignedOutTests(FlowTestCase):
         self.assertContains(page, "to keep your answers and get a tree certificate. New here?")
         for provider, name in ALL_PROVIDERS:
             self.assertContains(page, f"Continue with {name}")
-            self.assertContains(page, f"/accounts/{provider}/login/?next=%2Fsurveys%2Fsyn-tree%2F")
+            self.assertContains(page, f"/accounts/{provider}/login/?next=%2Fsurveys%2Fsyn-tree")
         self.assertContains(page, 'data-exclusive="none"')
         for field in (
             "contact_email",
@@ -248,7 +248,7 @@ class LegacyConfirmationTests(FlowTestCase):
 
     def test_a_forged_or_tampered_link_is_404(self):
         path = self.legacy_confirmation("new@example.com")
-        self.assertEqual(self.client.get(path[:-4] + "xyz/").status_code, 404)
+        self.assertEqual(self.client.get(path[:-4] + "xyz").status_code, 404)
         other = reverse("surveys:confirm", args=["syn-tree", "not-a-token"])
         self.assertEqual(self.client.post(other).status_code, 404)
 
@@ -597,7 +597,7 @@ class TreeTests(FlowTestCase):
             target = next(r for r in reference if r)
             with self.subTest(target=target[:40]):
                 self.assertTrue(
-                    target.startswith(("data:", "#")) or "/surveys/syn-tree/" in target,
+                    target.startswith(("data:", "#")) or "/surveys/syn-tree" in target,
                     target[:80],
                 )
         self.assertIn('src="data:image/svg+xml;base64,', html)

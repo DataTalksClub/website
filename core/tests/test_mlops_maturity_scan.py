@@ -82,11 +82,11 @@ class MLOpsMaturityScanTests(TestCase):
         self.assertEqual(payload["maxScore"], 36)
         self.assertEqual(len(payload["areas"]), 6)
 
-    def test_scan_is_read_only_and_redirects_without_trailing_slash(self) -> None:
+    def test_scan_is_read_only_and_redirects_from_trailing_slash(self) -> None:
         post_response = self.client.post(SCAN_PUBLIC_PATH, {"q1_1": "2"})
         self.assertEqual(post_response.status_code, 405)
 
-        redirect_response = self.client.get("/tools/mlops-maturity-scan")
+        redirect_response = self.client.get("/tools/mlops-maturity-scan/")
         self.assertEqual(redirect_response.status_code, 301)
         self.assertEqual(redirect_response["Location"], SCAN_PUBLIC_PATH)
 
@@ -132,12 +132,12 @@ class MLOpsMaturityScanTests(TestCase):
         family_resp = self.client.get("/courses/mlops-zoomcamp")
         self.assertEqual(family_resp.status_code, 200)
         family_html = family_resp.content.decode("utf-8")
-        self.assertIn('href="/tools/mlops-maturity-scan/">MLOps maturity scan</a>', family_html)
+        self.assertIn('href="/tools/mlops-maturity-scan">MLOps maturity scan</a>', family_html)
 
         cohort_resp = self.client.get("/courses/mlops-zoomcamp/2025")
         self.assertEqual(cohort_resp.status_code, 200)
         cohort_html = cohort_resp.content.decode("utf-8")
-        self.assertIn('href="/tools/mlops-maturity-scan/">MLOps maturity scan</a>', cohort_html)
+        self.assertIn('href="/tools/mlops-maturity-scan">MLOps maturity scan</a>', cohort_html)
 
         other_resp = self.client.get("/courses/de-zoomcamp")
         self.assertEqual(other_resp.status_code, 200)

@@ -31,20 +31,20 @@ AFTER_SESSIONS = datetime(2026, 12, 1, tzinfo=UTC)
 API = "/academy/api"
 
 SITEMAP_PAGES = (
-    "/academy/",
-    "/academy/agentic-engineering/",
-    "/academy/ai-engineering/",
-    "/academy/guides/",
-    "/academy/sessions/",
-    "/academy/sessions/materials/",
-    "/academy/bildungsgutschein/",
-    "/academy/faq/",
-    "/academy/privacy/",
-    "/academy/impressum/",
-    "/academy/guides/synthetic/",
-    "/academy/sessions/recap/",
+    "/academy",
+    "/academy/agentic-engineering",
+    "/academy/ai-engineering",
+    "/academy/guides",
+    "/academy/sessions",
+    "/academy/sessions/materials",
+    "/academy/bildungsgutschein",
+    "/academy/faq",
+    "/academy/privacy",
+    "/academy/impressum",
+    "/academy/guides/synthetic",
+    "/academy/sessions/recap",
 )
-ALL_PAGES = (*SITEMAP_PAGES, "/academy/confirm/")
+ALL_PAGES = (*SITEMAP_PAGES, "/academy/confirm")
 #: The public overview PDFs, in the sitemap after the pages: AI Engineering
 #: first, each program's English file before its German one.
 OVERVIEW_PDFS = (
@@ -68,19 +68,19 @@ READING_BAND = 'class="band band-lavender article-read"'
 #: The pages drawn with the site's shared templates (``academy.views.SHARED_TEMPLATES``):
 #: the article index lists like the blog index, an article reads like a blog post.
 SHARED_TEMPLATE_HEADERS = {
-    "/academy/guides/": ("band band-cream collection-hero", "band band-lavender"),
-    "/academy/guides/synthetic/": (
+    "/academy/guides": ("band band-cream collection-hero", "band band-lavender"),
+    "/academy/guides/synthetic": (
         "band band-cream article-hero",
         "band band-lavender article-read",
     ),
-    "/academy/sessions/recap/": ("band band-cream article-hero", "band band-lavender article-read"),
+    "/academy/sessions/recap": ("band band-cream article-hero", "band band-lavender article-read"),
 }
 
 
 def _clear_academy() -> None:
     SyncedDocument.objects.filter(content_kind__in=("academy_page", "academy_shared")).delete()
     SyncedDocument.objects.filter(
-        content_kind="media", stable_key__startswith="images/academy/"
+        content_kind="media", stable_key__startswith="images/academy"
     ).delete()
 
 
@@ -120,7 +120,7 @@ class EmptyAcademyTests(TestCase):
             "/academy/sessions/session-1.ics",
             "/academy/sitemap.xml",
             "/sitemaps/academy.xml",
-            "/academy/layoff-proof/",
+            "/academy/layoff-proof",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
@@ -171,7 +171,7 @@ class AcademyPageTests(TestCase):
                 self.assertNotIn("data-academy-cta", body)
 
     def test_landing_has_jam_challenge_meta_tag_in_head(self) -> None:
-        response = self.client.get("/academy/")
+        response = self.client.get("/academy")
         self.assertEqual(response.status_code, 200)
         head = response.content.decode().split("</head>", 1)[0]
         self.assertIn('<meta name="jam-challenge" content="jam-444e28b0f5">', head)
@@ -186,7 +186,7 @@ class AcademyPageTests(TestCase):
 
         real_pages = catalogue.academy_pages
         with mock.patch.object(catalogue, "academy_pages", side_effect=real_pages) as fetched:
-            response = self.client.get("/academy/")
+            response = self.client.get("/academy")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(fetched.call_count, 1)
 
@@ -203,41 +203,41 @@ class AcademyPageTests(TestCase):
                 # Every page below the Academy home carries the trail; the
                 # home, the email confirmation step and the article index (a
                 # hub, like the blog index) do not.
-                if path in {"/academy/", "/academy/confirm/", "/academy/guides/"}:
+                if path in {"/academy", "/academy/confirm", "/academy/guides"}:
                     self.assertNotIn('breadcrumbs" aria-label="Breadcrumb"', body)
                 else:
                     self.assertIn('breadcrumbs" aria-label="Breadcrumb"', body)
 
     def test_home_keeps_its_anchors_and_the_funding_notice(self) -> None:
-        home = self.client.get("/academy/").content.decode()
+        home = self.client.get("/academy").content.decode()
         for anchor in ('id="hero"', 'id="tracks"', 'id="facts"', 'id="funding"'):
             self.assertIn(anchor, home)
         funding = home[home.index('id="funding"') :]
         funding = funding[: funding.index("</section>")]
         self.assertIn("Synthetic home funding", funding)
         self.assertIn("Synthetic home funding text.", funding)
-        self.assertIn('href="/academy/bildungsgutschein/">Synthetic home guide →</a>', funding)
+        self.assertIn('href="/academy/bildungsgutschein">Synthetic home guide →</a>', funding)
         # The hero's one action points to the one waitlist form at the end.
         hero = home[: home.index("content-page-content")]
         self.assertIn('href="#signup-hero"', hero)
         self.assertNotIn("data-academy-signup", hero)
         self.assertIn('id="signup-hero"', home)
-        program = self.client.get("/academy/agentic-engineering/").content.decode()
+        program = self.client.get("/academy/agentic-engineering").content.decode()
         self.assertIn('id="funding"', program)
-        self.assertIn('href="/academy/bildungsgutschein/">Synthetic funding guide</a>', program)
+        self.assertIn('href="/academy/bildungsgutschein">Synthetic funding guide</a>', program)
         self.assertIn('href="https://example.invalid/funding">Synthetic funding link</a>', program)
 
     def test_every_pending_state_carries_the_confirmation_notice(self) -> None:
         notice = "Synthetic important: confirm your email or get nothing."
         # Each signup card says it in its form and again in its success state.
         for path, cards in (
-            ("/academy/", 1),
+            ("/academy", 1),
             # Each program page holds two: the waitlist and the syllabus by email.
-            ("/academy/agentic-engineering/", 2),
-            ("/academy/ai-engineering/", 2),
+            ("/academy/agentic-engineering", 2),
+            ("/academy/ai-engineering", 2),
             # The sessions page holds no form: people register on the events.
-            ("/academy/sessions/", 0),
-            ("/academy/sessions/materials/?session=1", 1),
+            ("/academy/sessions", 0),
+            ("/academy/sessions/materials?session=1", 1),
         ):
             with self.subTest(path=path):
                 body = self.client.get(path).content.decode()
@@ -251,22 +251,22 @@ class AcademyPageTests(TestCase):
                     self.assertIn(notice, success.split("</div>\n  </div>")[0])
 
     def test_program_pages_close_with_the_other_track_and_no_sticky_bar(self) -> None:
-        program = self.client.get("/academy/ai-engineering/").content.decode()
+        program = self.client.get("/academy/ai-engineering").content.decode()
         # The floating waitlist bar was removed (owner, 2026-11-24).
         self.assertNotIn("data-academy-sticky", program)
         # The questions come last, right before the closing waitlist.
         self.assertLess(program.index('id="related-heading"'), program.index('id="faq-heading"'))
         self.assertLess(program.index('id="faq-heading"'), program.index('id="join-heading"'))
         self.assertIn("Synthetic other track?", program)
-        self.assertIn('href="/academy/agentic-engineering/">Agentic Engineering</a>', program)
+        self.assertIn('href="/academy/agentic-engineering">Agentic Engineering</a>', program)
         self.assertIn(f'<a href="mailto:{fixture.CONTACT}">', program)
-        for path in ("/academy/", "/academy/sessions/", "/academy/faq/"):
+        for path in ("/academy", "/academy/sessions", "/academy/faq"):
             self.assertNotIn("data-academy-sticky", self.client.get(path).content.decode())
 
     @mock.patch("academy.presentation.timezone.now", return_value=BEFORE_SESSIONS)
     def test_the_sessions_page_opens_on_registration(self, _now: mock.Mock) -> None:
         paths = _session_events()
-        body = self.client.get("/academy/sessions/").content.decode()
+        body = self.client.get("/academy/sessions").content.decode()
         header = body[: body.index("content-page-content")]
         self.assertIn('href="#register"', header)
         self.assertEqual(header.count('<li class="list-row">'), 3)
@@ -277,7 +277,7 @@ class AcademyPageTests(TestCase):
         self.assertIn('id="final-heading"', first)
         self.assertIn('id="register"', first)
         for path in paths.values():
-            self.assertIn(f'href="{path}"', first)
+            self.assertIn(f'href="{path.rstrip("/")}"', first)
         self.assertEqual(first.count(">Register for this session</a>"), 3)
         self.assertEqual(first.count("cta cta-primary cta-compact"), 3)
         self.assertNotIn("No sessions are scheduled right now", body)
@@ -287,7 +287,7 @@ class AcademyPageTests(TestCase):
         self.assertNotIn("academy/academy.js", body)
         self.assertEqual(body.count('class="list-row academy-session"'), 3)
         # The home page's session rows link the same event pages.
-        home = self.client.get("/academy/").content.decode()
+        home = self.client.get("/academy").content.decode()
         sessions = home[home.index('id="sessions"') :]
         sessions = sessions[: sessions.index("</section>")]
         for path in paths.values():
@@ -296,7 +296,7 @@ class AcademyPageTests(TestCase):
     @mock.patch("academy.presentation.timezone.now", return_value=AFTER_SESSIONS)
     def test_the_sessions_page_says_so_when_no_session_is_left(self, _now: mock.Mock) -> None:
         _session_events()
-        body = self.client.get("/academy/sessions/").content.decode()
+        body = self.client.get("/academy/sessions").content.decode()
         # Nothing to choose: no "Choose my sessions" action and no empty slab.
         self.assertNotIn('href="#register"', body)
         self.assertNotIn('class="featured academy-join academy-register"', body)
@@ -328,20 +328,20 @@ class AcademyPageTests(TestCase):
         self.assertEqual(facts.count("@media"), 1)
 
     def test_a_session_without_a_linked_event_offers_no_link(self) -> None:
-        body = self.client.get("/academy/sessions/").content.decode()
+        body = self.client.get("/academy/sessions").content.decode()
         self.assertNotIn("Register for this session", body)
 
     def test_the_german_guide_points_to_the_english_page(self) -> None:
-        guide = self.client.get("/academy/bildungsgutschein/").content.decode()
+        guide = self.client.get("/academy/bildungsgutschein").content.decode()
         self.assertIn('<html lang="de"', guide)
         note = guide[guide.index('class="callout callout-info academy-english"') :]
         note = note[: note.index("</p>")]
         self.assertIn('lang="en"', note)
         self.assertIn("Synthetic: for English, check this page:", note)
-        self.assertIn('href="/academy/#funding">Synthetic English page</a>', note)
+        self.assertIn('href="/academy#funding">Synthetic English page</a>', note)
 
     def test_an_article_reads_as_prose_and_closes_on_the_waitlist(self) -> None:
-        response = self.client.get("/academy/sessions/recap/")
+        response = self.client.get("/academy/sessions/recap")
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
         header = body[: body.index(READING_BAND)]
@@ -352,13 +352,13 @@ class AcademyPageTests(TestCase):
         self.assertIn("Synthetic Author", header)
         # A session recap sits under the sessions page its URL is under, not
         # under the article index; the trail stops there and the h1 names it.
-        self.assertIn('href="/academy/sessions/">Synthetic Series</a>', header)
+        self.assertIn('href="/academy/sessions">Synthetic Series</a>', header)
         # The trail's root is the Academy's short name, not the brand.
-        self.assertIn('href="/academy/">Synthetic wordmark</a>', header)
+        self.assertIn('href="/academy">Synthetic wordmark</a>', header)
         self.assertNotIn('<li aria-current="page">', header)
         content = body[body.index(READING_BAND) :]
         self.assertIn('<h2 id="synthetic-recap-section">Synthetic recap section</h2>', content)
-        self.assertIn('<a href="/academy/ai-engineering/">a program</a>', content)
+        self.assertIn('<a href="/academy/ai-engineering">a program</a>', content)
         self.assertIn("<li>synthetic point</li>", content)
         # A marked standalone link in the body is the shared secondary action.
         self.assertIn(
@@ -368,7 +368,7 @@ class AcademyPageTests(TestCase):
             content,
         )
         self.assertNotIn("{.button}", body)
-        self.assertIn('href="/academy/agentic-engineering/">Synthetic AE program</a>', content)
+        self.assertIn('href="/academy/agentic-engineering">Synthetic AE program</a>', content)
         # The pages it points on to are the wiki's related cards, each with the
         # summary the linked page's own record gives (none for an outside page).
         related = content[content.index('id="related-heading"') :]
@@ -389,7 +389,7 @@ class AcademyPageTests(TestCase):
         closing = content[content.index('id="join-heading"') :]
         closing = closing[: closing.index("</section>")]
         self.assertIn("Synthetic recap closing text.", closing)
-        self.assertIn('href="/academy/#signup-hero"', closing)
+        self.assertIn('href="/academy#signup-hero"', closing)
         self.assertIn("Join the synthetic list", closing)
         self.assertEqual(content.count('id="join-heading"'), 1)
         # The closing action is the site's closing stripe, the one primary action.
@@ -398,13 +398,13 @@ class AcademyPageTests(TestCase):
         self.assertNotIn("data-academy-signup", body)
         self.assertContains(
             response,
-            '<link rel="canonical" href="https://datatalks.club/academy/sessions/recap/">',
+            '<link rel="canonical" href="https://datatalks.club/academy/sessions/recap">',
             html=False,
         )
         self.assertNotContains(response, "noindex")
 
     def test_a_recap_without_a_recording_says_it_is_coming_and_links_the_slides(self) -> None:
-        body = self.client.get("/academy/sessions/recap/").content.decode()
+        body = self.client.get("/academy/sessions/recap").content.decode()
         content = body[body.index(READING_BAND) :]
         media = content[content.index("data-session-media") :]
         media = media[: media.index("</section>")]
@@ -427,7 +427,7 @@ class AcademyPageTests(TestCase):
         self.assertEqual(pdf["Content-Type"], "application/pdf")
 
     def test_a_session_slides_address_moves_to_its_deck(self) -> None:
-        # Answer engines cite /academy/sessions/<slug>/slides/ (OpenAEO 2026-12-14).
+        # Answer engines cite /academy/sessions<slug>/slides/ (OpenAEO 2026-12-14).
         for path in (
             "/academy/sessions/recap/slides/",
             "/academy/sessions/recap/slides",
@@ -448,14 +448,14 @@ class AcademyPageTests(TestCase):
         fixture.publish(fixture.academy_tree(pages=pages))
         moved = self.client.get("/academy/sessions/recap/slides/")
         self.assertEqual(moved.status_code, 301)
-        self.assertEqual(moved["Location"], "/academy/sessions/recap/")
+        self.assertEqual(moved["Location"], "/academy/sessions/recap")
 
     def test_a_recap_with_a_recording_draws_a_click_to_play_frame(self) -> None:
         pages = fixture.pages_copy()
         pages["sessions-recap"][0]["recording"] = "https://youtu.be/AbCdEfGhI_1?si=x"
         _clear_academy()
         fixture.publish(fixture.academy_tree(pages=pages))
-        body = self.client.get("/academy/sessions/recap/").content.decode()
+        body = self.client.get("/academy/sessions/recap").content.decode()
         media = body[body.index("data-session-media") :]
         media = media[: media.index("</section>")]
         self.assertIn(
@@ -473,7 +473,7 @@ class AcademyPageTests(TestCase):
         del pages["sessions-recap"][0]["slides"]
         _clear_academy()
         fixture.publish(fixture.academy_tree(pages=pages))
-        body = self.client.get("/academy/sessions/recap/").content.decode()
+        body = self.client.get("/academy/sessions/recap").content.decode()
         self.assertNotIn("data-session-media", body)
         documents = [
             json.loads(match)
@@ -488,22 +488,22 @@ class AcademyPageTests(TestCase):
         self.assertEqual(article["headline"], "Synthetic recap heading")
         self.assertEqual(article["datePublished"], "2026-11-23")
         self.assertEqual(article["author"], {"@type": "Person", "name": "Synthetic Author"})
-        self.assertEqual(article["url"], "https://datatalks.club/academy/sessions/recap/")
+        self.assertEqual(article["url"], "https://datatalks.club/academy/sessions/recap")
 
     def test_an_undated_article_places_elements_and_names_its_languages(self) -> None:
         pages = fixture.pages_copy()
         guide = pages["guides-synthetic"][0]
         del guide["author"], guide["published"]
         guide["alternates"] = [
-            {"lang": "de", "path": "/academy/bildungsgutschein/"},
-            {"lang": "x-default", "path": "/academy/guides/synthetic/"},
+            {"lang": "de", "path": "/academy/bildungsgutschein"},
+            {"lang": "x-default", "path": "/academy/guides/synthetic"},
         ]
         guide["join"] = {
             "heading": "Synthetic guide closing",
             "text": "Synthetic guide closing text.",
             "actions": [
-                {"label": "Synthetic first", "href": "/academy/agentic-engineering/#signup-hero"},
-                {"label": "Synthetic second", "href": "/academy/ai-engineering/#signup-hero"},
+                {"label": "Synthetic first", "href": "/academy/agentic-engineering#signup-hero"},
+                {"label": "Synthetic second", "href": "/academy/ai-engineering#signup-hero"},
             ],
         }
         pages["guides-synthetic"] = (
@@ -522,7 +522,7 @@ class AcademyPageTests(TestCase):
         )
         _clear_academy()
         fixture.publish(fixture.academy_tree(pages=pages))
-        body = self.client.get("/academy/guides/synthetic/").content.decode()
+        body = self.client.get("/academy/guides/synthetic").content.decode()
         header = body[: body.index(READING_BAND)]
         content = body[body.index(READING_BAND) :]
         # No date line, no byline and no Article structured data without them.
@@ -534,14 +534,14 @@ class AcademyPageTests(TestCase):
         switch = switch[: switch.index("</p>")]
         self.assertIn('<span lang="en" aria-current="page">English</span>', switch)
         self.assertIn(
-            '<a href="/academy/bildungsgutschein/" hreflang="de" lang="de">Deutsch</a>', switch
+            '<a href="/academy/bildungsgutschein" hreflang="de" lang="de">Deutsch</a>', switch
         )
         self.assertLess(switch.index("Deutsch"), switch.index("English"))
         # ``x-default`` is a crawler's alternate, not a language to switch to.
         self.assertEqual(switch.count("<a "), 1)
         self.assertIn(
             '<link rel="alternate" hreflang="x-default" '
-            'href="https://datatalks.club/academy/guides/synthetic/">',
+            'href="https://datatalks.club/academy/guides/synthetic">',
             body,
         )
         # Each fenced element is drawn by the site's component for it.
@@ -554,12 +554,12 @@ class AcademyPageTests(TestCase):
         self.assertIn("<dd>15</dd>", content)
         self.assertIn("<h3>Synthetic card</h3>", content)
         self.assertIn("<li>synthetic card point</li>", content)
-        self.assertIn('href="/academy/agentic-engineering/"', content)
+        self.assertIn('href="/academy/agentic-engineering"', content)
         self.assertIn('class="steps steps-count-2"', content)
         self.assertIn('<p class="steps-body">Synthetic first step.</p>', content)
         self.assertIn("Synthetic titled step</h4>", content)
         self.assertIn('<aside class="callout callout-quiet prose-callout">', content)
-        self.assertIn('<a href="/academy/faq/">note</a>', content)
+        self.assertIn('<a href="/academy/faq">note</a>', content)
         self.assertNotIn("```", body)
         # One action per program: the first primary, the rest secondary.
         closing = content[content.index('id="join-heading"') :]
@@ -569,64 +569,64 @@ class AcademyPageTests(TestCase):
         self.assertLess(closing.index("Synthetic first"), closing.index("cta-secondary"))
         self.assertIn("Synthetic second", closing)
         # The index lists it after the dated articles, without a date rail.
-        index = self.client.get("/academy/guides/").content.decode()
+        index = self.client.get("/academy/guides").content.decode()
         self.assertLess(
-            index.index('href="/academy/sessions/recap/"'),
-            index.index('href="/academy/guides/synthetic/"'),
+            index.index('href="/academy/sessions/recap"'),
+            index.index('href="/academy/guides/synthetic"'),
         )
         self.assertIn("archive-row-undated", index)
-        home = self.client.get("/academy/").content.decode()
+        home = self.client.get("/academy").content.decode()
         self.assertNotIn("Synthetic guide heading", home)
 
     def test_an_article_names_its_own_closing_action(self) -> None:
-        body = self.client.get("/academy/guides/synthetic/").content.decode()
+        body = self.client.get("/academy/guides/synthetic").content.decode()
         closing = body[body.index('id="join-heading"') :]
         closing = closing[: closing.index("</section>")]
-        self.assertIn('href="/academy/ai-engineering/#signup-hero"', closing)
+        self.assertIn('href="/academy/ai-engineering#signup-hero"', closing)
         self.assertIn("Synthetic guide action", closing)
         self.assertNotIn('id="faq-heading"', body)
 
     def test_the_articles_index_lists_recaps_and_home_guides_omit_them(self) -> None:
-        index = self.client.get("/academy/guides/").content.decode()
+        index = self.client.get("/academy/guides").content.decode()
         self.assertIn("Synthetic articles index", index)
         self.assertLess(
-            index.index('href="/academy/guides/synthetic/"'),
-            index.index('href="/academy/sessions/recap/"'),
+            index.index('href="/academy/guides/synthetic"'),
+            index.index('href="/academy/sessions/recap"'),
         )
         self.assertEqual(index.count('<article class="archive-row'), 2)
-        home = self.client.get("/academy/").content.decode()
+        home = self.client.get("/academy").content.decode()
         articles = home[home.index('id="articles"') :]
         articles = articles[: articles.index("</section>")]
-        self.assertIn('href="/academy/guides/">Synthetic all articles →</a>', articles)
+        self.assertIn('href="/academy/guides">Synthetic all articles →</a>', articles)
         self.assertIn("Synthetic guide heading", articles)
         self.assertNotIn("Synthetic recap heading", articles)
 
     def test_german_and_english_guides_declare_each_other(self) -> None:
-        guide = self.client.get("/academy/bildungsgutschein/").content.decode()
+        guide = self.client.get("/academy/bildungsgutschein").content.decode()
         self.assertIn(
-            '<link rel="alternate" hreflang="de" href="https://datatalks.club/academy/bildungsgutschein/">',
+            '<link rel="alternate" hreflang="de" href="https://datatalks.club/academy/bildungsgutschein">',
             guide,
         )
         self.assertIn(
-            '<link rel="alternate" hreflang="en" href="https://datatalks.club/academy/guides/synthetic/">',
+            '<link rel="alternate" hreflang="en" href="https://datatalks.club/academy/guides/synthetic">',
             guide,
         )
         self.assertIn(
             '<link rel="alternate" hreflang="x-default" '
-            'href="https://datatalks.club/academy/guides/synthetic/">',
+            'href="https://datatalks.club/academy/guides/synthetic">',
             guide,
         )
 
     def test_a_session_links_its_recap_and_the_faq_closes_on_the_waitlist(self) -> None:
-        sessions = self.client.get("/academy/sessions/").content.decode()
+        sessions = self.client.get("/academy/sessions").content.decode()
         cards = sessions.split('class="list-row academy-session"')[1:]
-        self.assertIn('href="/academy/sessions/recap/">Synthetic recap</a>', cards[0])
+        self.assertIn('href="/academy/sessions/recap">Synthetic recap</a>', cards[0])
         self.assertNotIn('class="academy-session-recap"', cards[1] + cards[2])
-        faq = self.client.get("/academy/faq/").content.decode()
+        faq = self.client.get("/academy/faq").content.decode()
         closing = faq[faq.index('id="join-heading"') :]
         closing = closing[: closing.index("</section>")]
         self.assertIn("Synthetic FAQ closing text.", closing)
-        self.assertIn('href="/academy/#signup-hero"', closing)
+        self.assertIn('href="/academy#signup-hero"', closing)
 
     def test_the_optional_copy_draws_nothing_when_absent(self) -> None:
         pages = fixture.pages_copy()
@@ -675,13 +675,13 @@ class AcademyPageTests(TestCase):
                     'id="schedule"',
                 ):
                     self.assertNotIn(marker, body)
-        self.assertNotIn('id="join-heading"', self.client.get("/academy/faq/").content.decode())
+        self.assertNotIn('id="join-heading"', self.client.get("/academy/faq").content.decode())
 
     def test_canonical_open_graph_and_language(self) -> None:
-        response = self.client.get("/academy/agentic-engineering/")
+        response = self.client.get("/academy/agentic-engineering")
         self.assertContains(
             response,
-            '<link rel="canonical" href="https://datatalks.club/academy/agentic-engineering/">',
+            '<link rel="canonical" href="https://datatalks.club/academy/agentic-engineering">',
             html=False,
         )
         self.assertContains(response, "<title>")
@@ -689,24 +689,24 @@ class AcademyPageTests(TestCase):
         self.assertContains(response, '<meta property="og:site_name" content="Synthetic Academy">')
         self.assertContains(
             response,
-            '<meta property="og:url" content="https://datatalks.club/academy/agentic-engineering/">',
+            '<meta property="og:url" content="https://datatalks.club/academy/agentic-engineering">',
         )
         self.assertContains(
             response,
             '<meta property="og:image" content="https://datatalks.club/images/academy/og/agentic-engineering.png">',
         )
         self.assertContains(response, '<html lang="en"')
-        german = self.client.get("/academy/bildungsgutschein/")
+        german = self.client.get("/academy/bildungsgutschein")
         self.assertContains(german, '<html lang="de"')
         self.assertContains(
             german,
-            '<link rel="alternate" hreflang="de" href="https://datatalks.club/academy/bildungsgutschein/">',
+            '<link rel="alternate" hreflang="de" href="https://datatalks.club/academy/bildungsgutschein">',
         )
-        self.assertContains(self.client.get("/academy/impressum/"), '<html lang="de"')
+        self.assertContains(self.client.get("/academy/impressum"), '<html lang="de"')
         self.assertContains(
-            self.client.get("/academy/confirm/"), '<meta name="robots" content="noindex">'
+            self.client.get("/academy/confirm"), '<meta name="robots" content="noindex">'
         )
-        self.assertNotContains(self.client.get("/academy/faq/"), 'content="noindex"')
+        self.assertNotContains(self.client.get("/academy/faq"), 'content="noindex"')
 
     def _documents(self, path: str) -> list[dict]:
         body = self.client.get(path).content.decode()
@@ -718,7 +718,7 @@ class AcademyPageTests(TestCase):
         ]
 
     def test_structured_data_follows_the_content(self) -> None:
-        documents = self._documents("/academy/ai-engineering/")
+        documents = self._documents("/academy/ai-engineering")
         kinds = [document["@type"] for document in documents]
         self.assertEqual(
             kinds,
@@ -738,7 +738,7 @@ class AcademyPageTests(TestCase):
         self.assertEqual(
             answers, ["See the privacy notice.", "AI Engineering synthetic prerequisites."]
         )
-        sessions = self.client.get("/academy/sessions/").content.decode()
+        sessions = self.client.get("/academy/sessions").content.decode()
         self.assertEqual(sessions.count('"@type":"Event"'), 3)
         self.assertIn('"startDate":"2026-11-21T17:00:00+01:00"', sessions)
 
@@ -750,7 +750,7 @@ class AcademyPageTests(TestCase):
                     for document in self._documents(path)
                     if document.get("@type") == "BreadcrumbList"
                 ]
-                if path in {"/academy/", "/academy/confirm/"}:
+                if path in {"/academy", "/academy/confirm"}:
                     self.assertEqual(trails, [])
                     continue
                 self.assertEqual(len(trails), 1)
@@ -760,31 +760,31 @@ class AcademyPageTests(TestCase):
                 )
                 self.assertEqual(
                     [item["item"] for item in items[:2]],
-                    ["https://datatalks.club/", "https://datatalks.club/academy/"],
+                    ["https://datatalks.club/", "https://datatalks.club/academy"],
                 )
                 self.assertEqual(items[-1]["item"], f"https://datatalks.club{path}")
-        recap = self._documents("/academy/sessions/recap/")
+        recap = self._documents("/academy/sessions/recap")
         trail = next(item for item in recap if item.get("@type") == "BreadcrumbList")
         self.assertEqual(
             [item["item"] for item in trail["itemListElement"]],
             [
                 "https://datatalks.club/",
-                "https://datatalks.club/academy/",
-                "https://datatalks.club/academy/sessions/",
-                "https://datatalks.club/academy/sessions/recap/",
+                "https://datatalks.club/academy",
+                "https://datatalks.club/academy/sessions",
+                "https://datatalks.club/academy/sessions/recap",
             ],
         )
 
     def test_the_home_lists_the_courses_in_the_order_its_content_names(self) -> None:
-        documents = self._documents("/academy/")
+        documents = self._documents("/academy")
         kinds = [document["@type"] for document in documents]
         self.assertEqual(kinds, ["EducationalOrganization", "ItemList", "Organization", "FAQPage"])
         elements = documents[1]["itemListElement"]
         self.assertEqual(
             [(item["position"], item["name"], item["url"]) for item in elements],
             [
-                (1, "AI Engineering", "https://datatalks.club/academy/ai-engineering/"),
-                (2, "Agentic Engineering", "https://datatalks.club/academy/agentic-engineering/"),
+                (1, "AI Engineering", "https://datatalks.club/academy/ai-engineering"),
+                (2, "Agentic Engineering", "https://datatalks.club/academy/agentic-engineering"),
             ],
         )
         self.assertEqual(
@@ -793,14 +793,14 @@ class AcademyPageTests(TestCase):
                 "@type": "Course",
                 "name": "AI Engineering",
                 "description": "AI Engineering synthetic lead.",
-                "url": "https://datatalks.club/academy/ai-engineering/",
+                "url": "https://datatalks.club/academy/ai-engineering",
                 "provider": {"@id": "https://datatalks.club/#organization"},
             },
         )
 
     def test_the_entity_ids_and_same_as_are_identical_on_every_page(self) -> None:
         club = academy = None
-        for path in ("/academy/", "/academy/ai-engineering/", "/academy/agentic-engineering/"):
+        for path in ("/academy", "/academy/ai-engineering", "/academy/agentic-engineering"):
             with self.subTest(path=path):
                 nodes = {item["@type"]: item for item in self._documents(path)}
                 self.assertEqual(
@@ -822,8 +822,8 @@ class AcademyPageTests(TestCase):
                     ],
                 )
                 edu = nodes["EducationalOrganization"]
-                self.assertEqual(edu["@id"], "https://datatalks.club/academy/#organization")
-                self.assertEqual(edu["url"], "https://datatalks.club/academy/")
+                self.assertEqual(edu["@id"], "https://datatalks.club/academy#organization")
+                self.assertEqual(edu["url"], "https://datatalks.club/academy")
                 self.assertEqual(
                     edu["parentOrganization"], {"@id": "https://datatalks.club/#organization"}
                 )
@@ -837,12 +837,12 @@ class AcademyPageTests(TestCase):
                         self.assertNotIn(banned, text)
 
     def test_the_german_guide_draws_and_publishes_its_questions(self) -> None:
-        body = self.client.get("/academy/bildungsgutschein/").content.decode()
+        body = self.client.get("/academy/bildungsgutschein").content.decode()
         self.assertIn('<h2 id="faq-heading">Synthetische Fragen</h2>', body)
         self.assertIn('<h3 class="faq-list-question">Synthetische Frage eins?</h3>', body)
         self.assertIn('<details class="faq-list-item"', body)
         self.assertLess(body.index('id="faq-heading"'), body.index('id="join-heading"'))
-        documents = self._documents("/academy/bildungsgutschein/")
+        documents = self._documents("/academy/bildungsgutschein")
         faq = next(item for item in documents if item.get("@type") == "FAQPage")
         self.assertEqual(
             [(item["name"], item["acceptedAnswer"]["text"]) for item in faq["mainEntity"]],
@@ -853,7 +853,7 @@ class AcademyPageTests(TestCase):
         )
 
     def test_copy_is_the_synced_content(self) -> None:
-        home = self.client.get("/academy/")
+        home = self.client.get("/academy")
         for text in (
             "Synthetic home headline",
             "Synthetic home lead.",
@@ -871,11 +871,11 @@ class AcademyPageTests(TestCase):
         # with no separate button.
         self.assertContains(
             home,
-            '<a href="/academy/agentic-engineering/">Agentic Engineering</a>',
+            '<a href="/academy/agentic-engineering">Agentic Engineering</a>',
             html=True,
         )
         self.assertNotContains(home, "Read about Agentic Engineering")
-        program = self.client.get("/academy/agentic-engineering/")
+        program = self.client.get("/academy/agentic-engineering")
         for text in (
             "Agentic Engineering synthetic first fit.",
             "Synthetic shared fit.",
@@ -887,17 +887,17 @@ class AcademyPageTests(TestCase):
             "Synthetic schedule text.",
             "Agentic Engineering synthetic related",
             '<a href="https://example.invalid/courses">synthetic courses</a>',
-            '<a href="/academy/privacy/">privacy notice</a>',
+            '<a href="/academy/privacy">privacy notice</a>',
             "Synthetic other track?",
-            'href="/academy/ai-engineering/"',
+            'href="/academy/ai-engineering"',
         ):
             self.assertContains(program, text, html=False)
-        self.assertContains(self.client.get("/academy/impressum/"), "Synthetische Straße 1<br>")
-        self.assertContains(self.client.get("/academy/privacy/"), "<code>utm_*</code>")
+        self.assertContains(self.client.get("/academy/impressum"), "Synthetische Straße 1<br>")
+        self.assertContains(self.client.get("/academy/privacy"), "<code>utm_*</code>")
 
     def test_the_job_market_block_draws_its_figures_and_materials(self) -> None:
         market = fixture.MARKET
-        body = self.client.get("/academy/ai-engineering/").content.decode()
+        body = self.client.get("/academy/ai-engineering").content.decode()
         self.assertEqual(body.count('id="job-market"'), 1)
         block = body[body.index('id="job-market"') :]
         block = block[: block.index('id="outcomes"')]
@@ -936,24 +936,24 @@ class AcademyPageTests(TestCase):
         self.assertIn(item["text"], block)
 
     def test_the_program_hero_draws_its_funding_sentence(self) -> None:
-        body = self.client.get("/academy/ai-engineering/").content.decode()
+        body = self.client.get("/academy/ai-engineering").content.decode()
         hero = body[body.index('id="academy-heading"') : body.index('id="facts"')]
         self.assertEqual(hero.count(fixture.HERO_FUNDING), 1)
         # Under the lede, over the waitlist action.
         self.assertLess(hero.index("academy-lede"), hero.index(fixture.HERO_FUNDING))
         self.assertLess(hero.index(fixture.HERO_FUNDING), hero.index("academy-actions"))
         # A program whose copy has no such sentence draws no empty note.
-        other = self.client.get("/academy/agentic-engineering/").content.decode()
+        other = self.client.get("/academy/agentic-engineering").content.decode()
         other = other[other.index('id="academy-heading"') : other.index('id="facts"')]
         self.assertNotIn("academy-note", other)
 
     def test_a_program_without_a_market_block_draws_none(self) -> None:
-        body = self.client.get("/academy/agentic-engineering/").content.decode()
+        body = self.client.get("/academy/agentic-engineering").content.decode()
         self.assertNotIn('id="job-market"', body)
         self.assertNotIn("academy-chart-bars", body.split("</style>")[-1])
 
     def test_the_syllabus_reads_week_by_week(self) -> None:
-        body = self.client.get("/academy/agentic-engineering/").content.decode()
+        body = self.client.get("/academy/agentic-engineering").content.decode()
         syllabus = body[body.index('id="syllabus-heading"') :]
         syllabus = syllabus[: syllabus.index("</section>")]
         # Weeks 1 and 2; the two modules taught in week 2 share one row, even
@@ -974,9 +974,9 @@ class AcademyPageTests(TestCase):
         paths = _session_events()
         after = datetime(2026, 11, 22, 12, tzinfo=UTC)
         with mock.patch("academy.presentation.timezone.now", return_value=after):
-            body = self.client.get("/academy/sessions/").content.decode()
+            body = self.client.get("/academy/sessions").content.decode()
         header = body[: body.index("content-page-content")]
-        self.assertIn('href="/academy/sessions/recap/">Synthetic recap</a>', header)
+        self.assertIn('href="/academy/sessions/recap">Synthetic recap</a>', header)
         register = body[body.index('id="register"') :]
         register = register[: register.index("</section>")]
         self.assertNotIn(paths[1], register)
@@ -984,7 +984,7 @@ class AcademyPageTests(TestCase):
 
     @mock.patch("academy.presentation.timezone.now", return_value=BEFORE_SESSIONS)
     def test_forms_carry_the_backend_contract(self, _now: mock.Mock) -> None:
-        home = self.client.get("/academy/").content.decode()
+        home = self.client.get("/academy").content.decode()
         self.assertEqual(home.count("data-academy-signup"), 1)
         self.assertIn(f'data-api="{API}"', home)
         self.assertIn('data-consent-version="2026-11-13.v1"', home)
@@ -994,14 +994,14 @@ class AcademyPageTests(TestCase):
         )
         for name in ('name="name"', 'name="payment_plan"', 'name="email"', 'name="website"'):
             self.assertIn(name, home)
-        program = self.client.get("/academy/ai-engineering/").content.decode()
+        program = self.client.get("/academy/ai-engineering").content.decode()
         self.assertEqual(program.count("data-academy-signup"), 1)
         self.assertIn('data-track="ai-engineering"', program)
-        sessions = self.client.get("/academy/sessions/").content.decode()
+        sessions = self.client.get("/academy/sessions").content.decode()
         # The free sessions register on their event pages, not through the backend.
         for name in ('name="sessions"', 'name="track_interest"', 'data-form-kind="main"'):
             self.assertNotIn(name, sessions)
-        materials = self.client.get("/academy/sessions/materials/?session=1").content.decode()
+        materials = self.client.get("/academy/sessions/materials?session=1").content.decode()
         self.assertIn('data-form-kind="qr"', materials)
         self.assertIn('data-session-ids="session-1 session-2 session-3"', materials)
         self.assertNotIn('name="sessions"', materials)
@@ -1030,11 +1030,11 @@ class AcademyPageTests(TestCase):
                 self.assertEqual(response["X-Content-Type-Options"], "nosniff")
                 self.assertFalse(response.cookies)
         for path in (
-            "/academy/confirm/",
-            "/academy/confirm/?token=opaque-test-token",
-            "/academy/sessions/materials/?session=1",
+            "/academy/confirm",
+            "/academy/confirm?token=opaque-test-token",
+            "/academy/sessions/materials?session=1",
             # A campaign link is served, never shared: its canonical is the clean page.
-            "/academy/?utm_source=newsletter",
+            "/academy?utm_source=newsletter",
         ):
             with self.subTest(path=path):
                 response = get(path)
@@ -1042,27 +1042,25 @@ class AcademyPageTests(TestCase):
                 self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
                 self.assertIn("no-store", response["Cache-Control"])
         # Off the apex nothing is indexable.
-        self.assertEqual(
-            get("/academy/", "dev.datatalks.club")["X-Robots-Tag"], "noindex, nofollow"
-        )
+        self.assertEqual(get("/academy", "dev.datatalks.club")["X-Robots-Tag"], "noindex, nofollow")
 
     def test_headers_methods_and_token_privacy(self) -> None:
-        response = self.client.get("/academy/confirm/?token=opaque-test-token")
+        response = self.client.get("/academy/confirm?token=opaque-test-token")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("private", response["Cache-Control"])
-        materials = self.client.get("/academy/sessions/materials/?session=1")
+        materials = self.client.get("/academy/sessions/materials?session=1")
         self.assertIn("private", materials["Cache-Control"])
         self.assertNotContains(response, "opaque-test-token")
         # The forms post to this site, so the site's own policy is the whole policy.
         connect = response["Content-Security-Policy"].split("connect-src ")[1].split(";")[0].split()
         self.assertEqual(connect[0], "'self'")
         self.assertFalse(any("on.aws" in source or "lambda" in source for source in connect))
-        self.assertEqual(self.client.head("/academy/").content, b"")
-        self.assertEqual(self.client.post("/academy/").status_code, 405)
-        self.assertEqual(self.client.post("/academy/confirm/").status_code, 405)
-        self.assertEqual(self.client.get("/academy/unknown/").status_code, 404)
+        self.assertEqual(self.client.head("/academy").content, b"")
+        self.assertEqual(self.client.post("/academy").status_code, 405)
+        self.assertEqual(self.client.post("/academy/confirm").status_code, 405)
+        self.assertEqual(self.client.get("/academy/unknown").status_code, 404)
         self.assertEqual(self.client.get("/academy/sessions/unknown.ics").status_code, 404)
-        self.assertEqual(resolve("/academy/").app_name, "academy")
+        self.assertEqual(resolve("/academy").app_name, "academy")
 
     @override_settings(ALLOWED_HOSTS=["datatalks.club"])
     def test_analytics_follow_the_shared_consent_and_skip_tokens(self) -> None:
@@ -1070,12 +1068,12 @@ class AcademyPageTests(TestCase):
 
         for path in SITEMAP_PAGES:
             self.assertTrue(umami_public_path(path), path)
-        self.assertFalse(umami_public_path("/academy/confirm/"))
-        self.assertTrue(umami_public_path("/academy/guides/synthetic-guide/"))
-        home = self.client.get("/academy/", HTTP_HOST="datatalks.club")
-        self.assertContains(home, 'data-umami-page-path="/academy/"')
+        self.assertFalse(umami_public_path("/academy/confirm"))
+        self.assertTrue(umami_public_path("/academy/guides/synthetic-guide"))
+        home = self.client.get("/academy", HTTP_HOST="datatalks.club")
+        self.assertContains(home, 'data-umami-page-path="/academy"')
         confirm = self.client.get(
-            "/academy/confirm/?token=opaque-test-token", HTTP_HOST="datatalks.club"
+            "/academy/confirm?token=opaque-test-token", HTTP_HOST="datatalks.club"
         )
         self.assertNotContains(confirm, "data-umami-script-url")
         self.assertNotContains(confirm, "opaque-test-token")
@@ -1119,17 +1117,17 @@ class AcademyPageTests(TestCase):
         # Public files: no Zoom link, the sessions page until an event exists,
         # then each session's own event page.
         self.assertNotIn("zoom", everything.lower())
-        self.assertIn("URL:https://datatalks.club/academy/sessions/\r\n", text)
+        self.assertIn("URL:https://datatalks.club/academy/sessions\r\n", text)
         paths = _session_events()
         linked = self.client.get("/academy/sessions/session-2.ics").content.decode()
         self.assertIn(f"URL:https://datatalks.club{paths[2]}\r\n", linked.replace("\r\n ", ""))
-        redirect = self.client.get("/academy/layoff-proof/?utm_source=x&utm_content=b")
+        redirect = self.client.get("/academy/layoff-proof?utm_source=x&utm_content=b")
         self.assertEqual(redirect.status_code, 301)
-        self.assertEqual(redirect["Location"], "/academy/sessions/?utm_source=x&utm_content=b")
-        moved = self.client.get("/academy/ai-courses-germany/")
+        self.assertEqual(redirect["Location"], "/academy/sessions?utm_source=x&utm_content=b")
+        moved = self.client.get("/academy/ai-courses-germany")
         self.assertEqual(moved.status_code, 301)
         self.assertEqual(
-            moved["Location"], "/academy/guides/ai-bootcamps-germany-experienced-developers/"
+            moved["Location"], "/academy/guides/ai-bootcamps-germany-experienced-developers"
         )
 
     def test_the_retired_build_images_move_permanently(self) -> None:
@@ -1158,9 +1156,9 @@ class AcademyPageTests(TestCase):
 
     def test_materials_need_the_sessions_page(self) -> None:
         SyncedDocument.objects.filter(
-            content_kind="academy_page", stable_key="/academy/sessions/"
+            content_kind="academy_page", stable_key="/academy/sessions"
         ).delete()
-        self.assertEqual(self.client.get("/academy/sessions/materials/").status_code, 404)
+        self.assertEqual(self.client.get("/academy/sessions/materials").status_code, 404)
 
 
 class CalendarFormatTests(SimpleTestCase):
@@ -1234,7 +1232,7 @@ class AcademyParserTests(TestCase):
     def test_pages_and_shared_copy_publish_at_their_paths(self) -> None:
         items = self.discover(fixture.academy_tree())
         self.assertEqual([item.key for item in items], sorted(ALL_PAGES))
-        record = next(item for item in items if item.key == "/academy/").data["record"]
+        record = next(item for item in items if item.key == "/academy").data["record"]
         self.assertEqual(record["layout"], "home")
         self.assertEqual(record["og_image"], "/images/academy/og/home.png")
         self.assertEqual(record["provenance"]["repository"], "DataTalksClub/content")
@@ -1243,7 +1241,7 @@ class AcademyParserTests(TestCase):
         media = [item.key for item in self.discover(fixture.academy_tree(), "media")]
         self.assertIn("images/academy/og/home.png", media)
         self.assertIn("images/academy/qr/session-1.svg", media)
-        recap = next(item for item in items if item.key == "/academy/sessions/recap/")
+        recap = next(item for item in items if item.key == "/academy/sessions/recap")
         self.assertIsNone(recap.data["record"]["video"])
 
     def test_a_youtube_recording_records_its_video(self) -> None:
@@ -1256,7 +1254,7 @@ class AcademyParserTests(TestCase):
                 pages = fixture.pages_copy()
                 pages["sessions-recap"][0]["recording"] = link
                 items = self.discover(fixture.academy_tree(pages=pages))
-                recap = next(i for i in items if i.key == "/academy/sessions/recap/")
+                recap = next(i for i in items if i.key == "/academy/sessions/recap")
                 record = recap.data["record"]
                 self.assertEqual(record["data"]["recording"], link)
                 self.assertEqual(record["video"]["id"], "AbCdEfGhI_1")
@@ -1480,24 +1478,24 @@ class AcademyProgramFocusTests(TestCase):
             "",
         )
         fixture.publish(fixture.academy_tree(pages))
-        home_response = self.client.get("/academy/")
+        home_response = self.client.get("/academy")
         self.assertContains(home_response, 'data-track="ai-engineering"')
         self.assertNotContains(home_response, 'name="program"')
-        self.assertContains(home_response, f'href="{path}"')
-        planned_response = self.client.get(path)
+        self.assertContains(home_response, f'href="{path.rstrip("/")}"')
+        planned_response = self.client.get(path.rstrip("/"))
         self.assertContains(planned_response, 'data-track="ai-engineering"')
         self.assertContains(planned_response, 'data-planned-interest="ai-engineering-part-time"')
         self.assertNotContains(planned_response, 'name="payment_plan"')
         self.assertRedirects(
-            self.client.get("/academy/agentic-engineering/?utm_source=guide"),
-            f"{agentic_updates}?utm_source=guide",
+            self.client.get("/academy/agentic-engineering?utm_source=guide"),
+            f"{agentic_updates.rstrip('/')}?utm_source=guide",
         )
-        guide = self.client.get("/academy/bildungsgutschein/")
+        guide = self.client.get("/academy/bildungsgutschein")
         self.assertContains(guide, "/academy/ai-engineering/overview-de.pdf")
         self.assertNotContains(guide, "/academy/agentic-engineering/overview-de.pdf")
         self.assertNotContains(
             self.client.get("/academy/sitemap.xml"),
-            "<loc>https://datatalks.club/academy/agentic-engineering/</loc>",
+            "<loc>https://datatalks.club/academy/agentic-engineering</loc>",
         )
 
 
@@ -1512,7 +1510,7 @@ class AcademySyncTests(TestCase):
     def test_sync_publishes_the_academy_and_a_second_sync_changes_nothing(self) -> None:
         log = sync_content_source(self.source, repo_dir=str(self.repository), force=True)
         self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
-        self.assertEqual(self.client.get("/academy/").status_code, 200)
+        self.assertEqual(self.client.get("/academy").status_code, 200)
         before = dict(
             SyncedDocument.objects.filter(source=self.source).values_list("stable_key", "checksum")
         )
@@ -1610,15 +1608,15 @@ class AcademyNoDeployEditingTests(TestCase):
         log = sync_content_source(self.source, repo_dir=str(repo), force=True)
         self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
 
-        home = self.client.get("/academy/")
+        home = self.client.get("/academy")
         self.assertEqual(home.status_code, 200)
         self.assertContains(home, '<a href="https://datatalks.club">DataTalks.Club</a>')
         self.assertContains(home, 'id="community-resources"')
         self.assertContains(home, "Community resources")
-        self.assertContains(home, '<a href="/academy/guides/">free guides</a>')
+        self.assertContains(home, '<a href="/academy/guides">free guides</a>')
         self.assertContains(home, 'href="/courses"')
 
-        program = self.client.get("/academy/ai-engineering/")
+        program = self.client.get("/academy/ai-engineering")
         self.assertEqual(program.status_code, 200)
         self.assertContains(
             program,

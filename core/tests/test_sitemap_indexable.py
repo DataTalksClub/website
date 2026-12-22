@@ -74,7 +74,7 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
         self.assertIn(f"/events/{self.event.public_id}/{self.event.slug}", paths)
         self.assertIn(f"/events/{self.past_event.public_id}/{self.past_event.slug}", paths)
         self.assertIn(self.module_url(), paths)
-        self.assertIn("/academy/guides/synthetic/", paths)
+        self.assertIn("/academy/guides/synthetic", paths)
         for path in paths:
             with self.subTest(path=path):
                 response = self.get(path)
@@ -83,21 +83,24 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
                 if response.get("Content-Type", "").startswith("text/html"):
                     self.assertIsNone(NOINDEX_META.search(response.content.decode()))
 
-    def test_slashless_academy_spellings_redirect_once_to_the_sitemap_url(self) -> None:
-        """Production crawl (2026-12-09): ``/academy/<page>`` without the slash was a 404."""
-
-        academy = [path for path in self.sitemap_paths() if path.startswith("/academy/")]
-        pages = [path for path in academy if path.endswith("/") and path != "/academy/"]
-        self.assertIn("/academy/guides/synthetic/", pages)
+    def test_academy_trailing_slash_spellings_redirect_to_each_sitemap_page(self) -> None:
+        pages = [
+            path
+            for path in self.sitemap_paths()
+            if path == "/academy" or (path.startswith("/academy/") and not path.endswith(".pdf"))
+        ]
+        self.assertIn("/academy/guides/synthetic", pages)
         for path in pages:
             with self.subTest(path=path):
-                response = self.get(path.rstrip("/"))
+                self.assertFalse(path.endswith("/"))
+                response = self.get(f"{path}/")
                 self.assertEqual(response.status_code, 301)
                 self.assertEqual(response["Location"], path)
-                self.assertEqual(self.get(response["Location"]).status_code, 200)
-        self.assertEqual(self.get("/academy/guides/unknown").status_code, 404)
-        query = self.get("/academy/guides/synthetic?utm_source=x")
-        self.assertEqual(query["Location"], "/academy/guides/synthetic/?utm_source=x")
+                self.assertEqual(self.get(path).status_code, 200)
+        for path in ("/academy/guides/unknown", "/academy/guides/unknown/"):
+            self.assertEqual(self.get(path).status_code, 404)
+        query = self.get("/academy/guides/synthetic/?utm_source=x&x=%2F&x=")
+        self.assertEqual(query["Location"], "/academy/guides/synthetic?utm_source=x&x=%2F&x=")
 
     def test_repeat_event_fetch_stays_indexable(self) -> None:
         # The second anonymous fetch can be answered without a fresh CSRF cookie.

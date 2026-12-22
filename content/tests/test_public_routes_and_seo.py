@@ -72,7 +72,7 @@ class PublicRouteAndSeoTests(TestCase):
         )
 
     def test_docs_and_faq_roots_preserve_trailing_slash_contract(self) -> None:
-        roots = (("/docs/", "/docs"), ("/faq/", "/faq"))
+        roots = (("/docs", "/docs/"), ("/faq", "/faq/"))
         query = "utm_source=oncall%2Btest&x=a%2Fb&blank="
         canonical_inventory = set(public_paths())
 
@@ -121,12 +121,12 @@ class PublicRouteAndSeoTests(TestCase):
             self.fail("Course FAQ home does not emit JSON-LD")
         graph = json.loads(match.group(1))["@graph"]
         breadcrumb = next(item for item in graph if item["@type"] == "BreadcrumbList")
-        self.assertEqual(breadcrumb["itemListElement"][1]["item"], "https://datatalks.club/faq/")
+        self.assertEqual(breadcrumb["itemListElement"][1]["item"], "https://datatalks.club/faq")
         self.assertEqual(
             [element["item"] for element in breadcrumb["itemListElement"]],
             [
                 "https://datatalks.club/",
-                "https://datatalks.club/faq/",
+                "https://datatalks.club/faq",
                 "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq",
             ],
         )
@@ -146,13 +146,13 @@ class PublicRouteAndSeoTests(TestCase):
             [element["item"] for element in module_breadcrumb["itemListElement"]],
             [
                 "https://datatalks.club/",
-                "https://datatalks.club/faq/",
+                "https://datatalks.club/faq",
                 "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq",
                 "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq/synthetic-section-5",
             ],
         )
 
-        for section, root in (("docs", "/docs/"), ("faq", "/faq/")):
+        for section, root in (("docs", "/docs"), ("faq", "/faq")):
             with self.subTest(section=section):
                 response = self.client.get(f"/sitemaps/{section}.xml")
                 self.assertEqual(response.status_code, 200)
@@ -161,7 +161,7 @@ class PublicRouteAndSeoTests(TestCase):
                     node.text or "" for node in document.findall("s:url/s:loc", SITEMAP_NAMESPACE)
                 ]
                 self.assertEqual(locations.count(f"https://datatalks.club{root}"), 1)
-                self.assertNotIn(f"https://datatalks.club{root.rstrip('/')}", locations)
+                self.assertNotIn(f"https://datatalks.club{root}/", locations)
 
     def test_docs_sitemap_enumerates_every_synced_docs_page(self) -> None:
         """F1: the docs sitemap lists the whole published tree, not a fixed sample.
@@ -171,7 +171,7 @@ class PublicRouteAndSeoTests(TestCase):
         source that cannot fall out of date with the tree it describes.
         """
 
-        expected_paths = {str(page["public_path"]) for page in docs_pages()}
+        expected_paths = {str(page["public_path"]).rstrip("/") for page in docs_pages()}
         self.assertGreater(len(expected_paths), 2)
 
         response = self.client.get("/sitemaps/docs.xml")
@@ -189,7 +189,7 @@ class PublicRouteAndSeoTests(TestCase):
 
         from content.faq_data import faq_courses
 
-        expected_paths = {"/faq/"}
+        expected_paths = {"/faq"}
         for course in faq_courses():
             expected_paths.add(course["public_path"])
             expected_paths.update(section["path"] for section in course["sections"])
@@ -199,8 +199,8 @@ class PublicRouteAndSeoTests(TestCase):
         self.assertEqual(response.status_code, 200)
         document = ElementTree.fromstring(response.content)
         locations = [node.text or "" for node in document.findall("s:url/s:loc", SITEMAP_NAMESPACE)]
-        self.assertEqual(locations.count("https://datatalks.club/faq/"), 1)
-        self.assertNotIn("https://datatalks.club/faq", locations)
+        self.assertEqual(locations.count("https://datatalks.club/faq"), 1)
+        self.assertNotIn("https://datatalks.club/faq/", locations)
         self.assertEqual(
             set(locations), {f"https://datatalks.club{path}" for path in expected_paths}
         )
@@ -407,9 +407,9 @@ class PublicRouteAndSeoTests(TestCase):
             ("/courses.html", "/courses"),
             ("/articles", "/blog"),
             ("/articles/", "/blog"),
-            ("/slack/guidelines", "/docs/general/guidelines/"),
-            ("/slack/guidelines/", "/docs/general/guidelines/"),
-            ("/slack/guidelines.html", "/docs/general/guidelines/"),
+            ("/slack/guidelines", "/docs/general/guidelines"),
+            ("/slack/guidelines/", "/docs/general/guidelines"),
+            ("/slack/guidelines.html", "/docs/general/guidelines"),
             ("/tools", "/wiki"),
             ("/tools/", "/wiki"),
             ("/tools/modelstore.html", "/wiki"),
@@ -550,7 +550,7 @@ class PublicRouteAndSeoTests(TestCase):
         self.assertIsNotNone(page)
         assert page is not None
 
-        response = self.client.get(page["public_path"])
+        response = self.client.get(str(page["public_path"]).rstrip("/"))
 
         self.assertEqual(response.status_code, 200)
         # The one repository link a documentation page does offer: the way to

@@ -90,7 +90,7 @@ class ProjectViewTestCase(ProjectViewTestBase):
         )
         self.assertContains(
             response,
-            'href="/docs/courses/faq/"',
+            'href="/docs/courses/faq"',
         )
         self.assert_save_submission_copy(response)
 

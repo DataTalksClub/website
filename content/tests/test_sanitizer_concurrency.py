@@ -54,7 +54,7 @@ _PUBLIC_ROUTE_CASES = (
     ("/courses/de-zoomcamp/faq", "Data Engineering Zoomcamp"),
     ("/courses/mlops-zoomcamp/faq", "MLOps Zoomcamp"),
     ("/courses/llm-zoomcamp/faq", "LLM Zoomcamp"),
-    ("/docs/activities/", "Activities"),
+    ("/docs/activities", "Activities"),
     ("/blog/ai-dev-tools-zoomcamp.html", "AI Dev Tools Zoomcamp"),
 )
 

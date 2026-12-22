@@ -4,8 +4,8 @@ from django.test import TestCase
 
 ALIAS_TARGETS = (
     ("/slack.html", "/slack"),
-    ("/docs", "/docs/"),
-    ("/faq", "/faq/"),
+    ("/docs/", "/docs"),
+    ("/faq/", "/faq"),
     ("/blog/", "/blog"),
     ("/events/", "/events"),
 )
@@ -67,7 +67,7 @@ class PublicAliasQueryPrivacyTests(TestCase):
                 self.assertEqual(response.headers["Cache-Control"], "public, max-age=300")
 
     def test_unsafe_methods_keep_the_no_store_method_boundary(self) -> None:
-        for path in ("/blog/", "/docs"):
+        for path in ("/blog/", "/docs/"):
             with self.subTest(path=path):
                 response = self.client.post(path)
                 self.assertEqual(response.status_code, 405)
@@ -78,7 +78,7 @@ class PublicAliasQueryPrivacyTests(TestCase):
     def test_event_filter_alias_refuses_the_sensitive_variant_but_keeps_the_plain_one(self) -> None:
         plain = self.client.get("/events/?filter=past")
         self.assertEqual(plain.status_code, 301)
-        self.assertEqual(plain.headers["Location"], "/events/past")
+        self.assertEqual(plain.headers["Location"], "/events?filter=past")
 
         mixed = self.client.get("/events/?filter=past&auth=synthetic")
         self.assertEqual(mixed.status_code, 400)
