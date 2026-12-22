@@ -49,6 +49,9 @@ SYLLABUS_ANSWERS: dict[str, str] = {
 
 
 #: The job-market block one program carries (academy/ai-engineering.md).
+#: The funding sentence one program's hero carries under its lede.
+HERO_FUNDING = "Synthetic hero funding sentence."
+
 MARKET: dict[str, Any] = {
     "heading": "Synthetic job market",
     "intro": "Synthetic job market intro.",
@@ -284,6 +287,7 @@ def _program(slug: str, name: str, position: int) -> dict[str, Any]:
             "headline": f"{name} synthetic headline",
             "lead": f"{name} synthetic lead.",
             "basis": f"{name} synthetic basis.",
+            **({"funding": HERO_FUNDING} if slug == "ai-engineering" else {}),
         },
         "highlights": [f"{name} highlight {n}." for n in range(1, 4)],
         "outcomes": {

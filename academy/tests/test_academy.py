@@ -935,6 +935,18 @@ class AcademyPageTests(TestCase):
         self.assertIn(item["title"], block)
         self.assertIn(item["text"], block)
 
+    def test_the_program_hero_draws_its_funding_sentence(self) -> None:
+        body = self.client.get("/academy/ai-engineering/").content.decode()
+        hero = body[body.index('id="academy-heading"') : body.index('id="facts"')]
+        self.assertEqual(hero.count(fixture.HERO_FUNDING), 1)
+        # Under the lede, over the waitlist action.
+        self.assertLess(hero.index("academy-lede"), hero.index(fixture.HERO_FUNDING))
+        self.assertLess(hero.index(fixture.HERO_FUNDING), hero.index("academy-actions"))
+        # A program whose copy has no such sentence draws no empty note.
+        other = self.client.get("/academy/agentic-engineering/").content.decode()
+        other = other[other.index('id="academy-heading"') : other.index('id="facts"')]
+        self.assertNotIn("academy-note", other)
+
     def test_a_program_without_a_market_block_draws_none(self) -> None:
         body = self.client.get("/academy/agentic-engineering/").content.decode()
         self.assertNotIn('id="job-market"', body)

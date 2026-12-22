@@ -222,7 +222,15 @@ LAYOUTS: dict[str, dict[str, Any]] = {
         # The three short lines the home page's program card shows; the two
         # programs' cards mirror each other, so each line is about one line.
         "highlights": Optional(["text"]),
-        "hero": {"eyebrow": "text", "headline": "text", "lead": "text", "basis": "text"},
+        # ``funding`` is the one funding sentence under the lede, the line the
+        # Academy home hero carries too.
+        "hero": {
+            "eyebrow": "text",
+            "headline": "text",
+            "lead": "text",
+            "basis": "text",
+            "funding": Optional("text"),
+        },
         # ``intro`` is the one sentence under the heading: what the outcomes
         # add up to.
         "outcomes": {"heading": "text", "intro": Optional("text"), "items": ["text"]},

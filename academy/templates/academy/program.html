@@ -46,6 +46,9 @@
       <div class="academy-hero-copy">
         <h1 id="academy-heading">{{ data.hero.headline }}</h1>
         <p class="academy-lede">{{ data.hero.lead|academy_inline }}</p>
+        {% if data.hero.funding %}
+          <p class="academy-note">{{ data.hero.funding|academy_inline }}</p>
+        {% endif %}
         <div class="academy-actions">
           {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
         </div>
