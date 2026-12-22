@@ -128,6 +128,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/management/commands/course_registration_unique_counts.py",
     "courses/management/commands/registration_resource_totals.py",
     "courses/tests/test_registration_unique_counts.py",
+    # Server-log AI agent segmentation (Hub 14bb1888).
+    "scripts/ops/server_log_segmentation.py",
+    "scripts/tests/test_server_log_segmentation.py",
     # Bots-management registration-totals credential (scoped read for dtc totals).
     "courses/management/commands/registration_totals_dataops_credential.py",
     "courses/tests/test_registration_totals_credential.py",

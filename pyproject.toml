@@ -257,6 +257,8 @@ module = [
     "scripts.tests.test_certificate_matching",
     "courses.tests.test_certificate_section",
     "scripts.tests.test_reviewed_release_import",
+    "scripts.ops.server_log_segmentation",
+    "scripts.tests.test_server_log_segmentation",
     "scripts.ci",
     "scripts.content",
     "scripts.production_data",
