@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "description": "Extensible User-Agent segmentation rules for server access logs (datatalks.club and aishippinglabs.com). Groups are evaluated in order: ai_agents first, then search_crawlers, with unmatched traffic falling into everything_else.",
+  "default_group": "everything_else",
+  "properties": {
+    "datatalks.club": {
+      "request_hosts": [
+        "datatalks.club",
+        "www.datatalks.club"
+      ]
+    },
+    "aishippinglabs.com": {
+      "request_hosts": [
+        "aishippinglabs.com",
+        "www.aishippinglabs.com"
+      ]
+    }
+  },
+  "groups": {
+    "ai_agents": [
+      {
+        "name": "chatgpt_user",
+        "vendor": "OpenAI",
+        "pattern": "chatgpt-user"
+      },
+      {
+        "name": "chatgpt_agent",
+        "vendor": "OpenAI",
+        "pattern": "chatgpt-agent|chatgpt-browser|oai-operator|openai-agent"
+      },
+      {
+        "name": "claude_code",
+        "vendor": "Anthropic",
+        "pattern": "claude-code/"
+      },
+      {
+        "name": "claude_user",
+        "vendor": "Anthropic",
+        "pattern": "claude-user"
+      },
+      {
+        "name": "claude_agent",
+        "vendor": "Anthropic",
+        "pattern": "claude-agent"
+      },
+      {
+        "name": "claude_desktop_browser",
+        "vendor": "Anthropic",
+        "pattern": "\\bclaude/\\d"
+      },
+      {
+        "name": "perplexity_user",
+        "vendor": "Perplexity",
+        "pattern": "perplexity-user"
+      },
+      {
+        "name": "mistral_user",
+        "vendor": "Mistral",
+        "pattern": "mistralai-user"
+      },
+      {
+        "name": "exa_user",
+        "vendor": "Exa",
+        "pattern": "exauser"
+      },
+      {
+        "name": "duckassist",
+        "vendor": "DuckDuckGo",
+        "pattern": "duckassistbot"
+      },
+      {
+        "name": "meta_external_fetcher",
+        "vendor": "Meta",
+        "pattern": "meta-externalfetcher"
+      },
+      {
+        "name": "gemini_agent",
+        "vendor": "Google",
+        "pattern": "google-gemininotebook|gemini-deep-research"
+      },
+      {
+        "name": "grok_agent",
+        "vendor": "xAI",
+        "pattern": "grok-agent|cursor-grokbot"
+      },
+      {
+        "name": "cohere_user",
+        "vendor": "Cohere",
+        "pattern": "cohere-user"
+      },
+      {
+        "name": "manus_agent",
+        "vendor": "Manus",
+        "pattern": "\\bmanus(?:-user|-agent)?/"
+      }
+    ],
+    "search_crawlers": [
+      {
+        "name": "googlebot",
+        "vendor": "Google",
+        "pattern": "googlebot|google-inspectiontool|googleother|adsbot-google|apis-google|mediapartners-google"
+      },
+      {
+        "name": "bingbot",
+        "vendor": "Microsoft",
+        "pattern": "bingbot|bingpreview|adidxbot|msnbot"
+      },
+      {
+        "name": "oai_searchbot",
+        "vendor": "OpenAI",
+        "pattern": "oai-searchbot"
+      },
+      {
+        "name": "gptbot",
+        "vendor": "OpenAI",
+        "pattern": "gptbot"
+      },
+      {
+        "name": "perplexitybot",
+        "vendor": "Perplexity",
+        "pattern": "perplexitybot"
+      },
+      {
+        "name": "claude_searchbot",
+        "vendor": "Anthropic",
+        "pattern": "claude-searchbot"
+      },
+      {
+        "name": "claudebot",
+        "vendor": "Anthropic",
+        "pattern": "claudebot|claude-web|anthropic-ai"
+      },
+      {
+        "name": "applebot",
+        "vendor": "Apple",
+        "pattern": "applebot"
+      },
+      {
+        "name": "duckduckbot",
+        "vendor": "DuckDuckGo",
+        "pattern": "duckduckbot"
+      },
+      {
+        "name": "yandexbot",
+        "vendor": "Yandex",
+        "pattern": "yandexbot|yandeximages|yandexmobilebot|yandexaccessibilitybot"
+      },
+      {
+        "name": "baiduspider",
+        "vendor": "Baidu",
+        "pattern": "baiduspider"
+      },
+      {
+        "name": "youbot",
+        "vendor": "You.com",
+        "pattern": "youbot"
+      },
+      {
+        "name": "exasearchbot",
+        "vendor": "Exa",
+        "pattern": "exasearchbot"
+      },
+      {
+        "name": "meta_externalagent",
+        "vendor": "Meta",
+        "pattern": "meta-externalagent"
+      },
+      {
+        "name": "amazonbot",
+        "vendor": "Amazon",
+        "pattern": "amazonbot"
+      },
+      {
+        "name": "petalbot",
+        "vendor": "Huawei",
+        "pattern": "petalbot"
+      },
+      {
+        "name": "bytespider",
+        "vendor": "ByteDance",
+        "pattern": "bytespider"
+      },
+      {
+        "name": "ccbot",
+        "vendor": "CommonCrawl",
+        "pattern": "ccbot"
+      },
+      {
+        "name": "seznambot",
+        "vendor": "Seznam",
+        "pattern": "seznambot"
+      },
+      {
+        "name": "qwantbot",
+        "vendor": "Qwant",
+        "pattern": "qwantbot|qwantify"
+      },
+      {
+        "name": "sogou",
+        "vendor": "Sogou",
+        "pattern": "sogou"
+      },
+      {
+        "name": "yeti",
+        "vendor": "Naver",
+        "pattern": "\\byeti/"
+      },
+      {
+        "name": "mojeekbot",
+        "vendor": "Mojeek",
+        "pattern": "mojeekbot"
+      },
+      {
+        "name": "bravesearch",
+        "vendor": "Brave",
+        "pattern": "bravesearch"
+      },
+      {
+        "name": "kagibot",
+        "vendor": "Kagi",
+        "pattern": "kagibot"
+      }
+    ]
+  }
+}
