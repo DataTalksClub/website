@@ -76,8 +76,8 @@ class LegacyCmpPathTests(TestCase):
                 "/courses/register/de-zoomcamp/?utm_campaign=x"
             ),
             "/register/confirm/abc123/": "/courses/register/confirm/abc123/",
-            "/wrapped/2025/": "/courses/wrapped/2025/",
-            "/wrapped/2025/42/": "/courses/wrapped/2025/42/",
+            "/wrapped/2025/": "/courses/wrapped/2025",
+            "/wrapped/2025/42/": "/courses/wrapped/2025/42",
         }.items():
             with self.subTest(legacy=legacy):
                 self.assertMovedTo(legacy, canonical)

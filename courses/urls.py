@@ -115,8 +115,8 @@ urlpatterns = [
         homework.homework_view,
         name="cohort_homework_step",
     ),
-    *page_routes(
-        "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>",
+    path(
+        "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>/",
         course_leaderboard.leaderboard_score_breakdown_view,
         name="cohort_leaderboard_score_breakdown",
     ),
@@ -345,8 +345,8 @@ urlpatterns = [
         course_leaderboard.leaderboard_view,
         name="leaderboard",
     ),
-    *page_routes(
-        "<slug:course_slug>/leaderboard/<int:enrollment_id>",
+    path(
+        "<slug:course_slug>/leaderboard/<int:enrollment_id>/",
         course_leaderboard.leaderboard_score_breakdown_view,
         name="leaderboard_score_breakdown",
     ),

@@ -18,3 +18,4 @@ Copy and share the canonical address. Use it for internal links, canonical tags,
 | Onboarding and campaign registration/confirmation flows, survey certificate-request, and Wrapped sharing actions | Excluded | Existing signed entry points, action handlers, or saved form POST URLs. |
 | Feeds, probes, health, sitemap endpoints, document and asset files, JSON and Calendar downloads | Excluded | Machine and file addresses. The entries inside the sitemap use canonical page URLs. |
 | Partner and retired redirect addresses | Excluded | The routes already forward visitors to their downstream destination. |
+| Leaderboard score breakdowns (`.../leaderboard/<enrollment_id>/`) | Excluded | The slash route is load-bearing: legacy CMP slug redirects and the anonymous rate-limit/fast-404 contracts key on it, and a slashless alias would shadow the legacy redirect to the canonical cohort. |
