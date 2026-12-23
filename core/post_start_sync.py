@@ -47,6 +47,7 @@ def sync_commands(environ: dict[str, str] | os._Environ[str] = os.environ) -> li
     if environ.get("RELAY_SYNC_SCHEDULES", "true") != "false":
         commands.append(["python", "manage.py", "sync_relay_schedules"])
     commands.append(["python", "manage.py", "import_mail_templates"])
+    commands.append(["python", "manage.py", "backfill_cb_certificates"])
     return commands
 
 

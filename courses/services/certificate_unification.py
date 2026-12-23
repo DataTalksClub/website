@@ -101,6 +101,7 @@ def ensure_cb_certificate_for_enrollment(
 
 def backfill_cb_certificates() -> int:
     """Backfill existing ``courses.Enrollment`` certificates into ``cb_curriculum.Certificate``."""
+    existing = set(CBCertificate.objects.exclude(url="").values_list("enrollment__user_id", "url"))
     count = 0
     qs = (
         Enrollment.objects.filter(certificate_url__isnull=False)
@@ -109,6 +110,8 @@ def backfill_cb_certificates() -> int:
         .order_by("id")
     )
     for enrollment in qs:
+        if (enrollment.student_id, (enrollment.certificate_url or "").strip()) in existing:
+            continue
         cert = ensure_cb_certificate_for_enrollment(enrollment)
         if cert is not None:
             count += 1
@@ -135,9 +138,17 @@ class DTCertificateReissueBackend:
         profile.certificate_name = cleaned
         profile.profile_confirmed_at = timezone.now()
         profile.save(update_fields=["certificate_name", "profile_confirmed_at"])
+        CBEnrollment.objects.filter(user=user, display_public_profile=True).update(
+            display_name=cleaned[:200]
+        )
         from courses.services.learner_state import bump_learner_state
+        from courses.views.course_leaderboard_data import invalidate_leaderboard_cache
 
         bump_learner_state(user_ids=[user.pk])
+        for cohort_id in Enrollment.objects.filter(student=user).values_list(
+            "course_id", flat=True
+        ):
+            invalidate_leaderboard_cache(cohort_id)
 
     def list_user_certificates(self, user) -> list[CBCertificate]:
         return list(
@@ -204,12 +215,16 @@ class DTCertificateReissueBackend:
             )
             published_keys.append(key)
 
-        invalidate_cloudfront_paths(
-            template.cloudfront_distribution_id,
-            published_keys,
-            client=cloudfront_client,
-            aws_access_key_id=getattr(settings, "CERTIFICATE_AWS_ACCESS_KEY_ID", ""),
-            aws_secret_access_key=getattr(settings, "CERTIFICATE_AWS_SECRET_ACCESS_KEY", ""),
-            aws_region=getattr(settings, "CERTIFICATE_AWS_REGION", ""),
-        )
+        dist_id = (template.cloudfront_distribution_id or "").strip()
+        if dist_id and published_keys:
+            ok = invalidate_cloudfront_paths(
+                dist_id,
+                published_keys,
+                client=cloudfront_client,
+                aws_access_key_id=getattr(settings, "CERTIFICATE_AWS_ACCESS_KEY_ID", ""),
+                aws_secret_access_key=getattr(settings, "CERTIFICATE_AWS_SECRET_ACCESS_KEY", ""),
+                aws_region=getattr(settings, "CERTIFICATE_AWS_REGION", ""),
+            )
+            if not ok:
+                raise RuntimeError(f"CloudFront invalidation failed for distribution {dist_id}.")
         return certificate.url

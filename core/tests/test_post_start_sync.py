@@ -37,21 +37,28 @@ class PostStartSyncTests(TestCase):
             [
                 ["python", "manage.py", "sync_relay_schedules"],
                 ["python", "manage.py", "import_mail_templates"],
+                ["python", "manage.py", "backfill_cb_certificates"],
             ],
         )
 
     def test_staging_skips_the_schedule_sync(self):
         calls, _ = self._run([True], environ={"RELAY_SYNC_SCHEDULES": "false"})
-        self.assertEqual(calls, [["python", "manage.py", "import_mail_templates"]])
+        self.assertEqual(
+            calls,
+            [
+                ["python", "manage.py", "import_mail_templates"],
+                ["python", "manage.py", "backfill_cb_certificates"],
+            ],
+        )
 
     def test_failed_sync_does_not_stop_the_next_one(self):
         calls, _ = self._run([True], codes={"sync_relay_schedules": 1})
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_syncs_still_run_when_web_never_answers(self):
         calls, waited = self._run([False] * 100, wait_seconds=5.0)
         self.assertEqual(waited, 5.0)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_entrypoint_starts_sync_in_background_before_serving(self):
         entrypoint = (ROOT / "entrypoint.sh").read_text()
