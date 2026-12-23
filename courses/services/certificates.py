@@ -14,6 +14,7 @@ import base64
 import hashlib
 import io
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +37,10 @@ PREVIEW_URL = "https://www.youtube.com/watch?v=xvFZjo5PgG0"
 # cached copy must not outlive the object for long: browsers and the CDN recheck after 5 minutes.
 CERT_CACHE_CONTROL = "public, max-age=300, must-revalidate"
 INVALIDATION_BATCH = 3000  # CloudFront's limit of paths in one invalidation request
+
+RENDER_ATTEMPTS = 4
+RENDER_RETRY_SECONDS = 3
+RENDER_TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 logger = logging.getLogger(__name__)
 
@@ -166,15 +171,27 @@ def render(template: CertificateTemplate, fmt: str, spec: dict[str, Any]) -> byt
     headers = {}
     if settings.BANNER_GENERATOR_TOKEN:
         headers["Authorization"] = f"Bearer {settings.BANNER_GENERATOR_TOKEN}"
-    try:
-        response = requests.post(
-            settings.BANNER_GENERATOR_URL,
-            json=payload,
-            headers=headers,
-            timeout=settings.BANNER_GENERATOR_TIMEOUT_SECONDS,
-        )
-    except requests.RequestException as exc:
-        raise CertificateError("renderer_unreachable", f"Renderer call failed: {exc}", 502) from exc
+    # The renderer is a Lambda URL that answers 502/503 under load or on a cold start (seen
+    # 2026-12-23 while a manual run shared it), so a transient answer is retried a few times.
+    for attempt in range(1, RENDER_ATTEMPTS + 1):
+        try:
+            response = requests.post(
+                settings.BANNER_GENERATOR_URL,
+                json=payload,
+                headers=headers,
+                timeout=settings.BANNER_GENERATOR_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            if attempt < RENDER_ATTEMPTS:
+                time.sleep(RENDER_RETRY_SECONDS * attempt)
+                continue
+            raise CertificateError(
+                "renderer_unreachable", f"Renderer call failed: {exc}", 502
+            ) from exc
+        if response.status_code in RENDER_TRANSIENT_STATUSES and attempt < RENDER_ATTEMPTS:
+            time.sleep(RENDER_RETRY_SECONDS * attempt)
+            continue
+        break
     if response.status_code != 200 or not response.content:
         raise CertificateError(
             "renderer_error", f"Renderer returned HTTP {response.status_code}.", 502
@@ -286,41 +303,77 @@ def issue_certificates(
     s3 = s3_client or _s3_client(template)
     issued = []
     published: list[str] = []
+    failures: list[CertificateError] = []
     for graduate in graduates(cohort):
         if enrollment_ids is not None and graduate.enrollment_id not in enrollment_ids:
             continue
-        with transaction.atomic():
-            rows = Enrollment.objects.filter(pk=graduate.enrollment_id)
-            serialize_rows(rows)
-            enrollment = rows.get()
-            if automatic_project is not None and enrollment.certificate_url:
-                continue
-            spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
-            for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
-                key = object_key(template, cohort, graduate.certificate_id, fmt)
-                s3.put_object(
-                    Bucket=template.s3_bucket,
-                    Key=key,
-                    Body=render(template, fmt, spec),
-                    ContentType=content_type,
-                    CacheControl=CERT_CACHE_CONTROL,
-                )
-                published.append(key)
-            url = spec["certificate_url"]
-            Enrollment.objects.filter(pk=enrollment.pk).update(certificate_url=url)
-            # The queryset ``update()`` sends no signal: the certificate URL
-            # rides the learner's enrollment snapshot.
-            from courses.services.learner_state import bump_learner_state
-
-            bump_learner_state(user_ids=[enrollment.student_id])
-            if automatic_project is not None:
-                AutomatedCertificateIssue.objects.update_or_create(
-                    enrollment=enrollment,
-                    defaults={"project": automatic_project, "certificate_url": url},
-                )
+        try:
+            url = _issue_one(
+                cohort, template, graduate, s3, published, automatic_project=automatic_project
+            )
+        except CertificateError as error:
+            # A scheduled run keeps going so one bad render cannot starve everyone behind it;
+            # the failure is raised after the loop and the next run retries only what is left.
+            if automatic_project is None:
+                raise
+            logger.warning(
+                "certificate_issue_failed enrollment=%s code=%s", graduate.enrollment_id, error.code
+            )
+            failures.append(error)
+            continue
+        if url is None:
+            continue
         issued.append({"enrollment_id": graduate.enrollment_id, "name": graduate.name, "url": url})
     invalidate_cdn(template, published, client=cloudfront_client)
+    if failures:
+        raise CertificateError(
+            failures[0].code,
+            f"{len(failures)} certificates failed to issue; {len(issued)} issued: {failures[0]}",
+            failures[0].status,
+        )
     return issued
+
+
+def _issue_one(
+    cohort: Cohort,
+    template: CertificateTemplate,
+    graduate: Graduate,
+    s3,
+    published: list[str],
+    *,
+    automatic_project: Project | None,
+) -> str | None:
+    """Publish one graduate's certificate and record its URL; ``None`` when skipped."""
+    with transaction.atomic():
+        rows = Enrollment.objects.filter(pk=graduate.enrollment_id)
+        serialize_rows(rows)
+        enrollment = rows.get()
+        if automatic_project is not None and enrollment.certificate_url:
+            return None
+        spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
+        for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
+            key = object_key(template, cohort, graduate.certificate_id, fmt)
+            s3.put_object(
+                Bucket=template.s3_bucket,
+                Key=key,
+                Body=render(template, fmt, spec),
+                ContentType=content_type,
+                CacheControl=CERT_CACHE_CONTROL,
+            )
+            published.append(key)
+        url = spec["certificate_url"]
+        Enrollment.objects.filter(pk=enrollment.pk).update(certificate_url=url)
+        # The queryset ``update()`` sends no signal: the certificate URL
+        # rides the learner's enrollment snapshot.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[enrollment.student_id])
+        if automatic_project is not None:
+            AutomatedCertificateIssue.objects.update_or_create(
+                enrollment=enrollment,
+                defaults={"project": automatic_project, "certificate_url": url},
+            )
+    return url
 
 
 def write_urls_to_cmp(cohort: Cohort, issued: list[dict], *, session=None) -> int:

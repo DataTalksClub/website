@@ -124,3 +124,53 @@ class CertificateReconcileTests(TestCase):
         self.cohort.certificate_course_name = "Cert Course Zoomcamp 2026"
         self.assertEqual(certificate_date(self.cohort, self.template), "20 December 2026")
         self.assertEqual(certificate_course_name(self.cohort), "Cert Course Zoomcamp 2026")
+
+    def test_one_failed_render_does_not_block_the_other_graduates(self) -> None:
+        from courses.services.certificates import CertificateError
+
+        first = self.graduate(1)
+        second = self.graduate(2)
+
+        calls = {"n": 0}
+
+        def flaky(template, fmt, spec):
+            calls["n"] += 1
+            if calls["n"] == 1:  # the first graduate's pdf render fails
+                raise CertificateError("renderer_error", "Renderer returned HTTP 502.", 502)
+            return b"pdf"
+
+        with (
+            patch("courses.services.certificates.render", side_effect=flaky),
+            patch("courses.services.certificates._s3_client"),
+            patch("courses.services.deadline_notices.submit_batch"),
+            self.assertRaises(CertificateError),
+        ):
+            reconcile_certificates()
+        self.assertEqual(AutomatedCertificateIssue.objects.count(), 1)
+        # The next scheduled run issues only the one left.
+        self.run_reconcile()
+        self.assertEqual(AutomatedCertificateIssue.objects.count(), 2)
+        self.assertEqual(
+            {i.enrollment_id for i in AutomatedCertificateIssue.objects.all()},
+            {first.pk, second.pk},
+        )
+
+    def test_render_retries_a_transient_502(self) -> None:
+        from courses.services import certificates
+
+        class Response:
+            def __init__(self, status):
+                self.status_code = status
+                self.content = b"pdf" if status == 200 else b""
+
+        answers = iter([Response(502), Response(503), Response(200)])
+        with (
+            self.settings(BANNER_GENERATOR_URL="https://renderer.test", BANNER_GENERATOR_TOKEN=""),
+            patch(
+                "courses.services.certificates.requests.post",
+                side_effect=lambda *a, **k: next(answers),
+            ),
+            patch("courses.services.certificates.time.sleep") as sleep,
+        ):
+            self.assertEqual(certificates.render(self.template, "pdf", {}), b"pdf")
+        self.assertEqual(sleep.call_count, 2)
