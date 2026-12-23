@@ -420,6 +420,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.api.compatibility_account_identity": PRIVATE_DYNAMIC,
     "accounts.api.current_account_identity": PRIVATE_DYNAMIC,
     "accounts.views.account_settings.account_settings": PRIVATE_DYNAMIC,
+    "community_base.coursework.certificate_reissue_views.name_correction_view": PRIVATE_DYNAMIC,
+    "community_base.coursework.certificate_reissue_views.retry_certificate_reissue_view": (
+        PRIVATE_DYNAMIC
+    ),
     "accounts.views.account_toggles.toggle_dark_mode": PRIVATE_DYNAMIC,
     "accounts.views.account_toggles.update_account_toggle": PRIVATE_DYNAMIC,
     "accounts.views.continuity.explicit_reauthentication": PRIVATE_DYNAMIC,
