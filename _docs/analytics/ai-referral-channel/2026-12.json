@@ -1,14 +1,14 @@
 {
   "month": "2026-12",
   "complete": false,
-  "generated": "2026-12-23T10:28:47+00:00",
+  "generated": "2026-12-23T10:59:25+00:00",
   "sites": [
     {
       "site": "datatalks.club (incl. /academy)",
       "sessions": {
         "available": true,
         "source": "Umami visits (consent-gated, public pages only)",
-        "total": 8119,
+        "total": 8125,
         "ai": 0,
         "by_platform": {},
         "by_platform_landing": {},
@@ -36,11 +36,11 @@
         {
           "title": "Course registrations (self-reported)",
           "source": "CourseRegistration.heard_from = other, free-text answer; landing = registration campaign",
-          "total": 488,
-          "ai": 64,
+          "total": 495,
+          "ai": 65,
           "by_platform": {
             "chatgpt": 31,
-            "claude": 16,
+            "claude": 17,
             "gemini": 4,
             "other_ai": 13
           },
@@ -51,7 +51,7 @@
             "chatgpt|/courses/ml-zoomcamp": 8,
             "chatgpt|/courses/production-ai-agents-generative-media": 1,
             "claude|/courses/de-zoomcamp": 11,
-            "claude|/courses/llm-zoomcamp": 4,
+            "claude|/courses/llm-zoomcamp": 5,
             "claude|/courses/mlops-zoomcamp": 1,
             "gemini|/courses/de-zoomcamp": 2,
             "gemini|/courses/llm-zoomcamp": 2,
@@ -60,7 +60,7 @@
             "other_ai|/courses/llm-zoomcamp": 3,
             "other_ai|/courses/mlops-zoomcamp": 1
           },
-          "note": "All = the 488 registrations that answered, out of 8,037 this month (question live since 2026-12-22); there is no AI option, so only 'Other' free text naming an assistant counts."
+          "note": "All = the 495 registrations that answered, out of 8,046 this month (question live since 2026-12-22); there is no AI option, so only 'Other' free text naming an assistant counts."
         }
       ],
       "gaps": [
@@ -73,12 +73,12 @@
       "site": "aishippinglabs.com",
       "sessions": {
         "available": false,
-        "source": "GA4 (aishippinglabs.com is not in Umami)",
+        "source": "none (aishippinglabs.com has no pageview analytics in production)",
         "total": 0,
         "ai": 0,
         "by_platform": {},
         "by_platform_landing": {},
-        "note": "No GA4 Data API access from the operator host (Google token exchange: invalid_grant)."
+        "note": "aishippinglabs.com records no visits: the GA4 ID is blank in production (held until the privacy owner approves), and Umami does not track the site."
       },
       "signups": [
         {
@@ -101,8 +101,7 @@
         }
       ],
       "gaps": [
-        "Sessions: aishippinglabs.com measures visits only in GA4; Umami does not track it, and Traefik access logs carry no Referer (and keep 14 days). Needs a GA4 Data API read-only credential for this script, or the monthly GA4 export (session source x landing page). Owner: neon-analytics-asl.",
-        "Copilot is not a bucket in ASL's analytics/referrer_source.py (lands in 'other'); this read classifies the stored hostname itself, so the count is right, but the Studio dropdown is not. Owner: neon-analytics-asl."
+        "Sessions and the AI share of visits: aishippinglabs.com has no pageview analytics in production (Studio GOOGLE_ANALYTICS_ID is blank pending privacy approval; not in Umami; Traefik access logs carry no Referer and keep 14 days). Needs a consent-gated visit counter that keeps the AI referrer, for example the DTC Umami setup, or GA4 enabled plus a read-only Data API credential. Owner: neon-analytics-asl."
       ]
     }
   ]

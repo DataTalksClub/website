@@ -38,7 +38,7 @@ in this folder. Commit both.
 | Site | Sessions | Signups |
 |---|---|---|
 | datatalks.club | Self-hosted Umami visits (consent-gated, public pages). The pageview carries only the assistant's origin (`https://chatgpt.com/`) since 2026-12-23. Before that it carried no referrer at all. | Academy waitlist/syllabus/recording requests (`AcademySignup.attribution`, referrer + UTM). Course registrations: the "How did you hear about us?" free-text answer (self-reported, since 2026-12-22). |
-| aishippinglabs.com | GA4 only. Not readable by the script yet (see Gaps). | Account signups and course enrollments by the user's stored first/last-touch referrer and UTM (`analytics.UserAttribution`). |
+| aishippinglabs.com | None yet: production records no pageviews (GA4 ID blank pending privacy approval, not in Umami). See Gaps. | Account signups and course enrollments by the user's stored first/last-touch referrer and UTM (`analytics.UserAttribution`). |
 
 The platform list (hosts and `utm_source` values) is `ai_referrers` in
 [`scripts/ops/bot_segmentation_rules.json`](../../../scripts/ops/bot_segmentation_rules.json).

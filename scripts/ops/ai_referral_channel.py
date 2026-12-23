@@ -537,22 +537,19 @@ def read_asl(month: Month, taxonomy: Taxonomy) -> SiteRead:
     )
     enrollments.note = "Unreadable: " + ", ".join(errors) if errors else ""
     sessions = SessionRead(
-        source="GA4 (aishippinglabs.com is not in Umami)",
+        source="none (aishippinglabs.com has no pageview analytics in production)",
         available=False,
         note=(
-            "No GA4 Data API access from the operator host (Google token exchange: invalid_grant)."
+            "aishippinglabs.com records no visits: the GA4 ID is blank in production "
+            "(held until the privacy owner approves), and Umami does not track the site."
         ),
     )
     gaps = [
-        "Sessions: aishippinglabs.com measures visits only in GA4; Umami does not track it, and "
-        "Traefik access "
-        "logs carry no Referer (and keep 14 days). Needs a GA4 Data API read-only credential for "
-        "this script, "
-        "or the monthly GA4 export (session source x landing page). Owner: neon-analytics-asl.",
-        "Copilot is not a bucket in ASL's analytics/referrer_source.py (lands in 'other'); this "
-        "read classifies "
-        "the stored hostname itself, so the count is right, but the Studio dropdown is not. "
-        "Owner: neon-analytics-asl.",
+        "Sessions and the AI share of visits: aishippinglabs.com has no pageview analytics in "
+        "production (Studio GOOGLE_ANALYTICS_ID is blank pending privacy approval; not in "
+        "Umami; Traefik access logs carry no Referer and keep 14 days). Needs a consent-gated "
+        "visit counter that keeps the AI referrer, for example the DTC Umami setup, or GA4 "
+        "enabled plus a read-only Data API credential. Owner: neon-analytics-asl.",
     ]
     return SiteRead(
         site="aishippinglabs.com", sessions=sessions, signups=[signups, enrollments], gaps=gaps
