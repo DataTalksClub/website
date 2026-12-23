@@ -152,6 +152,8 @@ def preview(application_id: UUID | None, after: int, limit: int) -> None:
     """Read-only: who could get a fresh invite and why others cannot.
 
     Each eligible row carries its own scope_token; pass it to `apply`.
+    `open_review_requests` lists applicants who pressed "Request manual addition"
+    after their invite was consumed and have not joined yet.
     """
     params: dict[str, str | int] = {"after": after, "limit": limit}
     if application_id is not None:

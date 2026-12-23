@@ -31,6 +31,7 @@ def invite_recovery_schemas():
                 "invite_status": status,
                 "invite_issued_at": moment,
                 "invite_consumed_at": moment,
+                "recovery_count": count,
                 "scope_token": token,
             }
         ),
@@ -54,6 +55,22 @@ def invite_recovery_schemas():
                     "items": {"$ref": "#/components/schemas/SlackInviteRecoveryRow"},
                 },
                 "next_after": {"type": ["integer", "null"], "minimum": 1},
+                "open_review_request_count": count,
+                "open_review_requests": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {"$ref": "#/components/schemas/SlackInviteReviewRequest"},
+                },
+            }
+        ),
+        "SlackInviteReviewRequest": _object(
+            {
+                "id": uuid,
+                "user_id": {"type": "integer", "minimum": 1},
+                "email": {"type": "string", "maxLength": 254},
+                "requested_at": {"type": "string", "format": "date-time"},
+                "invite_consumed_at": {"type": "string", "format": "date-time"},
+                "exclusion": {"type": ["string", "null"], "enum": [*EXCLUSION_REASONS, None]},
             }
         ),
         "SlackInviteRecoveryRequest": _object(
