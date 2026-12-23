@@ -114,6 +114,23 @@ class CertificateServiceTests(CertificateFixture):
         self.assertEqual(caught.exception.code, "renderer_error")
 
     @RENDER
+    @override_settings(CERTIFICATE_AWS_ACCESS_KEY_ID="", CERTIFICATE_AWS_SECRET_ACCESS_KEY="")
+    def test_issue_without_certificate_credentials_fails_before_rendering(self):
+        with patch.object(svc.requests, "post") as post:
+            with self.assertRaises(svc.CertificateError) as caught:
+                svc.issue_certificates(self.cohort)
+        self.assertEqual(caught.exception.code, "certificate_aws_not_configured")
+        post.assert_not_called()
+
+    @override_settings(
+        CERTIFICATE_AWS_ACCESS_KEY_ID="AKIATEST", CERTIFICATE_AWS_SECRET_ACCESS_KEY="s"
+    )
+    def test_aws_client_uses_the_certificate_credentials(self):
+        with patch("boto3.client") as client:
+            svc._aws_client("s3")
+        self.assertEqual(client.call_args.kwargs["aws_access_key_id"], "AKIATEST")
+
+    @RENDER
     def test_issue_without_confirm_is_a_dry_run(self):
         with patch.object(svc.requests, "post") as post:
             result = svc.issue_service({}, cohort_slug=self.cohort.slug)

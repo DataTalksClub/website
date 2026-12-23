@@ -200,11 +200,22 @@ def preview_certificate(cohort: Cohort, name: str, fmt: str = "pdf") -> bytes:
 def _aws_client(service: str):
     import boto3  # type: ignore[import-untyped]
 
-    kwargs = {"region_name": settings.CERTIFICATE_AWS_REGION}
-    if settings.CERTIFICATE_AWS_ACCESS_KEY_ID:
-        kwargs["aws_access_key_id"] = settings.CERTIFICATE_AWS_ACCESS_KEY_ID
-        kwargs["aws_secret_access_key"] = settings.CERTIFICATE_AWS_SECRET_ACCESS_KEY
-    return boto3.client(service, **kwargs)
+    # Never fall back to the process's ambient AWS identity: on production that is
+    # the read-only media user, so publishing dies with an opaque S3 AccessDenied
+    # after the renderer has already been called for every graduate.
+    if not (settings.CERTIFICATE_AWS_ACCESS_KEY_ID and settings.CERTIFICATE_AWS_SECRET_ACCESS_KEY):
+        raise CertificateError(
+            "certificate_aws_not_configured",
+            "CERTIFICATE_AWS_ACCESS_KEY_ID and CERTIFICATE_AWS_SECRET_ACCESS_KEY are not "
+            "configured; certificates need credentials that can write to the certificate bucket.",
+            503,
+        )
+    return boto3.client(
+        service,
+        region_name=settings.CERTIFICATE_AWS_REGION,
+        aws_access_key_id=settings.CERTIFICATE_AWS_ACCESS_KEY_ID,
+        aws_secret_access_key=settings.CERTIFICATE_AWS_SECRET_ACCESS_KEY,
+    )
 
 
 def _s3_client(template: CertificateTemplate):
