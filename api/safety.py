@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from django.http import JsonResponse
 
-from accounts.navigation import can_access_course_studio
+from accounts.course_operator_scope import is_global_course_operator
 from accounts.studio_roles import STUDIO_ACCESS
 from api.utils import parse_date
 from management_auth.models import APIPrincipal
@@ -79,7 +79,7 @@ def require_staff_token(request):
     if principal.kind == APIPrincipal.Kind.SERVICE:
         allowed = principal_has_permission(principal, STUDIO_ACCESS)
     else:
-        allowed = principal.user is not None and can_access_course_studio(principal.user)
+        allowed = principal.user is not None and is_global_course_operator(principal.user)
     if not allowed:
         return error_response(
             "Staff token required",

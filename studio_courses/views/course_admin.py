@@ -1,5 +1,5 @@
 from django.db.models import Count, Q
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import render
 
 from courses.models.cohort import (
     Cohort,
@@ -20,7 +20,12 @@ from studio_courses.deadline_extension import (
     project_extension_plan,
 )
 
-from .helpers import staff_required
+from .helpers import (
+    allowed_course_ids_for_operator,
+    get_authorized_cohort_or_404,
+    is_global_course_operator,
+    staff_required,
+)
 
 #: Columns the ``studio_courses/course_list.html`` template reads. Every
 #: other column -- notably the large ``description`` / ``outcome`` /
@@ -40,15 +45,16 @@ COURSE_LIST_COLUMNS = (
 
 @staff_required
 def course_list(request):
-    """List all courses with admin actions"""
-    courses = (
-        Cohort.objects.select_related("course")
-        .only(*COURSE_LIST_COLUMNS)
-        .order_by("finished", "-id")
-    )
+    """List courses operable by the current Studio user."""
+    courses = Cohort.objects.select_related("course").only(*COURSE_LIST_COLUMNS)
+    allowed_course_ids = allowed_course_ids_for_operator(request.user)
+    if allowed_course_ids is not None:
+        courses = courses.filter(course_id__in=allowed_course_ids)
+    courses = courses.order_by("finished", "-id")
 
     context = {
         "courses": courses,
+        "is_global_course_operator": is_global_course_operator(request.user),
     }
 
     response = render(request, "studio_courses/course_list.html", context)
@@ -258,7 +264,7 @@ def course_admin_context(course):
 @staff_required
 def course_admin(request, course_slug):
     """Admin panel for a specific course"""
-    course = get_object_or_404(Cohort, slug=course_slug)
+    course = get_authorized_cohort_or_404(request, course_slug)
     context = course_admin_context(course)
     response = render(
         request,

@@ -8,14 +8,14 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
-from accounts.navigation import course_studio_required
+from accounts.navigation import global_course_studio_required
 
 from . import services
 from .definition import clean_submission, resolve_definition
 from .models import Survey
 from .views import render_form
 
-staff_required = course_studio_required
+staff_required = global_course_studio_required
 
 
 def _detail(slug):

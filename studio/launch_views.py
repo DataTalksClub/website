@@ -5,10 +5,13 @@ import uuid
 
 from community_base.kernel.services import ServiceContext
 from django.contrib import messages
+from django.http import HttpResponseForbidden
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
+from accounts.course_operator_scope import allowed_course_ids_for_operator
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
+from courses.services.launch_queries import RESOURCES, scope_launch_queryset
 from courses.services.launch_validation import LaunchError
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required
@@ -17,12 +20,17 @@ from studio.auth import capability_required
 @capability_required("courses.launch.read")
 def launch_read(request):
     capability = CAPABILITY_REGISTRY.require("courses.launch.read")
+    allowed_course_ids = allowed_course_ids_for_operator(request.user)
     try:
-        result = capability.service(request.GET.dict())
+        result = capability.service(
+            request.GET.dict(),
+            allowed_course_ids=allowed_course_ids,
+        )
     except LaunchError as error:
+        if error.status == 403:
+            return HttpResponseForbidden(str(error))
         result = {"items": [], "page": 1, "total_count": 0}
         request.session["launch_error"] = str(error)
-    from courses.services.launch_queries import RESOURCES
 
     batch = None
     if request.GET.get("resource") == "batch_preview" and isinstance(result, dict):
@@ -31,7 +39,9 @@ def launch_read(request):
     collections = {}
     for name in ("templates", "versions", "courses", "cohorts", "assignments", "plans"):
         model, serializer = RESOURCES[name]
-        rows = model._default_manager.order_by("pk")
+        rows = scope_launch_queryset(
+            model, model._default_manager.order_by("pk"), allowed_course_ids
+        )
         if name == "versions":
             from courses.services.launch_assignments import latest_publications
 
@@ -48,6 +58,7 @@ def launch_read(request):
             "idempotency_key": str(uuid.uuid4()),
             "submitted": request.session.pop("launch_submitted", {}),
             "launch_error": request.session.pop("launch_error", ""),
+            "is_global_course_operator": allowed_course_ids is None,
         },
     )
 
@@ -96,12 +107,17 @@ def clean_form_payload(payload, request):
 
 def invoke(request, key):
     capability = CAPABILITY_REGISTRY.require(key)
+    allowed_course_ids = allowed_course_ids_for_operator(request.user)
     try:
         context = ServiceContext.from_current(
             actor_ref=f"user:{request.user.pk}",
             idempotency_key=request.POST.get("idempotency_key") or "",
         )
-        result = capability.service(form_payload(request), context=context)
+        result = capability.service(
+            form_payload(request),
+            context=context,
+            allowed_course_ids=allowed_course_ids,
+        )
         if isinstance(result, dict) and "enqueued_count" in result:
             request.session["launch_batch_result"] = {
                 "enqueued_count": result.get("enqueued_count", 0),
@@ -121,7 +137,12 @@ def invoke(request, key):
                 f"Saved {request.POST.get('action', 'announcement')}. "
                 f"Reference: {result.get('id', '')}",
             )
-    except (LaunchError, IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
+    except LaunchError as error:
+        if error.status == 403:
+            return HttpResponseForbidden(str(error))
+        request.session["launch_submitted"] = safe_submitted(request)
+        request.session["launch_error"] = str(error)
+    except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
         request.session["launch_submitted"] = safe_submitted(request)
         request.session["launch_error"] = str(error)
     else:

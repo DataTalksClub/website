@@ -103,20 +103,31 @@ def handle_campaign_form_post(request, campaign):
         return CampaignEditPostResult(
             response=response,
             form=None,
-                )
+        )
 
     return CampaignEditPostResult(
         response=None,
         form=form,
-        )
+    )
 
 
-def campaign_edit_context(campaign, form, open_new_cohort_form=None):
+def campaign_edit_context(
+    campaign,
+    form,
+    open_new_cohort_form=None,
+    *,
+    allowed_course_ids=None,
+):
+    cohort_form = open_new_cohort_form or OpenNewCohortForm()
+    if allowed_course_ids is not None and "cohort" in cohort_form.fields:
+        cohort_form.fields["cohort"].queryset = Cohort.objects.filter(
+            course_id__in=allowed_course_ids
+        ).order_by("finished", "-id")
     return {
         "form": form,
         "campaign": campaign,
         "course": campaign.current_course,
         "page_title": "Edit registration landing page",
         "submit_label": "Save changes",
-        "open_new_cohort_form": open_new_cohort_form or OpenNewCohortForm(),
+        "open_new_cohort_form": cohort_form,
     }

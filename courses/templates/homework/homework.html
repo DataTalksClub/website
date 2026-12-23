@@ -92,7 +92,8 @@
 {% endblock %}
 
 {% block studio_corner %}
-  {% if can_access_course_studio %}
+  {% can_operate_cohort course as can_operate_this_course %}
+  {% if can_operate_this_course %}
     {% url 'studio_courses_homework_submissions' course.slug homework.slug as studio_homework_url %}
     {% include "core/_studio_corner_link.html" with href=studio_homework_url %}
   {% endif %}

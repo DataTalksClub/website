@@ -7,10 +7,10 @@ from course_management.observability.cloudwatch_dashboard import (
     normalized_hours,
 )
 
-from .helpers import staff_required
+from .helpers import global_staff_required
 
 
-@staff_required
+@global_staff_required
 def cloudwatch_dashboard(request):
     environment = request.GET.get("environment", "").strip() or None
     hours = normalized_hours(int_or_default(request.GET.get("hours"), 24))

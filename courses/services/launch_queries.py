@@ -1,5 +1,7 @@
 """Bounded operator queries contain no recipient data or transport credentials."""
 
+import uuid
+
 from django.core.exceptions import ValidationError
 from django.db.models import Model
 
@@ -10,7 +12,11 @@ from courses.models import (
     AnnouncementTemplateVersion,
     Cohort,
     CohortAnnouncementPlan,
+    CohortSharedModule,
     Course,
+    Homework,
+    Module,
+    Project,
 )
 from courses.services.launch_announcements import serialize_announcement
 from courses.services.launch_assignments import serialize_assignment
@@ -60,6 +66,77 @@ RESOURCES = {
     "plans": (CohortAnnouncementPlan, serialize_assignment),
 }
 
+_COURSE_SCOPED_MODELS = (
+    Course,
+    Cohort,
+    Announcement,
+    AnnouncementAssignment,
+    CohortAnnouncementPlan,
+    Module,
+    CohortSharedModule,
+    Project,
+    Homework,
+)
+
+
+def scope_launch_queryset(model, rows, allowed_course_ids):
+    """Restrict a launch queryset to ``allowed_course_ids`` when scoped."""
+
+    if allowed_course_ids is None:
+        return rows
+    if model is Course:
+        return rows.filter(pk__in=allowed_course_ids)
+    if model in {Cohort, AnnouncementAssignment}:
+        return rows.filter(course_id__in=allowed_course_ids)
+    if model in {Announcement, CohortAnnouncementPlan, Module, CohortSharedModule}:
+        return rows.filter(cohort__course_id__in=allowed_course_ids)
+    if model in {Project, Homework}:
+        return rows.filter(course__course_id__in=allowed_course_ids)
+    return rows
+
+
+def _scope_denied() -> LaunchError:
+    return LaunchError(
+        "You do not have operator access to this course.",
+        code="course_scope_denied",
+        status=403,
+    )
+
+
+def _check_explicit_query_scope(model, query, allowed_course_ids) -> None:
+    if allowed_course_ids is None:
+        return
+    raw_course_id = query.get("course_id")
+    if raw_course_id:
+        try:
+            course_uuid = uuid.UUID(str(raw_course_id))
+        except (TypeError, ValueError) as error:
+            raise LaunchError("Check the resource identifier.") from error
+        if course_uuid not in allowed_course_ids:
+            raise _scope_denied()
+    raw_cohort_id = query.get("cohort_id")
+    if raw_cohort_id:
+        try:
+            cohort_course_id = (
+                Cohort.objects.filter(pk=raw_cohort_id).values_list("course_id", flat=True).first()
+            )
+        except (TypeError, ValueError, ValidationError) as error:
+            raise LaunchError("Check the resource identifier.") from error
+        if cohort_course_id is not None and cohort_course_id not in allowed_course_ids:
+            raise _scope_denied()
+    raw_id = query.get("id")
+    if raw_id and model in _COURSE_SCOPED_MODELS:
+        try:
+            exists_unfiltered = model.objects.filter(pk=raw_id).exists()
+        except (TypeError, ValueError, ValidationError) as error:
+            raise LaunchError("Check the resource identifier.") from error
+        if exists_unfiltered:
+            exists_scoped = scope_launch_queryset(
+                model, model.objects.filter(pk=raw_id), allowed_course_ids
+            ).exists()
+            if not exists_scoped:
+                raise _scope_denied()
+
 
 def resource_selection(query):
     model: type[Model]
@@ -79,9 +156,10 @@ def resource_selection(query):
     return model, serializer
 
 
-def filtered_rows(model, query):
+def filtered_rows(model, query, *, allowed_course_ids=None):
+    _check_explicit_query_scope(model, query, allowed_course_ids)
     try:
-        rows = model.objects.order_by("pk")
+        rows = scope_launch_queryset(model, model.objects.order_by("pk"), allowed_course_ids)
         if query.get("id"):
             rows = rows.filter(pk=query["id"])
         if query.get("course_id") and model is AnnouncementAssignment:
@@ -95,12 +173,13 @@ def filtered_rows(model, query):
     return rows
 
 
-def read_launch(query, *, context=None):
+def read_launch(query, *, context=None, allowed_course_ids=None):
     del context
     if query.get("resource") == "batch_preview":
+        _check_explicit_query_scope(Cohort, query, allowed_course_ids)
         return preview_batch(query)
     model, serializer = resource_selection(query)
-    rows = filtered_rows(model, query)
+    rows = filtered_rows(model, query, allowed_course_ids=allowed_course_ids)
     try:
         page = max(1, int(query.get("page", 1)))
     except (TypeError, ValueError) as error:

@@ -12,7 +12,7 @@
 {% if launch_error %}<div role="alert" class="admin-notice"><h2>Changes were not saved</h2><p>{{ launch_error }}</p><p>Your submitted values: {{ submitted }}</p></div>{% endif %}
 <p class="admin-notice">Delivery defaults to simulation. Email audience: enrolled learners who allow course updates. Telegram destinations resolve from a configured setting at send time. Provider acceptance does not mean delivery.</p>
 <nav class="filter-pills" aria-label="Announcement resources"><a class="filter-pill" href="?resource=announcements">Announcements</a><a class="filter-pill" href="?resource=templates">Templates</a><a class="filter-pill" href="?resource=timings">Starts</a><a class="filter-pill" href="?resource=assignments">Assignments</a></nav>
-{% include "studio/launch_templates.html" %}
+{% if is_global_course_operator %}{% include "studio/launch_templates.html" %}{% endif %}
 {% include "studio/launch_courses.html" %}
 <section class="admin-section"><h2>Compose announcement</h2>
 <form class="admin-form" method="post" action="{% url 'studio:course-launch-write' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{% launch_key %}"><input type="hidden" name="action" value="compose_fanout">

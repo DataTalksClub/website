@@ -2,7 +2,6 @@ from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 
-from courses.models.cohort import Cohort
 from courses.models.project import Project
 from courses.project_assignment import (
     ProjectActionStatus,
@@ -15,6 +14,7 @@ from studio_courses.deadline_extension import (
 )
 
 from .helpers import (
+    get_authorized_cohort_or_404,
     redirect_after_action,
     staff_required,
 )
@@ -39,10 +39,8 @@ def project_extend_deadline(request, course_slug, project_slug):
     """
     if request.method != "POST":
         return redirect("studio_courses_course", course_slug=course_slug)
-    course = get_object_or_404(Cohort, slug=course_slug)
-    project = get_object_or_404(
-        Project, course=course, slug=project_slug
-    )
+    course = get_authorized_cohort_or_404(request, course_slug)
+    project = get_object_or_404(Project, course=course, slug=project_slug)
 
     date_fields, deadline_label = project_extension_plan(project)
     if date_fields is None:
@@ -51,9 +49,7 @@ def project_extend_deadline(request, course_slug, project_slug):
             "Deadlines can only be extended while a project is open "
             "for submissions or peer review.",
         )
-        return redirect_after_action(
-            request, "studio_courses_course", course_slug=course_slug
-        )
+        return redirect_after_action(request, "studio_courses_course", course_slug=course_slug)
 
     return extend_deadlines(
         request,
@@ -70,10 +66,8 @@ def project_assign_reviews(request, course_slug, project_slug):
     if request.method != "POST":
         response = redirect("studio_courses_course", course_slug=course_slug)
         return response
-    course = get_object_or_404(Cohort, slug=course_slug)
-    project = get_object_or_404(
-        Project, course=course, slug=project_slug
-    )
+    course = get_authorized_cohort_or_404(request, course_slug)
+    project = get_object_or_404(Project, course=course, slug=project_slug)
 
     status, message = assign_peer_reviews_for_project(project, notify=True)
 
@@ -82,9 +76,7 @@ def project_assign_reviews(request, course_slug, project_slug):
     else:
         messages.warning(request, message)
 
-    return redirect_after_action(
-        request, "studio_courses_course", course_slug=course_slug
-    )
+    return redirect_after_action(request, "studio_courses_course", course_slug=course_slug)
 
 
 @staff_required
@@ -93,10 +85,8 @@ def project_score(request, course_slug, project_slug):
     if request.method != "POST":
         response = redirect("studio_courses_course", course_slug=course_slug)
         return response
-    course = get_object_or_404(Cohort, slug=course_slug)
-    project = get_object_or_404(
-        Project, course=course, slug=project_slug
-    )
+    course = get_authorized_cohort_or_404(request, course_slug)
+    project = get_object_or_404(Project, course=course, slug=project_slug)
 
     with transaction.atomic():
         enqueue_project_score(project.id)
@@ -106,18 +96,14 @@ def project_score(request, course_slug, project_slug):
         f"Scoring queued for {project.title}. Learners are notified after scoring succeeds.",
     )
 
-    return redirect_after_action(
-        request, "studio_courses_course", course_slug=course_slug
-    )
+    return redirect_after_action(request, "studio_courses_course", course_slug=course_slug)
 
 
 @staff_required
 def project_submissions(request, course_slug, project_slug):
     """View all submissions for a project"""
-    course = get_object_or_404(Cohort, slug=course_slug)
-    project = get_object_or_404(
-        Project, course=course, slug=project_slug
-    )
+    course = get_authorized_cohort_or_404(request, course_slug)
+    project = get_object_or_404(Project, course=course, slug=project_slug)
     apply_project_action_flags(project)
     context_data = project_submissions_page_data(
         request,
@@ -130,10 +116,9 @@ def project_submissions(request, course_slug, project_slug):
 
 
 @staff_required
-def project_submission_edit(
-    request, course_slug, project_slug, submission_id
-):
+def project_submission_edit(request, course_slug, project_slug, submission_id):
     """Edit a project submission"""
+    get_authorized_cohort_or_404(request, course_slug)
     edit_objects = project_submission_edit_objects(
         course_slug,
         project_slug,
@@ -152,7 +137,5 @@ def project_submission_edit(
         "submission": edit_data.submission,
         "criteria_with_scores": edit_data.criteria_with_scores,
     }
-    response = render(
-        request, "studio_courses/project_submission_edit.html", context
-    )
+    response = render(request, "studio_courses/project_submission_edit.html", context)
     return response

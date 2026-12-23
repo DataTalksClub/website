@@ -7,8 +7,9 @@ from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from accounts.course_operator_scope import is_global_course_operator
 from accounts.identity_resolution import identity_state_eligible
-from accounts.navigation import can_access_course_studio, can_access_studio
+from accounts.navigation import can_access_studio
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
 from content.resource_capabilities import RESOURCE_SCOPES
@@ -227,7 +228,7 @@ def _device_permissions(user, label: str) -> dict[str, Permission]:
         legacy = _entitled_permissions(user, DEVICE_LOGIN_SCOPES)
         if {"courses.launch.read", "events.manage.list"}.intersection(legacy):
             entitled.update(legacy)
-    if entitled and can_access_course_studio(user):
+    if entitled and is_global_course_operator(user):
         studio_app, studio_codename = STUDIO_ACCESS.split(".", 1)
         studio_permission = Permission.objects.filter(
             content_type__app_label=studio_app, codename=studio_codename

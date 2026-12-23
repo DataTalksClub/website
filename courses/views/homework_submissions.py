@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.http import HttpRequest
 from django.shortcuts import redirect
 
-from accounts.navigation import can_access_course_studio
+from accounts.course_operator_scope import can_operate_cohort
 from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
 
 
@@ -15,7 +15,7 @@ def homework_submissions(
     user = request.user
     course = get_cohort_or_404(course_slug, cohort_identifier)
 
-    if not can_access_course_studio(user):
+    if not can_operate_cohort(user, course):
         messages.error(
             request,
             "You do not have permission to view this page.",

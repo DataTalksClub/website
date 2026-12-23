@@ -1,4 +1,3 @@
-from .homework_solution import HomeworkSolution
 from django.contrib.auth import get_user_model
 
 from . import (  # noqa: F401
@@ -10,6 +9,7 @@ from . import (  # noqa: F401
     email_verification,
     homework,
     learner_profile,
+    operator_scope,
     pending_registration,
     project,
     project_repo_enrichment,
@@ -47,7 +47,7 @@ from .curriculum import (
     UnitReadState,
 )
 from .curriculum_import import CourseCurriculumImportRun
-from .invite import InviteCode
+from .email_verification import EmailVerification
 from .homework import (
     QUESTION_ANSWER_DELIMITER,
     Answer,
@@ -59,14 +59,16 @@ from .homework import (
     QuestionTypes,
     Submission,
 )
-from .email_verification import EmailVerification
-from .pending_registration import PendingCourseRegistration
+from .homework_solution import HomeworkSolution
+from .invite import InviteCode
 from .learner_profile import (
     LearnerProfile,
     ensure_learner_profile,
     learner_profile_for,
     profile_field_default,
 )
+from .operator_scope import CourseOperatorScope
+from .pending_registration import PendingCourseRegistration
 from .project import (
     CriteriaResponse,
     InvalidCriteriaAnswerError,
@@ -120,6 +122,7 @@ __all__ = (
     "PendingCourseRegistration",
     "CourseCurriculumImportRun",
     "Course",
+    "CourseOperatorScope",
     "CourseSponsor",
     "CriteriaResponse",
     "DeliveryMode",
@@ -172,4 +175,11 @@ __all__ = (
     "WrappedStatistics",
 )
 
-from .announcements import (Announcement, AnnouncementAssignment, AnnouncementDelivery, AnnouncementTemplate, AnnouncementTemplateVersion, CohortAnnouncementPlan)
+from .announcements import (
+    Announcement,
+    AnnouncementAssignment,
+    AnnouncementDelivery,
+    AnnouncementTemplate,
+    AnnouncementTemplateVersion,
+    CohortAnnouncementPlan,
+)

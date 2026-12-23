@@ -11,6 +11,12 @@ from django.http import HttpResponseForbidden
 from django.urls import reverse
 from django.urls.exceptions import NoReverseMatch
 
+from accounts.course_operator_scope import (
+    GLOBAL_COURSE_STUDIO_GROUPS,
+    has_any_course_operator_scope,
+    is_global_course_operator,
+)
+from accounts.identity_resolution import identity_state_eligible
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
 
@@ -197,7 +203,7 @@ def login_url_for_path(path: str) -> str:
     return f"{login_path}?{urlencode({'next': path})}"
 
 
-_COURSE_STUDIO_GROUP_NAMES = ("site_admin", "course_operator")
+_COURSE_STUDIO_GROUP_NAMES = GLOBAL_COURSE_STUDIO_GROUPS
 _STUDIO_NAV_MEMO_PREFIX = "accounts.navigation.studio_flags:"
 
 
@@ -233,27 +239,48 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
         # Residual tail t4449u: the authorize path already loaded the full
         # explicit permission set (one OR query) for this request. Reusing it
         # for the STUDIO_ACCESS half of these flags avoids repeating its
-        # direct/group EXISTS JOINs here; only the course-group half still
-        # needs a row. When the set is not memoized (public pages that never
-        # authorize), fall through to the single annotated query below so
-        # non-Studio traffic pays no extra round trip.
+        # direct/group EXISTS JOINs here; only the course-group / scope half
+        # still needs a row. When the set is not memoized (public pages that
+        # never authorize), fall through to the single annotated query below
+        # so non-Studio traffic pays no extra round trip.
         permission_set = memo.get(("accounts.studio_authorization", "permissions", user_pk))
         if isinstance(permission_set, frozenset):
             if STUDIO_ACCESS not in permission_set:
-                flags = (False, False)
+                has_scope = has_any_course_operator_scope(user)
+                flags = (has_scope, has_scope)
                 memo[memo_key] = flags
                 return flags
             from django.contrib.auth.models import Group as _Group
+            from django.db.models import Exists as _Exists
+            from django.db.models import OuterRef as _OuterRef
 
-            has_course = _Group.objects.filter(
-                user__pk=user_pk, name__in=_COURSE_STUDIO_GROUP_NAMES
-            ).exists()
-            flags = (True, bool(has_course))
+            from courses.models import CourseOperatorScope as _Scope
+
+            course_row = (
+                user_model._default_manager.filter(pk=user_pk)
+                .order_by()
+                .annotate(
+                    _course_group=_Exists(
+                        _Group.objects.filter(
+                            user=_OuterRef("pk"), name__in=_COURSE_STUDIO_GROUP_NAMES
+                        )
+                    ),
+                    _course_scope=_Exists(_Scope.objects.filter(user=_OuterRef("pk"))),
+                )
+                .values_list("_course_group", "_course_scope")
+                .first()
+            )
+            has_course = bool(
+                course_row and (course_row[0] or (course_row[1] and identity_state_eligible(user)))
+            )
+            flags = (True, has_course)
             memo[memo_key] = flags
             return flags
 
     from django.contrib.auth.models import Group, Permission
     from django.db.models import Exists, OuterRef
+
+    from courses.models import CourseOperatorScope
 
     app_label, codename = STUDIO_ACCESS.split(".", 1)
     direct_perm = Permission.objects.filter(
@@ -270,6 +297,7 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
         user=OuterRef("pk"),
         name__in=_COURSE_STUDIO_GROUP_NAMES,
     )
+    course_scope = CourseOperatorScope.objects.filter(user=OuterRef("pk"))
     row = (
         user_model._default_manager.filter(pk=user_pk)
         .order_by()
@@ -277,15 +305,18 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
             _direct_studio=Exists(direct_perm),
             _group_studio=Exists(group_perm),
             _course_group=Exists(course_group),
+            _course_scope=Exists(course_scope),
         )
-        .values_list("_direct_studio", "_group_studio", "_course_group")
+        .values_list("_direct_studio", "_group_studio", "_course_group", "_course_scope")
         .first()
     )
     if row is None:
         flags = (False, False)
     else:
-        can_studio = bool(row[0] or row[1])
-        flags = (can_studio, bool(can_studio and row[2]))
+        has_scope = bool(row[3]) and bool(identity_state_eligible(user))
+        can_studio = bool(row[0] or row[1] or has_scope)
+        can_course_studio = bool(((row[0] or row[1]) and row[2]) or has_scope)
+        flags = (can_studio, can_course_studio)
     if memo is not None and not request_has_written():
         memo[memo_key] = flags
     return flags
@@ -319,6 +350,21 @@ def course_studio_required(view):
         if user is None or not user.is_authenticated:
             return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
         if not can_access_course_studio(user):
+            return HttpResponseForbidden(COURSE_STUDIO_DENIED_MESSAGE)
+        return view(request, *args, **kwargs)
+
+    return wrapped
+
+
+def global_course_studio_required(view):
+    """Gate a platform-wide Studio view on global site_admin/course_operator roles."""
+
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
+        if not is_global_course_operator(user):
             return HttpResponseForbidden(COURSE_STUDIO_DENIED_MESSAGE)
         return view(request, *args, **kwargs)
 

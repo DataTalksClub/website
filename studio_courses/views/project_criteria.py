@@ -15,7 +15,7 @@ from courses.models.project import CourseReviewCriteriaSet, PeerReview, Project,
 from courses.services.launch_validation import serialize_rows
 from courses.services.project_criteria_sets import create_course_review_criteria_set
 
-from .helpers import staff_required
+from .helpers import get_authorized_cohort_or_404, staff_required
 
 
 class CriteriaSetForm(forms.Form):
@@ -88,8 +88,10 @@ def assign_project_criteria(request, cohort):
 @staff_required
 @require_http_methods(["GET", "HEAD", "POST"])
 def project_criteria_settings(request, course_slug):
-    cohort = get_object_or_404(
-        Cohort.objects.select_related("course"), slug=course_slug, course__isnull=False
+    cohort = get_authorized_cohort_or_404(
+        request,
+        course_slug,
+        queryset=Cohort.objects.select_related("course").filter(course__isnull=False),
     )
     action = request.POST.get("action") if request.method == "POST" else None
     if action == "assign":

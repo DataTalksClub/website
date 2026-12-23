@@ -133,7 +133,15 @@ def authorize_studio_request(
     ):
         raise StudioAuthorizationDenied
     if not has_explicit_permission(user, capability.django_permission):
-        raise StudioAuthorizationDenied
+        from .course_operator_scope import (
+            SCOPED_COURSE_CAPABILITY_KEYS,
+            has_any_course_operator_scope,
+        )
+
+        if not (
+            capability.key in SCOPED_COURSE_CAPABILITY_KEYS and has_any_course_operator_scope(user)
+        ):
+            raise StudioAuthorizationDenied
     try:
         evidence = (adapter or DatabaseStaffSessionAdapter()).resolve(
             reference=session_reference,

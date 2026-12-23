@@ -191,3 +191,17 @@ def certificate_page(certificate_url: str) -> str:
     from courses.certificate_pages import certificate_page_path
 
     return certificate_page_path(certificate_url or "") or (certificate_url or "")
+
+
+@register.simple_tag(takes_context=True)
+def can_operate_cohort(context, cohort) -> bool:
+    """Whether the current viewer has Studio operator access to ``cohort``."""
+    if not context.get("can_access_course_studio"):
+        return False
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if user is None:
+        return False
+    from accounts.course_operator_scope import can_operate_cohort as _can_operate_cohort
+
+    return _can_operate_cohort(user, cohort)

@@ -11,10 +11,9 @@ from community_base.events.models import Event, EventSeries
 from django import forms
 from django.contrib import messages
 from django.db.models import Q
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.utils import timezone
 
-from courses.models import Cohort
 from event_registrants.signup_events import (
     SignupEventsConflict,
     cohort_link,
@@ -24,7 +23,7 @@ from event_registrants.signup_events import (
 )
 from events.lifecycle import DRAFT, UPCOMING, is_published, status_q
 
-from .helpers import staff_required
+from .helpers import get_authorized_cohort_or_404, staff_required
 
 _SELECT = forms.Select(attrs={"class": "form-control"})
 
@@ -95,7 +94,7 @@ def _context(cohort, link, form):
 
 @staff_required
 def signup_events(request, course_slug):
-    cohort = get_object_or_404(Cohort.objects.select_related("course"), slug=course_slug)
+    cohort = get_authorized_cohort_or_404(request, course_slug)
     link = cohort_link(cohort.pk)
     if request.method == "POST":
         form = SignupEventsForm(request.POST, link=link)

@@ -63,7 +63,13 @@ def staff_session_renewal(request: HttpRequest, *, permission: str) -> dict[str,
     if not identity_state_eligible(user):
         return None
     if not has_explicit_permission(user, permission):
-        return None
+        from .course_operator_scope import (
+            SCOPED_COURSE_PERMISSIONS,
+            has_any_course_operator_scope,
+        )
+
+        if not (permission in SCOPED_COURSE_PERMISSIONS and has_any_course_operator_scope(user)):
+            return None
     try:
         logout_url = reverse("logout")
     except NoReverseMatch:

@@ -278,7 +278,8 @@
             </div>
           </div>
           <div class="record-actions">
-            {% if can_access_course_studio %}
+            {% can_operate_cohort enrollment.course as can_operate_this_course %}
+            {% if can_operate_this_course %}
               {% url 'studio_courses_enrollment_edit' course_slug=enrollment.course.slug enrollment_id=enrollment.id as admin_enrollment_url %}
               {% include "core/_button.html" with href=admin_enrollment_url label="Admin" variant="secondary" compact=True title="Admin: Edit Enrollment" %}
             {% endif %}

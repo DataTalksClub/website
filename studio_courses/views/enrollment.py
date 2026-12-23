@@ -1,9 +1,6 @@
 from django.shortcuts import get_object_or_404, redirect, render
 
-from courses.models.cohort import (
-    Cohort,
-    Enrollment,
-)
+from courses.models.cohort import Enrollment
 from .enrollment_complaints import (
     leaderboard_complaints_context,
     resolve_leaderboard_complaint_response,
@@ -14,6 +11,7 @@ from .enrollment_edit import (
 )
 from .enrollment_list import enrollments_list_context
 from .helpers import (
+    get_authorized_cohort_or_404,
     staff_required,
 )
 
@@ -21,7 +19,7 @@ from .helpers import (
 @staff_required
 def enrollments_list(request, course_slug):
     """List all enrollments for a course"""
-    course = get_object_or_404(Cohort, slug=course_slug)
+    course = get_authorized_cohort_or_404(request, course_slug)
     context = enrollments_list_context(request, course)
     response = render(request, "studio_courses/enrollments.html", context)
     return response
@@ -29,7 +27,7 @@ def enrollments_list(request, course_slug):
 
 @staff_required
 def leaderboard_complaints(request, course_slug):
-    course = get_object_or_404(Cohort, slug=course_slug)
+    course = get_authorized_cohort_or_404(request, course_slug)
     context = leaderboard_complaints_context(course)
     response = render(
         request,
@@ -42,12 +40,10 @@ def leaderboard_complaints(request, course_slug):
 @staff_required
 def leaderboard_complaint_resolve(request, course_slug, complaint_id):
     if request.method != "POST":
-        response = redirect(
-            "studio_courses_leaderboard_complaints", course_slug=course_slug
-        )
+        response = redirect("studio_courses_leaderboard_complaints", course_slug=course_slug)
         return response
 
-    course = get_object_or_404(Cohort, slug=course_slug)
+    course = get_authorized_cohort_or_404(request, course_slug)
     response = resolve_leaderboard_complaint_response(
         request,
         course,
@@ -59,10 +55,8 @@ def leaderboard_complaint_resolve(request, course_slug, complaint_id):
 @staff_required
 def enrollment_edit(request, course_slug, enrollment_id):
     """Edit an enrollment - mainly to disable learning in public"""
-    course = get_object_or_404(Cohort, slug=course_slug)
-    enrollment = get_object_or_404(
-        Enrollment, id=enrollment_id, course=course
-    )
+    course = get_authorized_cohort_or_404(request, course_slug)
+    enrollment = get_object_or_404(Enrollment, id=enrollment_id, course=course)
 
     if request.method == "POST":
         action = request.POST.get("action")

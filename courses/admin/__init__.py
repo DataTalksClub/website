@@ -1,1 +1,10 @@
-from . import certificate, course, homework, projects, referral_rewards, testimonial, wrapped  # noqa: F401
+from . import (  # noqa: F401
+    certificate,
+    course,
+    homework,
+    operator_scope,
+    projects,
+    referral_rewards,
+    testimonial,
+    wrapped,
+)

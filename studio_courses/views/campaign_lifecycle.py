@@ -9,6 +9,9 @@ form no longer accepts a raw ``current_course`` change.
 """
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+
+from accounts.course_operator_scope import can_operate_cohort
 
 from courses.models.cohort import RegistrationCampaign
 from courses.services.registration_campaigns import (
@@ -29,9 +32,7 @@ def _actor_ref(request):
 
 
 def _reloaded(campaign):
-    return (
-        RegistrationCampaign.objects.select_related("current_course").get(pk=campaign.pk)
-    )
+    return RegistrationCampaign.objects.select_related("current_course").get(pk=campaign.pk)
 
 
 def _unchanged_result(campaign, *, open_new_cohort_form=None):
@@ -70,6 +71,8 @@ def _handle_open_new_cohort(request, campaign):
         return _unchanged_result(campaign, open_new_cohort_form=form)
 
     cohort = form.cleaned_data["cohort"]
+    if not can_operate_cohort(request.user, cohort):
+        raise PermissionDenied("You do not have operator access to this course.")
     try:
         open_new_cohort(
             campaign,

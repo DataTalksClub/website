@@ -98,9 +98,14 @@ def _check_studio_capability(request: HttpRequest, key: str) -> bool:
 
 
 def package_studio_authorizer(request: HttpRequest) -> bool:
-    """STUDIO_AUTHORIZER for package views: the same role gate as site Studio."""
+    """STUDIO_AUTHORIZER for package views: requires explicit global Studio access."""
 
-    return has_studio_capability(request, "studio.home.read")
+    from accounts.studio_authorization import has_explicit_permission
+    from accounts.studio_roles import STUDIO_ACCESS
+
+    return has_explicit_permission(request.user, STUDIO_ACCESS) and has_studio_capability(
+        request, "studio.home.read"
+    )
 
 
 def _safe_login_redirect(request: HttpRequest) -> HttpResponseRedirect:

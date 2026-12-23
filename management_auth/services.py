@@ -12,8 +12,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
+from accounts.course_operator_scope import is_global_course_operator
 from accounts.identity_resolution import identity_state_eligible
-from accounts.navigation import can_access_course_studio
 from accounts.studio_roles import STUDIO_ACCESS
 from core import db_router
 from core.audit import AuditWriteContext, record_audit_event
@@ -492,7 +492,7 @@ def principal_can_hold_scope(principal: APIPrincipal, scope: str) -> bool:
         return False
     return (
         principal.user is not None
-        and can_access_course_studio(principal.user)
+        and is_global_course_operator(principal.user)
         and principal_has_permission(principal, compatibility_permission)
     )
 
