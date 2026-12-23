@@ -221,5 +221,81 @@
         "pattern": "kagibot"
       }
     ]
+  },
+  "ai_referrers": {
+    "description": "Human visits referred by an AI assistant (a person clicked a link in the assistant). A different cut from groups.ai_agents (the assistant fetching a page itself); platform names follow the same vendors. Matched on the referrer hostname (exact or subdomain), then on utm_source (assistants that strip the referrer still tag links, e.g. ChatGPT adds utm_source=chatgpt.com), and the self-report keywords classify free-text 'how did you hear about us' answers. core/static/core/analytics_preferences.js and academy/signups.py carry copies of the hosts; scripts/tests/test_ai_referral_channel.py keeps them in sync.",
+    "platforms": [
+      {
+        "name": "chatgpt",
+        "label": "ChatGPT",
+        "vendor": "OpenAI",
+        "hosts": [
+          "chatgpt.com",
+          "chat.openai.com"
+        ],
+        "utm_sources": [
+          "chatgpt.com",
+          "chatgpt",
+          "openai"
+        ],
+        "self_report_pattern": "chat\\s*-?gpt|\\bgpt\\b|openai"
+      },
+      {
+        "name": "gemini",
+        "label": "Gemini",
+        "vendor": "Google",
+        "hosts": [
+          "gemini.google.com",
+          "bard.google.com"
+        ],
+        "utm_sources": [
+          "gemini.google.com",
+          "gemini"
+        ],
+        "self_report_pattern": "gemini|\\bbard\\b"
+      },
+      {
+        "name": "perplexity",
+        "label": "Perplexity",
+        "vendor": "Perplexity",
+        "hosts": [
+          "perplexity.ai"
+        ],
+        "utm_sources": [
+          "perplexity.ai",
+          "perplexity"
+        ],
+        "self_report_pattern": "perplexity"
+      },
+      {
+        "name": "claude",
+        "label": "Claude",
+        "vendor": "Anthropic",
+        "hosts": [
+          "claude.ai"
+        ],
+        "utm_sources": [
+          "claude.ai",
+          "claude"
+        ],
+        "self_report_pattern": "claude|anthropic"
+      },
+      {
+        "name": "copilot",
+        "label": "Copilot",
+        "vendor": "Microsoft",
+        "hosts": [
+          "copilot.microsoft.com",
+          "copilot.cloud.microsoft"
+        ],
+        "utm_sources": [
+          "copilot.microsoft.com",
+          "copilot.com",
+          "copilot"
+        ],
+        "self_report_pattern": "copilot"
+      }
+    ],
+    "self_report_other_ai_pattern": "\\bai\\b|\\bia\\b|\\bllm\\b|chatbot|grok|deepseek|mistral|meta ai|muse ai"
   }
 }

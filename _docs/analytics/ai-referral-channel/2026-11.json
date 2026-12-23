@@ -1,0 +1,98 @@
+{
+  "month": "2026-11",
+  "complete": true,
+  "generated": "2026-12-23T10:28:38+00:00",
+  "sites": [
+    {
+      "site": "datatalks.club (incl. /academy)",
+      "sessions": {
+        "available": true,
+        "source": "Umami visits (consent-gated, public pages only)",
+        "total": 21,
+        "ai": 0,
+        "by_platform": {},
+        "by_platform_landing": {},
+        "note": ""
+      },
+      "signups": [
+        {
+          "title": "Academy waitlist requests",
+          "source": "AcademySignup.attribution referrer / UTM (form-page referrer)",
+          "total": 0,
+          "ai": 0,
+          "by_platform": {},
+          "by_platform_landing": {},
+          "note": ""
+        },
+        {
+          "title": "Academy syllabus / recording requests",
+          "source": "AcademySignup.attribution referrer / UTM (form-page referrer)",
+          "total": 0,
+          "ai": 0,
+          "by_platform": {},
+          "by_platform_landing": {},
+          "note": ""
+        },
+        {
+          "title": "Course registrations (self-reported)",
+          "source": "CourseRegistration.heard_from = other, free-text answer; landing = registration campaign",
+          "total": 0,
+          "ai": 0,
+          "by_platform": {},
+          "by_platform_landing": {},
+          "note": "All = the 0 registrations that answered, out of 5,522 this month (question live since 2026-12-22); there is no AI option, so only 'Other' free text naming an assistant counts."
+        }
+      ],
+      "gaps": [
+        "Umami for datatalks.club starts 2026-11-16 10:57 UTC (tracker live 2026-11-15, real volume from 2026-12-01), so this month is partial.",
+        "AI-referral sessions are measurable only from the 2026-12-23 tracker change: before it the consent-gated Umami pageview sent no referrer at all, so every earlier visit shows 0 AI referrals.",
+        "Course registrations store no referrer or UTM; only the self-reported answer exists. Owner: sol-analytics-dtc (registration UTM/referrer persistence on DTC).",
+        "Academy requests store the form page's own referrer (usually an internal page), not the visit's landing referrer, so AI visits that browse before signing up are missed. Owner: sol-analytics-dtc."
+      ]
+    },
+    {
+      "site": "aishippinglabs.com",
+      "sessions": {
+        "available": false,
+        "source": "GA4 (aishippinglabs.com is not in Umami)",
+        "total": 0,
+        "ai": 0,
+        "by_platform": {},
+        "by_platform_landing": {},
+        "note": "No GA4 Data API access from the operator host (Google token exchange: invalid_grant)."
+      },
+      "signups": [
+        {
+          "title": "Account signups (incl. newsletter)",
+          "source": "analytics.UserAttribution first/last-touch referrer host and UTM; landing = signup path",
+          "total": 124,
+          "ai": 3,
+          "by_platform": {
+            "chatgpt": 3
+          },
+          "by_platform_landing": {
+            "chatgpt|google_oauth": 3
+          },
+          "note": "124 users joined this month; 124 have an attribution row."
+        },
+        {
+          "title": "Course enrollments",
+          "source": "content.Enrollment, content.CohortEnrollment, cb_curriculum.Enrollment by the user's attribution",
+          "total": 126,
+          "ai": 1,
+          "by_platform": {
+            "chatgpt": 1
+          },
+          "by_platform_landing": {
+            "chatgpt|/courses/aihero": 1
+          },
+          "note": ""
+        }
+      ],
+      "gaps": [
+        "Sessions: aishippinglabs.com measures visits only in GA4; Umami does not track it, and Traefik access logs carry no Referer (and keep 14 days). Needs a GA4 Data API read-only credential for this script, or the monthly GA4 export (session source x landing page). Owner: neon-analytics-asl.",
+        "Copilot is not a bucket in ASL's analytics/referrer_source.py (lands in 'other'); this read classifies the stored hostname itself, so the count is right, but the Studio dropdown is not. Owner: neon-analytics-asl."
+      ]
+    }
+  ]
+}

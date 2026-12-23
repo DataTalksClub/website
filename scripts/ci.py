@@ -137,6 +137,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Server-log AI agent segmentation (Hub 14bb1888).
     "scripts/ops/server_log_segmentation.py",
     "scripts/tests/test_server_log_segmentation.py",
+    # Monthly AI-referral channel read (Hub cf10a410).
+    "scripts/ops/ai_referral_channel.py",
+    "scripts/tests/test_ai_referral_channel.py",
     # Dependency advisory scan exceptions (#776).
     "scripts/tests/test_security_vulnerability_scan.py",
     # Bots-management registration-totals credential (scoped read for dtc totals).

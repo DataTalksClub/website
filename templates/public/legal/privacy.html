@@ -11,7 +11,7 @@
 {% endblock %}
 
 {% block meta %}
-  Last updated: 11 December 2026
+  Last updated: 23 December 2026
 {% endblock %}
 
 {% block content %}
@@ -369,7 +369,10 @@
     These events contain only the page path and a fixed event name, never the address's query.
     Signed-in visits and private account, registration, and learning pages are
     excluded.
-    We send no query strings, fragments, referrers, page titles, account
+    When you arrive from an AI assistant (ChatGPT, Gemini, Perplexity,
+    Claude, or Copilot), the page view also includes that assistant's web
+    address, such as https://chatgpt.com/, so we can count visits it refers.
+    We send no query strings, fragments, other referrers, page titles, account
     identifiers, or profile values.
     Umami does not set cookies.
     Like any web server, it receives your IP address to answer the request.

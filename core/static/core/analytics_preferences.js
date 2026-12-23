@@ -15,6 +15,65 @@
     "_gcl_",
   ];
 
+  // AI assistants whose referral we count as its own channel. Only the
+  // assistant's bare origin is ever sent -- never a path, query or any other
+  // referrer. Keep in sync with ai_referrers in
+  // scripts/ops/bot_segmentation_rules.json (a test checks it).
+  var AI_REFERRER_HOSTS = [
+    "chatgpt.com",
+    "chat.openai.com",
+    "gemini.google.com",
+    "bard.google.com",
+    "perplexity.ai",
+    "claude.ai",
+    "copilot.microsoft.com",
+    "copilot.cloud.microsoft",
+  ];
+  var AI_UTM_SOURCES = {
+    "chatgpt.com": "chatgpt.com",
+    chatgpt: "chatgpt.com",
+    openai: "chatgpt.com",
+    "gemini.google.com": "gemini.google.com",
+    gemini: "gemini.google.com",
+    "perplexity.ai": "perplexity.ai",
+    perplexity: "perplexity.ai",
+    "claude.ai": "claude.ai",
+    claude: "claude.ai",
+    "copilot.microsoft.com": "copilot.microsoft.com",
+    "copilot.com": "copilot.microsoft.com",
+    copilot: "copilot.microsoft.com",
+  };
+
+  function aiHost(hostname) {
+    var host = String(hostname || "").toLowerCase();
+    for (var index = 0; index < AI_REFERRER_HOSTS.length; index += 1) {
+      var known = AI_REFERRER_HOSTS[index];
+      if (host === known || host.endsWith("." + known)) {
+        return known;
+      }
+    }
+    return "";
+  }
+
+  // The AI assistant this page view arrived from, as "https://<host>/", or "".
+  function aiReferrer() {
+    var host = "";
+    try {
+      host = document.referrer ? aiHost(new URL(document.referrer).hostname) : "";
+    } catch (_error) {
+      host = "";
+    }
+    if (!host) {
+      try {
+        var source = new URLSearchParams(window.location.search).get("utm_source");
+        host = AI_UTM_SOURCES[String(source || "").trim().toLowerCase()] || "";
+      } catch (_error) {
+        host = "";
+      }
+    }
+    return host ? "https://" + host + "/" : "";
+  }
+
   function readChoice() {
     var prefix = COOKIE_NAME + "=";
     var cookies = document.cookie ? document.cookie.split(";") : [];
@@ -188,6 +247,10 @@
       }
       base.language = navigator.language;
       base.screen = window.screen.width + "x" + window.screen.height;
+      var referrer = aiReferrer();
+      if (referrer) {
+        base.referrer = referrer;
+      }
       return base;
     };
 

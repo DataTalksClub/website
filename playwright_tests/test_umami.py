@@ -13,7 +13,9 @@ from core.source_policy import UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
 pytestmark = pytest.mark.core
 
 
-def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy") -> list:
+def install_page(
+    page: Page, host: str = "datatalks.club", path: str = "/privacy", referer: str | None = None
+) -> list:
     footer = render_to_string(
         "core/_site_footer.html",
         {
@@ -62,7 +64,7 @@ def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy
             )
 
     page.route("**/*", route)
-    page.goto(f"https://{host}{path}", wait_until="networkidle")
+    page.goto(f"https://{host}{path}", wait_until="networkidle", referer=referer)
     return requests
 
 
@@ -109,6 +111,38 @@ def test_consent_allow_minimizes_payload_and_withdrawal_blocks_later_sends(page:
     assert len(requests) == 2
     page.reload(wait_until="networkidle")
     assert len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    "referer,query,expected",
+    [
+        ("https://chatgpt.com/c/synthetic-conversation?q=secret", "", "https://chatgpt.com/"),
+        ("https://www.perplexity.ai/search/synthetic", "", "https://perplexity.ai/"),
+        ("https://gemini.google.com/app/synthetic", "", "https://gemini.google.com/"),
+        ("https://claude.ai/chat/synthetic", "", "https://claude.ai/"),
+        ("https://copilot.microsoft.com/chats/synthetic", "", "https://copilot.microsoft.com/"),
+        (None, "?utm_source=chatgpt.com", "https://chatgpt.com/"),
+        ("https://www.google.com/search?q=secret", "", None),
+        ("https://chatgpt.com.example.net/", "?utm_source=newsletter", None),
+    ],
+)
+def test_ai_assistant_referral_sends_only_the_assistant_origin(
+    page: Page, referer: str | None, query: str, expected: str | None
+):
+    requests = install_page(page, path="/academy" + query, referer=referer)
+    page.get_by_role("button", name="Allow analytics", exact=True).click()
+    page.wait_for_function("window.umami !== undefined")
+    page.wait_for_timeout(50)
+    payload = {
+        "website": UMAMI_WEBSITE_ID,
+        "hostname": "datatalks.club",
+        "url": "/academy",
+        "language": "en-US",
+        "screen": page.evaluate("screen.width + 'x' + screen.height"),
+    }
+    if expected:
+        payload["referrer"] = expected
+    assert requests == ["script", payload]
 
 
 @pytest.mark.parametrize(
