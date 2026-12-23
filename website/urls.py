@@ -151,6 +151,7 @@ urlpatterns = [
     path("", core_views.home, name="home"),
     # Public page of a course certificate; the path mirrors the certificate file's address
     # (courses/certificate_pages.py), so every certificate ever issued has one.
+    path("certificates/", include("community_base.coursework.certificate_reissue_urls")),
     *page_routes(
         "certificates/<slug:course_slug>/<int:year>/<str:cert_id>",
         certificate_page_views.certificate_page,

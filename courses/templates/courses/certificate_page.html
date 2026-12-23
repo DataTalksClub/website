@@ -28,6 +28,7 @@
 <p class="certificate-meta mono-note">
   <span class="mono-label">Certificate ID</span> <code>{{ certificate_id }}</code>
   {% if is_owner %} · <a href="{{ certificate_pdf_url }}" target="_blank" rel="noopener">Download PDF</a>{% endif %}
+  {% if is_owner and name_correction_url %} · <a href="{{ name_correction_url }}">Edit profile name &amp; reissue</a>{% endif %}
 </p>
 {% if is_owner %}
   {% include "courses/_certificate_share.html" %}

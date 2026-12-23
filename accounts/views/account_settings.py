@@ -29,7 +29,30 @@ def account_settings(request):
     form = _account_settings_form(request, user)
 
     if request.method == "POST" and form.is_valid():
+        name_changed = "certificate_name" in form.changed_data
+        new_name = (form.cleaned_data.get("certificate_name") or "").strip()
         form.save()
+        if name_changed and new_name:
+            from community_base.coursework.certificate_reissue import (
+                correct_profile_name_and_reissue,
+            )
+            from community_base.curriculum.models import Certificate as CBCertificate
+
+            if CBCertificate.objects.filter(enrollment__user=user).exclude(url="").exists():
+                reissue_result = correct_profile_name_and_reissue(
+                    user=user,
+                    new_name=new_name,
+                    origin="self_service",
+                )
+                if reissue_result.failed_count > 0:
+                    messages.warning(
+                        request,
+                        f"Your name was updated, {reissue_result.succeeded_count} certificate(s) "
+                        f"reissued, and {reissue_result.failed_count} failed. Visit "
+                        "/certificates/name-correction/ to retry.",
+                        extra_tags=SETTINGS_SAVED_TAG,
+                    )
+                    return redirect("account_settings")
         # Tagged so the page reports it at the top, where the reload lands,
         # and not with the sign-in method outcomes further down.
         messages.success(

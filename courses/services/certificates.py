@@ -126,7 +126,7 @@ def graduates(cohort: Cohort) -> list[Graduate]:
     """Enrollments with at least ``min_projects_to_pass`` passed project submissions."""
     rows = (
         Enrollment.objects.filter(course=cohort)
-        .select_related("student")
+        .select_related("student", "student__learner_profile")
         .annotate(
             passed_projects=Count(
                 "projectsubmission",
@@ -139,9 +139,12 @@ def graduates(cohort: Cohort) -> list[Graduate]:
     )
     result = []
     for enrollment in rows:
+        profile = getattr(enrollment.student, "learner_profile", None)
+        profile_name = (getattr(profile, "certificate_name", "") or "").strip()
         name = (
-            (enrollment.certificate_name or "").strip()
+            profile_name
             or enrollment.student.get_full_name().strip()
+            or (enrollment.certificate_name or "").strip()
             or enrollment.display_name
         )
         result.append(
@@ -363,6 +366,16 @@ def _issue_one(
             published.append(key)
         url = spec["certificate_url"]
         Enrollment.objects.filter(pk=enrollment.pk).update(certificate_url=url)
+        enrollment.certificate_url = url
+        from courses.services.certificate_unification import (
+            ensure_cb_certificate_for_enrollment,
+        )
+
+        ensure_cb_certificate_for_enrollment(
+            enrollment,
+            url=url,
+            cert_hash=graduate.certificate_id,
+        )
         # The queryset ``update()`` sends no signal: the certificate URL
         # rides the learner's enrollment snapshot.
         from courses.services.learner_state import bump_learner_state

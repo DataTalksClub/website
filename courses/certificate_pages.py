@@ -99,21 +99,52 @@ def published_image_url(certificate_url: str) -> str:
     return url if cached else ""
 
 
+def cb_certificate_for_address(course_slug: str, year: int, cert_id: str):
+    """Return the unified ``cb_curriculum.Certificate`` serving this address, if any."""
+    from community_base.curriculum.models import Certificate as CBCertificate
+
+    return (
+        CBCertificate.objects.filter(url__endswith=f"/{course_slug}/{year}/{cert_id}.pdf")
+        .select_related("enrollment__user", "enrollment__cohort__course")
+        .order_by("issued_at", "pk")
+        .first()
+    )
+
+
 def enrollment_for_address(course_slug: str, year: int, cert_id: str):
     from courses.models import Enrollment
 
+    cb_cert = cb_certificate_for_address(course_slug, year, cert_id)
+    if cb_cert is not None:
+        enrollment = (
+            Enrollment.objects.filter(
+                student_id=cb_cert.enrollment.user_id,
+                certificate_url=cb_cert.url,
+            )
+            .select_related("course__course", "student", "student__learner_profile")
+            .order_by("id")
+            .first()
+        )
+        if enrollment is not None:
+            return enrollment
+
     return (
         Enrollment.objects.filter(certificate_url__endswith=f"/{course_slug}/{year}/{cert_id}.pdf")
-        .select_related("course__course", "student")
+        .select_related("course__course", "student", "student__learner_profile")
         .order_by("id")
         .first()
     )
 
 
 def recipient_name(enrollment) -> str:
+    from courses.models.learner_profile import learner_profile_for
+
+    profile = learner_profile_for(enrollment.student)
+    profile_name = (getattr(profile, "certificate_name", "") or "").strip()
     return (
-        (enrollment.certificate_name or "").strip()
+        profile_name
         or enrollment.student.get_full_name().strip()
+        or (enrollment.certificate_name or "").strip()
         or (enrollment.display_name or "").strip()
     )
 

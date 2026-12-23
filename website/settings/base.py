@@ -784,6 +784,9 @@ COMMUNITY_BASE: dict[str, Any] = {
     "COURSEWORK_DEADLINE_BACKEND": "courses.services.deadline_automation.DeadlineBackend",
     "COURSEWORK_REMINDER_BACKEND": "courses.services.deadline_reminders.ReminderBackend",
     "COURSEWORK_DEADLINE_START_AT": os.getenv("COURSEWORK_DEADLINE_START_AT", ""),
+    "COURSEWORK_CERTIFICATE_REISSUE_BACKEND": (
+        "courses.services.certificate_unification.DTCertificateReissueBackend"
+    ),
     "ACCESS_POLICY": "community_base.kernel.access.RegisteredOnlyPolicy",
     "JOBS_BACKEND": "relay",
     "JOBS_DEFERRED_HANDLERS": (

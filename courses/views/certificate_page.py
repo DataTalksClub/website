@@ -12,6 +12,7 @@ from courses import certificate_pages
 
 @never_cache
 def certificate_page(request, course_slug: str, year: int, cert_id: str):
+    cb_certificate = certificate_pages.cb_certificate_for_address(course_slug, year, cert_id)
     enrollment = certificate_pages.enrollment_for_address(course_slug, year, cert_id)
     if enrollment is None:
         raise Http404
@@ -25,12 +26,18 @@ def certificate_page(request, course_slug: str, year: int, cert_id: str):
         request,
         "courses/certificate_page.html",
         {
+            "cb_certificate": cb_certificate,
             "enrollment": enrollment,
             "cohort": cohort,
             "recipient_name": name,
             "share": share,
             "is_owner": is_owner,
-            "certificate_pdf_url": enrollment.certificate_url.strip(),
+            "name_correction_url": reverse("coursework_name_correction") if is_owner else "",
+            "certificate_pdf_url": (
+                cb_certificate.url.strip()
+                if cb_certificate is not None and cb_certificate.url
+                else enrollment.certificate_url.strip()
+            ),
             "certificate_id": cert_id,
             "course_url": reverse("course_family", kwargs={"course_slug": cohort.course.slug}),
             "page_title": title,
