@@ -736,6 +736,8 @@ module = [
     "courses.tests.test_course_total_score_line",
     # Design token reference generator (audit 2026-12-17).
     "scripts.build_design_tokens_reference",
+    "courses.certificate_jobs",
+    "courses.tests.test_certificate_reconcile",
 ]
 ignore_errors = false
 
