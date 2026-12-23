@@ -174,6 +174,9 @@ TARGET_ONLY_COLUMNS: dict[str, dict[str, object]] = {
         # Historical review snapshots predate application approval. Live
         # campaign ingestion enables the gate on the corresponding cohort.
         "requires_registration_approval": False,
+        # CMP review snapshots do not supply the site's certificate overrides.
+        "certificate_date": None,
+        "certificate_course_name": "",
     },
     "courses_homework": {"instructions_markdown": "", "instructions_source_path": ""},
     "courses_registrationcampaign": {

@@ -522,6 +522,9 @@ def _mapping() -> dict[
             "requires_registration_approval": _STAYS,
             "finished": _COPIED,
             "min_projects_to_pass": _COPIED,
+            # DTC renders certificates with site-owned cohort overrides.
+            "certificate_date": _STAYS,
+            "certificate_course_name": _STAYS,
             "homework_problems_comments_field": _COPIED,
             "project_passing_score": _COPIED,
             "visible": _COPIED,

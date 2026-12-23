@@ -80,6 +80,10 @@ _MANDATORY_RELATIONS = (
     # collision, matching courses.Enrollment and courses.UnitReadState.
     AccountRelationSpec("accounts.ResourceDownload", "user", "reparent"),
     AccountRelationSpec("courses.CourseRegistration", "user", "reparent"),
+    # Scoped Studio grants are authority, with the same merge policy as
+    # groups and user permissions. The grantor is audit provenance.
+    AccountRelationSpec("courses.CourseOperatorScope", "user", "source_authority_only"),
+    AccountRelationSpec("courses.CourseOperatorScope", "granted_by", "provenance_alias"),
     AccountRelationSpec("courses.Enrollment", "student", "reparent"),
     AccountRelationSpec("courses.Submission", "student", "reparent"),
     AccountRelationSpec("courses.ProjectSubmission", "student", "reparent"),
@@ -142,6 +146,10 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("cb_coursework.LeaderboardComplaint", "resolved_by", "reparent"),
     AccountRelationSpec("cb_coursework.ProjectVote", "voter", "reparent"),
     AccountRelationSpec("cb_coursework.UserWrappedStatistics", "user", "reparent"),
+    # These user links identify the certificate owner. Move both with the
+    # enrollment so retry eligibility and correction history stay aligned.
+    AccountRelationSpec("cb_coursework.ProfileNameCorrectionAudit", "user", "reparent"),
+    AccountRelationSpec("cb_coursework.CertificateReissueItem", "user", "reparent"),
     AccountRelationSpec("cb_curriculum.Enrollment", "user", "reparent"),
     AccountRelationSpec("cb_curriculum.UnitProgress", "user", "reparent"),
     # courses.UnitReadState/SharedLessonReadState are live per-account read

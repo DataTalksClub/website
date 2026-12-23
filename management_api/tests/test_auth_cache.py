@@ -31,7 +31,7 @@ from management_auth.constants import ADAPTIVE_RATE_LIMIT, READ_RATE_LIMIT
 from management_auth.models import APICredential, APIPrincipal, APIRateAdmission, APIRateSubject
 from management_auth.rate_limits import RateLimitExceeded, admit_management
 from management_auth.services import issue_credential_once, rotate_credential_once
-from management_auth.tokens import verify_secret
+from management_auth.tokens import generate_token, verify_secret
 
 OWNER_EMAIL = "auth-cache-owner@example.test"
 OWNER_PASSWORD = "auth-cache-owner-password-187"
@@ -62,6 +62,8 @@ class ManagementAuthCacheTests(TestCase):
             allow_test=True,
         )
         self.human = APIPrincipal.objects.get(kind=APIPrincipal.Kind.HUMAN)
+        # Exercise underscores inside the encoded token components on every run.
+        generated = generate_token(lambda size: b"\xff" * size)
         issued = issue_credential_once(
             actor_principal=self.human,
             target_principal_id=self.human.id,
@@ -70,10 +72,11 @@ class ManagementAuthCacheTests(TestCase):
             idempotency_key="auth-cache-actor",
             actor_permission=MANAGE_API_CREDENTIALS,
             created_by=self.human.user,
+            token_factory=lambda: generated,
         )
         self.token = str(issued.response["token"])
         self.credential = APICredential.objects.get(id=issued.response["credential_id"])
-        self.secret = self.token.rsplit("_", 1)[1]
+        self.secret = generated.secret
 
     def tearDown(self) -> None:
         rate_counters.clear_all()
@@ -82,9 +85,8 @@ class ManagementAuthCacheTests(TestCase):
         return self.client.get(HEALTH, HTTP_AUTHORIZATION=f"Bearer {token or self.token}")
 
     def wrong_token(self) -> str:
-        head, secret = self.token.rsplit("_", 1)
-        wrong = ("A" if secret[0] != "A" else "B") + secret[1:]
-        return f"{head}_{wrong}"
+        wrong_secret = ("A" if self.secret[0] != "A" else "B") + self.secret[1:]
+        return self.token.removesuffix(self.secret) + wrong_secret
 
     def count_hashes(self):
         return mock.patch.object(authentication, "verify_secret", wraps=verify_secret)
@@ -191,6 +193,7 @@ class ManagementAuthCacheTests(TestCase):
             self.assertEqual(hashed.call_count, ADAPTIVE_RATE_LIMIT)
 
     def test_cache_never_holds_the_secret(self) -> None:
+        self.assertIn("_", self.secret)
         self.assertEqual(self.get().status_code, 200)
         store = caches[MANAGEMENT_RATE_CACHE_ALIAS]
         dump = repr(dict(store._cache)) + repr(list(store._cache))  # type: ignore[attr-defined]

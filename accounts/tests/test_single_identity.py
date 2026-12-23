@@ -879,6 +879,13 @@ class AccountRelationGuardTests(SimpleTestCase):
     def test_every_relation_onto_the_account_is_classified(self) -> None:
         self.assertEqual(unclassified_account_relations(), [])
 
+    def test_certificate_ownership_moves_without_transferring_studio_authority(self) -> None:
+        handling = {spec.key: spec.handling for spec in installed_account_relations()}
+        self.assertEqual(handling["cb_coursework.ProfileNameCorrectionAudit.user"], "reparent")
+        self.assertEqual(handling["cb_coursework.CertificateReissueItem.user"], "reparent")
+        self.assertEqual(handling["courses.CourseOperatorScope.user"], "source_authority_only")
+        self.assertEqual(handling["courses.CourseOperatorScope.granted_by"], "provenance_alias")
+
     def test_every_named_relation_still_exists_in_the_model_graph(self) -> None:
         # The other half of the same guard: a spec whose field was renamed
         # or removed without updating ACCOUNT_RELATIONS would otherwise keep
