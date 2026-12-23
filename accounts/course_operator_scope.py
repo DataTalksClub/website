@@ -13,7 +13,7 @@ import uuid
 from typing import Any
 
 from core.db_router import request_has_written
-from core.request_cache import current_memo
+from core.request_cache import current_memo, memoized
 
 from .identity_resolution import identity_state_eligible
 from .studio_authorization import has_explicit_permission
@@ -100,22 +100,27 @@ def scoped_course_ids_for_user(user: Any) -> frozenset[uuid.UUID]:
     user_pk = getattr(user, "pk", None)
     if user_pk is None:
         return frozenset()
-
+    if getattr(user, "_has_course_operator_scope", None) is False:
+        return frozenset()
     memo = current_memo()
-    memo_key = (*_SCOPED_IDS_MEMO_PREFIX, user_pk)
-    if memo is not None and not request_has_written():
-        cached = memo.get(memo_key)
-        if isinstance(cached, frozenset):
-            return cached
+    if memo is not None:
+        cached_user = memo.get(("accounts.studio_authorization", "user", user_pk))
+        if (
+            cached_user is not None
+            and getattr(cached_user, "_has_course_operator_scope", None) is False
+        ):
+            return frozenset()
 
-    from courses.models import CourseOperatorScope
+    def _load() -> frozenset[uuid.UUID]:
+        from courses.models import CourseOperatorScope
 
-    ids = frozenset(
-        CourseOperatorScope.objects.filter(user_id=user_pk).values_list("course_id", flat=True)
-    )
-    if memo is not None and not request_has_written():
-        memo[memo_key] = ids
-    return ids
+        return frozenset(
+            CourseOperatorScope.objects.filter(user_id=user_pk)
+            .order_by()
+            .values_list("course_id", flat=True)
+        )
+
+    return memoized((*_SCOPED_IDS_MEMO_PREFIX, user_pk), _load)
 
 
 def has_any_course_operator_scope(user: Any) -> bool:

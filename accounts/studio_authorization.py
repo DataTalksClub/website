@@ -138,9 +138,10 @@ def authorize_studio_request(
             has_any_course_operator_scope,
         )
 
-        if not (
-            capability.key in SCOPED_COURSE_CAPABILITY_KEYS and has_any_course_operator_scope(user)
-        ):
+        has_scope = getattr(user, "_has_course_operator_scope", None)
+        if has_scope is None:
+            has_scope = has_any_course_operator_scope(user)
+        if not (capability.key in SCOPED_COURSE_CAPABILITY_KEYS and has_scope):
             raise StudioAuthorizationDenied
     try:
         evidence = (adapter or DatabaseStaffSessionAdapter()).resolve(

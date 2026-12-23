@@ -205,6 +205,13 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Newsletter sync: job-failure ops alert (reconciliation retired).
     "accounts/services/newsletter_sync_health.py",
     "accounts/tests/test_newsletter_sync_health.py",
+    # Per-course Studio operator scope (intake 5a672e3a).
+    "accounts/course_operator_scope.py",
+    "courses/admin/operator_scope.py",
+    "courses/management/commands/course_operator_scope.py",
+    "courses/models/operator_scope.py",
+    "courses/services/operator_scopes.py",
+    "studio_courses/tests/test_course_operator_scope.py",
     "accounts/management/commands/newsletter_sync_health.py",
     "accounts/management/commands/transactional_dead_deliveries.py",
     # Dead jobs / dead email deliveries notice, mailed by the host (not Relay).

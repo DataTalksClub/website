@@ -1043,6 +1043,7 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # Redacted evidence of one curriculum import attempt; no public view
         # reads it, and the imported rows invalidate on their own commit.
         "courses.coursecurriculumimportrun",
+        "courses.courseoperatorscope",
         "courses.cmphistoryimportprogress",
         "courses.wrappedshare",
         "courses.wrappedsharecount",

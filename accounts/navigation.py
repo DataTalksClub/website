@@ -273,6 +273,8 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
             has_course = bool(
                 course_row and (course_row[0] or (course_row[1] and identity_state_eligible(user)))
             )
+            if course_row and not course_row[1]:
+                memo[("accounts.course_operator_scope", "course_ids", user_pk)] = frozenset()
             flags = (True, has_course)
             memo[memo_key] = flags
             return flags
@@ -313,6 +315,8 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
     if row is None:
         flags = (False, False)
     else:
+        if memo is not None and not row[3]:
+            memo[("accounts.course_operator_scope", "course_ids", user_pk)] = frozenset()
         has_scope = bool(row[3]) and bool(identity_state_eligible(user))
         can_studio = bool(row[0] or row[1] or has_scope)
         can_course_studio = bool(((row[0] or row[1]) and row[2]) or has_scope)

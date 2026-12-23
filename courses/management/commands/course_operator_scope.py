@@ -98,8 +98,8 @@ class Command(BaseCommand):
                 if (options["user_id"] is not None or options["email"])
                 else None
             )
-            course = _resolve_course(options["course"]) if options["course"] else None
-            scopes = list(list_course_operator_scopes(user=user, course=course))
+            course_filter = _resolve_course(options["course"]) if options["course"] else None
+            scopes = list(list_course_operator_scopes(user=user, course=course_filter))
             if not scopes:
                 self.stdout.write("No course operator scopes found.")
                 return

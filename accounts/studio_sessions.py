@@ -297,6 +297,22 @@ def refresh_user(user_id: Any) -> Any | None:
     every refresh on the same row: the auth middleware already joins
     identity/learner-profile, and a second bare user read plus a separate
     identity read was two of the eight steady-state Studio queries.
+    Annotating ``_has_course_operator_scope`` on the same row avoids an extra
+    ``courses_operator_scope`` lookup during Studio capability checks.
     """
 
-    return get_user_model()._default_manager.filter(pk=user_id).select_related("identity").first()
+    from django.db.models import Exists, OuterRef
+
+    from courses.models import CourseOperatorScope
+
+    return (
+        get_user_model()
+        ._default_manager.filter(pk=user_id)
+        .select_related("identity")
+        .annotate(
+            _has_course_operator_scope=Exists(
+                CourseOperatorScope.objects.filter(user=OuterRef("pk"))
+            )
+        )
+        .first()
+    )
