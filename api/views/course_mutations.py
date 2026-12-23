@@ -15,6 +15,8 @@ COURSE_PATCH_FIELDS = {
     "github_repo_url",
     "social_media_hashtag",
     "min_projects_to_pass",
+    "certificate_date",
+    "certificate_course_name",
     "homework_problems_comments_field",
     "project_passing_score",
     "finished",
@@ -22,7 +24,7 @@ COURSE_PATCH_FIELDS = {
     "curriculum_format",
 }
 
-COURSE_DATE_FIELDS = {"start_date", "end_date"}
+COURSE_DATE_FIELDS = {"start_date", "end_date", "certificate_date"}
 
 COURSE_CREATE_DEFAULTS = (
     ("description", ""),

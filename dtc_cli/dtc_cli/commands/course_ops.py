@@ -162,6 +162,16 @@ def cohort_cmd(cohort_slug: str, as_json: bool) -> None:
 @click.option("--hashtag", default=None, help="Social media hashtag.")
 @click.option("--min-projects-to-pass", type=int, default=None)
 @click.option("--project-passing-score", type=int, default=None)
+@click.option(
+    "--certificate-date",
+    default=None,
+    help="YYYY-MM-DD printed on this cohort's certificates (empty string clears it).",
+)
+@click.option(
+    "--certificate-course-name",
+    default=None,
+    help="Course name printed on this cohort's certificates (empty string clears it).",
+)
 @click.option("--finished/--unfinished", default=None, help="Mark the cohort finished or running.")
 @click.option("--visible/--hidden", default=None, help="Show or hide the cohort.")
 def cohort_update_cmd(
@@ -176,6 +186,8 @@ def cohort_update_cmd(
     hashtag: str | None,
     min_projects_to_pass: int | None,
     project_passing_score: int | None,
+    certificate_date: str | None,
+    certificate_course_name: str | None,
     finished: bool | None,
     visible: bool | None,
 ) -> None:
@@ -192,6 +204,8 @@ def cohort_update_cmd(
         ("social_media_hashtag", hashtag),
         ("min_projects_to_pass", min_projects_to_pass),
         ("project_passing_score", project_passing_score),
+        ("certificate_date", certificate_date),
+        ("certificate_course_name", certificate_course_name),
         ("finished", finished),
         ("visible", visible),
     ):

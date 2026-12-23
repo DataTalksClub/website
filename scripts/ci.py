@@ -83,6 +83,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/deadline_reminders.py",
     "courses/tests/test_deadline_reminder_automation.py",
     "courses/tests/test_deadline_automation.py",
+    "courses/certificate_jobs.py",
+    "courses/tests/test_certificate_reconcile.py",
     "courses/tests/test_zoomcamp_certificate_template_migration.py",
     # `dtc courses instructors`: a course family's instructor list (2026-12-09).
     "courses/instructor_capabilities.py",

@@ -1,10 +1,11 @@
 """Certificate generation for a cohort.
 
 Graduates come from the site database (CMP history is already imported), the date printed is the
-deadline of the cohort's last project, the rendering is done by the Banner Generator with the
-course's ``CertificateTemplate.banner_template``, and issued PDFs/PNGs are published to the
-course's S3 bucket.  ``preview_certificate`` renders one throwaway certificate (any name) and never
-touches S3, the enrollments, or CMP.
+cohort's own ``certificate_date`` (else the deadline of its last project), the course name printed
+is the cohort's ``certificate_course_name`` (else its title), the rendering is done by the
+Banner Generator with the course's ``CertificateTemplate.banner_template``, and issued
+PDFs/PNGs are published to the course's S3 bucket.  ``preview_certificate`` renders one
+throwaway certificate (any name) and never touches S3, the enrollments, or CMP.
 """
 
 from __future__ import annotations
@@ -78,9 +79,21 @@ def last_project_deadline(cohort: Cohort):
 
 
 def certificate_date(cohort: Cohort, template: CertificateTemplate) -> str:
-    """The last project's submission deadline as ``9 February 2026`` in the template timezone."""
+    """The printed date as ``9 February 2026``.
+
+    An operator-set ``Cohort.certificate_date`` wins; otherwise it is the last project's
+    submission deadline in the template timezone.
+    """
+    if cohort.certificate_date is not None:
+        day = cohort.certificate_date
+        return f"{day.day} {day:%B %Y}"
     local = last_project_deadline(cohort).astimezone(ZoneInfo(template.date_timezone))
     return f"{local.day} {local:%B %Y}"
+
+
+def certificate_course_name(cohort: Cohort) -> str:
+    """The course name printed on the certificate: the cohort override, else its title."""
+    return cohort.certificate_course_name.strip() or cohort.title
 
 
 def certificate_hash(email: str) -> str:
@@ -173,7 +186,7 @@ def _spec(template, cohort, name: str, cert_id: str) -> dict:
     url = certificate_url(template, cohort, cert_id)
     return {
         "name": name,
-        "course_name": cohort.title,
+        "course_name": certificate_course_name(cohort),
         "dates": certificate_date(cohort, template),
         "certificate_id": cert_id[:6],
         "certificate_url": url,

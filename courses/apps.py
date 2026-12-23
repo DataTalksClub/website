@@ -10,6 +10,7 @@ class CoursesConfig(AppConfig):
 
         from courses import (  # noqa: F401
             announcement_jobs,
+            certificate_jobs,
             genmedia_approval,
             homework_statistics_jobs,
             invite_code_jobs,

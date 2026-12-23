@@ -64,6 +64,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # Daily ops notice for live coursework past its deadline that the
             # dated automation does not cover (intake 6811516a).
             "courses.overdue-coursework-check,"
+            # Re-runs the idempotent certificate issue and notice for settled
+            # cohorts, so a dead deadline follow-up heals itself.
+            "courses.certificates-reconcile,"
             # Hourly large-payload mail canary through the Relay path; a no-op
             # unless MAIL_CANARY_ENABLED (production).
             "core.mail-canary,"

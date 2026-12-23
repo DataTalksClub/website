@@ -1,5 +1,7 @@
 """Send the certificates issued by one automatic project closeout in one Relay batch."""
 
+import re
+
 from community_base.mail import send
 from community_base.mail.batch import build_batch, submit_batch
 from community_base.mail.models import EmailDelivery
@@ -37,8 +39,16 @@ def _record_notice(issue: AutomatedCertificateIssue, batch_key: str) -> EmailDel
     )
 
 
+_KEY_RE = re.compile(r"^(?P<batch>deadline-certificates:\d+(?:-\d+)?):(?P<enrollment>\d+)$")
+
+
 def send_new_certificate_notices(project: Project) -> None:
-    batch_key = f"deadline-certificates:{project.pk}"
+    """Send each issued certificate's notice once, in Relay batches keyed per project.
+
+    A later run for the same project (a certificate issued after an earlier batch) uses a new
+    batch generation, so Relay never replays the first batch's recipient set for it.
+    """
+    base = f"deadline-certificates:{project.pk}"
     issues = list(
         AutomatedCertificateIssue.objects.filter(
             project=project, enrollment__certificate_url=F("certificate_url")
@@ -49,17 +59,26 @@ def send_new_certificate_notices(project: Project) -> None:
     legacy_keys = {
         mail_idempotency_key("certificate-available", str(issue.enrollment_id)) for issue in issues
     }
-    batch_keys = {f"{batch_key}:{issue.enrollment_id}" for issue in issues}
-    recorded = EmailDelivery.objects.in_bulk(legacy_keys | batch_keys, field_name="idempotency_key")
-    pending: list[EmailDelivery] = []
+    existing = EmailDelivery.objects.filter(idempotency_key__startswith=base)
+    recorded = {d.idempotency_key: d for d in existing}
+    recorded.update(EmailDelivery.objects.in_bulk(legacy_keys, field_name="idempotency_key"))
+    batch_of: dict[int, str] = {}
+    for key in recorded:
+        match = _KEY_RE.match(key)
+        if match and match["batch"].startswith(base):
+            batch_of[int(match["enrollment"])] = match["batch"]
+    used = len(set(batch_of.values()))
+    new_batch = base if used == 0 else f"{base}-{used + 1}"
+    pending: dict[str, list[EmailDelivery]] = {}
     with transaction.atomic():
         for issue in issues:
             if mail_idempotency_key("certificate-available", str(issue.enrollment_id)) in recorded:
                 continue
+            batch_key = batch_of.get(issue.enrollment_id, new_batch)
             delivery = recorded.get(f"{batch_key}:{issue.enrollment_id}")
             if delivery is None:
                 delivery = _record_notice(issue, batch_key)
             if delivery is not None and delivery.state == EmailDelivery.State.PENDING:
-                pending.append(delivery)
-    if pending:
-        submit_batch(build_batch(pending, idempotency_key=batch_key, name="Course certificates"))
+                pending.setdefault(batch_key, []).append(delivery)
+    for batch_key, deliveries in pending.items():
+        submit_batch(build_batch(deliveries, idempotency_key=batch_key, name="Course certificates"))

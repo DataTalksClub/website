@@ -624,6 +624,18 @@ class Cohort(TimingOwner, SourceProvenanceModel):
         help_text="The minimum number of projects to pass the course.",
     )
 
+    certificate_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date printed on this cohort's certificates. Empty: the last project's "
+        "submission deadline in the certificate template's timezone.",
+    )
+    certificate_course_name = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Course name printed on this cohort's certificates. Empty: the cohort title.",
+    )
+
     homework_problems_comments_field = models.BooleanField(
         default=False,
         help_text="Include field for problems and comments in homework",
