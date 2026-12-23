@@ -85,7 +85,7 @@ class LegalRouteTests(TestCase):
                     1,
                 )
                 self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
-                updated = "11 December 2026" if route_name == "privacy" else "3 September 2026"
+                updated = "23 December 2026" if route_name == "privacy" else "3 September 2026"
                 self.assertContains(response, f"Last updated: {updated}")
                 self.assertEqual(self.client.head(path).status_code, 200)
                 self.assertEqual(self.client.post(path).status_code, 405)
@@ -388,7 +388,15 @@ class SharedLegalFooterTests(TestCase):
             (),
         )
         script = (ROOT / "core/static/core/analytics_preferences.js").read_text(encoding="utf-8")
-        self.assertNotRegex(script, r"https?://")
+        # The only HTTPS strings describe and construct the normalized referrer
+        # sent as data after consent. No destination URL belongs in this script.
+        self.assertEqual(
+            [line.strip() for line in script.splitlines() if re.search(r"https?://", line)],
+            [
+                '// The AI assistant this page view arrived from, as "https://<host>/", or "".',
+                'return host ? "https://" + host + "/" : "";',
+            ],
+        )
         self.assertNotRegex(script, r"\b(?:GTM-|G-[A-Z0-9]{8,}|UA-[0-9])")
         self.assertIn('var COOKIE_VERSION = "v1";', script)
         self.assertIn("60 * 60 * 24 * 180", script)

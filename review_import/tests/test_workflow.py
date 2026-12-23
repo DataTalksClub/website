@@ -277,6 +277,8 @@ def seed_synthetic_snapshot(path: Path) -> None:
             "requires_registration_approval": 0,
             "finished": 0,
             "min_projects_to_pass": 1,
+            "certificate_date": "2026-04-20",
+            "certificate_course_name": "Source certificate course name",
             "homework_problems_comments_field": 1,
             "project_passing_score": 7,
             "visible": 1,
@@ -310,6 +312,7 @@ def seed_synthetic_snapshot(path: Path) -> None:
             "requires_registration_approval": 0,
             "finished": 1,
             "min_projects_to_pass": 2,
+            "certificate_course_name": "",
             "homework_problems_comments_field": 1,
             "project_passing_score": 10,
             "visible": 1,
@@ -817,15 +820,16 @@ class ReviewImportWorkflowTests(TestCase):
             self.assertEqual(
                 connection.execute(
                     """
-                    SELECT cohort.slug, family.slug, cohort.identifier, cohort.year
+                    SELECT cohort.slug, family.slug, cohort.identifier, cohort.year,
+                           cohort.certificate_date, cohort.certificate_course_name
                     FROM courses_course AS cohort
                     JOIN courses_course_family AS family ON family.id = cohort.course_id
                     ORDER BY cohort.id
                     """
                 ).fetchall(),
                 [
-                    ("data-engineering-2026", "data-engineering", "2026", 2026),
-                    ("ml-zoomcamp-2024", "ml-zoomcamp", "2024", 2024),
+                    ("data-engineering-2026", "data-engineering", "2026", 2026, None, ""),
+                    ("ml-zoomcamp-2024", "ml-zoomcamp", "2024", 2024, None, ""),
                 ],
             )
 
