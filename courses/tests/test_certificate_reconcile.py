@@ -174,3 +174,26 @@ class CertificateReconcileTests(TestCase):
         ):
             self.assertEqual(certificates.render(self.template, "pdf", {}), b"pdf")
         self.assertEqual(sleep.call_count, 2)
+
+    def test_issued_certificates_are_sent_even_when_another_render_fails(self) -> None:
+        from courses.services.certificates import CertificateError
+
+        self.graduate(1)
+        self.graduate(2)
+        calls = {"n": 0}
+
+        def flaky(template, fmt, spec):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise CertificateError("renderer_error", "Renderer returned HTTP 502.", 502)
+            return b"pdf"
+
+        with (
+            patch("courses.services.certificates.render", side_effect=flaky),
+            patch("courses.services.certificates._s3_client"),
+            patch("courses.services.deadline_notices.submit_batch") as submit,
+            self.assertRaises(CertificateError),
+        ):
+            reconcile_certificates()
+        submit.assert_called_once()
+        self.assertEqual(len(submit.call_args.args[0].members), 1)

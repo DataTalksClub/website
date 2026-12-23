@@ -50,15 +50,18 @@ def reconcile_certificates() -> int:
         project = _closing_project(cohort)
         if project is None or project.peer_review_due_date < start:
             continue
-        _issue_missing_certificates(project)
-        # Notices go out for every project that issued certificates in this cohort: the
-        # deadline follow-up may have issued under a different project than ``project``.
-        issuing = Project.objects.filter(
-            course=cohort, automatedcertificateissue__isnull=False
-        ).distinct()
-        for issuing_project in issuing:
-            send_new_certificate_notices(issuing_project)
-            handled += 1
+        try:
+            _issue_missing_certificates(project)
+        finally:
+            # Certificates that were issued are sent even when another one failed to render,
+            # for every project that issued in this cohort: the deadline follow-up may have
+            # issued under a different project than ``project``.
+            issuing = Project.objects.filter(
+                course=cohort, automatedcertificateissue__isnull=False
+            ).distinct()
+            for issuing_project in issuing:
+                send_new_certificate_notices(issuing_project)
+                handled += 1
     return handled
 
 
