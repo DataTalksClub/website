@@ -11,11 +11,16 @@ Eligible means all of: an ``approved`` request with no joined date; a verified,
 active, eligible and unbanned account; no present linked membership and no
 current active roster membership (``existing_member.current_member``; Slack
 accounts that are only invited are never stored as active members); no active
-DTC invite; the original approval still stands (a vouch sponsor that can still
-vouch, or verified LinkedIn evidence); and for a ``used`` invite, the
-upstream destination was rotated in Studio after the invite was consumed, so
-the applicant was redirected to the failed destination. The upstream
-destination must resolve before anything is minted.
+DTC invite; and the original approval still stands (a vouch sponsor that can
+still vouch, or verified LinkedIn evidence). A ``used`` invite is recoverable
+either because the upstream destination was rotated in Studio after the invite
+was consumed (the applicant was redirected to the failed destination), or, with
+the destination unchanged, because the click-through spent the invite without a
+Slack join, e.g. a Google sign-in on Slack's side (intake 62522b65). The latter
+re-issues a fresh signed redirect to the same shared destination, at most
+``MAX_SAME_DESTINATION_REISSUES`` times per application, counted from its
+``invite_recovery`` decisions. The upstream destination must resolve before
+anything is minted.
 
 Effect, in one transaction under the graph lock: the old digest is replaced
 (so the old token stops working) and its consumption cleared, one new
@@ -23,8 +28,16 @@ account-bound, single-use, 24-hour invite is minted, the existing ``slack-access
 invitation email is enqueued under a recovery idempotency key derived from
 the replaced invite, one ``invite_recovery`` ``Decision`` row and one audit
 event are written, and the result is read back before commit. The approval
-source, approver, approval time and sponsor stay as recorded. No raw token,
-destination or email address leaves this module.
+source, approver, approval time and sponsor stay as recorded. No raw token
+or destination leaves this module.
+
+The preview also lists every open manual-review request (intake 62522b65): an
+approved, not-joined application whose consumed invite has a
+``request_invite_review`` Decision made at or after its latest
+``redirect_consumed_at`` (the same rule as
+``Application.invite_review_requested``). It carries the applicant's email so
+the operator can act on it; a join or a recovery (which clears the
+consumption) closes the request.
 """
 
 import hashlib
@@ -35,6 +48,7 @@ from community_base.kernel.services import ServiceContext
 from community_base.mail.models import EmailDelivery
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Subquery
 
 from . import moderator_decisions, services
 from .existing_member import current_member
@@ -51,6 +65,9 @@ from .management_services import (
 from .models import Application, Decision, LinkedInEvidence, Membership
 
 DECISION_ACTION = "invite_recovery"
+REVIEW_REQUEST_ACTION = "request_invite_review"
+#: Open review requests listed in one preview; the count is always complete.
+MAX_REVIEW_REQUESTS = 100
 
 #: Why an application is not recoverable. Aggregate counts only leave this module.
 EXCLUSION_REASONS = (
@@ -62,8 +79,15 @@ EXCLUSION_REASONS = (
     "invite_active",
     "sponsor_revoked",
     "approval_unproven",
+    # Kept for response-schema stability; consumed-but-not-joined applications
+    # are re-issued now, capped by ``reissue_limit`` (intake 62522b65).
     "destination_unchanged",
+    "reissue_limit",
 )
+
+#: Recoveries an application may already have before a consumed invite to an
+#: unchanged destination stops being re-issued. Rotation recoveries are uncapped.
+MAX_SAME_DESTINATION_REISSUES = 3
 
 
 def _iso(value):
@@ -104,12 +128,23 @@ def _exclusion(application, destination):
         application=application, status=LinkedInEvidence.Status.VERIFIED
     ).exists():
         return "approval_unproven"
-    if status == "used" and (
-        destination["rotated_at"] is None
-        or destination["rotated_at"] <= application.redirect_consumed_at
+    if (
+        status == "used"
+        and (
+            destination["rotated_at"] is None
+            or destination["rotated_at"] <= application.redirect_consumed_at
+        )
+        and _recoveries(application) >= MAX_SAME_DESTINATION_REISSUES
     ):
-        return "destination_unchanged"
+        # Consumed but never joined, with the destination unchanged since: the
+        # click-through spent the invite without a Slack join (intake 62522b65),
+        # so a fresh redirect to the same shared destination is re-issued, capped.
+        return "reissue_limit"
     return None
+
+
+def _recoveries(application):
+    return Decision.objects.filter(application=application, action=DECISION_ACTION).count()
 
 
 def _destination():
@@ -152,8 +187,45 @@ def _row(application, destination):
         "invite_status": application.invite_status(),
         "invite_issued_at": _iso(application.redirect_issued_at),
         "invite_consumed_at": _iso(application.redirect_consumed_at),
+        "recovery_count": _recoveries(application),
         "scope_token": _scope_token(application, destination),
     }
+
+
+def _open_review_requests(queryset, destination):
+    """Applications with a manual-review request newer than their latest consumption."""
+
+    requests = Decision.objects.filter(
+        application_id=OuterRef("pk"),
+        action=REVIEW_REQUEST_ACTION,
+        created_at__gte=OuterRef("redirect_consumed_at"),
+    )
+    open_requests = (
+        queryset.filter(
+            state=Application.State.APPROVED,
+            joined_at__isnull=True,
+            redirect_consumed_at__isnull=False,
+        )
+        .filter(Exists(requests))
+        .exclude(Exists(Membership.objects.filter(user_id=OuterRef("user_id"), present=True)))
+        .annotate(
+            review_requested_at=Subquery(requests.order_by("-created_at").values("created_at")[:1])
+        )
+        .order_by("review_requested_at", "pk")
+    )
+    count = open_requests.count()
+    rows = [
+        {
+            "id": str(application.public_id),
+            "user_id": application.user_id,
+            "email": application.user.email,
+            "requested_at": _iso(application.review_requested_at),
+            "invite_consumed_at": _iso(application.redirect_consumed_at),
+            "exclusion": _exclusion(application, destination),
+        }
+        for application in open_requests.select_related("user", "sponsor")[:MAX_REVIEW_REQUESTS]
+    ]
+    return count, rows
 
 
 def _destination_view(destination):
@@ -191,11 +263,16 @@ def preview(payload, *, context: ServiceContext):
         else:
             excluded[reason] += 1
     page = [application for application in eligible if application.pk > after][: limit + 1]
+    review_count, review_requests = _open_review_requests(queryset, destination)
     _audit(
         "slack.invite_recovery.preview",
         context,
         actor,
-        metadata={"eligible_count": len(eligible), "excluded": excluded},
+        metadata={
+            "eligible_count": len(eligible),
+            "excluded": excluded,
+            "open_review_request_count": review_count,
+        },
     )
     return {
         "destination": _destination_view(destination),
@@ -203,6 +280,8 @@ def preview(payload, *, context: ServiceContext):
         "excluded": excluded,
         "applications": [_row(application, destination) for application in page[:limit]],
         "next_after": page[limit - 1].pk if len(page) > limit else None,
+        "open_review_request_count": review_count,
+        "open_review_requests": review_requests,
     }
 
 

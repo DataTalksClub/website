@@ -389,6 +389,13 @@ eligibility checks and transactional email.
   `usable` flag and `rotated_at` (never its value), `eligible_count`, aggregate
   `excluded` counts and a page of eligible rows, each with its own
   `scope_token`. `application_id=<uuid>` reads back exactly one application.
+  `open_review_request_count` and `open_review_requests` (id, user_id, email,
+  `requested_at`, `invite_consumed_at`, current `exclusion` or null) list every
+  open manual follow-up request (see above): approved, not joined, no present
+  membership, and a `request_invite_review` Decision at or after the latest
+  `redirect_consumed_at`. A join or a recovery closes it. This is the
+  operator's inbox for **Request manual addition**; the email is in the
+  response only, never in the audit.
 - `slack.invite_recovery.apply` (POST, idempotency key required): takes
   `application_id`, `confirmed` and that row's `scope_token`.
 
@@ -399,8 +406,17 @@ accounts that are only invited are never active members) and no present
 linked membership (`joined`); no active DTC invite (`invite_active`); the
 original approval still stands: a sponsor that can still vouch
 (`sponsor_revoked`) or verified LinkedIn evidence (`approval_unproven`); and,
-for a `used` invite, a Studio destination rotation after it was consumed
-(`destination_unchanged`), so the applicant really hit the failed destination.
+for a `used` invite, either a Studio destination rotation after it was
+consumed (the applicant hit the failed destination; uncapped) or, with the
+destination unchanged, a consumption without a join (intake 62522b65: the
+click-through spends our redirect before Slack's own sign-in, e.g. a Google
+sign-in that never lands in the workspace). The destination is the shared
+workspace link, reachable only through the per-application signed redirect,
+so a fresh redirect exposes it no more than the first one. Same-destination
+re-issues stop at `MAX_SAME_DESTINATION_REISSUES` (3) earlier `invite_recovery`
+Decisions per application (`reissue_limit`; rows show `recovery_count`).
+`destination_unchanged` stays in `excluded` for schema stability and is now
+always 0.
 
 Apply, under the graph lock in one transaction, refuses with `409
 destination_unavailable`, `not_eligible` or `scope_conflict`; otherwise it
@@ -425,7 +441,8 @@ verify that the CLI can preview recovery with the saved credential.
 1. Rotate the destination at `/studio/slack/destination/` to a working Slack
    link and open it once in a private window to confirm it joins the workspace.
 2. `dtc slack recover preview --limit 100`: check `destination.usable`, the
-   eligible rows and the `excluded` reasons.
+   eligible rows, the `excluded` reasons and `open_review_requests` (applicants
+   who pressed **Request manual addition**).
 3. Per applicant: `dtc slack recover preview --application-id <id>`, then
    `dtc slack recover apply <id> --scope-token <row scope_token> --yes` (the
    default idempotency key is derived from both, so a retry replays).

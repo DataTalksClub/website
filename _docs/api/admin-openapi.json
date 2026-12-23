@@ -5360,6 +5360,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "reissue_limit": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "slack_active": {
                 "minimum": 0,
                 "type": "integer"
@@ -5378,7 +5382,8 @@
               "invite_active",
               "sponsor_revoked",
               "approval_unproven",
-              "destination_unchanged"
+              "destination_unchanged",
+              "reissue_limit"
             ],
             "type": "object"
           },
@@ -5388,6 +5393,17 @@
               "integer",
               "null"
             ]
+          },
+          "open_review_request_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "open_review_requests": {
+            "items": {
+              "$ref": "#/components/schemas/SlackInviteReviewRequest"
+            },
+            "maxItems": 100,
+            "type": "array"
           }
         },
         "required": [
@@ -5395,7 +5411,9 @@
           "eligible_count",
           "excluded",
           "applications",
-          "next_after"
+          "next_after",
+          "open_review_request_count",
+          "open_review_requests"
         ],
         "type": "object"
       },
@@ -5531,6 +5549,10 @@
             ],
             "type": "string"
           },
+          "recovery_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "scope_token": {
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
@@ -5556,7 +5578,61 @@
           "invite_status",
           "invite_issued_at",
           "invite_consumed_at",
+          "recovery_count",
           "scope_token"
+        ],
+        "type": "object"
+      },
+      "SlackInviteReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "type": "string"
+          },
+          "exclusion": {
+            "enum": [
+              "not_approved",
+              "banned",
+              "identity_ineligible",
+              "slack_active",
+              "joined",
+              "invite_active",
+              "sponsor_revoked",
+              "approval_unproven",
+              "destination_unchanged",
+              "reissue_limit",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "invite_consumed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "email",
+          "requested_at",
+          "invite_consumed_at",
+          "exclusion"
         ],
         "type": "object"
       },

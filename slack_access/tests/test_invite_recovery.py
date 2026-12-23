@@ -103,6 +103,12 @@ class InviteRecoveryTests(TestCase):
         )
         return application
 
+    def spent(self, name, **kwargs):
+        """Consumed after the current destination was set, and never joined."""
+        application = self.consumed(name, **kwargs)
+        Application.objects.filter(pk=application.pk).update(redirect_consumed_at=timezone.now())
+        return application
+
     def rotate(self):
         services.rotate_destination(self.staff, NEW_URL)
 
@@ -147,10 +153,17 @@ class InviteRecoveryTests(TestCase):
         self.client.force_login(self.staff)
         url = reverse("studio:slack-invite-recovery")
         params = {"application_id": str(used.public_id)}
+        # Consumed without a join: re-issuable to the unchanged destination (intake 62522b65).
+        unchanged = self.client.get(url, params)
+        self.assertContains(unchanged, "Send fresh invitation")
+        self.assertNotContains(
+            unchanged, "Ask a staff member who manages the upstream Slack invite"
+        )
+        self.assertNotContains(unchanged, "Manage the upstream Slack invite")
+        InviteDestination.objects.update(ciphertext="unreadable")
         blocked = self.client.get(url, params)
         self.assertContains(blocked, "Ask a staff member who manages the upstream Slack invite")
         self.assertNotContains(blocked, "Send fresh invitation")
-        self.assertNotContains(blocked, "Manage the upstream Slack invite")
         self.rotate()
         response = self.client.get(url, params)
         self.assertContains(response, "Send fresh invitation")
@@ -244,9 +257,13 @@ class InviteRecoveryTests(TestCase):
 
         data = self.preview()
 
-        self.assertEqual(data["eligible_count"], 2)
+        self.assertEqual(data["eligible_count"], 3)
         rows = {row["id"]: row for row in data["applications"]}
-        self.assertEqual(set(rows), {str(used.public_id), str(expired.public_id)})
+        self.assertEqual(
+            set(rows), {str(used.public_id), str(expired.public_id), str(unchanged.public_id)}
+        )
+        self.assertEqual(rows[str(unchanged.public_id)]["invite_status"], "used")
+        self.assertEqual(rows[str(unchanged.public_id)]["recovery_count"], 0)
         self.assertEqual(rows[str(used.public_id)]["invite_status"], "used")
         self.assertEqual(rows[str(used.public_id)]["approval_source"], "linkedin")
         self.assertEqual(rows[str(expired.public_id)]["invite_status"], "expired")
@@ -262,7 +279,8 @@ class InviteRecoveryTests(TestCase):
                 "invite_active": 1,
                 "sponsor_revoked": 1,
                 "approval_unproven": 1,
-                "destination_unchanged": 1,
+                "destination_unchanged": 0,
+                "reissue_limit": 0,
             },
         )
         self.assertEqual(data["destination"]["source"], "studio")
@@ -376,3 +394,143 @@ class InviteRecoveryTests(TestCase):
         self.assertFalse(
             EmailDelivery.objects.filter(idempotency_key__contains=":recovery-").exists()
         )
+
+    # --- consumed but never joined (intake 62522b65) -------------------------------
+
+    def test_consumed_not_joined_is_reissued_to_the_same_destination_and_can_join(self):
+        """A Google sign-in on Slack's side spends the click-through without a join."""
+        application = self.spent("recover-google")
+        old_token = self.token_of(application)
+        issued_before = Application.objects.get(pk=application.pk).redirect_issued_at
+        data = self.preview()
+        self.assertEqual(data["eligible_count"], 1)
+        self.assertEqual(data["excluded"]["destination_unchanged"], 0)
+
+        response = self.api("post", self.confirm(application))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result["previous_invite_status"], "used")
+        application.refresh_from_db()
+        self.assertGreater(application.redirect_issued_at, issued_before)
+        self.assertIsNone(application.redirect_consumed_at)
+        self.assertIsNone(application.joined_at)
+        self.assertEqual(
+            Decision.objects.filter(application=application, action="invite_recovery").count(), 1
+        )
+        audit = AuditEvent.objects.get(action="slack.invite_recovery.apply")
+        for leak in ("dtcdev.click", "join.slack.com", "canary", "/redeem/", old_token):
+            self.assertNotIn(leak, response.content.decode())
+            self.assertNotIn(leak, json.dumps(audit.metadata))
+        with self.assertRaises(PermissionDenied):
+            services.redeem(application.user, old_token)
+        new_token = self.token_of(application, result["delivery_key"])
+        self.assertEqual(services.redeem(application.user, new_token), OLD_URL)
+        application.refresh_from_db()
+        self.assertEqual(application.invite_status(), "used")
+        # A later Slack join records joined_at exactly as a first-time join does.
+        services.observe_join("URECOVGOOGLE", email=application.user.email)
+        application.refresh_from_db()
+        self.assertIsNotNone(application.joined_at)
+        self.assertEqual(application.state, Application.State.JOINED)
+        readback = self.preview(application)
+        self.assertEqual(readback["eligible_count"], 0)
+        self.assertEqual(readback["excluded"]["not_approved"], 1)
+
+    def test_consumed_and_joined_stays_excluded_with_or_without_rotation(self):
+        joined_at = self.consumed("recover-joined-at")
+        Application.objects.filter(pk=joined_at.pk).update(joined_at=timezone.now())
+        member = self.consumed("recover-member")
+        Membership.objects.create(user=member.user, slack_user_id="URECOVMEMBER")
+        for rotated in (False, True):
+            if rotated:
+                self.rotate()
+            data = self.preview()
+            self.assertEqual(data["eligible_count"], 0)
+            self.assertEqual(data["excluded"]["joined"], 2)
+            for application in (joined_at, member):
+                refused = self.api(
+                    "post",
+                    {
+                        "application_id": str(application.public_id),
+                        "confirmed": True,
+                        "scope_token": "0" * 64,
+                    },
+                    key=f"recover-joined-{rotated}-{application.pk}",
+                )
+                self.assertEqual(refused.status_code, 409)
+                self.assertEqual(refused.json()["error"]["code"], "not_eligible")
+        self.assertFalse(Decision.objects.filter(action="invite_recovery").exists())
+
+    def test_same_destination_reissue_is_capped_but_rotation_is_not(self):
+        from slack_access.invite_recovery import MAX_SAME_DESTINATION_REISSUES
+
+        application = self.spent("recover-capped")
+        for attempt in range(MAX_SAME_DESTINATION_REISSUES):
+            sent = self.api("post", self.confirm(application), key=f"recover-cap-{attempt}")
+            self.assertEqual(sent.status_code, 200, sent.content)
+            token = self.token_of(application, sent.json()["delivery_key"])
+            services.redeem(application.user, token)
+            Application.objects.filter(pk=application.pk).update(
+                redirect_issued_at=timezone.now() - timedelta(minutes=10 * (attempt + 1)),
+                redirect_consumed_at=timezone.now(),
+            )
+        capped = self.preview(application)
+        self.assertEqual(capped["eligible_count"], 0)
+        self.assertEqual(capped["excluded"]["reissue_limit"], 1)
+        # A rotated destination still recovers it, exactly as before.
+        self.rotate()
+        row = self.preview(application)["applications"][0]
+        self.assertEqual(row["recovery_count"], MAX_SAME_DESTINATION_REISSUES)
+        rotated = self.api("post", self.confirm(application), key="recover-cap-rotated")
+        self.assertEqual(rotated.status_code, 200, rotated.content)
+        self.assertEqual(
+            Decision.objects.filter(application=application, action="invite_recovery").count(),
+            MAX_SAME_DESTINATION_REISSUES + 1,
+        )
+
+    # --- open manual-review requests (intake 62522b65) -----------------------------
+
+    def test_preview_lists_open_manual_review_requests_until_join_or_recovery(self):
+        requested = self.spent("recover-review-open")
+        services.request_invite_review(requested.user)
+        silent = self.spent("recover-review-silent")
+        stale = self.spent("recover-review-stale")
+        Decision.objects.create(
+            application=stale,
+            actor=stale.user,
+            action="request_invite_review",
+        )
+        Decision.objects.filter(application=stale, action="request_invite_review").update(
+            created_at=timezone.now() - timedelta(days=1)
+        )
+        joined = self.spent("recover-review-joined")
+        services.request_invite_review(joined.user)
+        Membership.objects.create(user=joined.user, slack_user_id="URECOVREVIEWJOINED")
+
+        data = self.preview()
+
+        self.assertEqual(data["open_review_request_count"], 1)
+        [row] = data["open_review_requests"]
+        self.assertEqual(row["id"], str(requested.public_id))
+        self.assertEqual(row["email"], requested.user.email)
+        self.assertIsNone(row["exclusion"])
+        request = Decision.objects.get(application=requested, action="request_invite_review")
+        self.assertEqual(row["requested_at"], request.created_at.isoformat())
+        self.assertNotIn(str(silent.public_id), json.dumps(data["open_review_requests"]))
+        single = self.preview(requested)
+        self.assertEqual(single["open_review_request_count"], 1)
+        self.assertEqual(self.preview(silent)["open_review_request_count"], 0)
+        audit = AuditEvent.objects.filter(action="slack.invite_recovery.preview").last()
+        self.assertNotIn(requested.user.email, json.dumps(audit.metadata))
+
+        # The recovery re-issue answers the request; a fresh one must follow a new consumption.
+        sent = self.api("post", self.confirm(requested))
+        self.assertEqual(sent.status_code, 200, sent.content)
+        self.assertEqual(self.preview()["open_review_request_count"], 0)
+        services.redeem(requested.user, self.token_of(requested, sent.json()["delivery_key"]))
+        self.assertEqual(self.preview()["open_review_request_count"], 0)
+        services.request_invite_review(requested.user)
+        self.assertEqual(self.preview()["open_review_request_count"], 1)
+        services.observe_join("URECOVREVIEWOPEN", email=requested.user.email)
+        self.assertEqual(self.preview()["open_review_request_count"], 0)

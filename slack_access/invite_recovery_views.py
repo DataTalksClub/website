@@ -24,6 +24,10 @@ _REASONS = {
     "sponsor_revoked": "The original sponsor can no longer vouch for the applicant.",
     "approval_unproven": "The application needs verified approval evidence.",
     "destination_unchanged": "Verify the updated Slack destination before reissuing.",
+    "reissue_limit": (
+        "This applicant already received the maximum number of fresh invitations; "
+        "add them to Slack by hand."
+    ),
 }
 
 
