@@ -76,6 +76,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/certificate_pages.py",
     "courses/views/certificate_page.py",
     "courses/tests/test_certificate_page.py",
+    # Certificate unification and self-service name correction/reissue.
+    "courses/management/commands/backfill_cb_certificates.py",
+    "courses/services/certificate_unification.py",
+    "courses/tests/test_certificate_reissue_unification.py",
     # Scheduled coursework closeout and certificate delivery (issue 704).
     "courses/services/deadline_automation.py",
     "courses/services/deadline_availability.py",

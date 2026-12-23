@@ -120,8 +120,10 @@ class DTCertificateReissueBackend:
 
     def get_profile_name(self, user) -> str:
         profile = learner_profile_for(user)
-        if profile is not None and (profile.certificate_name or "").strip():
-            return profile.certificate_name.strip()
+        if profile is not None:
+            cert_name = (profile.certificate_name or "").strip()
+            if cert_name:
+                return cert_name
         full_name = (user.get_full_name() or "").strip()
         if full_name:
             return full_name

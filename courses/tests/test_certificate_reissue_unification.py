@@ -1,5 +1,6 @@
 """End-to-end tests for DTC certificate unification and self-service name correction/reissue."""
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from community_base.coursework.models import CertificateReissueItem, ProfileNameCorrectionAudit
@@ -27,6 +28,15 @@ User = get_user_model()
     CERTIFICATE_AWS_REGION="eu-west-1",
 )
 class DTCCertificateUnificationAndReissueTests(TestCase):
+    course: Course
+    cohort: Cohort
+    template: CertificateTemplate
+    project: Project
+    student_a: Any
+    enrollment_a: Enrollment
+    student_b: Any
+    enrollment_b: Enrollment
+
     @classmethod
     def setUpTestData(cls):
         cls.course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp")
