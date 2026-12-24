@@ -37,10 +37,9 @@ class RetiredHomeworkAnswerTypesTests(TestCase):
 
 class RetireNumericQuestionTypesMigrationTests(TransactionTestCase):
     previous = ("courses", "0094_cohort_certificate_fields")
-    current = ("courses", "0095_retire_numeric_question_answer_types")
 
     def test_migration_converts_numeric_questions_and_keeps_stored_answers_and_scores(self):
-        self.addCleanup(self._migrate_current)
+        self.addCleanup(self._migrate_latest)
         executor = MigrationExecutor(connection)
         executor.migrate([self.previous])
         old_questions = executor.loader.project_state([self.previous]).apps.get_model(
@@ -84,7 +83,7 @@ class RetireNumericQuestionTypesMigrationTests(TransactionTestCase):
         graded = Answer.objects.create(
             submission=submission, question_id=floats.pk, answer_text="0.75", is_correct=False
         )
-        self._migrate_current()
+        self._migrate_latest()
 
         submission.refresh_from_db()
         graded.refresh_from_db()
@@ -111,5 +110,7 @@ class RetireNumericQuestionTypesMigrationTests(TransactionTestCase):
         self.assertTrue(is_answer_correct(converted, Answer(answer_text="2")))
         self.assertFalse(is_answer_correct(converted, Answer(answer_text="1")))
 
-    def _migrate_current(self):
-        MigrationExecutor(connection).migrate([self.current])
+    def _migrate_latest(self):
+        # Every later migration was unapplied too; the next test needs them all.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
