@@ -253,6 +253,22 @@ def homework_save_answers(request, course_slug, homework_slug):
     course = get_authorized_cohort_or_404(request, course_slug)
     homework = get_object_or_404(Homework, course=course, slug=homework_slug)
     questions = list(Question.objects.filter(homework=homework).order_by("id"))
+    answer_types = {
+        question.pk: request.POST.get(f"answer_type_{question.pk}", "") for question in questions
+    }
+    allowed_types = {"", *(value for value, _ in Question.ANSWER_TYPES)}
+    if any(value not in allowed_types for value in answer_types.values()):
+        messages.error(
+            request,
+            "Choose a supported answer type. Use multiple choice for numeric answers.",
+        )
+        return redirect_after_action(
+            request,
+            "studio_courses_homework_submissions",
+            course_slug=course_slug,
+            homework_slug=homework_slug,
+        )
+
     for question in questions:
         field_name = f"correct_answer_{question.id}"
         if question.has_choice_answers():
@@ -268,9 +284,8 @@ def homework_save_answers(request, course_slug, homework_slug):
             correct_answer = ",".join(str(index) for index in indices)
         else:
             correct_answer = request.POST.get(field_name, "")
-        answer_type = request.POST.get(f"answer_type_{question.id}", "")
         question.correct_answer = correct_answer
-        question.answer_type = answer_type or None
+        question.answer_type = answer_types[question.pk] or None
         question.save(update_fields=["correct_answer", "answer_type"])
 
     messages.success(

@@ -75,6 +75,7 @@ from django.db.models.deletion import ProtectedError
 from accounts.services.cmp_learner_import import _readonly
 from courses.models import (
     Answer,
+    AnswerTypes,
     CmpHistoryClaim,
     Cohort,
     Homework,
@@ -1126,6 +1127,8 @@ def _reconcile_questions(
 
     for source in rows:
         values = _values(source, _QUESTION_FIELDS)
+        if values["answer_type"] in {"FLT", "INT"}:
+            values["answer_type"] = AnswerTypes.ANY.value
         matches = available.get(values["text"], [])
         if matches:
             question = matches.pop(0)

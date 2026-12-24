@@ -1,8 +1,8 @@
 from django.http import JsonResponse
 
 from api.safety import (
-    error_response,
     ensure_no_related_records_for_delete,
+    error_response,
 )
 from api.utils import parse_json_object
 from courses.models.homework import Question
@@ -19,6 +19,10 @@ QUESTION_PATCH_FIELDS = {
 }
 
 
+def supported_question_answer_type(value):
+    return value in (None, "") or any(value == code for code, _ in Question.ANSWER_TYPES)
+
+
 def create_question(homework, question_data):
     text = question_data.get("text")
     if not text:
@@ -26,6 +30,8 @@ def create_question(homework, question_data):
 
     question_type = question_data.get("question_type", "FF")
     answer_type = question_data.get("answer_type")
+    if not supported_question_answer_type(answer_type):
+        return None, "Select a valid answer type."
     possible_answer_values = question_data.get("possible_answers", [])
     possible_answers = "\n".join(possible_answer_values)
     correct_answer = question_data.get("correct_answer", "")
@@ -110,6 +116,13 @@ def apply_question_patch(question, data):
     for field, value in data.items():
         if field not in QUESTION_PATCH_FIELDS:
             return question_invalid_field_response(field)
+
+        if field == "answer_type" and not supported_question_answer_type(value):
+            return error_response(
+                "Select a valid answer type.",
+                "invalid_field_value",
+                details={"field": "answer_type"},
+            )
 
         patch_value = question_patch_value(field, value)
         setattr(question, field, patch_value)

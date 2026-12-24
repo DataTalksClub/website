@@ -80,7 +80,7 @@
             <textarea class="field-input form-control" id="homework-answer" name="answer" maxlength="10000" rows="8">{{ stepper.answer }}</textarea>
           {% else %}
             <label for="homework-answer">Your answer</label>
-            <input class="field-input form-control" id="homework-answer" name="answer" type="{% if stepper.question.key in stepper_integer_keys or stepper.question.key in stepper_float_keys %}number{% else %}text{% endif %}"{% if stepper.question.key in stepper_integer_keys %} step="1" inputmode="numeric"{% elif stepper.question.key in stepper_float_keys %} step="any" inputmode="decimal"{% endif %} maxlength="10000" value="{{ stepper.answer }}">
+            <input class="field-input form-control" id="homework-answer" name="answer" type="text" maxlength="10000" value="{{ stepper.answer }}">
           {% endif %}
         </fieldset>
         {% if stepper.question_result %}{% include "homework_steps/_question_result.html" with result=stepper.question_result %}{% endif %}

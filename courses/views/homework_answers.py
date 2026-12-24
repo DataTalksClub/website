@@ -67,17 +67,16 @@ def process_missing_scored_free_form_answer(question: Question):
     (any answer counts) says so in words rather than as an empty field.
     """
 
+    if question.answer_type == AnswerTypes.ANY.value:
+        return {"text": "", "no_answer_submitted": True, "expected_note": ANY_ANSWER_NOTE}
+
     expected = question.resolved_correct_answer() or ""
     result = {
         "text": expected,
         "no_answer_submitted": True,
     }
     if not expected.strip():
-        result["expected_note"] = (
-            ANY_ANSWER_NOTE
-            if question.answer_type == AnswerTypes.ANY.value
-            else NO_EXPECTED_ANSWER_NOTE
-        )
+        result["expected_note"] = NO_EXPECTED_ANSWER_NOTE
     return result
 
 
@@ -87,7 +86,11 @@ def process_scored_free_form_answer(
     if free_form_answer_missing(answer):
         return process_missing_scored_free_form_answer(question)
 
-    answer_is_correct = is_free_form_answer_correct(question, answer)
+    answer_is_correct = (
+        answer.is_correct
+        if question.answer_type == AnswerTypes.ANY.value
+        else is_free_form_answer_correct(question, answer)
+    )
     correctly_selected_class = "option-answer-correct"
     if not answer_is_correct:
         correctly_selected_class = "option-answer-incorrect"

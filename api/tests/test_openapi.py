@@ -96,7 +96,7 @@ class OpenAPITestCase(TestCase):
         )
         self.assertEqual(
             schemas["AnswerType"]["enum"],
-            ["ANY", "FLT", "INT", "EXS", "CTS", None],
+            ["ANY", "EXS", "CTS", None],
         )
 
     def test_data_routes_are_documented(self):

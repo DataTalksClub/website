@@ -105,17 +105,7 @@
                 {% elif question.question_type == 'FF' %}
                   <input
                     class="field-input form-control {{ answer.correctly_selected_class }}"
-                    {% if question.answer_type == 'INT' %}
-                      type="number"
-                      step="1"
-                      inputmode="numeric"
-                    {% elif question.answer_type == 'FLT' %}
-                      type="number"
-                      step="any"
-                      inputmode="decimal"
-                    {% else %}
-                      type="text"
-                    {% endif %}
+                    type="text"
                     name="answer_{{ question.id }}"
                     id="answer_{{ question.id }}"
                     value="{{ answer.text|default:'' }}"

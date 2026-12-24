@@ -89,7 +89,7 @@
           {% endif %}
         </legend>
         {% if row.question.kind == "short_text" %}
-          <input class="field-input eh-short" type="{{ row.question.input_type }}"{% if row.question.input_step %} step="{{ row.question.input_step }}"{% endif %}{% if embedded_mode != "public" and embedded_mode != "blocked" %} name="answer-{{ row.question.key }}"{% endif %} value="{{ row.value }}"{% if embedded_editable %} data-answer-input{% else %} disabled{% endif %}{% if embedded_mode == "public" %} placeholder="Log in to enter your answer"{% endif %} aria-labelledby="eh-label-{{ row.question.pk }}">
+          <input class="field-input eh-short" type="text"{% if embedded_mode != "public" and embedded_mode != "blocked" %} name="answer-{{ row.question.key }}"{% endif %} value="{{ row.value }}"{% if embedded_editable %} data-answer-input{% else %} disabled{% endif %}{% if embedded_mode == "public" %} placeholder="Log in to enter your answer"{% endif %} aria-labelledby="eh-label-{{ row.question.pk }}">
         {% else %}
           <textarea class="field-input" rows="4"{% if embedded_mode != "public" and embedded_mode != "blocked" %} name="answer-{{ row.question.key }}"{% endif %}{% if embedded_editable %} data-answer-input{% else %} disabled{% endif %}{% if embedded_mode == "public" %} placeholder="Log in to enter your answer"{% endif %} aria-labelledby="eh-label-{{ row.question.pk }}">{{ row.value }}</textarea>
         {% endif %}

@@ -220,7 +220,11 @@ def question_result(question, answer):
     """
 
     answered = bool(answer and (answer.answer_text or "").strip())
-    correct = answered and is_answer_correct(question, answer)
+    correct = answered and (
+        answer.is_correct
+        if question.answer_type == AnswerTypes.ANY.value
+        else is_answer_correct(question, answer)
+    )
     try:
         if question.has_choice_answers():
             correct_answer = _choice_labels(question, question.get_correct_answer_indices())
@@ -317,16 +321,6 @@ def build_assignment(
         ),
         answers=answers,
     )
-    context["stepper_integer_keys"] = [
-        question_key(question)
-        for question in questions
-        if question.answer_type == AnswerTypes.INTEGER.value
-    ]
-    context["stepper_float_keys"] = [
-        question_key(question)
-        for question in questions
-        if question.answer_type == AnswerTypes.FLOAT.value
-    ]
     context["stepper_instructions_html"] = (
         mark_safe(rendered_instructions(homework.instructions_markdown))
         if homework.instructions_markdown

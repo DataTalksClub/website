@@ -108,7 +108,7 @@ class LocalQuestionSeedTests(TestCase):
         self.assertEqual(free_form.answer_type, AnswerTypes.EXACT_STRING.value)
         self.assertIsNone(free_form.possible_answers)
         self.assertEqual(free_form.correct_answer, "psql")
-        self.assertEqual(integer.answer_type, AnswerTypes.INTEGER.value)
+        self.assertEqual(integer.answer_type, AnswerTypes.ANY.value)
         self.assertEqual(long_form.answer_type, AnswerTypes.CONTAINS_STRING.value)
 
     def test_seed_enriches_homeworks_one_to_four_with_scoreable_answers(self) -> None:
@@ -143,8 +143,7 @@ class LocalQuestionSeedTests(TestCase):
             {question.answer_type for question in questions if question.answer_type}
             >= {
                 AnswerTypes.EXACT_STRING.value,
-                AnswerTypes.INTEGER.value,
-                AnswerTypes.FLOAT.value,
+                AnswerTypes.ANY.value,
                 AnswerTypes.CONTAINS_STRING.value,
             }
         )
@@ -203,7 +202,6 @@ class LocalQuestionSeedTests(TestCase):
         self.assertContains(response, 'type="radio"')
         self.assertContains(response, 'type="checkbox"')
         self.assertContains(response, 'type="text"')
-        self.assertContains(response, 'type="number"')
         self.assertContains(response, "<textarea")
         self.assertContains(
             response,

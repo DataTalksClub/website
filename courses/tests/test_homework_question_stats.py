@@ -56,7 +56,7 @@ class HomeworkQuestionStatsFixture(TestCase):
             homework=self.homework,
             text="Type a number",
             question_type=QuestionTypes.FREE_FORM.value,
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             correct_answer="42",
             scores_for_correct_answer=1,
         )

@@ -128,7 +128,7 @@ class HomeworkScoringViewBase(TestCase):
         )
         self.question5 = self.create_free_form_question(
             "What is the value of Pi (up to 2 decimal places)?",
-            AnswerTypes.FLOAT.value,
+            AnswerTypes.EXACT_STRING.value,
             "3.14",
         )
         self.question6 = self.create_checkboxes_question(
@@ -244,7 +244,7 @@ class HomeworkScoringViewBase(TestCase):
         self.assert_third_scored_answer(question_answers[2])
         self.assert_fourth_scored_answer(question_answers[3])
         self.assertEqual(question_answers[4][0], self.question5)
-        self.assert_scored_text_answer(question_answers[4][1], "3.141516")
+        self.assert_scored_text_answer(question_answers[4][1], "3.14")
         self.assert_sixth_scored_answer(question_answers[5])
 
     def assert_answer_present(self, question_answer, expected_question):
@@ -266,7 +266,7 @@ class HomeworkScoringViewBase(TestCase):
             self.question2: "Some text",
             self.question3: "1,2,3",
             self.question4: "1",
-            self.question5: "3.141516",
+            self.question5: "3.14",
             self.question6: "1,2,3",
         }
         return answers_by_question

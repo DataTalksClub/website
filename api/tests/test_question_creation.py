@@ -57,3 +57,14 @@ class QuestionCreationAPITestCase(QuestionAPITestBase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+    def test_create_question_rejects_retired_answer_types(self):
+        for answer_type in ("FLT", "INT"):
+            with self.subTest(answer_type=answer_type):
+                response = self.client.post(
+                    self.question_url(),
+                    {"text": "Question", "question_type": "FF", "answer_type": answer_type},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.homework.question_set.exists())

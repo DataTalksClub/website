@@ -12,6 +12,7 @@ from api.views.homework_upsert_common import (
 from api.views.homework_upsert_questions import (
     homework_questions_replace_error,
 )
+from api.views.question_mutations import supported_question_answer_type
 from courses.models.homework import Homework
 
 
@@ -79,10 +80,17 @@ def validate_homework_state(validation_data):
 
 
 def validate_homework_questions(validation_data):
-    if (
-        validation_data.homework is None
-        or "questions" not in validation_data.data
-    ):
+    if "questions" not in validation_data.data:
         return None
-    error = homework_questions_replace_error(validation_data.homework)
-    return error
+
+    questions = validation_data.data["questions"]
+    if any(not supported_question_answer_type(item.get("answer_type")) for item in questions):
+        return error_response(
+            "Select a valid answer type.",
+            "invalid_field_value",
+            details={"field": "answer_type"},
+        )
+
+    if validation_data.homework is not None:
+        return homework_questions_replace_error(validation_data.homework)
+    return None

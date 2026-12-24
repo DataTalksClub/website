@@ -146,3 +146,11 @@ class HomeworkBySlugValidationAPITestCase(HomeworkBySlugUpsertTestBase):
             course=self.course, slug="hw-put"
         ).exists()
         self.assertFalse(homework_exists)
+
+    def test_put_homework_rejects_retired_answer_type_before_replacing_questions(self):
+        homework = self.create_homework_with_old_question()
+        payload = self.homework_replacement_payload()
+        payload["questions"][0]["answer_type"] = "FLT"
+        response = self.client.put(self.by_slug_url(), payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(homework.question_set.get().text, "Old question")

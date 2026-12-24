@@ -25,7 +25,7 @@ from courses.views.homework_answers import (
 
 
 class MissingScoredFreeFormAnswerTests(SimpleTestCase):
-    def question(self, *, resolved, raw="", answer_type=AnswerTypes.FLOAT.value):
+    def question(self, *, resolved, raw="", answer_type=AnswerTypes.EXACT_STRING.value):
         return SimpleNamespace(
             correct_answer=raw,
             answer_type=answer_type,

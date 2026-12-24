@@ -131,7 +131,7 @@ class HomeworkScoringBase(TestCase):
         questions.append(question)
         multiplication_question = FreeFormQuestionData(
             text="What is 5 multiplied by 3?",
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             answer="15",
             score=10,
         )

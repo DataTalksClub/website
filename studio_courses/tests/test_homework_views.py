@@ -3,7 +3,9 @@ from datetime import timedelta
 from django.urls import reverse
 from django.utils import timezone
 
+from courses.admin.homework import QuestionForm
 from courses.models import (
+    AnswerTypes,
     Enrollment,
     HomeworkState,
     Question,
@@ -488,7 +490,7 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
             save_url,
             {
                 f"correct_answer_{self.question1.id}": "99",
-                f"answer_type_{self.question1.id}": "INT",
+                f"answer_type_{self.question1.id}": AnswerTypes.CONTAINS_STRING.value,
                 f"correct_answer_{self.question2.id}": "3",
                 f"answer_type_{self.question2.id}": "",
             },
@@ -500,12 +502,74 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
         self.question1.refresh_from_db()
         self.question2.refresh_from_db()
         self.assertEqual(self.question1.correct_answer, "99")
-        self.assertEqual(self.question1.answer_type, "INT")
+        self.assertEqual(self.question1.answer_type, AnswerTypes.CONTAINS_STRING.value)
         self.assertEqual(self.question2.correct_answer, "3")
         self.assertIsNone(self.question2.answer_type)
         messages = list(response.context["messages"])
         self.assertEqual(len(messages), 1)
         self.assertIn("updated", messages[0].message.lower())
+
+    def test_numeric_answer_types_are_absent_from_studio_and_admin_forms(self):
+        self.login_admin()
+        response = self.client.get(self.submissions_url())
+        self.assertNotContains(response, '<option value="FLT"')
+        self.assertNotContains(response, '<option value="INT"')
+        self.assertContains(response, '<option value="ANY"')
+        self.assertContains(response, '<option value="EXS"')
+        self.assertContains(response, '<option value="CTS"')
+
+        admin_select = str(QuestionForm()["answer_type"])
+        self.assertNotIn('<option value="FLT"', admin_select)
+        self.assertNotIn('<option value="INT"', admin_select)
+        self.assertIn('<option value="ANY"', admin_select)
+        self.assertIn('<option value="EXS"', admin_select)
+        self.assertIn('<option value="CTS"', admin_select)
+
+    def test_studio_rejects_retired_answer_type_without_updating_any_question(self):
+        self.login_admin()
+        later_question = self.create_free_form_question()
+        save_url = self.homework_action_url("studio_courses_homework_save_answers")
+        for obsolete_type in ("FLT", "INT"):
+            with self.subTest(obsolete_type=obsolete_type):
+                response = self.client.post(
+                    save_url,
+                    {
+                        f"correct_answer_{self.question1.pk}": "99",
+                        f"answer_type_{self.question1.pk}": AnswerTypes.CONTAINS_STRING.value,
+                        f"correct_answer_{self.question2.pk}": "3",
+                        f"correct_answer_{later_question.pk}": "42",
+                        f"answer_type_{later_question.pk}": obsolete_type,
+                    },
+                    follow=True,
+                )
+                self.assertRedirects(response, self.submissions_url())
+                self.assertContains(response, "Use multiple choice for numeric answers.")
+                self.question1.refresh_from_db()
+                self.question2.refresh_from_db()
+                later_question.refresh_from_db()
+                self.assertEqual(self.question1.correct_answer, "4")
+                self.assertEqual(self.question1.answer_type, AnswerTypes.EXACT_STRING.value)
+                self.assertEqual(self.question2.correct_answer, "2")
+                self.assertEqual(later_question.correct_answer, "4")
+                self.assertEqual(later_question.answer_type, AnswerTypes.EXACT_STRING.value)
+
+    def test_admin_rejects_retired_answer_types_when_creating_or_editing_questions(self):
+        for obsolete_type in ("FLT", "INT"):
+            for instance in (None, self.question1):
+                with self.subTest(obsolete_type=obsolete_type, editing=instance is not None):
+                    form = QuestionForm(
+                        data={
+                            "homework": self.homework.pk,
+                            "text": "Question",
+                            "question_type": QuestionTypes.FREE_FORM.value,
+                            "answer_type": obsolete_type,
+                            "correct_answer": "42",
+                            "scores_for_correct_answer": 1,
+                        },
+                        instance=instance,
+                    )
+                    self.assertFalse(form.is_valid())
+                    self.assertEqual(form.errors.as_data()["answer_type"][0].code, "invalid_choice")
 
     def test_save_choice_answers_ignores_the_hidden_empty_input(self):
         # CMP c2df172: the browser posts the hidden empty field too; it used
@@ -530,7 +594,7 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
             save_url,
             {
                 f"correct_answer_{self.question1.id}": "4",
-                f"answer_type_{self.question1.id}": "INT",
+                f"answer_type_{self.question1.id}": AnswerTypes.CONTAINS_STRING.value,
                 f"correct_answer_{self.question2.id}": ["", "2"],
                 f"correct_answer_{cb_question.id}": ["", "3", "1"],
             },
@@ -593,7 +657,7 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
             save_url,
             {
                 f"correct_answer_{self.question1.id}": "4",
-                f"answer_type_{self.question1.id}": "INT",
+                f"answer_type_{self.question1.id}": AnswerTypes.CONTAINS_STRING.value,
                 f"correct_answer_{self.question2.id}": "2",
                 f"correct_answer_{cb_question.id}": ["1", "3"],
             },

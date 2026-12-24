@@ -91,7 +91,6 @@ from courses.models import (
 from courses.models.cohort import CourseRegistration, Enrollment
 from courses.models.homework import (
     Answer,
-    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -165,9 +164,6 @@ class PublicQuestion:
     options: tuple[PublicOption, ...]
     points: int
     lesson_id: int | None
-    #: ``number`` / ``text`` for a short free-form answer's input.
-    input_type: str = "text"
-    input_step: str = ""
 
     def step_question(self) -> StepQuestion:
         return StepQuestion(
@@ -186,11 +182,6 @@ def serialize_public_question(question: Question, number: int) -> PublicQuestion
         PublicOption(key=option_key(question, index), label=label, index=index)
         for index, label in enumerate(labels, start=1)
     )
-    input_type, input_step = "text", ""
-    if question.answer_type == AnswerTypes.INTEGER.value:
-        input_type, input_step = "number", "1"
-    elif question.answer_type == AnswerTypes.FLOAT.value:
-        input_type, input_step = "number", "any"
     return PublicQuestion(
         pk=question.pk,
         key=question_key(question),
@@ -200,8 +191,6 @@ def serialize_public_question(question: Question, number: int) -> PublicQuestion
         options=options,
         points=question.scores_for_correct_answer,
         lesson_id=question.lesson_id,
-        input_type=input_type,
-        input_step=input_step,
     )
 
 

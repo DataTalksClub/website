@@ -774,6 +774,32 @@ class CmpContentImportTests(TestCase):
         self.assertEqual(result.summary()["repository_questions_kept"], 1)
         self.assertEqual(owned.question_set.count(), 2)
 
+    def test_legacy_numeric_questions_import_as_any_with_plaintext_answers_preserved(self) -> None:
+        cohort = self._cohort("de-zoomcamp-2026")
+        _build_source(self.source, cohort_slugs=("de-zoomcamp-2026",))
+        connection = sqlite3.connect(self.source)
+        try:
+            connection.execute(
+                "UPDATE courses_question SET text = 'Float question', question_type = 'FF', "
+                "answer_type = 'FLT', possible_answers = NULL, correct_answer = '0.81'"
+            )
+            connection.execute(
+                "INSERT INTO courses_question VALUES (?,?,?,?,?,?,?,?)",
+                (101, "Integer question", "FF", "INT", None, "42", 1, 10),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        import_cmp_course_content(self.source)
+
+        self.assertCountEqual(
+            Question.objects.filter(homework__course=cohort).values_list(
+                "answer_type", "correct_answer"
+            ),
+            [("ANY", "0.81"), ("ANY", "42")],
+        )
+
     def test_an_empty_option_list_is_stored_as_no_options(self) -> None:
         cohort = self._cohort("de-zoomcamp-2026")
         _build_source(self.source, cohort_slugs=("de-zoomcamp-2026",))

@@ -212,7 +212,7 @@ question15 = Question(
     homework=homework1,
     text="Calculate the area of a circle with radius 5.",
     question_type=QuestionTypes.FREE_FORM.value,
-    answer_type=AnswerTypes.FLOAT.value,
+    answer_type=AnswerTypes.ANY.value,
     correct_answer="78.54",
 )
 question15.save()
@@ -326,7 +326,7 @@ question25 = Question(
     homework=homework2,
     text="Solve for x in 2x + 3 = 11.",
     question_type=QuestionTypes.FREE_FORM.value,
-    answer_type=AnswerTypes.INTEGER.value,
+    answer_type=AnswerTypes.ANY.value,
     correct_answer="4",
 )
 question25.save()

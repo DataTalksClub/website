@@ -88,8 +88,8 @@ _QUESTION_TYPES = {
 _ANSWER_TYPES = {
     None: None,
     "any": AnswerTypes.ANY.value,
-    "float": AnswerTypes.FLOAT.value,
-    "integer": AnswerTypes.INTEGER.value,
+    "float": AnswerTypes.ANY.value,
+    "integer": AnswerTypes.ANY.value,
     "exact_string": AnswerTypes.EXACT_STRING.value,
     "contains_string": AnswerTypes.CONTAINS_STRING.value,
 }
@@ -1941,7 +1941,10 @@ class _CurriculumImporter:
             question.answer_envelope,
             question.scores_for_correct_answer,
         ) = definition
-        question.correct_answer = None
+        # A legacy numeric definition no longer uses an answer key. A repeat
+        # import must leave any plaintext answer already stored for it intact.
+        if source.answer_type not in {"float", "integer"}:
+            question.correct_answer = None
         # The anchor is placement, not what a learner answered: it may move
         # even on a question that already has submissions.
         question.lesson = lesson

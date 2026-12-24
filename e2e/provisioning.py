@@ -128,7 +128,6 @@ def arithmetic_multiple_choice_question() -> dict:
     return {
         "text": "What is 2 + 2? (multiple choice)",
         "question_type": "MC",
-        "answer_type": "INT",
         "possible_answers": ["3", "4", "5"],
         # 1-based index of the correct option ("4").
         "correct_answer": "2",

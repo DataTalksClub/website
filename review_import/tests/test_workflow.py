@@ -844,6 +844,46 @@ class ReviewImportWorkflowTests(TestCase):
         )
         self.assertEqual(ignored.returncode, 0)
 
+    def test_snapshot_normalizes_numeric_questions_and_preserves_correct_answers(self) -> None:
+        with _writable_connection(self.source) as connection:
+            # Represent a pre-retirement snapshot, without the target-only check.
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute("CREATE TABLE old_questions AS SELECT * FROM courses_question")
+            connection.execute("DROP TABLE courses_question")
+            connection.execute("ALTER TABLE old_questions RENAME TO courses_question")
+            for question_id, answer_type, answer in ((2, "FLT", "0.81"), (3, "INT", "42")):
+                _insert(
+                    connection,
+                    "courses_question",
+                    {
+                        "id": question_id,
+                        "homework_id": 1,
+                        "text": f"Numeric question {question_id}",
+                        "question_type": "FF",
+                        "answer_type": answer_type,
+                        "correct_answer": answer,
+                        "scores_for_correct_answer": 1,
+                    },
+                )
+            connection.commit()
+        source_before = fingerprint(self.source)
+
+        first = self.run_from_migrated_baseline(self.config(create_admin=False))
+        second = self.run_from_migrated_baseline(self.config(create_admin=False))
+
+        self.assertEqual(fingerprint(self.source), source_before)
+        self.assertEqual(first["logical_checksum"], second["logical_checksum"])
+        with _readonly_connection(self.target) as connection:
+            self.assertEqual(
+                [
+                    tuple(row)
+                    for row in connection.execute(
+                        "SELECT answer_type, correct_answer FROM courses_question ORDER BY id"
+                    )
+                ],
+                [("", "1"), ("ANY", "0.81"), ("ANY", "42")],
+            )
+
     def test_snapshot_before_starting_point_imports_with_empty_family_copy(self) -> None:
         current = self.run_from_migrated_baseline(self.config(dry_run=True, create_admin=False))
         with _writable_connection(self.source) as connection:

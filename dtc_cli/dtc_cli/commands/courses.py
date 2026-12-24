@@ -579,7 +579,7 @@ def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
 HOMEWORK_STATES = ("OP", "CL", "SC")
 PROJECT_STATES = ("CL", "CS", "PR", "CO")
 QUESTION_TYPES = ("MC", "FF")
-ANSWER_TYPES = ("STR", "INT", "FLOAT")
+ANSWER_TYPES = ("ANY", "EXS", "CTS")
 
 
 def _homework_path(cohort_slug: str, homework: str) -> str:
@@ -893,7 +893,7 @@ def questions_list_cmd(cohort_slug: str, homework: str) -> None:
     "--answer-type",
     type=click.Choice(ANSWER_TYPES),
     default=None,
-    help="Expected answer type for free-form questions (STR, INT, FLOAT).",
+    help="Choose how a free-form answer is scored.",
 )
 @click.option(
     "--option",

@@ -127,7 +127,7 @@ class HomeworkDetailViewTestBase(TestCase):
         )
         self.question5 = self.create_free_form_question(
             "What is the value of Pi (up to 2 decimal places)?",
-            AnswerTypes.FLOAT.value,
+            AnswerTypes.EXACT_STRING.value,
             "3.14",
         )
         self.question6 = self.create_checkboxes_question(

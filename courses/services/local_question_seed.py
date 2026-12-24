@@ -125,7 +125,7 @@ LOCAL_QUESTION_SPECS: tuple[LocalQuestionSpec, ...] = (
         text="How many primary services does this local stack start?",
         question_type=QuestionTypes.FREE_FORM.value,
         correct_answer="3",
-        answer_type=AnswerTypes.INTEGER.value,
+        answer_type=AnswerTypes.ANY.value,
         homework_slug=HOMEWORK_SLUGS[0],
     ),
     LocalQuestionSpec(
@@ -161,7 +161,7 @@ LOCAL_QUESTION_SPECS: tuple[LocalQuestionSpec, ...] = (
         text="What is the example workflow's average task duration in minutes?",
         question_type=QuestionTypes.FREE_FORM.value,
         correct_answer="2.5",
-        answer_type=AnswerTypes.FLOAT.value,
+        answer_type=AnswerTypes.ANY.value,
         homework_slug=HOMEWORK_SLUGS[1],
     ),
     LocalQuestionSpec(
@@ -188,7 +188,7 @@ LOCAL_QUESTION_SPECS: tuple[LocalQuestionSpec, ...] = (
         text="How many source tables are used in the example warehouse?",
         question_type=QuestionTypes.FREE_FORM.value,
         correct_answer="3",
-        answer_type=AnswerTypes.INTEGER.value,
+        answer_type=AnswerTypes.ANY.value,
         homework_slug=HOMEWORK_SLUGS[2],
     ),
     LocalQuestionSpec(
@@ -224,7 +224,7 @@ LOCAL_QUESTION_SPECS: tuple[LocalQuestionSpec, ...] = (
         text="How many rows are in the example model?",
         question_type=QuestionTypes.FREE_FORM.value,
         correct_answer="100",
-        answer_type=AnswerTypes.INTEGER.value,
+        answer_type=AnswerTypes.ANY.value,
         homework_slug=HOMEWORK_SLUGS[3],
     ),
 )

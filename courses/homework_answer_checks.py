@@ -7,27 +7,6 @@ from courses.models.homework import (
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 
 
-def is_float_equal(
-    value1: str, value2: str, tolerance: float = 0.01
-) -> bool:
-    try:
-        number1 = float(value1)
-        number2 = float(value2)
-    except ValueError:
-        return False
-    difference = abs(number1 - number2)
-    return difference <= tolerance
-
-
-def is_integer_equal(value1: str, value2: str) -> bool:
-    try:
-        number1 = int(value1)
-        number2 = int(value2)
-    except ValueError:
-        return False
-    return number1 == number2
-
-
 def safe_split(value: str, delimiter: str = ","):
     if not value:
         return []
@@ -74,13 +53,6 @@ def normalized_free_form_answer(answer_text: str | None) -> str:
     return normalized_answer
 
 
-def is_any_free_form_answer_correct(
-    user_answer: str,
-    correct_answer: str,
-) -> bool:
-    return len(user_answer) > 0
-
-
 def is_exact_string_answer_correct(
     user_answer: str,
     correct_answer: str,
@@ -100,22 +72,22 @@ def is_contains_string_answer_correct(
 
 
 FREE_FORM_ANSWER_CHECKS = {
-    AnswerTypes.ANY.value: is_any_free_form_answer_correct,
     AnswerTypes.EXACT_STRING.value: is_exact_string_answer_correct,
     AnswerTypes.CONTAINS_STRING.value: is_contains_string_answer_correct,
-    AnswerTypes.FLOAT.value: is_float_equal,
-    AnswerTypes.INTEGER.value: is_integer_equal,
 }
 
 
 def is_free_form_answer_correct(
     question: Question, answer: Answer
 ) -> bool:
+    user_answer = normalized_free_form_answer(answer.answer_text)
+    if question.answer_type == AnswerTypes.ANY.value:
+        return bool(user_answer)
+
     answer_check = FREE_FORM_ANSWER_CHECKS.get(question.answer_type)
     if answer_check is None:
         return False
 
-    user_answer = normalized_free_form_answer(answer.answer_text)
     raw_correct_answer = question.get_correct_answer()
     correct_answer = normalized_free_form_answer(raw_correct_answer)
     return answer_check(user_answer, correct_answer)
@@ -130,7 +102,7 @@ QUESTION_ANSWER_CHECKS = {
 
 
 def is_answer_correct(question: Question, answer: Answer) -> bool:
-    if question.answer_type == AnswerTypes.ANY.value:
+    if question.has_choice_answers() and question.accepts_any_answer():
         return True
 
     answer_check = QUESTION_ANSWER_CHECKS.get(question.question_type)

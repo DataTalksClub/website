@@ -4,9 +4,6 @@ from django.db.models import Count
 from django.http import JsonResponse
 from django.utils.text import slugify
 
-from courses.models.homework import Homework, Question
-from courses.models.homework import HomeworkState
-
 from api.crud import bulk_create_response
 from api.safety import require_staff_token
 from api.utils import (
@@ -15,6 +12,8 @@ from api.utils import (
     parse_json_object_list,
 )
 from api.views.homework_serializers import homework_to_dict
+from api.views.question_mutations import supported_question_answer_type
+from courses.models.homework import Homework, HomeworkState, Question
 
 
 @dataclass(frozen=True)
@@ -102,13 +101,16 @@ def create_homework(course, homework_data):
     if error:
         return None, error
 
+    questions = homework_data.get("questions", [])
+    if any(not supported_question_answer_type(item.get("answer_type")) for item in questions):
+        return None, "Select a valid answer type."
+
     homework = Homework.objects.create(
         course=course,
         **attrs,
     )
 
-    questions_data = homework_data.get("questions", [])
-    for question_data in questions_data:
+    for question_data in questions:
         create_question(homework, question_data)
 
     homework_record = homework_to_dict(homework)

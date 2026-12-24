@@ -1428,3 +1428,18 @@ def test_production_client_ignores_invalid_ambient_proxy_configuration(monkeypat
 def test_retired_production_origin_points_to_current_sign_in() -> None:
     with pytest.raises(ConfigError, match="dtc login --url https://datatalks.club"):
         resolve_origin("https://prod.datatalks.club")
+
+
+@pytest.mark.parametrize("command,extra_args", [("add", ["--text", "Prompt"]), ("update", ["99"])])
+def test_question_authoring_uses_current_answer_types(command: str, extra_args: list[str]) -> None:
+    runner = CliRunner()
+    args = ["courses", "questions", command, "de-zoomcamp-2027", "42", *extra_args]
+    help_result = runner.invoke(cli, [*args, "--help"])
+    assert help_result.exit_code == 0
+    assert "[ANY|EXS|CTS]" in help_result.output
+
+    with patch("dtc_cli.commands.courses.get_client") as get_client:
+        for retired in ("FLT", "INT", "FLOAT"):
+            result = runner.invoke(cli, [*args, "--answer-type", retired])
+            assert result.exit_code == 2, result.output
+        get_client.assert_not_called()

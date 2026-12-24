@@ -115,8 +115,6 @@ class QuestionTypes(Enum):
 
 class AnswerTypes(Enum):
     ANY = "ANY"
-    FLOAT = "FLT"
-    INTEGER = "INT"
     EXACT_STRING = "EXS"
     CONTAINS_STRING = "CTS"
 
@@ -140,8 +138,6 @@ class Question(SourceProvenanceModel):
 
     ANSWER_TYPES = (
         (AnswerTypes.ANY.value, "Any"),
-        (AnswerTypes.FLOAT.value, "Float"),
-        (AnswerTypes.INTEGER.value, "Integer"),
         (AnswerTypes.EXACT_STRING.value, "Exact String"),
         (AnswerTypes.CONTAINS_STRING.value, "Contains String"),
     )
@@ -211,6 +207,14 @@ class Question(SourceProvenanceModel):
             QuestionTypes.MULTIPLE_CHOICE.value,
         }
 
+    def accepts_any_answer(self) -> bool:
+        if self.answer_type != AnswerTypes.ANY.value:
+            return False
+        # Choice questions with a key always grade by their options.
+        return not self.has_choice_answers() or not (
+            (self.correct_answer or "").strip() or self.answer_envelope
+        )
+
     def _correct_answer_index_tokens(self):
         # Blank segments (e.g. ",1,3" saved by a staff form that posted a
         # hidden empty input next to the checkboxes) are ignored instead of
@@ -264,6 +268,10 @@ class Question(SourceProvenanceModel):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(answer_type__in=("FLT", "INT")),
+                name="courses_question_no_numeric_answers",
+            ),
             source_provenance_constraint(
                 name="courses_question_source_complete",
                 identity_fields=("source_content_id", "source_question_id"),

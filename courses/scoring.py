@@ -19,7 +19,6 @@ from . import assignment_statistics, leaderboard
 from .homework_score_calculation import update_score
 from .models.homework import (
     Answer,
-    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -62,7 +61,7 @@ def _questions_missing_correct_answer(homework):
     questions = Question.objects.filter(homework=homework).order_by("id")
     missing = []
     for question in questions:
-        if question.answer_type == AnswerTypes.ANY.value:
+        if question.accepts_any_answer():
             continue
         if not question.resolved_correct_answer().strip():
             missing.append(question)

@@ -397,6 +397,45 @@ class CurriculumImportServiceTests(TestCase):
         self.assertEqual(result.counts["units"], 2)
         self.assertEqual(result.counts["questions"], 2)
 
+    def test_legacy_numeric_homework_specs_import_as_any_with_answers_preserved(self):
+        _, cohort, _ = self.create_adoption_target()
+        snapshot = {
+            path.relative_to(FIXTURE_ROOT).as_posix(): path.read_bytes()
+            for path in FIXTURE_ROOT.rglob("*")
+            if path.is_file()
+        }
+        path = "cohorts/2026/01-agentic-rag/homework.yaml"
+        manifest = snapshot[path].replace(b"type: multiple_choice", b"type: free_form")
+        options_start = manifest.index(b"    options:\n")
+        points_start = manifest.index(b"    points: 1", options_start)
+        question_pk = None
+        for points, answer_type in enumerate(("FLT", "INT", "float", "integer"), start=1):
+            with self.subTest(answer_type=answer_type):
+                snapshot[path] = (
+                    manifest[:options_start]
+                    + f"    answer_type: {answer_type}\n".encode()
+                    + manifest[points_start:].replace(b"points: 1", f"points: {points}".encode(), 1)
+                )
+                commit = f"{points:040x}"
+                source = parse_course_repository(snapshot, commit_sha=commit)
+                answer_envelope = source.homeworks[0].questions[0].answer
+                self.assertIsNotNone(answer_envelope)
+
+                import_course_repository_curriculum(import_command(source, commit_sha=commit))
+
+                question = Question.objects.get(
+                    homework__course=cohort, source_question_id="lesson-page-count"
+                )
+                self.assertEqual(question.answer_type, AnswerTypes.ANY.value)
+                self.assertEqual(question.answer_envelope, dict(answer_envelope or {}))
+                self.assertEqual(question.scores_for_correct_answer, points)
+                if question_pk is None:
+                    question_pk = question.pk
+                    Question.objects.filter(pk=question.pk).update(correct_answer="0.81")
+                else:
+                    self.assertEqual(question.pk, question_pk)
+                    self.assertEqual(question.correct_answer, "0.81")
+
     def test_shared_module_source_is_isolated_per_cohort_and_upserts_by_source_id(self):
         _course, cohort_2026, _project = self.create_adoption_target()
         source = fixture_source()

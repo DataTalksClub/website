@@ -131,7 +131,7 @@ class HomeworkStudioCoursesViewTestBase(TestCase):
             homework=self.homework,
             text="What is 2+2?",
             question_type=QuestionTypes.FREE_FORM.value,
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             correct_answer="4",
             scores_for_correct_answer=score,
         )

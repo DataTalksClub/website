@@ -52,3 +52,16 @@ class QuestionUpdateAPITestCase(QuestionAPITestBase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "invalid_field")
+
+    def test_patch_question_rejects_retired_answer_types(self):
+        question = self.create_question(text="Original", question_type="FF")
+        for answer_type in ("FLT", "INT"):
+            with self.subTest(answer_type=answer_type):
+                response = self.client.patch(
+                    self.question_url(question.id),
+                    {"text": "Replacement", "answer_type": answer_type},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+        question.refresh_from_db()
+        self.assertEqual(question.text, "Original")

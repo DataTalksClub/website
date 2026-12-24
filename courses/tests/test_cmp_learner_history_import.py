@@ -316,7 +316,7 @@ class HistoryImportFixture(TestCase):
             course=self.cohort, slug="module-1", title="Module 1", due_date=MOMENT_UTC
         )
         self.question = Question.objects.create(
-            homework=self.homework, text="How many rows?", question_type="MC", answer_type="INT"
+            homework=self.homework, text="How many rows?", question_type="MC"
         )
         self.project = Project.objects.create(
             course=self.cohort,
@@ -914,7 +914,7 @@ class AnswerImportTests(HistoryImportFixture):
         the repeats pair in that order rather than all landing on the first."""
 
         second = Question.objects.create(
-            homework=self.homework, text="How many rows?", question_type="MC", answer_type="INT"
+            homework=self.homework, text="How many rows?", question_type="MC"
         )
         source = self._source(
             courses_question=[(1, 1, "How many rows?"), (2, 1, "How many rows?")],

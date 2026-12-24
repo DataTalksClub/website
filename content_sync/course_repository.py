@@ -1326,6 +1326,10 @@ class _Parser:
                     pointer=f"{pointer}/answer_type",
                     maximum=32,
                 )
+                # Legacy files may carry the stored type codes. Keep their source
+                # definition long enough to validate and retain any answer envelope;
+                # the database projection imports these questions as Any.
+                answer_type = {"FLT": "float", "INT": "integer"}.get(answer_type, answer_type)
                 if answer_type not in {
                     "any",
                     "float",
@@ -1338,6 +1342,8 @@ class _Parser:
             if answer_type == "any":
                 if "answer" in question:
                     _fail("answer_not_allowed", path, f"{pointer}/answer")
+                answer = None
+            elif answer_type in {"float", "integer"} and "answer" not in question:
                 answer = None
             else:
                 if "answer" not in question:

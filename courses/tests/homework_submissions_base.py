@@ -187,7 +187,7 @@ class HomeworkSubmissionsViewTestBase(TestCase):
     def create_hidden_answer_questions(self):
         arithmetic_question = AnsweredFreeFormQuestionData(
             text="What is 2+2?",
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             correct_answer="4",
             answer_text="4",
         )

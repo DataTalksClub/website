@@ -116,7 +116,8 @@ NULLABLE_COLUMNS = frozenset(
     }
 )
 QUESTION_TYPES = frozenset({"MC", "FF", "FL", "CB"})
-ANSWER_TYPES = frozenset({"ANY", "FLT", "INT", "EXS", "CTS"})
+RETIRED_NUMERIC_ANSWER_TYPES = frozenset({"FLT", "INT"})
+ANSWER_TYPES = frozenset({"ANY", "EXS", "CTS"}) | RETIRED_NUMERIC_ANSWER_TYPES
 HOMEWORK_STATES = frozenset({"CL", "OP", "SC"})
 PROJECT_STATES = frozenset({"CL", "CS", "PR", "CO"})
 REVIEW_CRITERIA_TYPES = frozenset({"RB", "CB"})
@@ -1049,7 +1050,9 @@ def _relationship_evidence(rows: Mapping[str, Sequence[tuple[Any, ...]]]) -> dic
     return evidence
 
 
-def _read_allowed_dataset(connection: sqlite3.Connection) -> AllowedDataset:
+def _read_allowed_dataset(
+    connection: sqlite3.Connection, *, legacy_source: bool = False
+) -> AllowedDataset:
     rows_by_table: dict[str, list[tuple[Any, ...]]] = {}
     counts: dict[str, int] = {}
     for table in COPY_ORDER:
@@ -1059,10 +1062,17 @@ def _read_allowed_dataset(connection: sqlite3.Connection) -> AllowedDataset:
             f"SELECT {column_sql} FROM {_quote_identifier(table)} "
             f"ORDER BY {_quote_identifier('id')}"
         )
+        type_index = (
+            columns.index("answer_type") if legacy_source and table == "courses_question" else None
+        )
         rows: list[tuple[Any, ...]] = []
         for source_row in connection.execute(query):
             row = tuple(source_row[column] for column in columns)
             _validate_row(table, columns, row)
+            # Reconcile the intended projection against the target, while the
+            # independent file fingerprint verifies that the source stayed intact.
+            if type_index is not None and row[type_index] in RETIRED_NUMERIC_ANSWER_TYPES:
+                row = (*row[:type_index], "ANY", *row[type_index + 1 :])
             rows.append(row)
         rows_by_table[table] = rows
         counts[table] = len(rows)
@@ -1496,7 +1506,7 @@ def _build_sanitized_database(
     with _readonly_connection(source_path) as source, _writable_connection(destination) as target:
         _assert_source_integrity(source)
         skipped_empty_unknown_tables = _validate_source_schema(source, target)
-        dataset = _read_allowed_dataset(source)
+        dataset = _read_allowed_dataset(source, legacy_source=True)
         fault_hook("during-validation")
         _insert_dataset(target, dataset)
     fault_hook("after-build")

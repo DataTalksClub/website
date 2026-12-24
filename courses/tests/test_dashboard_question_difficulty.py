@@ -39,7 +39,7 @@ class DashboardQuestionDifficultyTestCase(TestCase):
             homework=self.homework,
             text="What is 2 + 2?",
             question_type=QuestionTypes.MULTIPLE_CHOICE.value,
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             scores_for_correct_answer=1,
         )
         self.participation_question = Question.objects.create(
@@ -134,7 +134,7 @@ class DashboardQuestionDifficultyTestCase(TestCase):
             homework=unscored,
             text="Unscored question?",
             question_type=QuestionTypes.MULTIPLE_CHOICE.value,
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             scores_for_correct_answer=1,
         )
         user = User.objects.create_user(
@@ -169,7 +169,7 @@ class DashboardQuestionDifficultyTestCase(TestCase):
             homework=self.homework,
             text="Question 2: Harder question",
             question_type=QuestionTypes.MULTIPLE_CHOICE.value,
-            answer_type=AnswerTypes.INTEGER.value,
+            answer_type=AnswerTypes.EXACT_STRING.value,
             scores_for_correct_answer=1,
         )
         for index, (q1_ok, q2_ok) in enumerate(((True, False), (True, False), (True, True))):
