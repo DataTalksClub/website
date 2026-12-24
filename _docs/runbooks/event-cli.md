@@ -309,7 +309,16 @@ the event picture), and no finished episode picture can carry a recording day.
   dtc events message <event> --subject "Update" --body-file ./msg.txt --audience confirmed --dry-run
   dtc events message <event> --subject "Update" --body-file ./msg.txt --audience confirmed
   ```
-  `--audience` supports `confirmed` (default), `attended`, or `all_active`.
+  `--audience` supports `confirmed` (default), `attended`, or `all_active`
+  (confirmed, attended and no-show seats; a seat still waiting for its email
+  confirmation is never messaged).
+  A send queues one service announcement: the receipt's `queued` is the number of
+  addresses handed to the mail queue and `announcement_id` names it. Follow the
+  delivery in Studio's announcement list (queued, sent, failed per address); a
+  batch that never reaches Relay shows up as a dead job in the dead-work alert.
+  The body is Markdown inside the `service_announcement` template ("Hi <name>,"
+  above, the sign-off below). Every real send writes an `events.admin.messaged`
+  audit record with the counts.
 - **Message only the people registered before a schedule change** (a reschedule notice):
   add `--registered-before` with the instant the event's time changed, taken from that
   change's audit record (`events.admin.updated`), as an ISO 8601 datetime with an explicit

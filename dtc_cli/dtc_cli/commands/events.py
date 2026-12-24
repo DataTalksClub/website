@@ -1019,7 +1019,12 @@ def events_message(
     registered_before: str | None,
     dry_run: bool,
 ) -> None:
-    """Send an email message to event registrants."""
+    """Email event registrants: queue one service announcement for the audience.
+
+    The receipt's ``queued`` is the number of addresses handed to the mail
+    queue and ``announcement_id`` names the announcement; Studio's
+    announcement list shows what Relay did with each address.
+    """
     if body_file is not None:
         if body is not None:
             raise click.UsageError("Use either --body or --body-file, not both.")

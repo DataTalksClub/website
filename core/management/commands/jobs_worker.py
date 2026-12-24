@@ -16,10 +16,12 @@ from core.job_handoffs import poll_handoffs
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
 from core.worker_priority import run_priority_due
-from core.worker_schedules import dispatch_due_schedules
+from core.worker_schedules import SCHEDULE_DISPATCH_STEP, dispatch_due_schedules
+from core.worker_steps import record_step_failure
 from events.launch_mail import recover_launches_from_old_workers
 
 logger = logging.getLogger(__name__)
+LAUNCH_RECOVERY_STEP = "launch-recovery"
 
 
 class Command(BaseCommand):
@@ -70,15 +72,18 @@ class Command(BaseCommand):
                 in_tick = True
                 close_old_connections()
                 touch_worker_heartbeat()
+                # Two steps, each with its own guard: a failing launch
+                # recovery must not stop every schedule.  The heartbeat above
+                # only proves the loop turns, so a failure here is stored as a
+                # dead job for the dead-work notice (core.worker_steps).
                 try:
                     recover_launches_from_old_workers()
+                except Exception as error:
+                    record_step_failure(LAUNCH_RECOVERY_STEP, error)
+                try:
                     dispatch_due_schedules(committed_fires=committed_fires)
                 except Exception as error:
-                    logger.error(
-                        "worker schedules failed (%s); retry next poll",
-                        type(error).__name__,
-                        extra={"exception_type": type(error).__name__},
-                    )
+                    record_step_failure(SCHEDULE_DISPATCH_STEP, error)
                 try:
                     # Deadline ticks first: a bulk reminder/mail batch queued
                     # earlier must not hold the per-minute livestream

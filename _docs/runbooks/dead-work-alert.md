@@ -44,6 +44,47 @@ page for a non-JSON answer (`[Error from cloudfront] 403 ...` is the Relay
 edge refusing the request). `no stored Relay answer` means the row died
 without an HTTP failure, for example `malformed_send_response`.
 
+## Mail that is lost without being `dead`
+
+A delivery whose job is dead is never sent, whatever state the delivery itself
+was left in. Three states end that way, and the notice counts each of them as a
+mail line marked `[left <state>, job dead]`, at the time the job died:
+
+```
+  3139  mail  event-launch  relay_mail_rejected  [left pending, job dead]
+     9  mail  event-registration-confirmed  relay_timeout  [left ambiguous, job dead]
+```
+
+- `ambiguous`: Relay did not acknowledge the send in time. The job dies on its
+  first attempt. Relay may or may not hold the message: read the delivery in
+  Relay before any resend.
+- `retryable`: Relay stayed unavailable for all 12 attempts (about 2 h 25 m).
+- `pending`: a batch job (`events.dtc_launch_mail_batch`, a service
+  announcement) died before it submitted its members.
+
+Before 24 Dec 2026 none of these was counted anywhere (audit
+`_docs/audits/2026-12-24-fable-deep-audit.md`, section 5 finding 1).
+
+## A failed worker step (`worker.schedule-dispatch`, `worker.launch-recovery`)
+
+The worker loop queues the due fires of the worker-local schedules and recovers
+launch jobs before it runs any job. A failure there creates no job of its own,
+and the heartbeat stays fresh because the loop still turns. It is stored as a
+dead job under `worker.<step>` (`core/worker_steps.py`), one row per ten
+minutes of failing, and the notice prints the stored error under the line:
+
+```
+     6  job  worker.schedule-dispatch  LookupError
+            6 x events.gone.every_minute: unknown durable job handler: events.gone
+```
+
+`worker.schedule-dispatch` with a schedule name means that one schedule cannot
+be queued (the others still fire); without a name the whole dispatch failed and
+no schedule fires until it is fixed. The row's payload (Studio job views) holds
+the exception class, its message with addresses masked, the frame locations and
+the first and last time it failed. These rows are records: nothing retries
+them.
+
 ## Operating it
 
 ```bash

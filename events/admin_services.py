@@ -17,7 +17,6 @@ from community_base.events.models import Event, EventHost, EventRegistration, Ev
 from community_base.events.services import cancel_event, publish_event
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet
 from django.utils import timezone
@@ -1928,7 +1927,6 @@ def message_event_registrants(
     event_id: uuid.UUID | str | int | None = None,
     context: ServiceContext | None = None,
 ) -> dict[str, Any]:
-    del context
     data = dict(payload or {})
     target = event_id if event_id is not None else data.get("event_id")
     if target is None:
@@ -1945,40 +1943,153 @@ def message_event_registrants(
     elif audience == "attended":
         statuses = [EventRegistration.Status.ATTENDED]
     elif audience == "all_active":
+        # Verified seats only, as in Studio's announcement audiences
+        # (``studio.announcement_adapter``): a pending-verification address
+        # never proved it belongs to the registrant, so no staff message
+        # reaches it.  A no-show was confirmed before the event.
         statuses = [
-            EventRegistration.Status.PENDING_VERIFICATION,
             EventRegistration.Status.CONFIRMED,
             EventRegistration.Status.ATTENDED,
+            EventRegistration.Status.NO_SHOW,
         ]
     else:
         raise EventAdminError("audience must be confirmed, attended, or all_active.")
 
     dry_run = bool(data.get("dry_run", False))
     registered_before = _registered_before(data)
+    from community_base.mail.announcements import AnnouncementError, validate_announcement_fields
+
+    try:
+        subject, body = validate_announcement_fields(subject=subject, body=body)
+    except AnnouncementError as exc:
+        raise EventAdminError(str(exc)) from exc
     # The preview and the send read the same selection: the audience's current
     # statuses, narrowed to registrations created before the cutoff.
     registrations = EventRegistration.objects.filter(event=event, status__in=statuses)
     if registered_before is not None:
         registrations = registrations.filter(created_at__lt=registered_before)
-    recipients = list(
-        registrations.values_list("normalized_email", flat=True).order_by("normalized_email")
-    )
-    sent = 0
-    if not dry_run:
-        from django.conf import settings
-
-        from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@datatalks.club")
-        for recipient in recipients:
-            send_mail(subject, body, from_email, [recipient], fail_silently=False)
-            sent += 1
-    return {
+    result: dict[str, Any] = {
         "event_id": str(event.content_id) if event.content_id else "",
         "dry_run": dry_run,
         "audience": audience,
         "registered_before": registered_before.isoformat() if registered_before else None,
-        "recipient_count": len(recipients),
-        "sent": sent,
+        "recipient_count": registrations.count(),
+        "queued": 0,
+        "announcement_id": None,
     }
+    if dry_run or not result["recipient_count"]:
+        return result
+    announcement = _queue_registrant_message(
+        event,
+        registrations,
+        subject=subject,
+        body=body,
+        audience=audience,
+        context=context,
+    )
+    result["recipient_count"] = announcement.recipient_count
+    result["queued"] = announcement.recipient_count - announcement.suppressed_count
+    result["announcement_id"] = str(announcement.pk)
+    record_audit_event(
+        action="events.admin.messaged",
+        target_type=EVENT_AUDIT_TARGET_TYPE,
+        target_id=event.content_id,
+        target_label=event.slug,
+        outcome=AuditEvent.Outcome.SUCCEEDED,
+        context=AuditWriteContext.for_actor_ref(context or ServiceContext.from_current()),
+        metadata={
+            "public_id": event.public_id,
+            "announcement_id": str(announcement.pk),
+            "audience": audience,
+            "registered_before": result["registered_before"],
+            "recipient_count": announcement.recipient_count,
+            "queued": result["queued"],
+        },
+    )
+    return result
+
+
+class _SelectedAudience:
+    """Hands the announcement queue the registrants this action already selected."""
+
+    def __init__(self, resolved: Any) -> None:
+        self._resolved = resolved
+
+    def resolve_audience(self, scope_type: str, scope_id: str, audience_mode: str | None = None):
+        del scope_type, scope_id, audience_mode
+        return self._resolved
+
+
+def _queue_registrant_message(
+    event: Event,
+    registrations: QuerySet[EventRegistration],
+    *,
+    subject: str,
+    body: str,
+    audience: str,
+    context: ServiceContext | None,
+):
+    """Queue the message as a service announcement: the site's durable operator mail.
+
+    One ``ServiceAnnouncement`` row with a frozen recipient list and one
+    ``EmailDelivery`` per address, submitted to Relay as one batch by the
+    ``cb_mail.send_service_announcement`` job.  Studio's announcement list shows
+    its progress and a batch that never reaches Relay is a dead job in the
+    dead-work report.  Until 24 Dec 2026 this action called
+    ``django.core.mail.send_mail``, which production routes to the console
+    backend: the operator read "sent N" and nobody was mailed.
+    """
+
+    from community_base.mail.announcements import (
+        AnnouncementError,
+        AnnouncementRecipient,
+        ResolvedAudience,
+        queue_service_announcement,
+        save_announcement_draft,
+    )
+    from django.contrib.auth import get_user_model
+
+    from event_registrants.sender import mail_sender_kwargs
+
+    scope_id = str(event.content_id or event.pk)
+    selected = ResolvedAudience(
+        scope_type="event",
+        scope_id=scope_id,
+        scope_label=event.title,
+        audience_mode=audience,
+        audience_label=audience,
+        options=(),
+        recipients=tuple(
+            AnnouncementRecipient(
+                email=registration.normalized_email,
+                user=registration.user,
+                context={"event_title": event.title},
+            )
+            for registration in registrations.select_related("user").order_by("normalized_email")
+        ),
+        mail_purpose="service_announcement",
+        mail_category="events",
+        sender_id=mail_sender_kwargs(event).get("sender", ""),
+    )
+    actor_id = AuditWriteContext.for_actor_ref(context or ServiceContext.from_current()).actor_id
+    author = get_user_model().objects.filter(pk=actor_id).first() if actor_id else None
+    try:
+        with transaction.atomic():
+            draft = save_announcement_draft(
+                scope_type="event",
+                scope_id=scope_id,
+                scope_label=event.title,
+                audience_mode=audience,
+                subject=subject,
+                body=body,
+                author=author,
+            )
+            announcement, _queued = queue_service_announcement(
+                draft.pk, adapter=_SelectedAudience(selected)
+            )
+    except AnnouncementError as exc:
+        raise EventAdminError(str(exc)) from exc
+    return announcement
 
 
 @transaction.atomic

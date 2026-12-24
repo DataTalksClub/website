@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from django.db import transaction
+
 from accounts.identity_resolution import (
     AccountEmailResolution,
     AccountEmailResolutionStatus,
@@ -8,7 +10,7 @@ from accounts.identity_resolution import (
 from accounts.identity_values import normalize_account_email
 from api.views.enrollment_certificate_delivery import (
     persist_certificate_updates,
-    queue_certificate_notifications,
+    record_certificate_notifications,
 )
 from api.views.enrollment_certificate_validation import (
     validate_certificate_update_items,
@@ -67,19 +69,35 @@ def process_certificate_updates(
         valid_updates,
         lookups,
     )
-    errors.extend(apply_batch.errors)
-
     deliver_certificate_update_batch(apply_batch, notification_sender)
+    errors.extend(apply_batch.errors)
 
     return apply_batch.updated, errors
 
 
 def deliver_certificate_update_batch(apply_batch, notification_sender):
-    persist_certificate_updates(apply_batch.enrollments_to_update)
-    queue_certificate_notifications(
-        apply_batch.enrollments_to_notify,
-        notification_sender,
-    )
+    """Commit each certificate URL together with the notice it owes.
+
+    An enrollment whose notice could not be recorded keeps no URL and moves
+    from ``updated`` to ``errors``: sending that entry again stores the URL and
+    records the notice.
+    """
+    with transaction.atomic():
+        failed = record_certificate_notifications(
+            apply_batch.enrollments_to_notify,
+            notification_sender,
+        )
+        for enrollment_id in failed:
+            del apply_batch.enrollments_to_update[enrollment_id]
+        persist_certificate_updates(apply_batch.enrollments_to_update)
+    if failed:
+        kept = []
+        for entry in apply_batch.updated:
+            if entry["enrollment_id"] in failed:
+                apply_batch.errors.append(notification_failed_error(entry))
+            else:
+                kept.append(entry)
+        apply_batch.updated[:] = kept
 
 
 def certificate_update_lookups(course, course_slug, valid_updates):
@@ -204,6 +222,15 @@ def identity_ambiguous_error(update):
         update,
         "identity_ambiguous",
         "Account identity is ambiguous",
+    )
+
+
+def notification_failed_error(update):
+    return certificate_update_error(
+        update,
+        "notification_failed",
+        "The certificate notice could not be queued, so the certificate was not stored. "
+        "Send this entry again.",
     )
 
 

@@ -92,6 +92,12 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # Retry queued bans and reconcile confirmed Slack deactivations.
             "slack_access.join-enforcement-sync,"
             "event_registrants.plan_host_reminders.every_minute,"
+            # Unconfirmed event seats past their 24-hour window stop holding a
+            # place.  The site's bounded schedule, never the package's
+            # ``events.expire_registration_verifications``: it leaves the seats
+            # that were overdue before 24 Dec 2026 to the owner
+            # (``event_registrants.verification_expiry``).
+            "event_registrants.expire_verifications.every_15_minutes,"
             # Attendee reminders through the shared community-base planner
             # (intake 5e92fca7); host and attendee rows dedupe per seat,
             # version and interval, so a reminder is sent once.

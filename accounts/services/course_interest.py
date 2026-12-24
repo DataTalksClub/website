@@ -274,7 +274,11 @@ def submit(
         if send and address.confirmed_at is None:
             email_verification.note_requested(address, now)
         if send and not is_test_address(normalized):
-            transaction.on_commit(lambda: send_confirmation_mail(row, download, token))
+            # Recorded in this transaction, not from ``on_commit``: the raw
+            # token exists only here, so a callback lost after the commit left
+            # a row stamped "sent" with no mail and no way to send one inside
+            # the cooldown.  Now the stamp and the delivery commit together.
+            send_confirmation_mail(row, download, token)
     logger.info(
         "course_interest_submitted",
         extra={
@@ -295,8 +299,8 @@ def _request_row(
     # The row stays locked until submit() commits, so an overlapping submission
     # for the same address and course waits, then sees this one's
     # ``confirmation_sent_at`` and cooldown: one token, one email, no lost
-    # ``submissions`` increment.  Only the database is touched under the lock;
-    # the email goes out from ``on_commit`` after it is released.
+    # ``submissions`` increment.  Only the database is touched under the lock:
+    # the confirmation is a delivery row here and its job sends it after commit.
     key = {"normalized_email": normalized, "course_slug": download.course_slug}
     locked = CourseInterestSignup.objects.select_for_update()
     row = locked.filter(**key).first()

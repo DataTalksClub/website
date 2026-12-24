@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from community_base.events.models import Event, EventRegistration
+from community_base.mail.models import EmailDelivery, ServiceAnnouncement
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -331,18 +333,21 @@ class EventAdminAPITests(TestCase):
         )
         self.assertEqual(msg_dry.status_code, 200)
         self.assertEqual(msg_dry.json()["recipient_count"], 1)
-        self.assertEqual(msg_dry.json()["sent"], 0)
+        self.assertEqual(msg_dry.json()["queued"], 0)
+        self.assertFalse(EmailDelivery.objects.filter(purpose="service_announcement").exists())
 
-        with patch("events.admin_services.send_mail") as mock_send:
-            msg_live = self.client.post(
-                f"/api/v1/admin/events/{event_uuid}/message",
-                data=json.dumps({"subject": "Hi", "body": "Body", "dry_run": False}),
-                content_type="application/json",
-                headers=self.auth_headers,
-            )
-            self.assertEqual(msg_live.status_code, 200)
-            self.assertEqual(msg_live.json()["sent"], 1)
-            mock_send.assert_called_once()
+        msg_live = self.client.post(
+            f"/api/v1/admin/events/{event_uuid}/message",
+            data=json.dumps({"subject": "Hi", "body": "Body", "dry_run": False}),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(msg_live.status_code, 200)
+        self.assertEqual(msg_live.json()["queued"], 1)
+        # The message is a durable package delivery, not a console-backend mail.
+        delivery = EmailDelivery.objects.get(purpose="service_announcement")
+        self.assertEqual(delivery.recipient_email, "dev+test@dtcdev.click")
+        self.assertEqual(mail.outbox, [])
 
         # 8. Update reminders
         rem_resp = self.client.post(
@@ -903,30 +908,89 @@ class EventMessageRegisteredBeforeTests(TestCase):
         # before, attended and late-confirm: not the ones at or after the cutoff,
         # not the cancelled or unverified ones, not another event's.
         self.assertEqual(result["recipient_count"], 3)
-        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["queued"], 0)
+        self.assertIsNone(result["announcement_id"])
         self.assertNotIn("@", response.content.decode())
 
-    def test_send_uses_the_preview_selection_and_keeps_one_mail_per_recipient(self) -> None:
+    def test_send_queues_one_durable_delivery_per_previewed_recipient(self) -> None:
         cutoff = "2026-12-10T14:32:05Z"
         preview = self._message(dry_run=True, registered_before=cutoff).json()
 
-        with patch("events.admin_services.send_mail") as mock_send:
-            sent = self._message(dry_run=False, registered_before=cutoff)
+        sent = self._message(dry_run=False, registered_before=cutoff)
 
         self.assertEqual(sent.status_code, 200, sent.content)
-        self.assertEqual(mock_send.call_count, 3)
+        result = sent.json()
+        self.assertEqual(result["queued"], 3)
+        self.assertEqual(result["recipient_count"], preview["recipient_count"])
+        self.assertEqual(result["registered_before"], preview["registered_before"])
+        self.assertNotIn("@", sent.content.decode())
+        # One announcement the operator can follow in Studio, with one durable
+        # delivery per selected address and one job that submits the batch.
+        announcement = ServiceAnnouncement.objects.get(pk=result["announcement_id"])
+        self.assertEqual(announcement.subject, "New time")
+        self.assertEqual(announcement.scope_id, self.event_id)
+        self.assertEqual(announcement.author, self.operator)
+        self.assertIsNotNone(announcement.queued_at)
+        self.assertEqual(announcement.submission_job.handler, "cb_mail.send_service_announcement")
+        deliveries = EmailDelivery.objects.filter(purpose="service_announcement")
         self.assertEqual(
-            sorted(call.args[3][0] for call in mock_send.call_args_list),
+            sorted(deliveries.values_list("recipient_email", flat=True)),
             [
                 "attended@example.invalid",
                 "before@example.invalid",
                 "late-confirm@example.invalid",
             ],
         )
-        self.assertEqual({call.args[0] for call in mock_send.call_args_list}, {"New time"})
-        self.assertEqual(sent.json()["sent"], 3)
-        self.assertEqual(sent.json()["recipient_count"], preview["recipient_count"])
-        self.assertEqual(sent.json()["registered_before"], preview["registered_before"])
+        self.assertEqual(
+            {delivery.context_data["subject"] for delivery in deliveries}, {"New time"}
+        )
+        self.assertEqual(
+            {delivery.context_data["body"] for delivery in deliveries}, {"We moved the event."}
+        )
+        # Nothing goes through Django's mail backend, which production points
+        # at the console: that path told the operator "sent" and mailed nobody.
+        self.assertEqual(mail.outbox, [])
+
+    def test_send_is_recorded_in_the_audit_log_without_addresses(self) -> None:
+        sent = self._message(dry_run=False, audience="attended").json()
+
+        audit = AuditEvent.objects.get(
+            action="events.admin.messaged", outcome=AuditEvent.Outcome.SUCCEEDED
+        )
+        self.assertEqual(str(audit.target_id), self.event_id)
+        self.assertEqual(audit.actor_id, self.operator.pk)
+        self.assertEqual(audit.metadata["announcement_id"], sent["announcement_id"])
+        self.assertEqual(audit.metadata["recipient_count"], 1)
+        self.assertNotIn("@", json.dumps(audit.metadata))
+
+    def test_preview_writes_nothing(self) -> None:
+        self._message(dry_run=True)
+
+        self.assertFalse(ServiceAnnouncement.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertFalse(AuditEvent.objects.filter(action="events.admin.messaged").exists())
+
+    def test_an_empty_audience_queues_nothing(self) -> None:
+        response = self._message(dry_run=False, registered_before="2020-01-01T00:00:00Z")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["recipient_count"], 0)
+        self.assertEqual(response.json()["queued"], 0)
+        self.assertFalse(ServiceAnnouncement.objects.exists())
+
+    def test_all_active_never_reaches_an_unverified_address(self) -> None:
+        self._seat("no-show", EventRegistration.Status.NO_SHOW, self.cutoff - timedelta(days=4))
+
+        self._message(dry_run=False, audience="all_active")
+
+        recipients = set(
+            EmailDelivery.objects.filter(purpose="service_announcement").values_list(
+                "recipient_email", flat=True
+            )
+        )
+        self.assertIn("no-show@example.invalid", recipients)
+        self.assertNotIn("pending@example.invalid", recipients)
+        self.assertNotIn("cancelled@example.invalid", recipients)
 
     def test_missing_cutoff_keeps_the_whole_audience(self) -> None:
         response = self._message(dry_run=True, audience="confirmed")
@@ -945,7 +1009,8 @@ class EventMessageRegisteredBeforeTests(TestCase):
             dry_run=True, audience="attended", registered_before="2026-12-10T14:32:05Z"
         )
 
-        self.assertEqual(active.json()["recipient_count"], 4)
+        # before, attended and late-confirm; the unverified seat is never messaged.
+        self.assertEqual(active.json()["recipient_count"], 3)
         self.assertEqual(attended.json()["recipient_count"], 1)
 
     def test_studio_route_applies_the_same_cutoff(self) -> None:
@@ -970,7 +1035,7 @@ class EventMessageRegisteredBeforeTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["recipient_count"], 3)
         self.assertEqual(response.json()["registered_before"], "2026-12-10T14:32:05+00:00")
-        self.assertEqual(response.json()["sent"], 0)
+        self.assertEqual(response.json()["queued"], 0)
 
     def test_malformed_or_ambiguous_cutoff_is_refused_before_any_send(self) -> None:
         refused = [
@@ -990,17 +1055,17 @@ class EventMessageRegisteredBeforeTests(TestCase):
             ["2026-12-10T14:32:05Z"],
             20261210,
         ]
-        with patch("events.admin_services.send_mail") as mock_send:
-            for value in refused:
-                with self.subTest(value=value):
-                    response = self._message(dry_run=False, registered_before=value)
+        for value in refused:
+            with self.subTest(value=value):
+                response = self._message(dry_run=False, registered_before=value)
 
-                    self.assertEqual(response.status_code, 400, response.content)
-                    error = response.json()["error"]
-                    self.assertEqual(error["code"], "validation_error")
-                    self.assertIn("registered_before", error["message"])
-                    self.assertIn("explicit UTC offset", error["message"])
-            mock_send.assert_not_called()
+                self.assertEqual(response.status_code, 400, response.content)
+                error = response.json()["error"]
+                self.assertEqual(error["code"], "validation_error")
+                self.assertIn("registered_before", error["message"])
+                self.assertIn("explicit UTC offset", error["message"])
+        self.assertFalse(ServiceAnnouncement.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
         # The refused apply is still an audited management command.
         self.assertEqual(
             AuditEvent.objects.filter(

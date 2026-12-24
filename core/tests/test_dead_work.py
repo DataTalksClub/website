@@ -55,6 +55,42 @@ def dead_job(handler: str, at: datetime, *, error: str = "handler_error") -> Job
     return job
 
 
+def unsent_mail(
+    purpose: str,
+    at: datetime,
+    *,
+    state: str,
+    reason: str = "",
+    handler: str = "cb_mail.deliver",
+    job_status: str = "dead",
+    job_error: str = "",
+) -> EmailDelivery:
+    """A delivery in ``state`` whose job ended (or stands) in ``job_status`` at ``at``."""
+
+    job = JobIntent.objects.create(
+        handler=handler,
+        key_hash=uuid.uuid4().hex * 2,
+        payload={},
+        payload_hash="1" * 64,
+        status=job_status,
+        available_at=at,
+        last_error=job_error,
+    )
+    JobIntent.objects.filter(pk=job.pk).update(updated_at=at)
+    delivery = EmailDelivery.objects.create(
+        idempotency_key=f"{purpose}:{uuid.uuid4().hex}",
+        purpose=purpose,
+        template_key=purpose,
+        recipient_email="learner-private@example.com",
+        context_hash="0" * 64,
+        state=state,
+        reason_code=reason,
+        job=job,
+    )
+    EmailDelivery.objects.filter(pk=delivery.pk).update(updated_at=at)
+    return delivery
+
+
 class BuildReportTests(TestCase):
     def test_quiet_site_has_nothing_to_say(self):
         self.assertIsNone(build_report(NOW))
@@ -134,6 +170,111 @@ class BuildReportTests(TestCase):
         self.assertNotIn("cb_mail.deliver", body)
         self.assertNotIn("send_host_reminder", body)
         self.assertNotIn("course-registered", body)
+
+    def test_mail_left_unsent_by_a_dead_job_is_counted_with_the_state_it_was_left_in(self):
+        digest_time = NOW.replace(hour=7)
+        died = digest_time - timedelta(hours=2)
+        # A Relay acknowledgement timeout: the delivery is ambiguous, its job dead.
+        for _ in range(2):
+            unsent_mail(
+                "event-registration-confirmed",
+                died,
+                state="ambiguous",
+                reason="relay_timeout",
+                job_error="mail_delivery_ambiguous",
+            )
+        # A Relay outage that outlasted the retries.
+        unsent_mail(
+            "account-verify-email",
+            died,
+            state="retryable",
+            reason="relay_unavailable",
+            job_error="relay_mail_unavailable",
+        )
+        # A batch job that died before it submitted its members.
+        for _ in range(3):
+            unsent_mail(
+                "event-launch",
+                died,
+                state="pending",
+                handler="events.dtc_launch_mail_batch",
+                job_error="relay_mail_rejected",
+            )
+
+        report = build_report(digest_time)
+
+        assert report is not None
+        subject, body = render(report)
+        self.assertIn("6 email deliveries", subject)
+        self.assertIn("never sent because their job died first: 6", body)
+        self.assertIn(
+            "     2  mail  event-registration-confirmed  relay_timeout  [left ambiguous, job dead]",
+            body,
+        )
+        self.assertIn(
+            "     1  mail  account-verify-email  relay_unavailable  [left retryable, job dead]",
+            body,
+        )
+        self.assertIn(
+            "     3  mail  event-launch  relay_mail_rejected  [left pending, job dead]", body
+        )
+        self.assertNotIn("learner-private", subject + body)
+
+    def test_a_burst_of_ambiguous_mail_is_a_new_incident_within_the_hour(self):
+        for _ in range(3):
+            unsent_mail(
+                "course-registered",
+                NOW - timedelta(minutes=25),
+                state="ambiguous",
+                reason="relay_timeout",
+                job_error="mail_delivery_ambiguous",
+            )
+
+        report = build_report(NOW)
+
+        assert report is not None
+        self.assertFalse(report.digest)
+        self.assertIn("course-registered  relay_timeout  [left ambiguous", render(report)[1])
+
+    def test_mail_whose_job_is_still_alive_or_that_was_sent_later_is_not_reported(self):
+        digest_time = NOW.replace(hour=7)
+        died = digest_time - timedelta(hours=2)
+        # Still retrying: the job is not dead.
+        unsent_mail("course-registered", died, state="retryable", job_status="failed")
+        # Waiting for its first attempt.
+        unsent_mail("course-registered", died, state="pending", job_status="pending")
+        # Ambiguous at first, then Relay's callback reported the send.
+        unsent_mail("course-registered", died, state="provider_accepted")
+
+        self.assertIsNone(build_report(digest_time))
+
+    def test_a_failed_worker_step_is_reported_with_its_stored_error(self):
+        from core.worker_steps import record_step_failure
+
+        digest_time = NOW.replace(hour=7)
+        try:
+            raise LookupError("no handler named events.gone for learner-private@example.com")
+        except LookupError as error:
+            record_step_failure(
+                "schedule-dispatch",
+                error,
+                schedule="events.gone.every_minute",
+                now=digest_time - timedelta(hours=1),
+            )
+        JobIntent.objects.filter(handler="worker.schedule-dispatch").update(
+            updated_at=digest_time - timedelta(hours=1)
+        )
+
+        report = build_report(digest_time)
+
+        assert report is not None
+        subject, body = render(report)
+        self.assertIn("0 email deliveries, 1 jobs", subject)
+        self.assertIn("     1  job  worker.schedule-dispatch  LookupError", body)
+        self.assertIn(
+            "1 x events.gone.every_minute: no handler named events.gone for [address]", body
+        )
+        self.assertNotIn("learner-private", body)
 
     def test_old_stored_answers_are_pruned(self):
         old = RelayRequestFailure.objects.create(method="POST", path="/x", status=403)

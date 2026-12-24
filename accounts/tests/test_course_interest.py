@@ -255,6 +255,39 @@ class SubmitTests(CourseInterestBase):
         send.assert_not_called()
 
 
+class SubmitDurabilityTests(CourseInterestBase):
+    """The request row never says "sent" without a delivery behind it."""
+
+    def test_the_confirmation_is_recorded_in_the_request_transaction(self):
+        from community_base.mail.models import EmailDelivery
+
+        with self.captureOnCommitCallbacks(execute=False):
+            course_interest.submit(resolved(), email=READER, consent=True, admit=False)
+
+        # No on-commit callback has run: the delivery is already a row, so a
+        # process that dies after the commit cannot lose the only link.
+        row = CourseInterestSignup.objects.get()
+        self.assertIsNotNone(row.confirmation_sent_at)
+        delivery = EmailDelivery.objects.get(purpose=course_interest.CONFIRM_PURPOSE)
+        self.assertEqual(delivery.recipient_email, READER.lower())
+        self.assertEqual(delivery.job.handler, "cb_mail.deliver")
+
+    def test_a_confirmation_that_cannot_be_recorded_leaves_no_row_marked_sent(self):
+        with (
+            patch(SEND, side_effect=RuntimeError("mail app refused")),
+            self.assertRaises(RuntimeError),
+        ):
+            course_interest.submit(resolved(), email=READER, consent=True, admit=False)
+
+        self.assertFalse(CourseInterestSignup.objects.exists())
+
+        # The next submission is a first one: it is stamped and it is mailed.
+        with patch(SEND) as send:
+            course_interest.submit(resolved(), email=READER, consent=True, admit=False)
+        send.assert_called_once()
+        self.assertIsNotNone(CourseInterestSignup.objects.get().confirmation_sent_at)
+
+
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class ConfirmTests(CourseInterestBase):
     def setUp(self):

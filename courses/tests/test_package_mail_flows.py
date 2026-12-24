@@ -1,4 +1,5 @@
 from typing import Any
+from unittest.mock import patch
 
 from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
@@ -358,20 +359,37 @@ class EnrollmentConfirmationMailTest(TestCase):
         self.assertEqual(mail_jobs().count(), 0)
 
     @override_settings(**FLOW_SETTINGS)
-    def test_enrolling_records_a_confirmation_delivery_on_commit(self):
+    def test_enrolling_records_the_confirmation_with_the_enrollment(self):
         cohort = create_cohort()
         user = create_user("student@example.com")
 
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
             enrollment, created = enroll_learner(user, cohort)
-            self.assertEqual(EmailDelivery.objects.count(), 0)
 
         self.assertTrue(created)
         self.assertFalse([c for c in callbacks if c.__module__.startswith("slack_access")])
-        for callback in callbacks:
-            callback()
+        # No on-commit callback has run: the delivery and its job are rows in
+        # the enrollment's own transaction, not a single attempt after it.
         self.assert_confirmation_for(enrollment, user)
         self.assertEqual(mail_jobs().count(), 1)
+
+    @override_settings(**FLOW_SETTINGS)
+    def test_a_confirmation_that_cannot_be_recorded_does_not_block_the_enrollment(self):
+        cohort = create_cohort()
+        user = create_user("student@example.com")
+
+        with (
+            patch(
+                "courses.services.enrollment.send_enrollment_confirmation_mail",
+                side_effect=RuntimeError("mail app refused the address"),
+            ),
+            self.assertLogs("courses.services.enrollment", level="ERROR") as logs,
+        ):
+            enrollment, created = enroll_learner(user, cohort)
+
+        self.assertTrue(created)
+        self.assertTrue(Enrollment.objects.filter(pk=enrollment.pk).exists())
+        self.assertEqual(logs.records[0].__dict__["enrollment_id"], enrollment.pk)
 
     @override_settings(**FLOW_SETTINGS)
     def test_enrolling_again_returns_the_enrollment_without_mail(self):

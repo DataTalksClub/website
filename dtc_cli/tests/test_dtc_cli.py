@@ -196,7 +196,7 @@ SCOPED_PREVIEW = {
     "audience": "confirmed",
     "registered_before": CUTOFF_UTC,
     "recipient_count": 97,
-    "sent": 0,
+    "queued": 0,
 }
 
 
@@ -235,7 +235,7 @@ def test_events_message_without_a_cutoff_keeps_the_existing_requests() -> None:
 
 
 def test_events_message_checks_the_scoped_preview_before_it_sends() -> None:
-    receipt = {**SCOPED_PREVIEW, "dry_run": False, "sent": 97}
+    receipt = {**SCOPED_PREVIEW, "dry_run": False, "queued": 97}
     fake_client = MagicMock()
     fake_client.post.side_effect = [SCOPED_PREVIEW, receipt]
 
@@ -260,7 +260,7 @@ def test_events_message_refuses_a_reply_that_does_not_confirm_the_cutoff() -> No
         "dry_run": True,
         "audience": "confirmed",
         "recipient_count": 214,
-        "sent": 0,
+        "queued": 0,
     }
     other_instant = {**SCOPED_PREVIEW, "registered_before": "2026-12-09T14:32:05+00:00"}
 

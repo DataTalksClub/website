@@ -24,12 +24,15 @@ from functools import partial
 from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.registry import registered_schedules
 from django.conf import settings
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, transaction
 from django.utils import timezone
+
+from core.worker_steps import record_step_failure
 
 logger = logging.getLogger(__name__)
 
 CATCH_UP = timedelta(minutes=60)
+SCHEDULE_DISPATCH_STEP = "schedule-dispatch"
 _RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
 
 
@@ -113,11 +116,26 @@ def dispatch_due_schedules(
         if committed_fires is not None and committed_fires.get(definition.name) == fire:
             continue
         key = f"local-schedule:{definition.name}:{fire:%Y%m%dT%H%M}Z"
-        with transaction.atomic():
-            _intent, created = dispatch_after_commit(definition.handler, key, definition.payload)
-            if committed_fires is not None:
-                # The durable intent may still roll back with an enclosing transaction.
-                transaction.on_commit(partial(committed_fires.__setitem__, definition.name, fire))
+        try:
+            with transaction.atomic():
+                _intent, created = dispatch_after_commit(
+                    definition.handler, key, definition.payload
+                )
+                if committed_fires is not None:
+                    # The durable intent may still roll back with an enclosing transaction.
+                    transaction.on_commit(
+                        partial(committed_fires.__setitem__, definition.name, fire)
+                    )
+        except (OperationalError, InterfaceError):
+            # The database itself: every schedule after this one fails the
+            # same way, so the worker loop records it once.
+            raise
+        except Exception as error:
+            # One schedule that cannot be queued (an unregistered handler, a
+            # key conflict) must not stop the ones after it, and must not
+            # pass unseen: the failure is stored for the dead-work notice.
+            record_step_failure(SCHEDULE_DISPATCH_STEP, error, schedule=definition.name, now=now)
+            continue
         if created:
             queued += 1
             logger.info(

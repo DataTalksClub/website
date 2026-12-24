@@ -67,7 +67,12 @@ lock-heartbeat thread now also touches the worker heartbeat every 15 seconds
 for up to ten minutes. A sync hung past that still lets the file go stale.
 Before redeploying on this alert, read the worker logs for the gap between
 `found=` lines and the slow job's `cb_jobs_jobintent` row. A fresh heartbeat
-and an `ok` from contabo-a mean it was a long job, not a stall. The staging
+and an `ok` from contabo-a mean it was a long job, not a stall. A fresh
+heartbeat does not prove the schedules fire: the loop touches it before it
+queues the due schedule fires. A failure of that step, or of the launch
+recovery before it, is stored as a dead job under `worker.schedule-dispatch`
+or `worker.launch-recovery` and reported by the dead-work alert
+(`_docs/runbooks/dead-work-alert.md`). The staging
 worker has no public port or router, a 240 MiB memory
 ceiling and a 0.50 CPU limit. Both services use the external `coolify`
 network and the existing staging database.
