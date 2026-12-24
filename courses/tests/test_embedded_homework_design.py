@@ -42,6 +42,8 @@ def _render(mode: str) -> str:
             number=1,
             points=1,
             text="Why this topic?",
+            input_type="text",
+            input_step=None,
             options=[],
         ),
         SimpleNamespace(
@@ -51,6 +53,8 @@ def _render(mode: str) -> str:
             number=2,
             points=1,
             text="Which modality?",
+            input_type="text",
+            input_step=None,
             options=[SimpleNamespace(key="image", label="Image")],
         ),
     ]

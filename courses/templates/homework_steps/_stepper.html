@@ -80,12 +80,12 @@
             <textarea class="field-input form-control" id="homework-answer" name="answer" maxlength="10000" rows="8">{{ stepper.answer }}</textarea>
           {% else %}
             <label for="homework-answer">Your answer</label>
-            <input class="field-input form-control" id="homework-answer" name="answer" type="text"{% if stepper.question.key in stepper_integer_keys %} inputmode="numeric"{% elif stepper.question.key in stepper_float_keys %} inputmode="decimal"{% endif %} maxlength="10000" value="{{ stepper.answer }}">
+            <input class="field-input form-control" id="homework-answer" name="answer" type="{% if stepper.question.key in stepper_integer_keys or stepper.question.key in stepper_float_keys %}number{% else %}text{% endif %}"{% if stepper.question.key in stepper_integer_keys %} step="1" inputmode="numeric"{% elif stepper.question.key in stepper_float_keys %} step="any" inputmode="decimal"{% endif %} maxlength="10000" value="{{ stepper.answer }}">
           {% endif %}
         </fieldset>
         {% if stepper.question_result %}{% include "homework_steps/_question_result.html" with result=stepper.question_result %}{% endif %}
         {% if stepper.can_write %}
-          <p data-save-status role="status" aria-live="polite">{% if numeric_answer_rejected %}Answer not saved{% else %}{{ stepper.draft_status }}{% endif %}</p>
+          <p data-save-status role="status" aria-live="polite">{{ stepper.draft_status }}</p>
           {% include "homework_steps/_draft_status_help.html" %}
           <div class="homework-step-actions">
             {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=stepper.previous label="Save and back" variant="secondary" compact=True %}

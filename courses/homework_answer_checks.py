@@ -1,15 +1,15 @@
-from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
-from django.core.exceptions import ValidationError
-
 from courses.models.homework import (
     Answer,
     AnswerTypes,
     Question,
     QuestionTypes,
 )
+from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 
 
-def is_float_equal(value1: str, value2: str, tolerance: float = 0.01) -> bool:
+def is_float_equal(
+    value1: str, value2: str, tolerance: float = 0.01
+) -> bool:
     try:
         number1 = float(value1)
         number2 = float(value2)
@@ -26,36 +26,6 @@ def is_integer_equal(value1: str, value2: str) -> bool:
     except ValueError:
         return False
     return number1 == number2
-
-
-FREE_FORM_QUESTION_TYPES = (QuestionTypes.FREE_FORM.value, QuestionTypes.FREE_FORM_LONG.value)
-
-
-def numeric_answer_error(answer_type: str | None, value: str | None) -> str | None:
-    value = normalized_free_form_answer(value)
-    if not value:
-        return None  # Leaving an answer blank is allowed.
-    try:
-        if answer_type == AnswerTypes.FLOAT.value:
-            float(value)
-        elif answer_type == AnswerTypes.INTEGER.value:
-            int(value)
-    except ValueError:
-        if answer_type == AnswerTypes.INTEGER.value:
-            return "Enter just a whole number, for example 42, without words or units."
-        return "Enter just the number, for example 0.81, without words or units."
-    return None
-
-
-def validate_posted_numeric_answers(questions: list[Question], answers: dict[str, str]) -> None:
-    errors = []
-    for number, question in enumerate(questions, start=1):
-        if question.question_type in FREE_FORM_QUESTION_TYPES:
-            error = numeric_answer_error(question.answer_type, answers.get(f"answer_{question.pk}"))
-            if error:
-                errors.append(f"Question {number}. {error}")
-    if errors:
-        raise ValidationError(errors)
 
 
 def safe_split(value: str, delimiter: str = ","):
@@ -75,7 +45,9 @@ def safe_split_to_int(value: str, delimiter: str = ","):
     return values
 
 
-def is_multiple_choice_answer_correct(question: Question, answer: Answer) -> bool:
+def is_multiple_choice_answer_correct(
+    question: Question, answer: Answer
+) -> bool:
     user_answer = answer.answer_text
 
     if not user_answer:
@@ -86,7 +58,9 @@ def is_multiple_choice_answer_correct(question: Question, answer: Answer) -> boo
     return selected_option in correct_answer
 
 
-def is_checkbox_answer_correct(question: Question, answer: Answer) -> bool:
+def is_checkbox_answer_correct(
+    question: Question, answer: Answer
+) -> bool:
     user_answer = answer.answer_text
     selected_option_values = safe_split_to_int(user_answer)
     selected_options = set(selected_option_values)
@@ -134,7 +108,9 @@ FREE_FORM_ANSWER_CHECKS = {
 }
 
 
-def is_free_form_answer_correct(question: Question, answer: Answer) -> bool:
+def is_free_form_answer_correct(
+    question: Question, answer: Answer
+) -> bool:
     answer_check = FREE_FORM_ANSWER_CHECKS.get(question.answer_type)
     if answer_check is None:
         return False

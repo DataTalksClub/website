@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import lru_cache
 
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
@@ -33,11 +33,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.safestring import mark_safe
 
-from courses.homework_answer_checks import (
-    FREE_FORM_QUESTION_TYPES,
-    is_answer_correct,
-    numeric_answer_error,
-)
+from courses.homework_answer_checks import is_answer_correct
 from courses.homework_answer_resolution import report_unavailable_answer
 from courses.models.cohort import Enrollment
 from courses.models.homework import (
@@ -103,30 +99,11 @@ def _step_question(question):
             (option_key(question, index), label)
             for index, label in enumerate(question.get_possible_answers(), start=1)
         ),
-        question.answer_type if question.question_type in FREE_FORM_QUESTION_TYPES else None,
     )
 
 
-@dataclass(frozen=True)
-class TypedStepQuestion(StepQuestion):
-    answer_type: str | None = None
-
-
-def step_numeric_error(question: StepQuestion, answer: str | list[str]) -> str | None:
-    if isinstance(question, TypedStepQuestion) and isinstance(answer, str):
-        return numeric_answer_error(question.answer_type, answer)
-    return None
-
-
-def validate_step_answer(question: StepQuestion, answer: str | list[str]) -> None:
-    validate_answer(question, answer)
-    error = step_numeric_error(question, answer)
-    if error:
-        raise ValidationError(error)
-
-
 @lru_cache(maxsize=512)
-def _question_descriptor(key, prompt, kind, choices, answer_type):
+def _question_descriptor(key, prompt, kind, choices):
     """Only frozen public fields are shared. Any edit changes the cache key."""
     question_types = {
         QuestionTypes.MULTIPLE_CHOICE.value: "choice",
@@ -135,9 +112,7 @@ def _question_descriptor(key, prompt, kind, choices, answer_type):
         QuestionTypes.FREE_FORM_LONG.value: "long_text",
     }
     options = tuple(Option(value, label) for value, label in choices)
-    return TypedStepQuestion(
-        key=key, prompt=prompt, type=question_types[kind], options=options, answer_type=answer_type
-    )
+    return StepQuestion(key=key, prompt=prompt, type=question_types[kind], options=options)
 
 
 def _submitted_answer(question, answer):
@@ -417,17 +392,11 @@ def save_draft_form(
     answers = dict(draft.answers)
     fields = draft.final_fields
     revision = draft.revision
-    errors = []
     try:
-        for number, question in enumerate(assignment.questions, start=1):
+        for question in assignment.questions:
             if question.key not in posted_answers:
                 continue
-            answer = posted_answers[question.key]
-            error = step_numeric_error(question, answer)
-            if error:
-                errors.append(f"Question {number}. {error}")
-                continue
-            answers = draft_answers_with(answers, fields, question, answer)
+            answers = draft_answers_with(answers, fields, question, posted_answers[question.key])
             revision += 1
         if posted_fields is not None:
             for field in assignment.final_fields:
@@ -435,8 +404,6 @@ def save_draft_form(
             _bounded({"answers": answers, "final_fields": posted_fields})
             fields = posted_fields
             revision += 1
-        if errors:
-            raise ValidationError(errors)
     finally:
         if revision != draft.revision:
             saved_at = timezone.now()

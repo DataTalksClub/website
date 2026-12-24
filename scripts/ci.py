@@ -125,7 +125,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
     "courses/tests/test_embedded_homework_design.py",
-    "courses/tests/test_homework_numeric_validation.py",
     # `dtc courses registrations-total` (registration totals admin API).
     "courses/registration_totals_capabilities.py",
     "courses/services/registration_totals_admin.py",
