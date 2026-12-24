@@ -89,6 +89,7 @@
     var queue = Promise.resolve();
     var stopped = false;
     var acknowledged = new WeakMap();
+    var failedAnswers = new Set();
 
     function save(item) {
       var url = item.getAttribute("data-save-url");
@@ -96,7 +97,6 @@
         return;
       }
       var answer = answerOf(item);
-      markAnswered(root, item, answer);
       setItemStatus(item, "Unsaved changes");
       queue = queue.then(function () {
         if (stopped) {
@@ -135,6 +135,7 @@
           .then(function (result) {
             if (result.status === 200 && result.data.saved) {
               revision = result.data.revision;
+              markAnswered(root, item, answer);
               if (typeof answer === "string") {
                 acknowledged.set(item, answer);
               }
@@ -143,16 +144,21 @@
                 field.value = String(revision);
               }
               setItemStatus(item, "Saved");
-              setStatus(root, "all answers saved");
+              failedAnswers.delete(item);
+              setStatus(root, failedAnswers.size ? "some answers could not be saved" : "all answers saved");
             } else if (result.status === 409) {
               stopped = true;
               setItemStatus(item, "Not saved");
               setStatus(root, "your answers changed in another tab: reload the page to continue");
             } else {
+              failedAnswers.add(item);
+              setStatus(root, "some answers could not be saved");
               setItemStatus(item, (result.data && result.data.error) || "Not saved: try again");
             }
           })
           .catch(function () {
+            failedAnswers.add(item);
+            setStatus(root, "some answers could not be saved");
             setItemStatus(item, "Not saved: check your connection");
           });
       });

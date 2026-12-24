@@ -168,6 +168,8 @@ from courses.views.homework_steps import (
     question_key,
     question_result,
     save_draft_form,
+    step_numeric_error,
+    validate_step_answer,
 )
 
 #: Modes in which the reader's inputs are live and autosave.
@@ -2914,8 +2916,14 @@ def _validate_submission_draft(assignment: Assignment, draft: HomeworkDraft) -> 
     questions = {question.key: question for question in assignment.questions}
     if set(draft.answers) - questions.keys():
         raise ValidationError("An answer no longer belongs to this homework.")
-    for key, answer in draft.answers.items():
-        validate_answer(questions[key], answer)
+    for number, question in enumerate(assignment.questions, start=1):
+        if question.key not in draft.answers:
+            continue
+        answer = draft.answers[question.key]
+        validate_answer(question, answer)
+        error = step_numeric_error(question, answer)
+        if error:
+            raise ValidationError(f"Question {number}. {error}")
     fields = {field.key: field for field in assignment.final_fields}
     if set(draft.final_fields) - fields.keys():
         raise ValidationError("A field no longer belongs to this homework.")
@@ -3995,7 +4003,7 @@ def _pg_try_single_statement_autosave(
         else request.POST.get("answer", "")
     )
     try:
-        validate_answer(candidate_question, answer)
+        validate_step_answer(candidate_question, answer)
     except ValidationError:
         return None
 
@@ -4563,11 +4571,12 @@ def _save_embedded_answer_impl(
             user_state.draft
         )
 
+    try:
+        validate_step_answer(question, answer)
+    except ValidationError as error:
+        return JsonResponse({"error": " ".join(error.messages)}, status=400)
+
     if revision > 0 and _is_postgresql():
-        try:
-            validate_answer(question, answer)
-        except ValidationError as error:
-            return JsonResponse({"error": " ".join(error.messages)}, status=400)
         draft = _existing_draft(user, assignment.key)
         # Revisions only increase for a given draft token. Even a lagging
         # reader that has already seen a higher revision proves this save
@@ -4626,7 +4635,6 @@ def _save_embedded_answer_impl(
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     try:
         if draft.revision != revision:
-            validate_answer(question, answer)
             raise DraftConflict
         draft = save_answer(
             request.user,

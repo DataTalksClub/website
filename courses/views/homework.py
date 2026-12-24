@@ -1,7 +1,8 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from community_base.coursework.deadlines import effective_deadline
-from community_base.homework_steps.services import clear_draft
+from community_base.homework_steps.services import clear_draft, get_or_seed_draft, matches
+from community_base.homework_steps.views import _render as render_homework_step
 from community_base.homework_steps.views import handle_stepper
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -11,6 +12,7 @@ from django.utils import timezone
 
 from core import db_router
 from course_management.observability import record_event
+from courses.homework_answer_checks import validate_posted_numeric_answers
 from courses.models.cohort import Cohort, DeliveryMode, Enrollment
 from courses.models.homework import (
     Answer,
@@ -61,6 +63,7 @@ from courses.views.homework_steps import (
     assignment_key,
     build_assignment,
     homework_step_url,
+    step_numeric_error,
 )
 from courses.views.homework_submission import (
     HomeworkPostData,
@@ -84,6 +87,52 @@ class HomeworkRequestData:
     #: when ``LearnerState`` missed in ``batch_homework_default_reads``.
     viewer_state: CohortHomeworkViewerState | None = None
     canonical_url: str = ""
+
+
+def _reject_invalid_step_number(request, assignment, adapter, route_step, url_builder):
+    step = request.POST.get("homework_step", route_step or "intro")
+    if route_step and route_step != step:
+        return None
+    if request.POST.get("assignment_key", assignment.key) != assignment.key:
+        return None
+    if request.POST.get("intent", "save") not in {"save", "submit"}:
+        return None
+    question = next((item for item in assignment.questions if item.key == step), None)
+    if question is None:
+        return None
+    answer = request.POST.get("answer", "")
+    error = step_numeric_error(question, answer)
+    if not error:
+        return None
+    eligibility = adapter.eligibility(request, assignment)
+    try:
+        revision = int(request.POST.get("revision", ""))
+        if revision < 0:
+            return None
+    except ValueError:
+        return None
+    draft = get_or_seed_draft(request.user, assignment, fresh=True)
+    if not eligibility.write:
+        error, status = eligibility.reason or "This homework is closed.", 403
+    elif not matches(draft, revision, request.POST.get("draft_token", "")):
+        error, status = "This form is no longer current. Reload before saving again.", 409
+    else:
+        status = 400
+    return render_homework_step(
+        request,
+        replace(assignment, context={**assignment.context, "numeric_answer_rejected": True}),
+        action=request.path,
+        query_params={},
+        step_param="homework_step",
+        template_name="homework/steps.html",
+        step=step,
+        draft=draft,
+        eligibility=eligibility,
+        error=error,
+        status=status,
+        typed_answer=answer,
+        step_url_builder=url_builder,
+    )
 
 
 DISPATCHED_MODULE_HOMEWORK_VIEW = "courses.views.module_homework.module_homework_view"
@@ -313,6 +362,7 @@ def _authenticated_homework_post_postgresql(data: HomeworkRequestData):
                 inputs.used_links,
             )
             answers_dict = homework_answers_from_post(data.request)
+            validate_posted_numeric_answers(data.questions, answers_dict)
             answers = [
                 Answer(
                     submission=submission,
@@ -740,6 +790,15 @@ def _homework_view_impl(
             request=request, course=course, homework=homework, questions=questions
         )
         adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
+
+        def step_url(step):
+            return homework_step_url(course, homework, step)
+
+        invalid_number = _reject_invalid_step_number(
+            request, assignment, adapter, homework_step, step_url
+        )
+        if invalid_number is not None:
+            return invalid_number
         return handle_stepper(
             request,
             assignment,
@@ -748,7 +807,7 @@ def _homework_view_impl(
             template_name="homework/steps.html",
             step_param="homework_step",
             route_step=homework_step,
-            step_url_builder=lambda step: homework_step_url(course, homework, step),
+            step_url_builder=step_url,
         )
     return authenticated_homework_response(
         HomeworkRequestData(

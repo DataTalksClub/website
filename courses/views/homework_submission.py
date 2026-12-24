@@ -11,6 +11,7 @@ from django.shortcuts import redirect
 from django.utils import timezone
 
 from course_management.observability import record_event
+from courses.homework_answer_checks import validate_posted_numeric_answers
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.homework import (
     Answer,
@@ -157,6 +158,7 @@ def homework_submission_success_response(request, course, homework):
 def save_homework_submission_data(data):
     user = data.request.user
     answers_dict = homework_answers_from_post(data.request)
+    validate_posted_numeric_answers(data.questions, answers_dict)
     submission = homework_submission_for_user(
         user,
         data.course,

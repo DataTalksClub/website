@@ -81,6 +81,7 @@ from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_va
 from core.ttl_cache import TieredTTLCache
 from course_management.mail_payloads import normalized_user_email
 from course_management.package_mail import mail_idempotency_key
+from courses.homework_answer_checks import FREE_FORM_QUESTION_TYPES
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -91,7 +92,6 @@ from courses.models import (
 from courses.models.cohort import CourseRegistration, Enrollment
 from courses.models.homework import (
     Answer,
-    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -115,7 +115,7 @@ from courses.views.homework_confirmation import (
     HOMEWORK_CONFIRMATION_HANDLER,
     HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
 )
-from courses.views.homework_steps import assignment_key, option_key, question_key
+from courses.views.homework_steps import TypedStepQuestion, assignment_key, option_key, question_key
 
 PUBLIC = "public"
 LIVE = "live"
@@ -165,16 +165,15 @@ class PublicQuestion:
     options: tuple[PublicOption, ...]
     points: int
     lesson_id: int | None
-    #: ``number`` / ``text`` for a short free-form answer's input.
-    input_type: str = "text"
-    input_step: str = ""
+    answer_type: str | None = None
 
     def step_question(self) -> StepQuestion:
-        return StepQuestion(
+        return TypedStepQuestion(
             key=self.key,
             prompt=self.text,
             type=self.kind,  # type: ignore[arg-type]
             options=tuple(Option(option.key, option.label) for option in self.options),
+            answer_type=self.answer_type,
         )
 
 
@@ -186,11 +185,6 @@ def serialize_public_question(question: Question, number: int) -> PublicQuestion
         PublicOption(key=option_key(question, index), label=label, index=index)
         for index, label in enumerate(labels, start=1)
     )
-    input_type, input_step = "text", ""
-    if question.answer_type == AnswerTypes.INTEGER.value:
-        input_type, input_step = "number", "1"
-    elif question.answer_type == AnswerTypes.FLOAT.value:
-        input_type, input_step = "number", "any"
     return PublicQuestion(
         pk=question.pk,
         key=question_key(question),
@@ -200,8 +194,9 @@ def serialize_public_question(question: Question, number: int) -> PublicQuestion
         options=options,
         points=question.scores_for_correct_answer,
         lesson_id=question.lesson_id,
-        input_type=input_type,
-        input_step=input_step,
+        answer_type=question.answer_type
+        if question.question_type in FREE_FORM_QUESTION_TYPES
+        else "",
     )
 
 
