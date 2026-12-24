@@ -8,6 +8,7 @@ predicate alone costing four. These tests pin the statement counts and the
 standby routing that moved the reads back off the primary.
 """
 
+from time import monotonic
 from typing import Any, ClassVar
 from unittest.mock import patch
 
@@ -20,6 +21,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.studio_test_support import authenticated_studio_client
+from core import runtime_config
 from core.db_router import _reads_replica_until_write
 from core.runtime_config import reset_runtime_settings_cache, runtime_setting_snapshot
 from courses.models.learner_profile import LearnerProfile
@@ -68,11 +70,12 @@ class SlackSpeedReviewTests(TestCase):
     def test_review_lists_five_applications_within_budget(self):
         for index in range(5):
             Application.objects.create(user=_person(f"listed{index}"))
-        self._review_queries()  # Warms per-process caches, like production workers.
-        client = authenticated_studio_client(self.reviewer)
-        # Studio reuses the authorization read in the sidebar and throttles session touches.
-        with self.assertNumQueries(7):
-            response = client.get(reverse("studio:slack-review"))
+        with patch.object(runtime_config, "_monotonic", return_value=monotonic()):
+            self._review_queries()  # Warms per-process caches, like production workers.
+            client = authenticated_studio_client(self.reviewer)
+            # Studio reuses the authorization read in the sidebar and throttles session touches.
+            with self.assertNumQueries(7):
+                response = client.get(reverse("studio:slack-review"))
         self.assertEqual(response.status_code, 200)
 
     def test_review_reuses_preloaded_profiles_and_confirmed_memberships(self):
@@ -121,11 +124,13 @@ class SlackSpeedReviewTests(TestCase):
 
     def test_review_query_count_is_flat_in_queue_size(self):
         Application.objects.create(user=_person("flat0"))
-        self._review_queries()  # Warms per-process caches, like production workers.
-        first = len(self._review_queries())
-        for index in range(1, 4):
-            Application.objects.create(user=_person(f"flat{index}"))
-        second = len(self._review_queries())
+        # Compare equally warm requests even if fixture setup outlasts the settings stamp TTL.
+        with patch.object(runtime_config, "_monotonic", return_value=monotonic()):
+            self._review_queries()
+            first = len(self._review_queries())
+            for index in range(1, 4):
+                Application.objects.create(user=_person(f"flat{index}"))
+            second = len(self._review_queries())
         self.assertEqual(first, second)
 
     def test_review_context_reads_profiles_once(self):
