@@ -53,7 +53,7 @@ def test_start_script_is_executable() -> None:
 
 
 _BASE_ENV = {
-    "PGB_UPSTREAM_HOST": "10.100.0.2",
+    "PGB_UPSTREAM_HOST": "pg-primary-old",
     "PGB_UPSTREAM_PORT": "5432",
     "PGB_DB_NAME": "website",
     "PGB_DB_USER": "website_app",
@@ -109,7 +109,7 @@ def test_cutover_and_rollback_rewrites_never_touch_the_read_alias(tmp_path: Path
     result = _render(tmp_path, PGB_READ_HOST="pg-website", PGB_READ_PORT="5432")
     lines = result.stdout.split("[pgbouncer]")[0].splitlines()
 
-    cutover = [line for line in lines if "host=10.100.0.2 port=5432 dbname=website " in line]
+    cutover = [line for line in lines if "host=pg-primary-old port=5432 dbname=website " in line]
     rollback = [line for line in lines if "host=pg-website port=5432 dbname=website " in line]
     assert [line.split(" = ")[0] for line in cutover] == ["website", "website_session"]
     assert rollback == []
@@ -131,6 +131,32 @@ def test_incomplete_or_unsafe_read_settings_refuse_to_start(
 
     assert result.returncode == 64
     assert "PGB_READ_" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"PGB_UPSTREAM_HOST": "10.100.0.2"},
+        {"PGB_READ_HOST": "10.100.0.2", "PGB_READ_PORT": "5432"},
+    ],
+)
+def test_production_database_is_never_served_from_the_retired_primary(
+    tmp_path: Path, extra: dict[str, str]
+) -> None:
+    """15 Dec 2026: a recreate with this stale upstream wrote to the old database."""
+
+    result = _render(tmp_path, **extra)
+
+    assert result.returncode == 64
+    assert "retired website primary" in result.stderr
+    assert result.stdout == ""
+
+
+def test_staging_database_may_still_live_on_the_shared_instance(tmp_path: Path) -> None:
+    result = _render(tmp_path, PGB_DB_NAME="website_dev", PGB_UPSTREAM_HOST="10.100.0.2")
+
+    assert result.returncode == 0, result.stderr
+    assert "website_dev = host=10.100.0.2 port=5432 dbname=website_dev " in result.stdout
 
 
 class _FakeCoolify:

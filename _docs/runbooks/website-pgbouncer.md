@@ -1,5 +1,22 @@
 # PgBouncer in front of the website primary
 
+> **Status, 24 Dec 2026: production no longer uses this PgBouncer.** Since
+> 16 Dec the production web apps and the worker run on contabo-c and connect
+> straight to the primary, `pg-website:5432` on the same host
+> (`DATABASE_POOL_MODE` empty, `READ_DATABASE_URL` empty).
+> `website-pgbouncer-prod` is stopped; staging still runs
+> `website-pgbouncer-dev` on contabo-b. The `website` database left in
+> `pg-shared` on contabo-b (`10.100.0.2`) is retired and read-only. On
+> 15 Dec a host-side recreate of this PgBouncer picked up a stale on-disk
+> `.env` with `PGB_UPSTREAM_HOST=10.100.0.2` and production wrote to that
+> copy for seven minutes. Since then: `start.sh` refuses that address for
+> the `website` database, and the `website-db-target` check in
+> machine-management `monitors/README.md` pages when anything serving
+> production points elsewhere than the live primary. Before any recreate,
+> compare the service directory `.env` on the node with the Coolify env:
+> Coolify rewrites that file only on its own deploy. The sections below
+> describe the 8-16 Dec layout on contabo-a.
+
 Hub intake `2c77c9e3` (website), serving the database move of intake `78768c42`
 (machine-management `docs/website-db-colocation-2026-12-08.md`, option (a)).
 The website reaches its **primary** through PgBouncer on contabo-a in

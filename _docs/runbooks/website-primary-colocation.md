@@ -1,5 +1,13 @@
 # Move DTC primary next to the app (contabo-b → contabo-a), zero downtime
 
+> **Status, 24 Dec 2026: done and superseded.** The primary is `pg-website`
+> on contabo-c since 16 Dec; production connects to it directly. The
+> `website` database in `pg-shared` on contabo-b (`10.100.0.2`) is a retired,
+> read-only leftover: never repoint production to it. Every rollback step
+> below that names `10.100.0.2` is history. Current layout and the guard:
+> `website-pgbouncer.md` (status note) and machine-management
+> `deployments/website-db-move/RUNBOOK.md`, "Status".
+
 Hub intake `d105a3bf` (t4459u/t4460u, AC rev 2). Web on contabo-a reaches the
 primary over WireGuard; pages do dozens of small sequential queries, so the
 per-query RTT multiplies into page p95.

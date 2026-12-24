@@ -38,6 +38,18 @@ done
 case "$PGB_DB_NAME" in
   *[!a-z0-9_]*) echo "website-pgbouncer: PGB_DB_NAME must be [a-z0-9_]" >&2; exit 64 ;;
 esac
+# The website primary left pg-shared on contabo-b (WireGuard 10.100.0.2) in
+# December 2026.  On 2026-12-15 a recreate with that stale upstream sent
+# production writes to the retired copy for seven minutes, so the production
+# database is never served from that address again.
+if [ "$PGB_DB_NAME" = website ]; then
+  for target in "$PGB_UPSTREAM_HOST" "$(printenv PGB_READ_HOST || true)"; do
+    if [ "$target" = 10.100.0.2 ]; then
+      echo "website-pgbouncer: 10.100.0.2 is the retired website primary; refusing to serve it" >&2
+      exit 64
+    fi
+  done
+fi
 
 # The cutover scripts edit /tmp/pgb/pgbouncer.ini; PGB_CONF_DIR is for tests.
 conf=$(printenv PGB_CONF_DIR || echo /tmp/pgb)
