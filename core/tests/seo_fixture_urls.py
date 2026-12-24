@@ -10,7 +10,9 @@ from django.views.decorators.http import require_POST
 
 from core import cache_policy
 from core import views as core_views
+from core.page_routes import slashless_routes
 from core.preview import staff_preview_required
+from studio import urls as studio_urls
 
 _TEMPLATE_DIRECTORY = Path(__file__).parent / "templates"
 _ENGINE = Engine(
@@ -132,7 +134,7 @@ urlpatterns = [
     path("sitemap.xml", core_views.sitemap, name="development-sitemap"),
     path("health/live", core_views.liveness, name="health-live"),
     path("health/ready", core_views.readiness, name="health-ready"),
-    path("studio/", include("studio.urls")),
+    path("", include((slashless_routes("studio/", studio_urls.urlpatterns), "studio"))),
     path("api/v1/admin/", include("website.admin_api_urls")),
     path("accounts/", include("accounts.urls")),
     path("", include("courses.urls")),
