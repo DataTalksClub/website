@@ -132,6 +132,7 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_enrollment_mutation_safety",
     # 4. Homework & project submission core learner journeys
     "courses.tests.test_homework_steps",
+    "courses.tests.test_homework_numeric_validation",
     "courses.tests.test_homework_learner_state",
     "courses.tests.test_project_form_adapter",
     "courses.tests.test_scoring_async",
