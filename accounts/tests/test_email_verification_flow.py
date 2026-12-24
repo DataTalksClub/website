@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 from io import StringIO
+from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
@@ -38,11 +39,14 @@ class VerificationSentPageTests(TestCase):
         cache.clear()
 
     def test_password_signup_renders_verification_sent_with_countdown_and_links(self) -> None:
-        response = self.client.post(
-            "/accounts/signup/",
-            {"email": FRESH_EMAIL, "password1": PASSWORD, "password2": PASSWORD},
-            follow=True,
-        )
+        # Signup and the redirected page can sample opposite sides of a second boundary.
+        with patch("accounts.views.verification_sent.time") as clock:
+            clock.time.side_effect = [1_800_000_000.99, 1_800_000_001.01]
+            response = self.client.post(
+                "/accounts/signup/",
+                {"email": FRESH_EMAIL, "password1": PASSWORD, "password2": PASSWORD},
+                follow=True,
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "One last step")
@@ -52,7 +56,7 @@ class VerificationSentPageTests(TestCase):
         self.assertContains(response, EMAIL_VERIFICATION_DOCS_URL)
         self.assertContains(response, "Haven't received the email?")
         self.assertContains(response, 'id="resend-verification-btn"')
-        self.assertContains(response, 'data-wait-seconds="60"')
+        self.assertContains(response, f'data-wait-seconds="{RESEND_COOLDOWN_SECONDS - 1}"')
 
         delivery = EmailDelivery.objects.get(
             recipient_email=FRESH_EMAIL, purpose="account-verify-email"
