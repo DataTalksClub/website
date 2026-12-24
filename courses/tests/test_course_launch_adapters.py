@@ -70,15 +70,15 @@ class CourseLaunchAdapterTests(TestCase):
         )
 
     def test_studio_composer_renders_and_support_cannot_access(self):
-        response = self.studio.get("/studio/course-launch/")
+        response = self.studio.get("/studio/course-launch")
         self.assertContains(response, "Compose announcement")
         self.assertContains(response, "Launch a live cohort")
         self.assertIn("no-store", response.headers["Cache-Control"])
         support = make_studio_user(username="launch-support", roles=("support_operator",))
         self.assertEqual(
-            authenticated_studio_client(support).get("/studio/course-launch/").status_code, 403
+            authenticated_studio_client(support).get("/studio/course-launch").status_code, 403
         )
-        self.assertEqual(self.client.get("/studio/course-launch/").status_code, 302)
+        self.assertEqual(self.client.get("/studio/course-launch").status_code, 302)
 
     def test_template_save_publish_and_stale_revision_via_api(self):
         response = self.post(
@@ -127,7 +127,7 @@ class CourseLaunchAdapterTests(TestCase):
     def test_course_operator_requires_email_authority_for_dispatch(self):
         user = make_studio_user(username="launch-course-only", roles=("course_operator",))
         response = authenticated_studio_client(user).post(
-            "/studio/course-launch/dispatch/",
+            "/studio/course-launch/dispatch",
             {"action": "send", "id": str(uuid.uuid4()), "confirmed": "true"},
         )
         self.assertEqual(response.status_code, 403)
@@ -167,7 +167,7 @@ class CourseLaunchAdapterTests(TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertEqual(response.json()["error"]["code"], "invalid_idempotency_key")
             response = self.studio.post(
-                "/studio/course-launch/commands/",
+                "/studio/course-launch/commands",
                 {"action": "launch", "idempotency_key": key},
                 follow=True,
             )
@@ -188,7 +188,7 @@ class CourseLaunchAdapterTests(TestCase):
             body="Reviewed copy",
         )
         response = authenticated_studio_client(user).post(
-            "/studio/course-launch/dispatch/",
+            "/studio/course-launch/dispatch",
             {
                 "action": "test_send",
                 "id": str(row.pk),
@@ -205,7 +205,7 @@ class CourseLaunchAdapterTests(TestCase):
     def test_email_authority_alone_cannot_dispatch_course_messages(self):
         user = make_studio_user(username="launch-email-only", roles=("email_operator",))
         response = authenticated_studio_client(user).post(
-            "/studio/course-launch/dispatch/",
+            "/studio/course-launch/dispatch",
             {"action": "test_send", "id": str(uuid.uuid4()), "confirmed": "true"},
         )
         self.assertEqual(response.status_code, 403)

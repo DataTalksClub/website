@@ -239,7 +239,7 @@ class CertificateStudioTests(CertificateFixture):
         self.client.force_login(staff)
 
     def test_page_lists_cohort_with_date_and_preview_button(self):
-        response = self.client.get("/studio/certificates/")
+        response = self.client.get("/studio/certificates")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "17 November 2026")
         self.assertContains(response, "Preview certificate")
@@ -249,17 +249,17 @@ class CertificateStudioTests(CertificateFixture):
     def test_preview_button_returns_a_pdf(self):
         with patch.object(svc.requests, "post", return_value=_response()):
             response = self.client.post(
-                "/studio/certificates/ai-dev-tools-2026/preview/", {"name": "Rick Astley"}
+                "/studio/certificates/ai-dev-tools-2026/preview", {"name": "Rick Astley"}
             )
         self.assertEqual(response["Content-Type"], "application/pdf")
         self.assertTrue(response.content.startswith(b"%PDF"))
 
     def test_generate_without_confirmation_issues_nothing(self):
         with patch.object(svc.requests, "post") as post:
-            response = self.client.post("/studio/certificates/ai-dev-tools-2026/issue/", {})
+            response = self.client.post("/studio/certificates/ai-dev-tools-2026/issue", {})
         self.assertEqual(response.status_code, 302)
         post.assert_not_called()
 
     def test_non_staff_is_denied(self):
         self.client.logout()
-        self.assertNotEqual(self.client.get("/studio/certificates/").status_code, 200)
+        self.assertNotEqual(self.client.get("/studio/certificates").status_code, 200)

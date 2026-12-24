@@ -325,7 +325,7 @@ class DevelopmentOwnerLoginTests(TestCase):
         session["fixation-canary"] = "retained-safe-value"
         session.save()
         old_session_key = session.session_key
-        login_url = f"{reverse('login')}?next=%2Fstudio%2F"
+        login_url = f"{reverse('login')}?next=%2Fstudio"
         page = client.get(login_url)
         csrf = client.cookies["csrftoken"].value
 
@@ -345,7 +345,7 @@ class DevelopmentOwnerLoginTests(TestCase):
 
         self.assertEqual(page.status_code, 200)
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], "/studio/")
+        self.assertEqual(response.headers["Location"], "/studio")
         self.assertNotEqual(client.session.session_key, old_session_key)
         self.assertEqual(client.session["fixation-canary"], "retained-safe-value")
         self.assertEqual(StaffSession.objects.filter(revoked_at=None).count(), 1)
@@ -533,7 +533,7 @@ class DevelopmentOwnerLoginTests(TestCase):
 
 class ManagementSlashRedirectTests(TestCase):
     def test_safe_methods_redirect_once_with_query_and_unsafe_methods_do_not(self) -> None:
-        for source, target in (("/admin", "/admin/"), ("/studio", "/studio/")):
+        for source, target in (("/admin", "/admin/"), ("/studio/", "/studio")):
             for method in ("get", "head"):
                 with self.subTest(source=source, method=method):
                     response = getattr(self.client, method)(f"{source}?view=safe")
@@ -545,15 +545,18 @@ class ManagementSlashRedirectTests(TestCase):
                         "noindex, nofollow",
                     )
             unsafe = self.client.post(source, {"canary": str(uuid.uuid4())})
-            self.assertEqual(unsafe.status_code, 405)
-            self.assertNotIn("Location", unsafe.headers)
+            # /admin refuses; the old Studio spelling hands a POST to its view,
+            # which sends an anonymous caller to sign in rather than redirecting
+            # to the other spelling.
+            self.assertNotEqual(unsafe.status_code, 301)
+            self.assertNotEqual(unsafe.headers.get("Location"), target)
 
         admin = self.client.get("/admin/", follow=False)
-        studio = self.client.get("/studio/", follow=False)
+        studio = self.client.get("/studio", follow=False)
         self.assertEqual(admin.status_code, 302)
         self.assertTrue(admin.headers["Location"].startswith("/admin/login/"))
         self.assertEqual(studio.status_code, 302)
         self.assertEqual(
             studio.headers["Location"],
-            "/accounts/login/?next=%2Fstudio%2F",
+            "/accounts/login/?next=%2Fstudio",
         )

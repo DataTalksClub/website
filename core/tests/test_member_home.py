@@ -1817,18 +1817,18 @@ class HomeSessionAuthCacheTests(TestCase):
             self.client.force_login(staff)
             first = self.client.get(reverse("home"))
             self.assertEqual(first.status_code, 200)
-            self.assertIn("/studio/", first.content.decode())
+            self.assertIn("/studio", first.content.decode())
 
             with self.assertNumQueries(0):
                 second = self.client.get(reverse("home"))
             self.assertEqual(second.status_code, 200)
-            self.assertIn("/studio/", second.content.decode())
+            self.assertIn("/studio", second.content.decode())
 
             # Revoking Studio group membership bumps user_gen via m2m_changed.
             staff.groups.clear()
             after = self.client.get(reverse("home"))
             self.assertEqual(after.status_code, 200)
-            self.assertNotIn('href="/studio/"', after.content.decode())
+            self.assertNotIn('href="/studio"', after.content.decode())
 
     def test_dismissal_queryset_update_and_welcome_post_invalidate_cached_auth(self):
         with self._cache_settings("dismiss-welcome"):

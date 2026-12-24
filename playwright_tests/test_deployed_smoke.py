@@ -230,18 +230,18 @@ def test_deployed_public_and_studio_html_are_exact_and_read_only(
     expect(page.locator('link[rel="canonical"]')).to_have_count(0)
     expect(page.locator("body")).not_to_contain_text("Traceback")
 
-    initial = page.request.get(f"{origin}/studio/", max_redirects=0)
+    initial = page.request.get(f"{origin}/studio", max_redirects=0)
     assert initial.status in {301, 302, 303, 307, 308}
     assert initial.headers["x-robots-tag"] == ROBOTS_VALUE
     assert_private_no_store(initial.headers)
     location = urlparse(initial.headers["location"])
     assert location.path == "/accounts/login/"
-    assert location.query == "next=%2Fstudio%2F"
+    assert location.query == "next=%2Fstudio"
 
-    login = page.goto(f"{origin}/studio/", wait_until="networkidle")
+    login = page.goto(f"{origin}/studio", wait_until="networkidle")
     assert login is not None
     assert login.status == 200
-    assert page.url == f"{origin}/accounts/login/?next=%2Fstudio%2F"
+    assert page.url == f"{origin}/accounts/login/?next=%2Fstudio"
     assert login.headers["x-robots-tag"] == ROBOTS_VALUE
     assert_private_no_store(login.headers)
     # Exact match: the design system sign-in page also renders a second h2 heading

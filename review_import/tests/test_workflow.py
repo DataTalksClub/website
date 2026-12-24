@@ -1167,10 +1167,10 @@ with (
     admin_index = client.get('/studio/courses')
     if admin_index.status_code != 200:
         raise SystemExit(34)
-    if b'/studio/courses/cloudwatch/' not in admin_index.content:
+    if b'/studio/courses/cloudwatch' not in admin_index.content:
         raise SystemExit(35)
 
-    cloudwatch = client.get('/studio/courses/cloudwatch/')
+    cloudwatch = client.get('/studio/courses/cloudwatch')
     if cloudwatch.status_code != 200 or b'disabled' not in cloudwatch.content.lower():
         raise SystemExit(37)
     if client.get('/accounts/github/login/').status_code != 403:
@@ -1178,7 +1178,7 @@ with (
 
     legacy_checks = (
         ('/cadmin/?source=review', '/studio/courses?source=review'),
-        ('/cadmin/cloudwatch/?source=review', '/studio/courses/cloudwatch/?source=review'),
+        ('/cadmin/cloudwatch/?source=review', '/studio/courses/cloudwatch?source=review'),
     )
     for legacy, canonical in legacy_checks:
         response = client.get(legacy)

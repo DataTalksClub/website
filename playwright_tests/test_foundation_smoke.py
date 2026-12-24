@@ -583,7 +583,7 @@ def test_wiki_catalogue_page_two_is_usable_without_javascript(
 
 
 def test_anonymous_staff_member_reaches_safe_sign_in_flow(page: Page, live_server) -> None:
-    response = page.goto(f"{live_server.url}/studio/")
+    response = page.goto(f"{live_server.url}/studio")
     assert response is not None and response.status == 200
-    expect(page).to_have_url(f"{live_server.url}/accounts/login/?next=%2Fstudio%2F")
+    expect(page).to_have_url(f"{live_server.url}/accounts/login/?next=%2Fstudio")
     expect(page.get_by_role("heading", name="Sign In", exact=True)).to_be_visible()

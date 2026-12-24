@@ -45,7 +45,7 @@ class StudioSponsorTests(TestCase):
         created = self.client.post(self.url, self.create_payload())
         self.assert_private(created, 302)
         sponsor = Sponsor.objects.get()
-        self.assertEqual(created.headers["Location"], f"/studio/sponsors/{sponsor.id}/?saved=1")
+        self.assertEqual(created.headers["Location"], f"/studio/sponsors/{sponsor.id}?saved=1")
         detail = self.client.get(created.headers["Location"])
         self.assert_private(detail, 200)
         self.assertContains(detail, "acme")

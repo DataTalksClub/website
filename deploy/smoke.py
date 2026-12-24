@@ -318,19 +318,19 @@ def run_http_smoke(
     if courses_html.count(courses_canonical) != 1 or courses_html.count('rel="canonical"') != 1:
         raise ReleaseContractError("course discovery production canonical differs")
 
-    studio = _request(origin, "/studio/")
+    studio = _request(origin, "/studio")
     if studio.status not in {301, 302, 303, 307, 308}:
-        raise ReleaseContractError("/studio/ did not initially redirect")
-    _assert_noindex(studio, "/studio/")
-    _assert_private(studio, "/studio/")
+        raise ReleaseContractError("/studio did not initially redirect")
+    _assert_noindex(studio, "/studio")
+    _assert_private(studio, "/studio")
     location = studio.headers.get("location", "")
     parsed = urllib.parse.urlparse(location)
     if parsed.netloc and f"{parsed.scheme}://{parsed.netloc}" != origin:
-        raise ReleaseContractError("/studio/ redirected away from the deployment origin")
-    if parsed.path != "/accounts/login/" or parsed.query != "next=%2Fstudio%2F":
-        raise ReleaseContractError("/studio/ redirect target is not the exact sign-in route")
+        raise ReleaseContractError("/studio redirected away from the deployment origin")
+    if parsed.path != "/accounts/login/" or parsed.query != "next=%2Fstudio":
+        raise ReleaseContractError("/studio redirect target is not the exact sign-in route")
 
-    login = _request(origin, "/accounts/login/?next=%2Fstudio%2F")
+    login = _request(origin, "/accounts/login/?next=%2Fstudio")
     _assert_status(login, 200, "/accounts/login/")
     _assert_noindex(login, "/accounts/login/")
     _assert_private(login, "/accounts/login/")
@@ -438,7 +438,7 @@ def run_http_smoke(
                 "exact_canonical": True,
             },
             {
-                "path": "/studio/",
+                "path": "/studio",
                 "status": studio.status,
                 "noindex": True,
                 "private_no_store": True,

@@ -56,7 +56,7 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
         (re.compile(r"^/images/not-a-recorded-media-object\.png$"), 404),
     ),
     "test_event_page_studio_launch_browser_journey": (
-        (re.compile(r"^/studio/events/[\da-f-]{36}/launch/$"), 400),
+        (re.compile(r"^/studio/events/[\da-f-]{36}/launch$"), 400),
     ),
     # The homepage's article card names a post cover the offline media store
     # does not hold; the journey is about the podcast, not that image.
@@ -91,9 +91,9 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
         (re.compile(r"^/_accessibility/identity-conflict/$"), 409),
         (re.compile(r"^/__accessibility_missing__$"), 404),
         (re.compile(r"^/people(?:/|\.html)?$"), 404),
-        (re.compile(r"^/studio/$"), 403),
-        (re.compile(r"^/studio/audit/$"), 403),
-        (re.compile(r"^/studio/access/api-credentials/$"), 403),
+        (re.compile(r"^/studio$"), 403),
+        (re.compile(r"^/studio/audit$"), 403),
+        (re.compile(r"^/studio/access/api-credentials$"), 403),
         (re.compile(r"^/register/synthetic-[a-z0-9-]+/$"), 404),
     ),
     "test_reflow_zoom_spacing_reduced_motion_and_forced_colors": (
@@ -109,14 +109,14 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     ),
     # The draft preview redraws a deliberately incomplete check with 400.
     "test_staff_preview_checks_answers_in_the_browser_and_stores_nothing": (
-        (re.compile(r"^/studio/surveys/browser-draft/preview/$"), 400),
+        (re.compile(r"^/studio/surveys/browser-draft/preview$"), 400),
     ),
     "test_staff_preview_combobox_opens_when_typed_before_scripts_finish": (
-        (re.compile(r"^/studio/surveys/browser-draft-race/preview/$"), 400),
+        (re.compile(r"^/studio/surveys/browser-draft-race/preview$"), 400),
     ),
     # The partner-code form deliberately submits an off-site destination first.
     "test_operator_creates_and_disables_a_code_and_the_link_routes": (
-        (re.compile(r"^/studio/partners/$"), 400),
+        (re.compile(r"^/studio/partners$"), 400),
     ),
     "test_preview_token_and_response_matrix_are_safe": (
         (re.compile(r"^/private/preview/$"), 400),
@@ -145,7 +145,7 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_empty_optional_and_error_states_are_responsive": (
         (re.compile(r"^/events/not-a-real-event$"), 404),
     ),
-    "test_revocation_prevents_back_cache_and_reload": ((re.compile(r"^/studio/audit/$"), 403),),
+    "test_revocation_prevents_back_cache_and_reload": ((re.compile(r"^/studio/audit$"), 403),),
     "test_stale_browser_save_is_atomic_and_retryable": (
         (re.compile(r"^/studio/settings$"), 409),
         (re.compile(r"^/studio/navigation$"), 409),

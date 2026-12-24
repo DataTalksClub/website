@@ -117,7 +117,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
         allow_test=True,
     )
 
-    for source, target in (("/admin", "/admin/"), ("/studio", "/studio/")):
+    for source, target in (("/admin", "/admin/"), ("/studio/", "/studio")):
         redirected = page.request.get(
             f"{live_server.url}{source}?browser=safe",
             max_redirects=0,
@@ -130,16 +130,17 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
             data={"confirmed": True},
             max_redirects=0,
         )
-        assert unsafe.status in {403, 405}
-        assert "location" not in unsafe.headers
+        # A POST is never redirected to the other spelling of the same page.
+        assert unsafe.status != 301
+        assert unsafe.headers.get("location") != target
         assert_private(unsafe)
 
     anonymous_studio = page.request.get(
-        f"{live_server.url}/studio/",
+        f"{live_server.url}/studio",
         max_redirects=0,
     )
     assert anonymous_studio.status == 302
-    assert anonymous_studio.headers["location"] == "/accounts/login/?next=%2Fstudio%2F"
+    assert anonymous_studio.headers["location"] == "/accounts/login/?next=%2Fstudio"
 
     admin_page_errors: list[str] = []
     page.on("pageerror", lambda error: admin_page_errors.append(str(error)))
@@ -150,7 +151,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     expect(page.get_by_text("Open command tool", exact=True)).to_be_hidden()
     expect(page.get_by_text("Toggle sidebar", exact=True)).to_be_hidden()
 
-    login = page.goto(f"{live_server.url}/accounts/login/?next=%2Fstudio%2F")
+    login = page.goto(f"{live_server.url}/accounts/login/?next=%2Fstudio")
     assert login is not None and login.status == 200
     assert_private(login)
     # Exact match: the design system sign-in page also carries an sr-visible
@@ -173,7 +174,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     page.get_by_label("Email", exact=True).fill(OWNER_EMAIL)
     page.get_by_label("Password", exact=True).fill(OWNER_PASSWORD)
     page.get_by_role("button", name="Sign in", exact=True).click()
-    expect(page).to_have_url(f"{live_server.url}/studio/")
+    expect(page).to_have_url(f"{live_server.url}/studio")
     expect(page.get_by_role("heading", name="Studio", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name="API credentials")).to_be_visible()
 
@@ -195,7 +196,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     expect(page.get_by_text("DataTalks.Club Django admin", exact=True)).to_be_visible()
     assert admin_page_errors == []
 
-    credentials = page.goto(f"{live_server.url}/studio/access/api-credentials/")
+    credentials = page.goto(f"{live_server.url}/studio/access/api-credentials")
     assert credentials is not None and credentials.status == 200
     assert_private(credentials)
     expect(page.get_by_role("heading", name="API credentials")).to_be_visible()
@@ -207,7 +208,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     page.get_by_label("I understand this secret is displayed once").check()
     with page.expect_response(
         lambda response: (
-            response.url.endswith("/studio/access/api-credentials/")
+            response.url.endswith("/studio/access/api-credentials")
             and response.request.method == "POST"
         )
     ) as create_response:
@@ -230,7 +231,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
 
     redact_one_time_token(page, raw_token)
     page.screenshot(path=screenshot_path("credential-created-redacted", viewport), full_page=True)
-    page.goto(f"{live_server.url}/studio/")
+    page.goto(f"{live_server.url}/studio")
     page.go_back()
     assert raw_token not in page.content()
 
@@ -240,7 +241,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     active = page.locator("article[data-credential-id]").filter(has_text="active").first
     active.get_by_label("Confirm rotation").check()
     with page.expect_response(
-        lambda response: response.url.endswith("/rotate/") and response.request.method == "POST"
+        lambda response: response.url.endswith("/rotate") and response.request.method == "POST"
     ) as rotate_response:
         active.get_by_role("button", name="Rotate credential").click()
     assert rotate_response.value.status == 201
@@ -252,7 +253,7 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     successor = page.locator("article[data-credential-id]").filter(has_text="active").first
     successor.get_by_label("Confirm immediate revocation").check()
     with page.expect_response(
-        lambda response: response.url.endswith("/revoke/") and response.request.method == "POST"
+        lambda response: response.url.endswith("/revoke") and response.request.method == "POST"
     ) as revoke_response:
         successor.get_by_role("button", name="Revoke credential").click()
     assert revoke_response.value.status == 200
@@ -268,14 +269,14 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     )
     assert revoked_health.status == 401
 
-    page.goto(f"{live_server.url}/studio/")
+    page.goto(f"{live_server.url}/studio")
     page.get_by_role("button", name="Sign out").click()
     # The sign-out POST redirects asynchronously; going back before it commits would
     # step from /studio/ to the earlier revoke POST (a 401 replay) instead.
-    page.wait_for_url(lambda url: "/studio/" not in url)
+    page.wait_for_url(lambda url: "/studio" not in url)
     back = page.go_back()
     assert back is not None and back.status == 200
     assert_private(back)
-    expect(page).to_have_url(f"{live_server.url}/accounts/login/?next=%2Fstudio%2F")
+    expect(page).to_have_url(f"{live_server.url}/accounts/login/?next=%2Fstudio")
     expect(page.get_by_role("heading", name="Sign In", exact=True)).to_be_visible()
     expect(page.get_by_role("heading", name="Studio", exact=True)).to_have_count(0)

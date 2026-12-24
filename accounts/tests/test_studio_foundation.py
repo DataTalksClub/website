@@ -211,7 +211,7 @@ class StudioSessionRequestTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
             response.headers["Location"],
-            f"{reverse('login')}?next=%2Fstudio%2F",
+            f"{reverse('login')}?next=%2Fstudio",
         )
         self.assertNotContains(response, "do-not-reflect", status_code=302)
         self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")

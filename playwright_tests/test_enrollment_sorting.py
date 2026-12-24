@@ -58,7 +58,7 @@ def sort_course() -> Cohort:
 
 
 def enrollment_list_url(live_server, course: Cohort) -> str:
-    return f"{live_server.url}/studio/courses/{course.slug}/enrollments/"
+    return f"{live_server.url}/studio/courses/{course.slug}/enrollments"
 
 
 def goto_with_retry(page: Page, url: str) -> None:

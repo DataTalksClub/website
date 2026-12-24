@@ -2070,7 +2070,7 @@ def serialize_public_config(
     }
     if moderator:
         config["host_links"] = {
-            "studio": f"/studio/events/{event.id}/qna/",
+            "studio": f"/studio/events/{event.id}/qna",
             "api": f"{event_qna_path(event)}/api/questions/",
         }
     return config
@@ -2118,7 +2118,7 @@ def serialize_session(
                 "can_ask": session.state == EventQnaSession.State.OPEN,
                 "can_vote": session.state == EventQnaSession.State.OPEN,
                 "host_links": {
-                    "studio": f"/studio/events/{event.id}/qna/",
+                    "studio": f"/studio/events/{event.id}/qna",
                     "api": f"{event_qna_path(event)}/api/questions/",
                 },
             }

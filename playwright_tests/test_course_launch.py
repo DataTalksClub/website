@@ -22,7 +22,7 @@ def test_template_compose_preview_approve_schedule(page, live_server, width):
     if width == 390:
         height = 844
     page.set_viewport_size({"width": width, "height": height})
-    page.goto(live_server.url + "/studio/course-launch/")
+    page.goto(live_server.url + "/studio/course-launch")
     dismiss_analytics_banner(page)
     create_browser_course(page, width)
     course = Course.objects.get(slug=f"browser-course-{width}")

@@ -405,14 +405,14 @@ def accessibility_environment() -> AccessibilityEnvironment:
             expected_status=409,
         ),
         "admin-login": Surface("/admin/login/?next=/admin/"),
-        "studio-home": Surface("/studio/", actor="site-admin"),
-        "credentials": Surface("/studio/access/api-credentials/", actor="site-admin"),
+        "studio-home": Surface("/studio", actor="site-admin"),
+        "credentials": Surface("/studio/access/api-credentials", actor="site-admin"),
         "credential-copy": Surface(
             "/studio/_fixtures/credentials/",
             actor="credential",
         ),
-        "audit-list": Surface("/studio/audit/", actor="site-admin"),
-        "audit-detail": Surface(f"/studio/audit/{audit_id}/", actor="site-admin"),
+        "audit-list": Surface("/studio/audit", actor="site-admin"),
+        "audit-detail": Surface(f"/studio/audit/{audit_id}", actor="site-admin"),
         "registration": Surface(
             reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
         ),
@@ -1123,7 +1123,7 @@ def _account_scenario(recorder: ScenarioRecorder) -> set[str]:
             }
         ]
     )
-    loaded = recorder.page.goto(f"{recorder.live_server.url}/studio/")
+    loaded = recorder.page.goto(f"{recorder.live_server.url}/studio")
     assert loaded is not None and loaded.status == 200
     revoke_staff_session(session_id, user=staff_user)
     revoked = recorder.page.reload()
@@ -1137,7 +1137,7 @@ def _account_scenario(recorder: ScenarioRecorder) -> set[str]:
         recorder.live_server,
         recorder.environment.users["denied"],
     )
-    denied = recorder.page.goto(f"{recorder.live_server.url}/studio/audit/")
+    denied = recorder.page.goto(f"{recorder.live_server.url}/studio/audit")
     assert denied is not None and denied.status == 403
     assert "Studio access denied" in recorder.page.content()
     recorder.checked.add("account.safe-denial")
@@ -1212,8 +1212,8 @@ def _management_scenario(recorder: ScenarioRecorder) -> set[str]:
     recorder.scan_current("studio.credential-revoke")
 
     for state, path in (
-        ("studio.credential-denied", "/studio/access/api-credentials/"),
-        ("studio.audit-denied", "/studio/audit/"),
+        ("studio.credential-denied", "/studio/access/api-credentials"),
+        ("studio.audit-denied", "/studio/audit"),
     ):
         _cookie(
             recorder.page,

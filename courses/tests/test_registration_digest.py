@@ -187,7 +187,7 @@ class RegistrationDigestTests(RegistrationCampaignBase):
         self.assertEqual(media["pending_review_label"], "2 applications")
         self.assertEqual(
             media["review_url"],
-            "https://courses.example.com/studio/courses/registrations/media-agents/?status=pending",
+            "https://courses.example.com/studio/courses/registrations/media-agents?status=pending",
         )
         # Counts only: no registrant personal data in the operator mail.
         self.assertNotIn("@example.com", str(context))
@@ -411,7 +411,7 @@ class RegistrationDigestTests(RegistrationCampaignBase):
         self.assertEqual(rendered.body_html.count("LLM Zoomcamp"), 1)
         self.assertIn("2 new (1 confirmed, 1 unconfirmed)", rendered.body_html)
         self.assertEqual(rendered.body_html.count("Review applications"), 1)
-        self.assertIn("registrations/media-agents/?status=pending", rendered.html)
+        self.assertIn("registrations/media-agents?status=pending", rendered.html)
         plain = render_delivery(unnamed, unnamed.context_data).body_html
         self.assertIn("<p>Hi,</p>", plain)
         self.assertNotIn("Hi ,", plain)

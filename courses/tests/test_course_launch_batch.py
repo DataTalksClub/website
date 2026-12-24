@@ -819,7 +819,7 @@ class BatchPermissionTests(TestCase):
     def studio_post(self, username, roles, payload):
         user = make_studio_user(username=username, roles=roles)
         return authenticated_studio_client(user).post(
-            "/studio/course-launch/dispatch/", payload, follow=True
+            "/studio/course-launch/dispatch", payload, follow=True
         )
 
     def test_course_only_and_email_only_principals_are_denied(self):
@@ -890,7 +890,7 @@ class BatchStudioPositiveTests(LaunchFixture, TestCase):
         user = make_studio_user(username="batch-operator", roles=("site_admin",))
         studio = authenticated_studio_client(user)
         preview = studio.get(
-            "/studio/course-launch/",
+            "/studio/course-launch",
             {"resource": "batch_preview", "cohort_id": str(self.cohort.pk)},
         )
         self.assertEqual(preview.status_code, 200, preview.content[:500])
@@ -900,7 +900,7 @@ class BatchStudioPositiveTests(LaunchFixture, TestCase):
 
         built = build_preview(self.cohort)
         response = studio.post(
-            "/studio/course-launch/dispatch/",
+            "/studio/course-launch/dispatch",
             {
                 "action": "launch_and_schedule",
                 "cohort_id": str(self.cohort.pk),

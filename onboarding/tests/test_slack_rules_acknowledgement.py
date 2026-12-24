@@ -35,7 +35,7 @@ class SlackRulesAcknowledgementTests(TestCase):
     def test_form_shows_three_required_boxes_linking_the_existing_docs(self):
         response = self.client.get(VOUCH_PAGE)
         for path in RULES_DOCUMENT_PATHS:
-            self.assertContains(response, f'href="/docs/{path}"')
+            self.assertContains(response, f'href="/docs/{path.rstrip("/")}"')
         for name in RULES_FIELD_NAMES:
             self.assertContains(response, f'name="{name}"')
         self.assertContains(response, "community guidelines")

@@ -511,13 +511,13 @@ class CompatibilityCourseOperationsScopeTests(TestCase):
             permissions=(self.studio_access,),
         )
         client = authenticated_studio_client(admin_user)
-        get_response = client.get("/studio/access/api-credentials/")
+        get_response = client.get("/studio/access/api-credentials")
         self.assertEqual(get_response.status_code, 200)
         self.assertContains(get_response, COMPATIBILITY_COURSE_OPERATIONS_SCOPE)
 
         expires_at = (timezone.now() + timedelta(days=30)).isoformat()
         post_response = client.post(
-            "/studio/access/api-credentials/",
+            "/studio/access/api-credentials",
             {
                 "name": "Studio Course Ops",
                 "target_principal_id": str(target.id),

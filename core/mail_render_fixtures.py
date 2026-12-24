@@ -34,7 +34,7 @@ CONTEXT_OVERRIDES: dict[str, Any] = {
             "new_label": "2 new applications",
             "pending_label": "5 applications",
             "unconfirmed_label": "1 applicant has not confirmed their email yet",
-            "review_url": "https://datatalks.club/studio/courses/registrations/example/?status=pending",
+            "review_url": "https://datatalks.club/studio/courses/registrations/example?status=pending",
         },
     ],
 }

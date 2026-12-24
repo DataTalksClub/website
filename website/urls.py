@@ -1,3 +1,6 @@
+from community_base.content_sync import studio_urls as content_sync_studio_urls
+from community_base.mail import studio_urls as mail_studio_urls
+from community_base.studio import urls as package_studio_urls
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
@@ -24,7 +27,7 @@ from core import tools_views as parquet_tools_views
 from core import views as core_views
 from core.jobs_ingress import run_job
 from core.mail_canary import mail_canary_health
-from core.page_routes import page_routes
+from core.page_routes import page_routes, slashless_routes
 from courses import urls as course_urls
 from courses.mcp_catalog import mcp_catalog
 from courses.views import certificate_page as certificate_page_views
@@ -40,6 +43,7 @@ from events import series_registration_views
 from onboarding import views as onboarding_views
 from slack_access import join_views as slack_join_views
 from studio import mail_views as studio_mail_views
+from studio import urls as studio_urls
 from studio_courses import urls as studio_course_urls
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
@@ -365,26 +369,27 @@ urlpatterns = [
     path("health/live", core_views.liveness, name="health-live"),
     path("health/ready", core_views.readiness, name="health-ready"),
     path("health/mail-canary", mail_canary_health, name="health-mail-canary"),
-    path("studio", core_views.management_slash_redirect, name="studio-slash-redirect"),
+    # The Studio family answers at slashless paths; each slashed spelling is a
+    # one-hop redirect (core.page_routes.slashless_routes).
     # Package studio mail routes (D1.2a) mount before the site
     # studio shell so their exact paths are owned by the package delivery and
     # catalog views. The deliveries list (t4442u) resolves to the route-scoped
     # shadow in studio.mail_views first: identical behavior, but only the
     # template's columns are fetched. The package pattern stays mounted so the
     # URL name keeps reversing to the same path.
-    path(
-        "studio/mail/mail/",
+    *page_routes(
+        "studio/mail/mail",
         studio_mail_views.deliveries_list,
         name="community_base_mail_deliveries",
     ),
-    path("studio/mail/", include("community_base.mail.studio_urls")),
+    *slashless_routes("studio/mail/", mail_studio_urls.urlpatterns),
     # Package content sync studio routes (D2.2a) mount before the site
     # studio shell; the package owns the exact studio/content-sync/* paths.
-    path("studio/", include("community_base.content_sync.studio_urls")),
-    path("studio/", include("studio.urls")),
+    *slashless_routes("studio/", content_sync_studio_urls.urlpatterns),
+    path("", include((slashless_routes("studio/", studio_urls.urlpatterns), "studio"))),
     # D2.1b: package Studio search, impersonation and user views sit behind
     # the site home route so templates/studio/base.html still owns "".
-    path("studio/", include("community_base.studio.urls")),
+    *slashless_routes("studio/", package_studio_urls.urlpatterns),
     studio_course_urls.canonical_root_pattern("studio/courses"),
     # The exact copied CMP shell still emits this route name for its staff menu.  Keep the
     # compatibility name pointed at Studio while the template provenance remains byte-for-byte.
@@ -394,7 +399,7 @@ urlpatterns = [
         name="cadmin_course_list",
     ),
     path("studio/courses/", studio_course_urls.course_list_slash_redirect),
-    path("studio/courses/", include(studio_course_urls.child_urlpatterns)),
+    path("studio/courses/", include(slashless_routes("", studio_course_urls.child_urlpatterns))),
     path("api/v1/admin/", include("website.admin_api_urls")),
     path("admin", core_views.management_slash_redirect, name="admin-slash-redirect"),
     *break_glass_admin_patterns,

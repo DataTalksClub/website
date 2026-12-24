@@ -177,12 +177,12 @@ def test_preview_token_and_response_matrix_are_safe(page: Page, live_server) -> 
     assert not any(canary in value for value in rejected.headers.values())
     assert "location" not in rejected.headers
 
-    studio = page.request.get(f"{live_server.url}/studio/", max_redirects=0)
+    studio = page.request.get(f"{live_server.url}/studio", max_redirects=0)
     assert studio.status == 302
     assert studio.headers["x-robots-tag"] == ROBOTS_VALUE
     assert_private(studio.headers)
-    assert studio.headers["location"] == "/accounts/login/?next=%2Fstudio%2F"
-    login = page.goto(f"{live_server.url}/studio/")
+    assert studio.headers["location"] == "/accounts/login/?next=%2Fstudio"
+    login = page.goto(f"{live_server.url}/studio")
     assert login is not None
     assert login.status == 200
     expect(page.get_by_role("heading", name="Sign In")).to_be_visible()

@@ -71,7 +71,7 @@ def test_capability_filtered_navigation_and_empty_state(
         roles=("content_operator",),
     )
     authenticated_cookie(page, live_server, content_operator)
-    content_home = page.goto(f"{live_server.url}/studio/")
+    content_home = page.goto(f"{live_server.url}/studio")
     assert content_home is not None
     assert content_home.status == 200
     assert_private_response(content_home)
@@ -87,7 +87,7 @@ def test_capability_filtered_navigation_and_empty_state(
         roles=("content_operator", "auditor"),
     )
     authenticated_cookie(page, live_server, auditor)
-    auditor_home = page.goto(f"{live_server.url}/studio/")
+    auditor_home = page.goto(f"{live_server.url}/studio")
     assert auditor_home is not None
     assert auditor_home.status == 200
     expect(page.get_by_role("link", name="Audit")).to_be_visible()
@@ -126,7 +126,7 @@ def test_audit_filter_detail_redaction_and_layout(
         metadata={"summary": "visible browser fixture", "note": "browser-seeded-canary-86"},
     )
 
-    audit = page.goto(f"{live_server.url}/studio/audit/")
+    audit = page.goto(f"{live_server.url}/studio/audit")
     assert audit is not None
     assert audit.status == 200
     assert_private_response(audit)
@@ -156,7 +156,7 @@ def test_audit_filter_detail_redaction_and_layout(
         "browser-seeded-canary-86",
     ):
         assert protected not in html
-    assert str(event.id) not in page.url or page.url.endswith(f"/{event.id}/")
+    assert str(event.id) not in page.url or page.url.endswith(f"/{event.id}")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     page.screenshot(path=screenshot_path("audit-detail", viewport), full_page=True)
 
@@ -181,7 +181,7 @@ def test_revocation_prevents_back_cache_and_reload(page: Page, live_server) -> N
         lambda response: response.url == timezone_url and response.request.method == "POST",
         timeout=60_000,
     ) as timezone_response_info:
-        loaded = page.goto(f"{live_server.url}/studio/audit/")
+        loaded = page.goto(f"{live_server.url}/studio/audit")
     assert loaded is not None and loaded.status == 200
     expect(page.get_by_role("heading", name="Audit events")).to_be_visible()
 

@@ -74,7 +74,7 @@ def test_scoped_operator_courses_and_launch_layout(page, live_server, width, hei
     )
 
     # 2. Studio Course Launch
-    page.goto(live_server.url + "/studio/course-launch/")
+    page.goto(live_server.url + "/studio/course-launch")
     expect(page.get_by_role("heading", name="Course announcements")).to_be_visible()
     expect(page.get_by_text("Create course with announcement templates")).to_have_count(0)
     expect(page.get_by_text("Announcement templates")).to_have_count(0)

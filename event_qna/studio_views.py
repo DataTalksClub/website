@@ -153,7 +153,7 @@ def event_qna_update(request: HttpRequest, event_id: uuid.UUID | int) -> HttpRes
                     request, event_id, room_scope, expected_session, expected_revision
                 ),
             )
-            return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
+            return HttpResponseRedirect(f"/studio/events/{event_id}/qna?saved=1")
         # Sparse settings: only the fields this form renders.  ``listed`` and
         # ``answered_placement`` are not on this form, so writing defaults for
         # them would silently reset values another operator set through the
@@ -184,7 +184,7 @@ def event_qna_update(request: HttpRequest, event_id: uuid.UUID | int) -> HttpRes
         )
     except (QnaError, RevisionConflict) as error:
         return _error_response(request, event_id, error)
-    return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
+    return HttpResponseRedirect(f"/studio/events/{event_id}/qna?saved=1")
 
 
 def _room_scope_result(
@@ -266,7 +266,7 @@ def event_qna_moderate(
         )
     except (QnaError, RevisionConflict) as error:
         return _error_response(request, event_id, error)
-    return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
+    return HttpResponseRedirect(f"/studio/events/{event_id}/qna?saved=1")
 
 
 def _retry_result(event_id: uuid.UUID | int, request: HttpRequest) -> dict[str, Any]:
@@ -292,7 +292,7 @@ def event_qna_retry(request: HttpRequest, event_id: uuid.UUID | int) -> HttpResp
         )
     except (QnaError, ValueError) as error:
         return HttpResponse(str(error), status=400)
-    return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?retried=1")
+    return HttpResponseRedirect(f"/studio/events/{event_id}/qna?retried=1")
 
 
 @capability_required("events.qna.cohost.create")
@@ -329,7 +329,7 @@ def event_qna_cohost(request: HttpRequest, event_id: uuid.UUID | int) -> HttpRes
     if result.replayed:
         # The grant was already created under this key; the passcode is never
         # shown twice, so the operator is sent back to the session page.
-        return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?already-granted=1")
+        return HttpResponseRedirect(f"/studio/events/{event_id}/qna?already-granted=1")
     # The passcode is intentionally displayed only in this one-time response;
     # it is never put in a redirect, URL, audit row, or log.
     return render(request, "studio/event_qna_cohost_created.html", {"invite": holder["invite"]})
@@ -362,4 +362,4 @@ def event_qna_cohost_revoke(
         )
     except QnaError as error:
         return HttpResponse(error.message, status=error.status)
-    return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
+    return HttpResponseRedirect(f"/studio/events/{event_id}/qna?saved=1")

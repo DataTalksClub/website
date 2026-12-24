@@ -133,7 +133,7 @@
       },
       {
         "nodes": ["app.studio", "shared.accounts", "shared.core", "surface.playwright", "surface.templates"],
-        "route": "/studio/",
+        "route": "/studio",
         "state": "studio-sign-in"
       },
       {

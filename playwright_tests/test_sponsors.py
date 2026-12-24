@@ -71,7 +71,7 @@ def test_operator_manages_sponsors_and_public_strip(
     )
     authenticated_cookie(page, live_server, admin)
 
-    response = page.goto(f"{live_server.url}/studio/sponsors/")
+    response = page.goto(f"{live_server.url}/studio/sponsors")
     assert response is not None and response.status == 200
     assert_private(response)
     expect(page.get_by_role("heading", name="Sponsors", exact=True)).to_be_visible()
@@ -105,7 +105,7 @@ def test_operator_manages_sponsors_and_public_strip(
     assert_no_horizontal_overflow(page)
     screenshot(page, "events-supported-by", suffix)
 
-    page.goto(f"{live_server.url}/studio/sponsors/")
+    page.goto(f"{live_server.url}/studio/sponsors")
     page.get_by_role("link", name=f"acme-{suffix}").click()
     page.get_by_label(f"Confirm archival of acme-{suffix}").check()
     page.get_by_role("button", name="Archive sponsor").click()

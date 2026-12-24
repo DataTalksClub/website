@@ -2765,7 +2765,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
             ),
             Response(
                 302,
-                private | {"location": "/accounts/login/?next=%2Fstudio%2F"},
+                private | {"location": "/accounts/login/?next=%2Fstudio"},
                 b"",
             ),
             Response(200, private, b"Sign In"),
@@ -3028,7 +3028,7 @@ class SmokeFailureTokenScreeningTests(SimpleTestCase):
                 + b'<link rel="canonical" href="https://datatalks.club/courses">'
                 + b'<link rel="stylesheet" href="/static/courses.fixture.css">',
             ),
-            Response(302, private | {"location": "/accounts/login/?next=%2Fstudio%2F"}, b""),
+            Response(302, private | {"location": "/accounts/login/?next=%2Fstudio"}, b""),
             Response(200, private, b"Sign In"),
             Response(200, noindex, identity),
             Response(

@@ -54,7 +54,7 @@ class StudioSessionRenewalTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertContains(response, "Your Studio session ended", status_code=403)
         self.assertContains(response, 'action="/auth/logout/"', status_code=403)
-        expected_next = login_url_for_path("/studio/").encode()
+        expected_next = login_url_for_path("/studio").encode()
         match = _NEXT_INPUT.search(response.content)
         assert match is not None
         self.assertEqual(match.group(1), expected_next)
@@ -103,15 +103,15 @@ class StudioSessionRenewalTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/accounts/login/?next=%2Fstudio%2F")
+        self.assertEqual(response["Location"], "/accounts/login/?next=%2Fstudio")
         self.assertNotIn("_auth_user_id", client.session)
         self.assertNotIn(SESSION_REFERENCE_KEY, client.session)
         # The normal sign-in flow: the login page the logout landed on, then a
         # real supported sign-in carrying the same ``next``.
-        login_page = client.get("/accounts/login/?next=%2Fstudio%2F")
+        login_page = client.get("/accounts/login/?next=%2Fstudio")
         self.assertEqual(login_page.status_code, 200)
         signed_in = client.post(
-            "/accounts/login/?next=%2Fstudio%2F",
+            "/accounts/login/?next=%2Fstudio",
             {
                 "login": OWNER_EMAIL,
                 "password": OWNER_PASSWORD,
@@ -119,7 +119,7 @@ class StudioSessionRenewalTests(TestCase):
             },
         )
         self.assertEqual(signed_in.status_code, 302)
-        self.assertEqual(signed_in["Location"], "/studio/")
+        self.assertEqual(signed_in["Location"], "/studio")
         fresh = StaffSession.objects.filter(revoked_at__isnull=True)
         self.assertEqual(fresh.count(), 1)
         self.assertNotEqual(str(fresh.get().id), old_session_id)
@@ -154,4 +154,4 @@ class StudioSessionRenewalTests(TestCase):
     def test_anonymous_visitor_is_still_sent_to_sign_in_normally(self) -> None:
         response = Client().get(reverse("studio:home"))
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], login_url_for_path("/studio/"))
+        self.assertEqual(response["Location"], login_url_for_path("/studio"))

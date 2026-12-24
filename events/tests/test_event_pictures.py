@@ -87,9 +87,9 @@ class EventPicturesTests(TestCase):
         )
         self.assertEqual(created.status_code, 201, created.content)
         self.event = created.json()["event"]
-        self.studio_page = f"/studio/events/identities/{self.event['id']}/"
-        self.studio_action = f"/studio/events/{self.event['id']}/pictures/"
-        self.studio_download = f"/studio/events/{self.event['id']}/pictures/download/"
+        self.studio_page = f"/studio/events/identities/{self.event['id']}"
+        self.studio_action = f"/studio/events/{self.event['id']}/pictures"
+        self.studio_download = f"/studio/events/{self.event['id']}/pictures/download"
         self.api_download = f"/api/v1/admin/events/{self.event['public_id']}/pictures/download"
 
     def _make_api_headers(self, *, username: str, role: str, scopes: list[str]) -> dict[str, str]:
@@ -193,12 +193,12 @@ class EventPicturesTests(TestCase):
 
     def test_the_studio_button_regenerates_and_returns_to_the_event(self) -> None:
         self.client.force_login(self.operator)
-        page = f"/studio/events/identities/{self.event['id']}/"
+        page = f"/studio/events/identities/{self.event['id']}"
         before = self.client.get(page).content.decode()
         self.assertIn("Generate picture", before)
-        self.assertIn(f'action="/studio/events/{self.event["id"]}/pictures/"', before)
+        self.assertIn(f'action="/studio/events/{self.event["id"]}/pictures"', before)
         with patch("content.speaker_pictures.render_png", return_value=RENDERED) as render:
-            response = self.client.post(f"/studio/events/{self.event['id']}/pictures/")
+            response = self.client.post(f"/studio/events/{self.event['id']}/pictures")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], f"{page}?picture=generated")
         self.assertEqual(render.call_count, 1)  # the card only

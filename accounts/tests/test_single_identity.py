@@ -673,12 +673,12 @@ class SharedAccountSurfaceTests(TestCase):
         )
         self.client.force_login(staff)
         without_capability = self.client.get("/")
-        self.assertNotContains(without_capability, 'href="/studio/"')
+        self.assertNotContains(without_capability, 'href="/studio"')
 
         roles = {group.name: group for group in synchronize_studio_roles()}
         staff.groups.add(roles["site_admin"])
         with_capability = self.client.get("/")
-        self.assertContains(with_capability, 'href="/studio/"')
+        self.assertContains(with_capability, 'href="/studio"')
 
     def test_explicit_reauthentication_has_safe_next_and_no_credential(self) -> None:
         first = self.client.get("/accounts/continue/?next=/courses/durable-identity/")

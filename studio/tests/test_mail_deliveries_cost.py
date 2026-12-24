@@ -62,7 +62,7 @@ class MailDeliveriesCostTests(TestCase):
         self.user = make_studio_user(username=f"{OWNER}-admin", roles=("site_admin",))
         self.client = authenticated_studio_client(self.user)
         self.path = reverse(PATH_NAME)
-        self.assertEqual(self.path, "/studio/mail/mail/")
+        self.assertEqual(self.path, "/studio/mail/mail")
         _seed()
 
     def _mail_sql(self, ctx: CaptureQueriesContext) -> list[str]:
@@ -79,7 +79,7 @@ class MailDeliveriesCostTests(TestCase):
         # keeps the package spelling so highlighting and reverse() are unchanged.
         self.assertEqual(match.view_name, PATH_NAME)
         self.assertEqual(match.url_name, PATH_NAME)
-        self.assertEqual(reverse(PATH_NAME), "/studio/mail/mail/")
+        self.assertEqual(reverse(PATH_NAME), "/studio/mail/mail")
 
     def test_authorized_get_is_cheap_and_narrow(self) -> None:
         warm = self.client.get(self.path)

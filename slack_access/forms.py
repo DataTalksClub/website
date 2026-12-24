@@ -249,7 +249,7 @@ def rules_acknowledgement_fields():
             label=format_html(
                 '{} <a href="{}" target="_blank" rel="noopener">{}</a>',
                 lead,
-                reverse("docs-page", args=[path]),
+                reverse("docs-page", args=[path.rstrip("/")]),
                 text,
             ),
             error_messages={"required": f"Confirm that you have read the {text}."},

@@ -82,7 +82,7 @@ def test_signup_events_page_has_one_primary_action_and_fits(
     page.context.add_cookies(
         [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
     )
-    page.goto(f"{live_server.url}/studio/courses/{cohort.slug}/signup-events/")
+    page.goto(f"{live_server.url}/studio/courses/{cohort.slug}/signup-events")
 
     expect(page.locator("h1")).to_have_text("Signup events")
     expect(page.locator("main .cta-primary")).to_have_count(1)

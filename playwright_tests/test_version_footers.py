@@ -96,7 +96,7 @@ def test_all_three_shells_show_only_the_readable_version(
         _capture(page, name, viewport_name)
 
     _authenticate(page, live_server, suffix=viewport_name)
-    response = page.goto(f"{live_server.url}/studio/")
+    response = page.goto(f"{live_server.url}/studio")
     assert response is not None
     assert response.status == 200
     footer = page.locator("footer")
