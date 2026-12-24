@@ -197,12 +197,25 @@ def can_operate_cohort(user: Any, cohort: Any) -> bool:
 
 
 def can_operate_campaign(user: Any, campaign: Any) -> bool:
-    """Whether ``user`` may operate ``campaign`` (via global role or its cohort's Course)."""
+    """Whether ``user`` may operate ``campaign`` (via global role or its Course).
+
+    The promoted cohort decides while there is one.  A stopped campaign belongs
+    to the family it last promoted; one stopped before that was recorded falls
+    back to the public family binding.
+    """
 
     allowed = allowed_course_ids_for_operator(user)
     if allowed is None:
         return True
-    current_course = getattr(campaign, "current_course", None)
-    if current_course is None:
+    if not allowed:
         return False
-    return can_operate_cohort(user, current_course)
+    current_course = getattr(campaign, "current_course", None)
+    if current_course is not None:
+        return can_operate_cohort(user, current_course)
+    if campaign.owning_course_id is not None:
+        return campaign.owning_course_id in allowed
+
+    from courses.services.registration_campaigns import campaign_family
+
+    family = campaign_family(campaign)
+    return family is not None and family.pk in allowed

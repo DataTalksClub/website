@@ -829,6 +829,19 @@ class RegistrationCampaign(models.Model):
         related_name="registration_campaigns",
         help_text="Course edition currently promoted by this form.",
     )
+    owning_course = models.ForeignKey(
+        "courses.Course",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="+",
+        help_text=(
+            "The course family of the last cohort this campaign promoted. "
+            "Recorded by save() and kept after registration stops, so the "
+            "family's operators keep access while no cohort is open."
+        ),
+    )
     is_active = models.BooleanField(default=True)
 
     registration_baseline_cohort = models.ForeignKey(
@@ -955,6 +968,10 @@ class RegistrationCampaign(models.Model):
                 )
             if previous_course_id != self.current_course_id:
                 newly_promoted = self.current_course
+        if newly_promoted is not None and newly_promoted.course_id is not None:
+            self.owning_course_id = newly_promoted.course_id
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "owning_course"}
         if newly_promoted is None or newly_promoted.finished:
             super().save(*args, **kwargs)
             return

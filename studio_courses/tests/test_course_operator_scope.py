@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from importlib import import_module
 from io import StringIO
+from types import SimpleNamespace
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -35,11 +39,12 @@ from courses.services.operator_scopes import (
     grant_course_operator_scope,
     revoke_course_operator_scope,
 )
+from courses.services.registration_campaigns import stop_registration
 from management_auth.device_login import is_device_login_admin
 from studio.auth import package_studio_authorizer
 
 
-class CourseOperatorScopeTestCase(TestCase):
+class CourseOperatorScopeFixture(TestCase):
     def setUp(self) -> None:
         self.sma_course = Course.objects.create(
             slug="sma-zoomcamp",
@@ -146,6 +151,8 @@ class CourseOperatorScopeTestCase(TestCase):
             is_staff=True,
         )
 
+
+class CourseOperatorScopeTestCase(CourseOperatorScopeFixture):
     def test_grant_and_management_command(self) -> None:
         self.assertTrue(self.scoped_user.is_staff)
         self.assertEqual(list(self.scoped_user.groups.values_list("name", flat=True)), [])
@@ -501,3 +508,114 @@ class CourseOperatorScopeTestCase(TestCase):
         ):
             with self.subTest(url=url):
                 self.assertEqual(no_grant_client.get(url).status_code, 403)
+
+
+class StoppedCampaignScopeTests(CourseOperatorScopeFixture):
+    """A campaign stays with its course's operators in every registration state."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.client = authenticated_studio_client(self.scoped_user)
+
+    def _urls(self, campaign: RegistrationCampaign) -> list[str]:
+        return [
+            reverse("studio_courses_campaign_edit", args=[campaign.slug]),
+            reverse("studio_courses_campaign_registrations", args=[campaign.slug]),
+        ]
+
+    def _assert_reachable(self, campaign: RegistrationCampaign, status: int) -> None:
+        for url in self._urls(campaign):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, status)
+
+    def _action(self, campaign: RegistrationCampaign, **data):
+        return self.client.post(self._urls(campaign)[0], data)
+
+    def test_own_campaign_survives_stop_edit_and_reopen(self) -> None:
+        # Neither the slug nor a registration URL names the family.
+        campaign = RegistrationCampaign.objects.create(
+            slug="stocks-spring", title="Stocks", current_course=self.sma_cohort
+        )
+        stopped = self._action(campaign, campaign_action="stop_registration")
+        self.assertEqual(stopped.status_code, 200)
+        campaign.refresh_from_db()
+        self.assertIsNone(campaign.current_course)
+        self.assertEqual(campaign.owning_course, self.sma_course)
+        self._assert_reachable(campaign, 200)
+
+        saved = self._action(campaign, title="Stocks renamed", slug="stocks-renamed")
+        self.assertEqual(saved.status_code, 302)
+        campaign.refresh_from_db()
+        self.assertEqual((campaign.slug, campaign.is_active), ("stocks-renamed", False))
+        self._assert_reachable(campaign, 200)
+
+        # Reopening for another course's cohort is still refused.
+        refused = self._action(
+            campaign, campaign_action="open_new_cohort", cohort=str(self.de_cohort.pk)
+        )
+        self.assertEqual(refused.status_code, 403)
+        opened = self._action(
+            campaign, campaign_action="open_new_cohort", cohort=str(self.sma_cohort.pk)
+        )
+        self.assertEqual(opened.status_code, 200)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.current_course, self.sma_cohort)
+
+    def test_other_course_stopped_campaign_stays_denied(self) -> None:
+        # A slug that names the operator's own family does not hand it over.
+        self.sma_campaign.delete()
+        hijack = RegistrationCampaign.objects.create(
+            slug=self.sma_course.slug, title="DE", current_course=self.de_cohort
+        )
+        for campaign in (self.de_campaign, hijack):
+            stop_registration(campaign, actor_ref="user:1")
+            self._assert_reachable(campaign, 403)
+            denied = self._action(
+                campaign, campaign_action="open_new_cohort", cohort=str(self.sma_cohort.pk)
+            )
+            self.assertEqual(denied.status_code, 403)
+            campaign.refresh_from_db()
+            self.assertIsNone(campaign.current_course)
+
+        global_client = authenticated_studio_client(self.global_operator)
+        for url in self._urls(self.de_campaign):
+            self.assertEqual(global_client.get(url).status_code, 200)
+
+    def test_campaign_stopped_before_ownership_was_recorded(self) -> None:
+        RegistrationCampaign.objects.update(current_course=None, owning_course=None)
+        self._assert_reachable(self.sma_campaign, 200)
+        self._assert_reachable(self.de_campaign, 403)
+
+        unowned = RegistrationCampaign.objects.create(slug="verification", title="No family")
+        self._assert_reachable(unowned, 403)
+
+    def test_campaign_outlives_its_deleted_cohort(self) -> None:
+        campaign = RegistrationCampaign.objects.create(
+            slug="stocks-old",
+            title="Stocks",
+            current_course=Cohort.objects.create(
+                course=self.sma_course, slug="sma-old", identifier="old", title="Old", year=2020
+            ),
+        )
+        Cohort.objects.filter(slug="sma-old").delete()
+        campaign.refresh_from_db()
+        self.assertIsNone(campaign.current_course)
+        self._assert_reachable(campaign, 200)
+
+    def test_open_campaign_follows_the_cohort_it_now_promotes(self) -> None:
+        self.sma_campaign.current_course = self.de_cohort
+        self.sma_campaign.save(update_fields=["current_course"])
+        self.sma_campaign.refresh_from_db()
+        self.assertEqual(self.sma_campaign.owning_course, self.de_course)
+        self._assert_reachable(self.sma_campaign, 403)
+
+    def test_backfill_records_only_promoted_families(self) -> None:
+        backfill = import_module("courses.migrations.0097_backfill_campaign_owning_course")
+        stopped = RegistrationCampaign.objects.create(slug="stopped", title="Stopped")
+        RegistrationCampaign.objects.update(owning_course=None)
+        backfill.record_owning_course(apps, SimpleNamespace(connection=connection))
+        owners = dict(RegistrationCampaign.objects.values_list("slug", "owning_course__slug"))
+        self.assertEqual(
+            owners,
+            {"sma-zoomcamp": "sma-zoomcamp", "de-zoomcamp": "de-zoomcamp", stopped.slug: None},
+        )

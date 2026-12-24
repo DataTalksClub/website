@@ -1022,6 +1022,8 @@ def _mapping() -> dict[
             "title": _COPIED,
             "edition_label": _COPIED,
             "current_course": "copied as current_cohort",
+            # Studio operator access for a stopped campaign is site authority.
+            "owning_course": _STAYS,
             "is_active": _COPIED,
             "registration_baseline_cohort": _COPIED,
             "registration_baseline_count": _COPIED,
