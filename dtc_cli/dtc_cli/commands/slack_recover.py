@@ -153,7 +153,8 @@ def preview(application_id: UUID | None, after: int, limit: int) -> None:
 
     Each eligible row carries its own scope_token; pass it to `apply`.
     `open_review_requests` lists applicants who pressed "Request manual addition"
-    after their invite was consumed and have not joined yet.
+    and still need an invitation. `invited_review_requests` lists those with a
+    pending Slack invitation.
     """
     params: dict[str, str | int] = {"after": after, "limit": limit}
     if application_id is not None:

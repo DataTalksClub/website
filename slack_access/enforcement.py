@@ -55,6 +55,7 @@ from .models import (
     RosterMember,
     Suspension,
 )
+from .review_requests import reconcile_pending_invitations
 from .roster import client_from_settings
 from .slack_api import SlackReadError
 
@@ -616,6 +617,7 @@ def run_sync(context: JobContext, payload: JobPayload) -> None:
         sync()
     finally:
         alert_overdue_bans()
+    reconcile_pending_invitations()
     alert_if_invites_not_joining()
 
 

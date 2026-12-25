@@ -272,6 +272,18 @@ class Decision(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     action = models.CharField(max_length=24)
     created_at = models.DateTimeField(auto_now_add=True)
+    # The latest Slack observation for a request_invite_review decision.
+    # A nonempty address means the provider reported a live pending invitation.
+    slack_invite_checked_at = models.DateTimeField(null=True, blank=True)
+    slack_invited_email = models.EmailField(blank=True, default="")
+    # An operator action reported at source by the Dapier direct-add workflow.
+    slack_added_email = models.EmailField(blank=True, default="")
+    slack_added_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        permissions = [
+            ("ingest_direct_additions", "Report completed Slack direct additions through Dapier"),
+        ]
 
     def __str__(self):
         return f"slack-decision:{self.pk}"

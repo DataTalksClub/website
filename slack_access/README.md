@@ -395,9 +395,10 @@ applicant-initiated, and both refuse an opened invite) can help.
 `slack_access/invite_recovery.py` lets an operator send one fresh invite to one
 such applicant.
 
-Every ten minutes the worker
+The worker
 (`invite_join_alert.alert_if_invites_not_joining`, run with the
-join-enforcement sync) counts open requests older than 24 hours; when there
+join-enforcement sync) checks unmarked requests for pending Slack invitations, then counts
+requests that still need an operator after 24 hours. When there
 are any it queues one ops alert per UTC day to the ops mailbox and
 `alexey@datatalks.club` with the count. In Studio, open
 **Slack applications** and choose **Preview invite recovery** on the applicant
@@ -413,9 +414,13 @@ eligibility checks and transactional email.
   `requested_at`, `invite_consumed_at`, current `exclusion` or null) list every
   open manual follow-up request (see above): approved, not joined, no present
   membership, and a `request_invite_review` Decision at or after the latest
-  `redirect_consumed_at`. A join or a recovery closes it. This is the
-  operator's inbox for **Request manual addition**; the email is in the
-  response only, never in the audit.
+  `redirect_consumed_at`. This is the operator's inbox for **Request manual
+  addition**. `invited_review_request_count` and `invited_review_requests`
+  show requests actioned by the Dapier direct-addition callback or backed by
+  a pending Slack invitation. The row's `action_reason` identifies the source.
+  A join or a recovery
+  removes the request from both groups. The email is in the response only,
+  never in the audit.
 - `slack.invite_recovery.apply` (POST, idempotency key required): takes
   `application_id`, `confirmed` and that row's `scope_token`.
 

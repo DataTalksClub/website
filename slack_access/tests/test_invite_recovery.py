@@ -1,14 +1,18 @@
 """Operator invite recovery (intake f21bf1fc): preview, one send, readback, no leaks."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from io import StringIO
 from typing import Any
+from unittest.mock import Mock, patch
 
 from allauth.account.models import EmailAddress
+from community_base.kernel.services import ServiceContext
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -16,7 +20,9 @@ from django.utils import timezone
 from core.models import AuditEvent
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
-from slack_access import services
+from slack_access import enforcement, services
+from slack_access.invite_join_alert import waiting_requests
+from slack_access.management_services import capture_review_queue_preloaded, list_applications
 from slack_access.models import (
     DTC_INVITE_LIFETIME,
     Application,
@@ -27,6 +33,8 @@ from slack_access.models import (
     RosterMember,
     RosterSnapshot,
 )
+from slack_access.review_requests import reconcile_pending_invitations
+from slack_access.slack_api import SlackReadError
 
 WORKSPACE = "TRECOVER1"
 API = "/api/v1/admin/slack/recovery/invites"
@@ -517,6 +525,130 @@ class InviteRecoveryTests(TestCase):
         )
 
     # --- open manual-review requests (intake 62522b65) -----------------------------
+
+    def test_dapier_added_mark_is_authoritative_for_the_current_review_request(self):
+        application = self.consumed("dapier-direct-add")
+        requested_at = datetime(2026, 12, 24, 8, 58, 52, tzinfo=UTC)
+        added_at = requested_at + timedelta(hours=15)
+        now = requested_at + timedelta(hours=25, minutes=42)
+        Application.objects.filter(pk=application.pk).update(redirect_consumed_at=requested_at)
+        request = Decision.objects.create(
+            application=application, actor=application.user, action="request_invite_review"
+        )
+        Decision.objects.filter(pk=request.pk).update(created_at=requested_at)
+
+        output = StringIO()
+        call_command("slack_direct_addition_credential", stdout=output, stderr=StringIO())
+        token = output.getvalue().strip()
+        url = reverse("slack-direct-addition")
+
+        def confirm(when, credential=token):
+            return self.client.post(
+                url,
+                data={"email": application.user.email.upper(), "added_at": when.isoformat()},
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {credential}",
+            )
+
+        self.assertEqual(waiting_requests(now=now), 1)
+        self.assertEqual(confirm(added_at, self.token).status_code, 403)
+        self.assertEqual(
+            confirm(requested_at - timedelta(seconds=1)).json(), {"status": "no_current_request"}
+        )
+        self.assertEqual(self.preview(application)["open_review_request_count"], 1)
+
+        delivery_count = EmailDelivery.objects.count()
+        for _ in range(2):
+            self.assertEqual(confirm(added_at).json(), {"status": "recorded"})
+        request.refresh_from_db()
+        self.assertEqual(request.slack_added_at, added_at)
+        self.assertEqual(request.slack_added_email, application.user.email)
+
+        with patch("slack_access.review_requests.client_from_settings") as slack:
+            reconcile_pending_invitations()
+            slack.assert_not_called()
+        self.assertEqual(self.preview(application)["open_review_request_count"], 0)
+        self.assertEqual(self.preview(application)["invited_review_request_count"], 1)
+        self.assertEqual(waiting_requests(now=now), 0)
+        self.assertEqual(EmailDelivery.objects.count(), delivery_count)
+        self.assertFalse(Membership.objects.filter(user=application.user).exists())
+
+    @override_settings(SLACK_MONITOR_TOKEN="synthetic-roster-token")
+    def test_direct_admin_invite_actions_overdue_review_until_slack_revokes_it(self):
+        invited = self.consumed("direct-admin-add")
+        waiting = self.consumed("still-waiting")
+        requested_at = datetime(2026, 12, 24, 8, 58, 52, tzinfo=UTC)
+        now = requested_at + timedelta(hours=25, minutes=42)
+        for application in (invited, waiting):
+            Application.objects.filter(pk=application.pk).update(redirect_consumed_at=requested_at)
+            decision = Decision.objects.create(
+                application=application, actor=application.user, action="request_invite_review"
+            )
+            Decision.objects.filter(pk=decision.pk).update(created_at=requested_at)
+
+        self.assertEqual(waiting_requests(now=now), 2)
+        self.assertEqual(self.preview()["open_review_request_count"], 2)
+
+        def lookup(url, *, data, **kwargs):
+            self.assertEqual(url, "https://slack.com/api/users.lookupByEmail")
+            email = data["email"]
+            payload = {"ok": False, "error": "users_not_found"}
+            if email == invited.user.email:
+                payload = {
+                    "ok": True,
+                    "user": {
+                        "id": "UTESTINVITED",
+                        "team_id": WORKSPACE,
+                        "deleted": False,
+                        "is_invited_user": True,
+                        "profile": {"email": email.upper()},
+                    },
+                }
+            return Mock(status_code=200, json=lambda: payload)
+
+        with (
+            patch("slack_access.slack_api.requests.post", side_effect=lookup),
+            patch("slack_access.enforcement.sync"),
+            patch("slack_access.enforcement.alert_overdue_bans"),
+            patch("slack_access.enforcement.alert_if_invites_not_joining") as alert,
+        ):
+            alert.side_effect = lambda: self.assertEqual(waiting_requests(now=now), 1)
+            enforcement.run_sync(Mock(), {})
+            alert.assert_called_once()
+
+        data = self.preview()
+        self.assertEqual(data["open_review_request_count"], 1)
+        self.assertEqual(
+            [row["id"] for row in data["open_review_requests"]], [str(waiting.public_id)]
+        )
+        self.assertEqual(data["invited_review_request_count"], 1)
+        [row] = data["invited_review_requests"]
+        self.assertEqual(row["id"], str(invited.public_id))
+        self.assertEqual(row["requested_at"], requested_at.isoformat())
+        self.assertEqual(self.preview(invited)["open_review_request_count"], 0)
+        self.assertEqual(self.preview(invited)["invited_review_request_count"], 1)
+        self.assertFalse(Membership.objects.filter(user=invited.user).exists())
+
+        with capture_review_queue_preloaded():
+            queue = list_applications(
+                {},
+                context=ServiceContext(
+                    correlation_id="test-slack-review", actor_ref=f"user:{self.staff.pk}"
+                ),
+            )
+        self.assertEqual([row["id"] for row in queue["applications"]], [str(waiting.public_id)])
+
+        with patch(
+            "slack_access.slack_api.SlackReadClient.pending_invitation",
+            side_effect=SlackReadError("ratelimited"),
+        ):
+            reconcile_pending_invitations()
+        self.assertEqual(self.preview(invited)["invited_review_request_count"], 1)
+
+        with patch("slack_access.slack_api.SlackReadClient.pending_invitation", return_value=False):
+            reconcile_pending_invitations()
+        self.assertEqual(self.preview(invited)["open_review_request_count"], 1)
+        self.assertEqual(waiting_requests(now=now), 2)
 
     def test_preview_lists_open_manual_review_requests_until_join_or_recovery(self):
         requested = self.spent("recover-review-open")

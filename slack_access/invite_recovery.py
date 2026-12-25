@@ -34,13 +34,9 @@ event are written, and the result is read back before commit. The approval
 source, approver, approval time and sponsor stay as recorded. No raw token
 or destination leaves this module.
 
-The preview also lists every open manual-review request (intake 62522b65): an
-approved, not-joined application whose consumed invite has a
-``request_invite_review`` Decision made at or after its latest
-``redirect_consumed_at`` (the same rule as
-``Application.invite_review_requested``). It carries the applicant's email so
-the operator can act on it; a join or a recovery (which clears the
-consumption) closes the request.
+The preview lists current manual-review requests in two groups: those still
+waiting on an operator and those with a confirmed pending Slack invitation.
+Joining or recovering (which clears the consumption) removes the request.
 """
 
 import hashlib
@@ -51,7 +47,7 @@ from community_base.kernel.services import ServiceContext
 from community_base.mail.models import EmailDelivery
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Subquery
+from django.db.models import Case, When
 
 from . import moderator_decisions, services
 from .existing_member import current_member
@@ -66,9 +62,9 @@ from .management_services import (
     _uuid,
 )
 from .models import Application, Decision, LinkedInEvidence, Membership
+from .review_requests import DIRECTLY_ADDED, INVITED, current_requests
 
 DECISION_ACTION = "invite_recovery"
-REVIEW_REQUEST_ACTION = "request_invite_review"
 #: Open review requests listed in one preview; the count is always complete.
 MAX_REVIEW_REQUESTS = 100
 
@@ -195,40 +191,42 @@ def _row(application, destination):
     }
 
 
-def _open_review_requests(queryset, destination):
-    """Applications with a manual-review request newer than their latest consumption."""
-
-    requests = Decision.objects.filter(
-        application_id=OuterRef("pk"),
-        action=REVIEW_REQUEST_ACTION,
-        created_at__gte=OuterRef("redirect_consumed_at"),
-    )
-    open_requests = (
-        queryset.filter(
-            state=Application.State.APPROVED,
-            joined_at__isnull=True,
-            redirect_consumed_at__isnull=False,
-        )
-        .filter(Exists(requests))
-        .exclude(Exists(Membership.objects.filter(user_id=OuterRef("user_id"), present=True)))
+def _review_request_groups(queryset, destination):
+    """Count and sample both groups from the same queue read."""
+    requests = (
+        current_requests(queryset)
         .annotate(
-            review_requested_at=Subquery(requests.order_by("-created_at").values("created_at")[:1])
+            review_is_invited=Case(When(INVITED, then=True), default=False),
+            review_is_directly_added=Case(When(DIRECTLY_ADDED, then=True), default=False),
         )
+        .select_related("user", "sponsor")
         .order_by("review_requested_at", "pk")
     )
-    count = open_requests.count()
-    rows = [
-        {
-            "id": str(application.public_id),
-            "user_id": application.user_id,
-            "email": application.user.email,
-            "requested_at": _iso(application.review_requested_at),
-            "invite_consumed_at": _iso(application.redirect_consumed_at),
-            "exclusion": _exclusion(application, destination),
-        }
-        for application in open_requests.select_related("user", "sponsor")[:MAX_REVIEW_REQUESTS]
-    ]
-    return count, rows
+    counts = {False: 0, True: 0}
+    groups: dict[bool, list[dict]] = {False: [], True: []}
+    for application in requests.iterator():
+        invited = application.review_is_invited
+        counts[invited] += 1
+        rows = groups[invited]
+        if len(rows) < MAX_REVIEW_REQUESTS:
+            rows.append(
+                {
+                    "id": str(application.public_id),
+                    "user_id": application.user_id,
+                    "email": application.user.email,
+                    "requested_at": _iso(application.review_requested_at),
+                    "invite_consumed_at": _iso(application.redirect_consumed_at),
+                    "exclusion": _exclusion(application, destination),
+                    "action_reason": (
+                        "dapier_direct_addition"
+                        if application.review_is_directly_added
+                        else "slack_pending_invitation"
+                        if invited
+                        else None
+                    ),
+                }
+            )
+    return counts[False], groups[False], counts[True], groups[True]
 
 
 def _destination_view(destination):
@@ -266,7 +264,9 @@ def preview(payload, *, context: ServiceContext):
         else:
             excluded[reason] += 1
     page = [application for application in eligible if application.pk > after][: limit + 1]
-    review_count, review_requests = _open_review_requests(queryset, destination)
+    review_count, review_requests, invited_count, invited_requests = _review_request_groups(
+        queryset, destination
+    )
     _audit(
         "slack.invite_recovery.preview",
         context,
@@ -275,6 +275,7 @@ def preview(payload, *, context: ServiceContext):
             "eligible_count": len(eligible),
             "excluded": excluded,
             "open_review_request_count": review_count,
+            "invited_review_request_count": invited_count,
         },
     )
     return {
@@ -285,6 +286,8 @@ def preview(payload, *, context: ServiceContext):
         "next_after": page[limit - 1].pk if len(page) > limit else None,
         "open_review_request_count": review_count,
         "open_review_requests": review_requests,
+        "invited_review_request_count": invited_count,
+        "invited_review_requests": invited_requests,
     }
 
 

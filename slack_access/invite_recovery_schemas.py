@@ -61,6 +61,12 @@ def invite_recovery_schemas():
                     "maxItems": 100,
                     "items": {"$ref": "#/components/schemas/SlackInviteReviewRequest"},
                 },
+                "invited_review_request_count": count,
+                "invited_review_requests": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {"$ref": "#/components/schemas/SlackInviteReviewRequest"},
+                },
             }
         ),
         "SlackInviteReviewRequest": _object(
@@ -71,6 +77,10 @@ def invite_recovery_schemas():
                 "requested_at": {"type": "string", "format": "date-time"},
                 "invite_consumed_at": {"type": "string", "format": "date-time"},
                 "exclusion": {"type": ["string", "null"], "enum": [*EXCLUSION_REASONS, None]},
+                "action_reason": {
+                    "type": ["string", "null"],
+                    "enum": ["dapier_direct_addition", "slack_pending_invitation", None],
+                },
             }
         ),
         "SlackInviteRecoveryRequest": _object(

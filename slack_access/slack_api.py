@@ -64,18 +64,19 @@ class SlackReadClient:
         self._team_id = team_id
 
     def _call(self, method: str, **parameters: str | int) -> dict:
-        if method not in {"auth.test", "users.list", "users.info"}:
+        if method not in {"auth.test", "users.list", "users.info", "users.lookupByEmail"}:
             raise SlackReadError("method_not_allowed")
+        single_lookup = method in {"users.info", "users.lookupByEmail"}
         try:
             for attempt in range(3):
                 response = requests.post(
                     f"https://slack.com/api/{method}",
                     headers={"Authorization": f"Bearer {self._token}"},
                     data=parameters,
-                    timeout=(3, 5) if method == "users.info" else 30,
+                    timeout=(3, 5) if single_lookup else 30,
                     allow_redirects=False,
                 )
-                if response.status_code != 429 or method == "users.info":
+                if response.status_code != 429 or single_lookup:
                     break
                 delay = response.headers.get("Retry-After", "")
                 if not delay.isdecimal() or not 1 <= int(delay) <= 60 or attempt == 2:
@@ -94,10 +95,35 @@ class SlackReadClient:
             raise SlackReadError("invalid_response")
         if result.get("ok") is not True:
             code = result.get("error")
+            if method == "users.lookupByEmail" and code == "users_not_found":
+                return {}
             raise SlackReadError(
                 code if isinstance(code, str) and code in ERROR_CODES else "provider_rejected"
             )
         return result
+
+    def pending_invitation(self, email: str) -> bool:
+        """Check Slack's live invitation flag for the exact workspace and address."""
+        result = self._call("users.lookupByEmail", email=email)
+        if not result:
+            return False
+        row = result.get("user")
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("deleted"), bool)
+            or not isinstance(row.get("is_invited_user", False), bool)
+        ):
+            raise SlackReadError("invalid_response")
+        if (row.get("team_id") or row.get("team")) != self._team_id:
+            raise SlackReadError("unexpected_workspace")
+        member = self._human(row)
+        if member is None or member.email.casefold() != email.casefold():
+            raise SlackReadError("invalid_response")
+        return (
+            row.get("is_invited_user") is True
+            and not row["deleted"]
+            and not any(row.get(key) for key in ("is_stranger", "is_bot", "is_app_user"))
+        )
 
     def member_status(self, workspace_id: str, user_id: str) -> str:
         """Read the exact member's Slack state with the roster credential."""

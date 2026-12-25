@@ -22,7 +22,6 @@ from management_auth.models import APIPrincipal
 from . import moderator_decisions, request_details, services
 from .models import (
     Application,
-    Decision,
     JoinObservation,
     LinkedInEvidence,
     Membership,
@@ -331,26 +330,22 @@ def list_applications(payload, *, context: ServiceContext):
         relations.append("user__slack_membership__roster_account")
     queryset = Application.objects.filter(pk__gt=after)
     if sink is not None and state == Application.State.PENDING:
-        invite_review_requested = Exists(
-            Decision.objects.filter(
-                application_id=OuterRef("pk"),
-                action="request_invite_review",
-                created_at__gte=OuterRef("redirect_consumed_at"),
-            )
-        )
         has_membership = Exists(
             Membership.objects.filter(user_id=OuterRef("user_id"), present=True)
         )
         has_banned_membership = Exists(
             Membership.objects.filter(user_id=OuterRef("user_id"), banned_at__isnull=False)
         )
-        queryset = queryset.filter(
+        from .review_requests import INVITED, with_latest_request
+
+        queryset = with_latest_request(queryset).filter(
             Q(state=Application.State.PENDING)
             | (
                 Q(state=Application.State.APPROVED)
                 & Q(joined_at__isnull=True)
                 & Q(redirect_consumed_at__isnull=False)
-                & invite_review_requested
+                & Q(review_requested_at__isnull=False)
+                & ~INVITED
                 & ~has_membership
                 & ~has_banned_membership
             )

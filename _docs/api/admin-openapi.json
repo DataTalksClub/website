@@ -5392,6 +5392,17 @@
             ],
             "type": "object"
           },
+          "invited_review_request_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "invited_review_requests": {
+            "items": {
+              "$ref": "#/components/schemas/SlackInviteReviewRequest"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "next_after": {
             "minimum": 1,
             "type": [
@@ -5418,7 +5429,9 @@
           "applications",
           "next_after",
           "open_review_request_count",
-          "open_review_requests"
+          "open_review_requests",
+          "invited_review_request_count",
+          "invited_review_requests"
         ],
         "type": "object"
       },
@@ -5591,6 +5604,17 @@
       "SlackInviteReviewRequest": {
         "additionalProperties": false,
         "properties": {
+          "action_reason": {
+            "enum": [
+              "dapier_direct_addition",
+              "slack_pending_invitation",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "email": {
             "maxLength": 254,
             "type": "string"
@@ -5637,7 +5661,8 @@
           "email",
           "requested_at",
           "invite_consumed_at",
-          "exclusion"
+          "exclusion",
+          "action_reason"
         ],
         "type": "object"
       },

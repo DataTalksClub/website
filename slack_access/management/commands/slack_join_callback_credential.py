@@ -32,6 +32,13 @@ NAME = "Dapier Slack member joins"
 
 class Command(BaseCommand):
     help = "Issue the Dapier Slack join-callback credential and print its token once."
+    identity = IDENTITY
+    principal_name = NAME
+    permission_codename = "ingest_member_joins"
+    credential_name = "Dapier website-slack-member-joined"
+    scope = SLACK_MEMBER_JOINS_INGEST_SCOPE
+    audit_action = "slack.member_joins.credential_issued"
+    audit_actor = "management:slack-join-callback-credential"
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -50,9 +57,9 @@ class Command(BaseCommand):
         days = options["days"]
         if not 1 <= days or timedelta(days=days) >= MAX_CREDENTIAL_LIFETIME:
             raise CommandError("--days must be between 1 and 89.")
-        app_label, codename = "slack_access", "ingest_member_joins"
+        app_label = "slack_access"
         permission = Permission.objects.filter(
-            content_type__app_label=app_label, codename=codename
+            content_type__app_label=app_label, codename=self.permission_codename
         ).first()
         if permission is None:
             raise CommandError("Run migrations first: the ingest permission is missing.")
@@ -60,20 +67,20 @@ class Command(BaseCommand):
         token = generate_token()
         with transaction.atomic():
             principal = APIPrincipal.objects.filter(
-                kind=APIPrincipal.Kind.SERVICE, identity_snapshot=IDENTITY
+                kind=APIPrincipal.Kind.SERVICE, identity_snapshot=self.identity
             ).first()
             if principal is None:
                 principal = create_principal(
                     kind=APIPrincipal.Kind.SERVICE,
-                    name=NAME,
-                    identity_snapshot=IDENTITY,
+                    name=self.principal_name,
+                    identity_snapshot=self.identity,
                     permissions=(permission,),
                 )
             elif not principal.is_active:
                 raise CommandError("The callback principal is disabled; re-enable it first.")
             else:
                 principal.permissions.add(permission)
-            scopes = normalize_scopes((SLACK_MEMBER_JOINS_INGEST_SCOPE,), principal=principal)
+            scopes = normalize_scopes((self.scope,), principal=principal)
             revoked = 0
             if options["revoke_previous"]:
                 revoked = APICredential.objects.filter(
@@ -81,7 +88,7 @@ class Command(BaseCommand):
                 ).update(revoked_at=now)
             credential = APICredential.objects.create(
                 principal=principal,
-                name="Dapier website-slack-member-joined",
+                name=self.credential_name,
                 prefix=token.prefix,
                 secret_digest=encode_secret(token.secret),
                 digest_algorithm="pbkdf2_sha256",
@@ -90,12 +97,12 @@ class Command(BaseCommand):
                 expires_at=now + timedelta(days=days),
             )
             record_audit_event(
-                action="slack.member_joins.credential_issued",
+                action=self.audit_action,
                 target_type="management.credential",
                 target_id=credential.pk,
-                target_label=IDENTITY,
+                target_label=self.identity,
                 outcome=AuditEvent.Outcome.SUCCEEDED,
-                context=AuditWriteContext(actor_ref="management:slack-join-callback-credential"),
+                context=AuditWriteContext(actor_ref=self.audit_actor),
                 metadata={
                     "revoked_previous": revoked,
                     "expires_at": credential.expires_at.isoformat(),

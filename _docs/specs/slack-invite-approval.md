@@ -164,10 +164,17 @@ So the confirmed click of the signed-in, approved account opens one request
 for that invitation (`request_invite_review`, at most one per confirmation)
 and returns to the request page, which names the address Slack will write to.
 An operator invites exactly the listed address in Slack (`dtc slack recover
-preview`, `open_review_requests`). The join report closes the request when a
-verified address of the approved account joins; a join under any other
-address is `outside_flow` and is banned. When a request has waited more than
-24 hours the worker alerts operations, once per UTC day.
+preview`, `open_review_requests`). After Slack confirms the direct addition,
+the Dapier trigger reports the email and confirmation time to
+`POST /api/slack/direct-addition`. The website records that mark on the matching
+current request and lists it in `invited_review_requests`. A read-only Slack
+lookup can also classify unmarked requests with an existing pending
+invitation. If that lookup later confirms the invitation is gone, an unmarked
+applicant with no recorded join returns to the open queue. The join
+report closes the request when a verified address of the approved account
+joins; a join under any other address is `outside_flow` and is banned. The
+worker alerts operations once per UTC day for open requests that have waited
+more than 24 hours for an operator.
 
 Residual risk, stated plainly: Slack's emailed invitation is itself a link, so
 whoever controls the approved mailbox can accept it; an operator can invite

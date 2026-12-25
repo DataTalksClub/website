@@ -434,6 +434,9 @@ urlpatterns = [
     path("api/content-sync/", include("community_base.content_sync.urls")),
     # Dapier Slack member-joined callback (#670); bearer service credential only.
     path("api/slack/member-joined", slack_join_views.member_joined, name="slack-member-joined"),
+    path(
+        "api/slack/direct-addition", slack_join_views.direct_addition, name="slack-direct-addition"
+    ),
     path("api/mcp/courses/<slug:resource>", mcp_catalog, name="mcp-course-catalog"),
     path("api/", include("api.urls")),
     path(
