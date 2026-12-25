@@ -270,12 +270,16 @@ def test_owner_login_distinct_surfaces_and_credential_lifecycle(
     assert revoked_health.status == 401
 
     page.goto(f"{live_server.url}/studio")
-    page.get_by_role("button", name="Sign out").click()
-    # The sign-out POST redirects asynchronously; going back before it commits would
-    # step from /studio/ to the earlier revoke POST (a 401 replay) instead.
-    page.wait_for_url(lambda url: "/studio" not in url)
-    back = page.go_back()
-    assert back is not None and back.status == 200
+    page.get_by_label("Account menu", exact=True).click()
+    page.get_by_role("link", name="Logout", exact=True).click()
+    page.get_by_role("button", name="Sign Out", exact=True).click()
+    expect(page).to_have_url(f"{live_server.url}/")
+
+    # Logout adds a confirmation page to the history. Go back past it to Studio.
+    with page.expect_response(login.url) as back_response:
+        page.evaluate("window.history.go(-2)")
+    back = back_response.value
+    assert back.status == 200
     assert_private(back)
     expect(page).to_have_url(f"{live_server.url}/accounts/login/?next=%2Fstudio")
     expect(page.get_by_role("heading", name="Sign In", exact=True)).to_be_visible()
