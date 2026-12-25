@@ -86,7 +86,13 @@ SECURITY_HEADERS = {
         # Social sign-in posts to the site, which redirects to the provider;
         # browsers apply form-action to that redirect, so the providers'
         # authorize hosts must be allowed or the buttons silently do nothing.
-        "form-action 'self' https://accounts.google.com https://github.com https://slack.com; "
+        # The Slack invite does the same: its POST redirects to join.slack.com,
+        # which redirects to the workspace host. Chromium and WebKit refused
+        # that redirect after the server had already recorded the invite as
+        # used, so the applicant never reached Slack (``*.`` does not cover
+        # the bare slack.com the sign-in uses, so both stay listed).
+        "form-action 'self' https://accounts.google.com https://github.com https://slack.com "
+        "https://*.slack.com; "
         f"script-src 'self' 'unsafe-inline' {UMAMI_ORIGIN}; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; "
         f"connect-src 'self' {UMAMI_ORIGIN}; "
