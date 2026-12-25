@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.template.defaultfilters import date as date_filter
@@ -310,12 +311,15 @@ class MemberHomeStateTests(TestCase):
 
         body = self.client.get(reverse("home")).content.decode()
 
-        expected = format_user_datetime(due, self.member, fmt=SCHEDULE_DATETIME_FORMAT)
+        local_due = due.astimezone(ZoneInfo("Europe/Berlin"))
+        raw_offset = local_due.strftime("%z")
+        offset = f"GMT{raw_offset[:3]}:{raw_offset[3:]}"
+        expected = f"{local_due:{SCHEDULE_DATETIME_FORMAT}} {offset}"
         self.assertIn("Due soon", body)
         # Both the "Due soon" rows and the course rows' "Next deadline".
         self.assertGreaterEqual(body.count(f">{expected}<"), 4)
         self.assertIn('<span class="deadline-stamp">Next deadline <time datetime="', body)
-        self.assertIn('title="GMT+01:00 Europe/Berlin"', body)
+        self.assertIn(f'title="{offset} Europe/Berlin"', body)
         self.assertIn('data-local-deadline="schedule"', body)
         # The long form ("20 December 2026 (Sun), 21:00") is gone from the page.
         self.assertNotIn('data-local-deadline="datetime"', body)

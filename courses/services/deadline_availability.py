@@ -59,10 +59,10 @@ def homework_submission_timing(homework: Homework, *, request=None) -> dict:
     """Describe the actionable date for a homework card, rail or form."""
     now = timezone.now()
     due = homework.due_date
-    if homework.state == HomeworkState.CLOSED.value and now < due:
-        starts_at = homework.starts_at
+    starts_at = homework.starts_at
+    if homework.state == HomeworkState.CLOSED.value and starts_at and now < starts_at < due:
         cap_deadline_cache(request, now, starts_at, due)
-        return {"state": "upcoming", "at": starts_at if starts_at and now < starts_at else None}
+        return {"state": "upcoming", "at": starts_at}
     if now < due and homework.state == HomeworkState.OPEN.value:
         cap_deadline_cache(request, now, due)
         return {"state": "open", "at": due}

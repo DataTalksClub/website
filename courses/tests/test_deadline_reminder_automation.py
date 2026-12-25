@@ -57,7 +57,7 @@ from courses.services.deadline_reminders import ReminderBackend
 NOW = datetime(2026, 12, 21, 12, tzinfo=UTC)
 RELAY_REQUEST = "course_management.relay_campaigns._relay_request"
 #: NOW + 1 day, as a learner in Berlin reads it, and in UTC.
-BERLIN_DEADLINE = "Tuesday, 22 December 2026, 13:00 Europe/Berlin"
+BERLIN_DEADLINE = "Tuesday, 22 December 2026, 13:00 GMT+01:00"
 UTC_DEADLINE = "Tuesday, 22 December 2026, 12:00 UTC"
 #: What the wording before 2026-12-15 read. A Relay catalog can still hold
 #: that version when the deploy's template mirror failed, so it stays sent.
