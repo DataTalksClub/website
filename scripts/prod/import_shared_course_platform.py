@@ -748,6 +748,7 @@ def _mapping() -> dict[
             "instructions_source_path": _COPIED,
             "instructions_url": _COPIED,
             "due_date": _COPIED,
+            "opens_at": _STAYS,
             "learning_in_public_cap": _COPIED,
             "homework_url_field": _COPIED,
             "time_spent_lectures_field": _COPIED,
@@ -756,7 +757,7 @@ def _mapping() -> dict[
             "state": _COPIED,
             **prov,
         },
-        written(site.Homework, {"course"}) | {"cohort"},
+        written(site.Homework, {"course", "opens_at"}) | {"cohort"},
         # C7.11 (v0.5.x): a package Homework can bind to the cohort module it
         # belongs to and the kind:homework unit whose page shows its
         # submission form. Site homeworks are cohort-owned, not
@@ -841,6 +842,7 @@ def _mapping() -> dict[
             "description": _COPIED,
             "instructions_url": _COPIED,
             "submission_due_date": _COPIED,
+            "opens_at": _STAYS,
             "learning_in_public_cap_project": _COPIED,
             "peer_review_due_date": _COPIED,
             "time_spent_project_field": _COPIED,
@@ -864,6 +866,7 @@ def _mapping() -> dict[
             site.Project,
             {
                 "course",
+                "opens_at",
                 "criteria_set",
                 "criteria_set_operator_managed",
                 "shared_module",

@@ -5,7 +5,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from courses.homework_answer_checks import is_answer_correct
-from courses.models import Answer, Cohort, Enrollment, Homework, Question, Submission
+from courses.models import Answer, Cohort, Homework, Question, Submission
 from courses.views.homework_answers import process_scored_free_form_answer
 from courses.views.homework_steps import question_result
 
@@ -40,13 +40,18 @@ class RetireNumericQuestionTypesMigrationTests(TransactionTestCase):
 
     def test_migration_converts_numeric_questions_and_keeps_stored_answers_and_scores(self):
         self.addCleanup(self._migrate_latest)
+        student = get_user_model().objects.create_user(username="migration-student")
         executor = MigrationExecutor(connection)
         executor.migrate([self.previous])
-        old_questions = executor.loader.project_state([self.previous]).apps.get_model(
-            "courses", "Question"
+        old_apps = executor.loader.project_state([self.previous]).apps
+        old_questions = old_apps.get_model("courses", "Question")
+        course = old_apps.get_model("courses", "Course").objects.create(
+            slug="prior-scores", title="Prior scores"
         )
-        cohort = Cohort.objects.create(slug="prior-scores", title="Prior scores")
-        homework = Homework.objects.create(
+        cohort = old_apps.get_model("courses", "Cohort").objects.create(
+            course=course, slug="prior-scores", title="Prior scores"
+        )
+        homework = old_apps.get_model("courses", "Homework").objects.create(
             course=cohort, slug="test", title="Test", due_date=timezone.now(), state="SC"
         )
         floats = old_questions.objects.create(
@@ -71,22 +76,23 @@ class RetireNumericQuestionTypesMigrationTests(TransactionTestCase):
             correct_answer="2",
             possible_answers="20\n42",
         )
-        student = get_user_model().objects.create_user(username="migration-student")
-        enrollment = Enrollment.objects.create(student=student, course=cohort)
-        submission = Submission.objects.create(
-            student=student,
+        enrollment = old_apps.get_model("courses", "Enrollment").objects.create(
+            student_id=student.pk, course=cohort
+        )
+        old_submission = old_apps.get_model("courses", "Submission").objects.create(
+            student_id=student.pk,
             homework=homework,
             enrollment=enrollment,
             questions_score=1,
             total_score=4,
         )
-        graded = Answer.objects.create(
-            submission=submission, question_id=floats.pk, answer_text="0.75", is_correct=False
+        old_graded = old_apps.get_model("courses", "Answer").objects.create(
+            submission=old_submission, question_id=floats.pk, answer_text="0.75", is_correct=False
         )
         self._migrate_latest()
 
-        submission.refresh_from_db()
-        graded.refresh_from_db()
+        submission = Submission.objects.get(pk=old_submission.pk)
+        graded = Answer.objects.get(pk=old_graded.pk)
         self.assertEqual((submission.questions_score, submission.total_score), (1, 4))
         self.assertEqual((graded.answer_text, graded.is_correct), ("0.75", False))
         self.assertFalse(question_result(graded.question, graded).correct)
