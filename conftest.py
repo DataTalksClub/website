@@ -44,6 +44,12 @@ from test_support.safety import (
 PUBLIC_FIXTURE_ROOT = Path(__file__).resolve().parent / "test_support" / "fixtures" / "public"
 OFFLINE_ROUTE_FIXTURES: dict[str, tuple[str, str, str]] = {}
 EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
+    "test_homework_submit_after_cookie_expiry_restores_the_posted_form": (
+        (re.compile(r"^/courses/browser-homework-course/01-homework/homework/review$"), 401),
+    ),
+    "test_homework_autosave_401_blocks_saving_and_restores_the_answer_after_login": (
+        (re.compile(r"^/api/homework-drafts/\d+/questions/q-\d+$"), 401),
+    ),
     # The course download's Weekly form answers a bad address with its retry page.
     "test_download_chapter_signup_and_states": (
         (re.compile(r"^/resources/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),

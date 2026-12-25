@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 from community_base.homework_steps.models import HomeworkDraft
 from django.conf import settings
@@ -33,6 +35,7 @@ from courses.models import (
     Submission,
 )
 from courses.models.homework import Answer, HomeworkState
+from courses.services.learner_state import DraftSnapshot
 from courses.services.module_homework import (
     PUBLIC_QUESTION_FIELDS,
     public_questions,
@@ -174,6 +177,30 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def test_anonymous_autosave_is_refused(self) -> None:
         response = self.client.post(self.save_url(self.key(self.free_form)), {"answer": "x"})
         self.assertEqual(response.status_code, 401)
+
+    def test_signed_out_post_keeps_answers_in_a_private_recovery_response(self) -> None:
+        path = self.homework_step_page(self.key(self.free_form))
+        self.client.force_login(self.learner)
+        scope = self.client.get(path).context["homework_recovery_scope"]
+        self.client.cookies.pop(settings.SESSION_COOKIE_NAME)
+        field = f"answer-{self.key(self.free_form)}"
+        answer = "A private answer with </script> in it"
+
+        response = self.client.post(
+            path,
+            {field: answer, "recovery_scope": scope, "draft_token": "do-not-echo"},
+        )
+
+        self.assertContains(response, "You were signed out.", status_code=401)
+        self.assertNotContains(response, "This homework is not open", status_code=401)
+        self.assertNotContains(response, "do-not-echo", status_code=401)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(response.context["recovery"]["fields"][field], [answer])
+        self.assertEqual(response.context["recovery"]["scope"], scope)
+        self.assertEqual(parse_qs(urlsplit(response.context["login_url"]).query)["next"], [path])
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+        self.assertNotContains(self.client.get(path), "A private answer")
 
     def test_module_rail_and_module_page_link_the_module_homework_page(self) -> None:
         response = self.client.get(self.module_url())
@@ -403,6 +430,81 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def test_autosave_route_reads_the_standby_until_it_writes(self) -> None:
         self.assertIn("embedded_homework_answer", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 
+    def test_homework_recovery_scope_is_stable_when_the_draft_is_cached(self) -> None:
+        path = self.homework_step_page(self.key(self.free_form))
+        page = self.client.get(path)
+        draft = page.context["embedded_draft"]
+        scope = page.context["homework_recovery_scope"]
+        snapshot = DraftSnapshot(
+            id=1,
+            assignment_key=draft.assignment_key,
+            answers={self.key(self.free_form): "saved answer"},
+            final_fields={},
+            revision=1,
+            token=draft.token,
+        )
+        with mock.patch("courses.views.module_homework._reader_draft", return_value=snapshot):
+            cached = self.client.get(path)
+        self.assertTrue(scope)
+        self.assertEqual(cached.context["homework_recovery_scope"], scope)
+        self.assertContains(cached, "saved answer")
+
+    def test_review_requires_confirmation_for_the_current_unanswered_questions(self) -> None:
+        review = self.homework_step_page("review")
+        key = self.key(self.free_form)
+        post = {
+            "draft_token": str(self.client.get(review).context["embedded_draft"].token),
+            "intent": "submit",
+            f"present-{self.key(self.choice)}": "1",
+            f"answer-{self.key(self.choice)}": "2",
+            f"present-{key}": "1",
+            f"answer-{key}": "   ",
+        }
+        response = self.client.post(review, post, follow=True)
+        self.assertContains(
+            response, "Review the unanswered questions and confirm before submitting."
+        )
+        [unanswered] = response.context["empty_review_rows"]
+        self.assertEqual(unanswered["key"], key)
+        self.assertContains(response, "Submit with these questions unanswered")
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+        post["confirm_empty"] = json.dumps([self.key(self.choice)])
+        self.assertRedirects(self.client.post(review, post), review)
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+        post["confirm_empty"] = response.context["empty_confirmation"]
+        self.assertRedirects(self.client.post(review, post), self.homework_page())
+        self.assertTrue(Submission.objects.filter(student=self.learner).exists())
+
+    def test_review_requires_confirmation_before_clearing_a_submitted_answer(self) -> None:
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner),
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        previous = Answer.objects.create(
+            submission=submission, question=self.free_form, answer_text="forty-two"
+        )
+        review = self.homework_step_page("review")
+        draft = self.client.get(review).context["embedded_draft"]
+        response = self.client.post(
+            review,
+            {
+                "draft_token": str(draft.token),
+                "intent": "submit",
+                f"present-{self.key(self.free_form)}": "1",
+                f"answer-{self.key(self.free_form)}": "",
+            },
+            follow=True,
+        )
+        previous.refresh_from_db()
+        self.assertEqual(previous.answer_text, "forty-two")
+        self.assertContains(response, "Update with these questions unanswered")
+        [unanswered] = response.context["empty_review_rows"]
+        self.assertEqual(unanswered["key"], self.key(self.free_form))
+
     def test_form_routes_read_the_standby_until_they_write(self) -> None:
         for name in (
             "cohort_homework",
@@ -597,6 +699,7 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
                         "draft_token": str(draft.token),
                         "intent": "submit",
                         "learning-in-public": draft_text,
+                        "confirm_empty": page.context["empty_confirmation"],
                     },
                     follow=True,
                 )

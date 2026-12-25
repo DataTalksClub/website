@@ -79,10 +79,127 @@
     }
   }
 
+  function recoveryKey(scope, path) {
+    return "homework-recovery:" + scope + ":" + path;
+  }
+
+  function storeRecovery(key, fields) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(fields));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  var recovery = document.getElementById("homework-recovery");
+  if (recovery) {
+    var pending = JSON.parse(recovery.textContent);
+    if (pending.scope && storeRecovery(recoveryKey(pending.scope, pending.path), pending.fields)) {
+      document.querySelector("[data-homework-recovery-saved]").hidden = false;
+      document.querySelector("[data-homework-recovery-copy]").hidden = true;
+    }
+  }
+
+  function setupRecovery(root) {
+    var scope = root.querySelector("input[name=recovery_scope]");
+    var banner = root.querySelector("[data-homework-signed-out]");
+    if (!scope || !scope.value || !banner) {
+      return function () {};
+    }
+    var signIn = new URL(banner.querySelector("a").href);
+    var path = new URL(signIn.searchParams.get("next"), window.location.origin).pathname;
+    var key = recoveryKey(scope.value, path);
+    var inputs = root.querySelectorAll("[data-answer-input]");
+    var blocked = false;
+
+    function keepAnswers() {
+      var fields = Object.create(null);
+      inputs.forEach(function (input) {
+        if (!fields[input.name]) {
+          fields[input.name] = [];
+        }
+        if ((input.type !== "checkbox" && input.type !== "radio") || input.checked) {
+          fields[input.name].push(input.value);
+        }
+      });
+      var stored = storeRecovery(key, fields);
+      banner.querySelector("[data-homework-storage-error]").hidden = stored;
+      banner.querySelector("[data-homework-storage-ok]").hidden = !stored;
+    }
+
+    function restoreAnswers() {
+      var fields;
+      try {
+        fields = JSON.parse(sessionStorage.getItem(key));
+      } catch (error) {
+        return;
+      }
+      if (!fields) {
+        return;
+      }
+      var restored = false;
+      inputs.forEach(function (input) {
+        var values = fields[input.name];
+        if (!Array.isArray(values)) {
+          if (!input.name.startsWith("answer-") || !fields["present-" + input.name.slice(7)]) {
+            return;
+          }
+          values = [];
+        }
+        if (input.type === "checkbox" || input.type === "radio") {
+          input.checked = values.includes(input.value);
+        } else {
+          input.value = values[0] || "";
+        }
+        restored = true;
+      });
+      if (restored) {
+        root.querySelector("[data-homework-restored]").hidden = false;
+        root.querySelectorAll("[data-question-key]").forEach(function (item) {
+          markAnswered(root, item, answerOf(item));
+          setItemStatus(item, "Unsaved changes");
+        });
+      }
+    }
+
+    restoreAnswers();
+    root.addEventListener("submit", function (event) {
+      if (blocked) {
+        event.preventDefault();
+        banner.focus();
+        return;
+      }
+      try {
+        sessionStorage.removeItem(key);
+      } catch (error) {
+        // The form can still post normally without browser storage.
+      }
+    });
+    ["input", "change"].forEach(function (type) {
+      root.addEventListener(type, function () {
+        if (blocked) {
+          keepAnswers();
+        }
+      });
+    });
+
+    return function () {
+      blocked = true;
+      keepAnswers();
+      root.querySelectorAll('button[type="submit"]').forEach(function (button) {
+        button.disabled = true;
+      });
+      banner.hidden = false;
+      banner.focus();
+    };
+  }
+
   function setup(root) {
     var token = root.getAttribute("data-draft-token");
     var revision = parseInt(root.getAttribute("data-revision"), 10);
     var csrf = root.querySelector("input[name=csrfmiddlewaretoken]");
+    var signedOut = setupRecovery(root);
     if (!token || isNaN(revision) || !csrf || !window.fetch) {
       return;
     }
@@ -144,6 +261,11 @@
               }
               setItemStatus(item, "Saved");
               setStatus(root, "all answers saved");
+            } else if (result.status === 401) {
+              stopped = true;
+              setItemStatus(item, "Not saved");
+              setStatus(root, "sign in again to save");
+              signedOut();
             } else if (result.status === 409) {
               stopped = true;
               setItemStatus(item, "Not saved");

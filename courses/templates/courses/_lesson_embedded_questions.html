@@ -17,6 +17,7 @@
   {% if embedded_editable %}
     <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
       {% csrf_token %}
+      {% include "courses/_homework_recovery.html" with recovery_path=request.path %}
       <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
       <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
       <input type="hidden" name="next" value="{{ request.path }}">

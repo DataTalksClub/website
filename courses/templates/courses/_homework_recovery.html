@@ -1,0 +1,13 @@
+{% url 'login' as homework_login_url %}
+<input type="hidden" name="recovery_scope" value="{{ homework_recovery_scope }}">
+<div data-homework-signed-out hidden tabindex="-1">
+  <div class="callout callout-attention" role="alert">
+    <strong>You were signed out.</strong>
+    <p data-homework-storage-ok hidden>Sign in again in this tab to recover the answers kept in your browser.</p>
+    <p data-homework-storage-error hidden>Copy your answers before signing in again.</p>
+    {% include "core/_button.html" with href=homework_login_url|add:"?next="|add:recovery_path label="Sign in again" variant="primary" %}
+  </div>
+</div>
+<div data-homework-restored hidden>
+  {% include "core/_callout.html" with tone="info" role="status" message="Your answers were restored from this browser. Check them and save or submit again." %}
+</div>

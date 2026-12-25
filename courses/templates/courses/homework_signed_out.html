@@ -1,0 +1,27 @@
+{% extends "core/content_page.html" %}
+{% load static %}
+
+{% block document_title %}Sign in to continue your homework{% endblock %}
+{% block metadata %}<meta name="robots" content="noindex">{% endblock %}
+{% block page_header %}<h1>You were signed out.</h1>{% endblock %}
+
+{% block page_content %}
+  <div data-homework-recovery-saved hidden>
+    {% include "core/_callout.html" with tone="attention" message="Sign in again in this tab to recover the answers kept in your browser." button_url=login_url button_label="Sign in again" button_variant="primary" %}
+  </div>
+  <div data-homework-recovery-copy>
+    {% if answer_values %}
+      <p>Copy your answers before signing in again.</p>
+      <ul>
+        {% for answer in answer_values %}<li>{{ answer|linebreaksbr }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% include "core/_callout.html" with tone="attention" message="Sign in again to continue your homework." button_url=login_url button_label="Sign in again" button_variant="primary" %}
+  </div>
+  {{ recovery|json_script:"homework-recovery" }}
+{% endblock %}
+
+{% block page_scripts %}
+  {{ block.super }}
+  <script src="{% static 'embedded_homework.js' %}" defer></script>
+{% endblock %}

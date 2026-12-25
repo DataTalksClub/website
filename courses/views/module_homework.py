@@ -26,13 +26,13 @@ import json
 import posixpath
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import (
@@ -54,6 +54,8 @@ from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
+from django.utils.crypto import salted_hmac
 from django.utils.functional import lazy
 from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -1432,6 +1434,7 @@ def _practice_context(
 
 
 def embedded_questions_context(
+    request: HttpRequest,
     found: EmbeddedHomework,
     rows: list[QuestionRow] | None = None,
     *,
@@ -1446,6 +1449,13 @@ def embedded_questions_context(
         "embedded_mode": found.mode,
         "embedded_editable": found.editable,
         "embedded_draft": found.draft,
+        "homework_recovery_scope": (
+            salted_hmac(
+                "module-homework-recovery", f"{request.user.pk}:{found.assignment.key}"
+            ).hexdigest()
+            if found.editable and found.assignment is not None
+            else ""
+        ),
         "embedded_answered": sum(1 for row in target_rows if row.value or row.selected),
         "embedded_homework_url": module_homework_path(found.course, found.module),
         **_practice_context(found, bundle=bundle),
@@ -1547,7 +1557,6 @@ def _review_rows(
                 else module_homework_step_path(found.course, found.module, row.question.key)
             ),
             "answer": _row_answer_display(row),
-            "answered": bool(row.value or row.selected),
             "result": row.result,
         }
         for row in found.rows
@@ -1642,6 +1651,8 @@ def _render_module_homework_get(
         else None
     )
     running_practice = found.mode == PRACTICE and cohort_runs_today(found.cohort)
+    review_rows = _review_rows(found, step_urls) if active_step.kind == "review" else []
+    empty_review_rows = [row for row in review_rows if not row["answer"]]
     return render(
         request,
         "courses/module_homework.html",
@@ -1666,7 +1677,9 @@ def _render_module_homework_get(
             "previous_step": previous_step,
             "next_step": next_step,
             "active_rows": [active_step.row] if active_step.row is not None else [],
-            "review_rows": _review_rows(found, step_urls) if active_step.kind == "review" else [],
+            "review_rows": review_rows,
+            "empty_review_rows": empty_review_rows,
+            "empty_confirmation": _empty_confirmation(str(row["key"]) for row in empty_review_rows),
             "rail_homework_state": None,
             "rail_self_paced": self_paced,
             "show_practice_banner": found.mode == PRACTICE and not running_practice,
@@ -1692,7 +1705,7 @@ def _render_module_homework_get(
             "final_fields": found.final_fields,
             "learning_in_public": found.learning_in_public,
             "submission": found.submission,
-            **embedded_questions_context(found, bundle=bundle),
+            **embedded_questions_context(request, found, bundle=bundle),
         },
     )
 
@@ -2406,16 +2419,11 @@ def _handle_module_homework_post_postgresql(
     request: HttpRequest,
     meta: _ModuleHomeworkWriteMeta,
 ) -> HttpResponse:
+    assert request.user.is_authenticated
     course = meta.course
     module = meta.module
-    if not meta.placements:
-        raise Http404("This module sets no homework.")
     page = module_homework_path(course, module)
     failure_page = request.path
-    if not request.user.is_authenticated:
-        messages.error(request, "This homework is not open for submissions.", extra_tags="homework")
-        return redirect(failure_page)
-
     request.private_response_required = True  # type: ignore[attr-defined]
     intent = _post_intent(request)
     next_step = request.POST.get("next_step", "").strip()
@@ -2568,6 +2576,7 @@ def _handle_module_homework_post_postgresql(
                 raise ValidationError("Registration approval is required.")
             _save_posted(request, assignment, draft, bump_learner=False, persist=False)
             _validate_submission_draft(assignment, draft)
+            _require_empty_confirmation(request, assignment, draft)
             links: list[str] | None = None
             if _assignment_has_public_links(assignment):
                 links = learning_in_public_links_from_answer(
@@ -2619,7 +2628,7 @@ def _handle_module_homework_post_postgresql(
                 bump_user_stamp_fast(request.user.pk)
             for message in error.messages:
                 messages.error(request, message, extra_tags="homework")
-            return redirect(failure_page)
+            return _submission_validation_redirect(request, course, module, error)
 
         record_event(
             "homework.submitted",
@@ -2648,13 +2657,16 @@ def _handle_module_homework_post(
     request: HttpRequest,
     write_meta: _ModuleHomeworkWriteMeta,
 ) -> HttpResponse:
+    if not write_meta.placements:
+        raise Http404("This module sets no homework.")
+    if not request.user.is_authenticated:
+        return _recover_signed_out_homework(request)
     if _is_postgresql():
         return _handle_module_homework_post_postgresql(request, write_meta)
 
     course = write_meta.course
     module = write_meta.module
-    if request.user.is_authenticated:
-        request.private_response_required = True  # type: ignore[attr-defined]
+    request.private_response_required = True  # type: ignore[attr-defined]
     with coalesce_learner_invalidation():
         found = _module_homework_for_write(request, course, module, write_meta=write_meta)
         if found is None:
@@ -2844,6 +2856,50 @@ def _return_path(request: HttpRequest, fallback: str) -> str:
     return fallback
 
 
+def _recover_signed_out_homework(request: HttpRequest) -> HttpResponse:
+    request.private_response_required = True  # type: ignore[attr-defined]
+    target = _return_path(request, request.path)
+    if not target.startswith("/") or target.startswith("//"):
+        target = request.path
+    fields = {
+        key: values
+        for key, values in request.POST.lists()
+        if key
+        not in {
+            "csrfmiddlewaretoken",
+            "draft_token",
+            "revision",
+            "intent",
+            "next",
+            "next_step",
+            "recovery_scope",
+            "confirm_empty",
+        }
+    }
+    response = render(
+        request,
+        "courses/homework_signed_out.html",
+        {
+            "login_url": f"{reverse('login')}?{urlencode({'next': target})}",
+            "recovery": {
+                "scope": request.POST.get("recovery_scope", ""),
+                "path": urlsplit(target).path,
+                "fields": fields,
+            },
+            "answer_values": [
+                value
+                for key, values in fields.items()
+                if not key.startswith("present-")
+                for value in values
+                if value
+            ],
+        },
+        status=401,
+    )
+    add_never_cache_headers(response)
+    return response
+
+
 def _assignment_has_public_links(assignment: Assignment) -> bool:
     return isinstance(assignment.context, dict) and bool(
         assignment.context.get("learning_in_public_cap")
@@ -2911,6 +2967,38 @@ def _validate_submission_draft(assignment: Assignment, draft: HomeworkDraft) -> 
         validate_final_field(final_field, draft.final_fields.get(key, ""), require=True)
 
 
+def _empty_confirmation(keys: Iterable[str]) -> str:
+    return json.dumps(sorted(keys), separators=(",", ":"))
+
+
+def _require_empty_confirmation(
+    request: HttpRequest, assignment: Assignment, draft: HomeworkDraft
+) -> None:
+    questions = (
+        assignment.questions[:-1]
+        if _assignment_has_public_links(assignment)
+        else assignment.questions
+    )
+    missing = []
+    for question in questions:
+        answer = draft.answers.get(question.key, "")
+        if not (answer.strip() if isinstance(answer, str) else answer):
+            missing.append(question.key)
+    if missing and request.POST.get("confirm_empty") != _empty_confirmation(missing):
+        raise ValidationError(
+            "Review the unanswered questions and confirm before submitting.",
+            code="confirm_empty_homework",
+        )
+
+
+def _submission_validation_redirect(
+    request: HttpRequest, course: Course, module: SharedModule, error: ValidationError
+) -> HttpResponse:
+    if getattr(error, "code", None) == "confirm_empty_homework":
+        return redirect(module_homework_step_path(course, module, "review"))
+    return redirect(request.path)
+
+
 def _submit_embedded_draft(
     request: HttpRequest,
     assignment: Assignment,
@@ -2935,6 +3023,7 @@ def _submit_embedded_draft(
         if not eligibility.read or not eligibility.submit or assignment.availability != "open":
             raise ValidationError(eligibility.reason or "Homework is closed.")
         _validate_submission_draft(assignment, draft)
+        _require_empty_confirmation(request, assignment, draft)
         result = adapter.submit(request, assignment, dict(draft.answers), dict(draft.final_fields))
         if result is None:
             raise ValidationError("Submission was not accepted.")
@@ -3174,7 +3263,7 @@ def _submit(
             bump_learner_for_user(request.user)
         for message in error.messages:
             messages.error(request, message, extra_tags="homework")
-        return redirect(failure_page)
+        return _submission_validation_redirect(request, found.course, found.module, error)
     if isinstance(result, HttpResponse) and result.status_code not in (301, 302, 303):
         return result
     return redirect(page)
@@ -4687,7 +4776,7 @@ def lesson_embedded_questions(
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
     if not rows:
         return {}
-    return embedded_questions_context(found, rows, bundle=hw_bundle)
+    return embedded_questions_context(request, found, rows, bundle=hw_bundle)
 
 
 __all__ = (

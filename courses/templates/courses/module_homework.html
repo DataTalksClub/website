@@ -149,6 +149,7 @@
               {% if embedded_editable %}
                 <form method="post" action="{{ active_step.url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
                   {% csrf_token %}
+                  {% include "courses/_homework_recovery.html" with recovery_path=active_step.url %}
                   <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
                   <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
                   <input type="hidden" name="intent" value="save">
@@ -194,7 +195,7 @@
                     <li class="eh-review-item">
                       <a class="band-link eh-review-link" href="{{ item.url }}">{{ item.title }}</a>
                       {% if embedded_mode != "public" and embedded_mode != "blocked" %}
-                        <span class="eh-review-answer{% if not item.answered %} is-empty{% endif %}">{% if item.answer %}{{ item.answer|linebreaksbr }}{% else %}No answer saved{% endif %}</span>
+                        <span class="eh-review-answer{% if not item.answer %} is-empty{% endif %}">{% if item.answer %}{{ item.answer|linebreaksbr }}{% else %}No answer saved{% endif %}</span>
                         {% if item.result %}
                           <span class="eh-result">
                             {% if item.result.correct %}
@@ -221,6 +222,7 @@
                 {% if embedded_mode == "live" %}
                   <form method="post" action="{{ active_step.url }}" class="cmp-form eh-form eh-final" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
                     {% csrf_token %}
+                    {% include "courses/_homework_recovery.html" with recovery_path=active_step.url %}
                     <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
                     <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
                     <input type="hidden" name="next" value="{{ active_step.url }}">
@@ -235,12 +237,26 @@
                       <div class="eh-field">
                         <label class="field-label" for="final-{{ item.field.key }}">{{ item.field.label }}{% if item.field.required %} (required){% endif %}</label>
                         {% if item.field.type == "textarea" %}
-                          <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="3">{{ item.value }}</textarea>
+                          <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="3" data-answer-input>{{ item.value }}</textarea>
                         {% else %}
-                          <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %}>
+                          <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %} data-answer-input>
                         {% endif %}
                       </div>
                     {% endfor %}
+                    {% if empty_review_rows %}
+                      <fieldset class="callout callout-attention" data-testid="homework-empty-confirmation">
+                        <legend>Unanswered questions</legend>
+                        <ul>
+                          {% for item in empty_review_rows %}
+                            <li><a class="band-link" href="{{ item.url }}">{{ item.title }}</a></li>
+                          {% endfor %}
+                        </ul>
+                        <label class="checkbox-label">
+                          <input type="checkbox" name="confirm_empty" value="{{ empty_confirmation }}" required>
+                          {% if submission %}Update with these questions unanswered{% else %}Submit with these questions unanswered{% endif %}
+                        </label>
+                      </fieldset>
+                    {% endif %}
                     <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
                       {% if previous_step %}
                         {% include "core/_button.html" with href=previous_step.url label="← Back to last question" variant="secondary" compact=True %}

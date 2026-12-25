@@ -1100,7 +1100,7 @@ def _lesson_homework_context(
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
     if not rows:
         return {}, found
-    return dict(embedded_questions_context(found, rows, bundle=hw_bundle)), found
+    return dict(embedded_questions_context(request, found, rows, bundle=hw_bundle)), found
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):

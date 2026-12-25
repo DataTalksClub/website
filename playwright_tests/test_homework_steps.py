@@ -1,6 +1,8 @@
 """A learner saves stepped inline homework answers and submits from Review & submit."""
 
+from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -60,7 +62,7 @@ def _open_homework(page, live_server, *, require_url=False, public_link_cap=0):
         course=cohort,
         title="Two question homework",
         description="Work through each question, then review your answers.",
-        due_date=timezone.now() + timezone.timedelta(days=7),
+        due_date=timezone.now() + timedelta(days=7),
         state=HomeworkState.OPEN.value,
         slug="browser-homework",
         homework_url_field=require_url,
@@ -126,10 +128,10 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     answer.fill("Because it comes first")
     expect(answer_section.locator("[data-question-status]")).to_have_text("Not saved: try again")
     expect(answer).to_have_value("Because it comes first")
-    page.unroute(save_url)
     page.get_by_role("button", name="Save & review").click()
 
     expect(page.get_by_role("heading", name="Review & submit")).to_be_visible()
+    page.unroute(save_url)
     review_summary = page.locator('[data-testid="homework-review-summary"]')
     expect(review_summary).to_contain_text("Alpha")
     expect(review_summary).to_contain_text("Because it comes first")
@@ -177,6 +179,7 @@ def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: P
     assert not Submission.objects.filter(student=member, homework=homework).exists()
 
     homework_url.fill("https://github.com/example/project")
+    page.get_by_label("Submit with these questions unanswered").check()
     page.get_by_role("button", name="Submit homework").click()
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
     submission = Submission.objects.get(student=member, homework=homework)
@@ -189,11 +192,17 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
         "link", name="Review & submit"
     )
     review_link.click()
+    page.get_by_label("Submit with these questions unanswered").check()
     page.get_by_role("button", name="Submit homework").click()
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
     review_link.click()
     review_url = page.url
     links = page.get_by_role("textbox", name="Learning in public links")
+    # This scenario exercises validation on the native update POST.
+    page.route(
+        "**/api/homework-drafts/*/questions/learning-in-public",
+        lambda route: route.fulfill(json={"saved": False}),
+    )
     draft_text = "https://example.com/post\n\nHere is what I learned today."
     submission = Submission.objects.get(student=member, homework=homework)
     submitted_at = submission.submitted_at
@@ -206,6 +215,7 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
             "Paste one HTTP or HTTPS URL per line, up to 2. Paste only the links to your posts."
         )
         links.fill(draft_text)
+        page.get_by_label("Update with these questions unanswered").check()
         page.get_by_role("button", name="Update submission").click()
         expect(page).to_have_url(review_url)
         error = page.get_by_role("alert").filter(has_text="Check line 3.")
@@ -217,6 +227,106 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
     submission.refresh_from_db()
     assert submission.submitted_at == submitted_at
     assert submission.learning_in_public_links == []
+
+
+def _capture_recovery_state(page: Page, state: str) -> None:
+    directory = Path(settings.BASE_DIR) / ".tmp" / "screenshots" / "homework-recovery"
+    directory.mkdir(parents=True, exist_ok=True)
+    for width in (390, 1440, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=directory / f"{state}-{width}.png", full_page=True)
+
+
+def _sign_back_in(page: Page, live_server, member: User, return_path: str) -> None:
+    href = page.get_by_role("link", name="Sign in again").filter(visible=True).get_attribute("href")
+    assert href is not None
+    assert parse_qs(urlsplit(href).query)["next"] == [return_path]
+    page.get_by_role("link", name="Sign in again").filter(visible=True).click()
+    assert parse_qs(urlsplit(page.url).query)["next"] == [return_path]
+    client = Client()
+    client.force_login(member)
+    page.context.add_cookies(
+        [
+            {
+                "name": settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+    page.goto(live_server.url + return_path)
+
+
+def test_homework_submit_after_cookie_expiry_restores_the_posted_form(page: Page, live_server):
+    homework, member = _open_homework(page, live_server, require_url=True)
+    page.get_by_test_id("homework-rail-steps").get_by_role("link", name="Review & submit").click()
+    review_path = urlsplit(page.url).path
+    answer_url = "https://github.com/example/recovery-test"
+    homework_url = page.locator('input[name="homework_url"]')
+    homework_url.fill(answer_url)
+    warning = page.get_by_test_id("homework-empty-confirmation")
+    expect(warning).to_contain_text("Question 1")
+    expect(warning).to_contain_text("Question 2")
+    page.get_by_role("button", name="Submit homework").click()
+    assert not Submission.objects.filter(student=member, homework=homework).exists()
+    _capture_recovery_state(page, "review-unanswered")
+    page.get_by_label("Submit with these questions unanswered").check()
+
+    page.context.clear_cookies(name=settings.SESSION_COOKIE_NAME)
+    with page.expect_response(lambda response: response.request.method == "POST") as result:
+        page.get_by_role("button", name="Submit homework").click()
+    assert result.value.status == 401
+    expect(page.get_by_role("heading", name="You were signed out.")).to_be_visible()
+    expect(
+        page.get_by_text("Sign in again in this tab", exact=False).filter(visible=True)
+    ).to_be_visible()
+    _capture_recovery_state(page, "post-signed-out")
+    assert not Submission.objects.filter(student=member, homework=homework).exists()
+
+    _sign_back_in(page, live_server, member, review_path)
+    expect(homework_url).to_have_value(answer_url)
+    expect(
+        page.get_by_text("Your answers were restored from this browser.", exact=False)
+    ).to_be_visible()
+    expect(page.get_by_label("Submit with these questions unanswered")).not_to_be_checked()
+    _capture_recovery_state(page, "review-restored")
+    page.get_by_label("Submit with these questions unanswered").check()
+    page.get_by_role("button", name="Submit homework").click()
+    expect(page.get_by_role("button", name="Update submission")).to_be_visible()
+    assert Submission.objects.get(student=member, homework=homework).homework_link == answer_url
+
+
+def test_homework_autosave_401_blocks_saving_and_restores_the_answer_after_login(
+    page: Page, live_server
+):
+    homework, member = _open_homework(page, live_server)
+    page.get_by_role("button", name="Save & continue").click()
+    expect(page.locator("[data-embedded-homework]")).to_have_attribute(
+        "data-autosave-ready", "true"
+    )
+    answer = page.locator("[data-answer-input]")
+    answer_path = urlsplit(page.url).path
+    page.context.clear_cookies(name=settings.SESSION_COOKIE_NAME)
+    answer.fill("Answer typed after the session expired")
+    banner = page.get_by_role("alert").filter(has_text="You were signed out.")
+    expect(banner).to_be_visible()
+    expect(page.get_by_role("button", name="Save & review")).to_be_disabled()
+    _capture_recovery_state(page, "autosave-signed-out")
+    answer.fill("More detail added after the notice")
+
+    _sign_back_in(page, live_server, member, answer_path)
+    expect(answer).to_have_value("More detail added after the notice")
+    page.get_by_role("button", name="Save & review").click()
+    expect(page.get_by_test_id("homework-review-summary")).to_contain_text(
+        "More detail added after the notice"
+    )
+    assert (
+        "More detail added after the notice"
+        in HomeworkDraft.objects.get(
+            user=member, assignment_key=assignment_key(homework)
+        ).answers.values()
+    )
 
 
 def test_text_autosave_blur_and_timer_send_one_revision_per_edit(page: Page):
