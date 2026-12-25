@@ -49,6 +49,7 @@ EXPECTED_COMMANDS = {
     "learner_duplicate_preflight": "courses",
     "migrate_shared_curriculum": "courses",
     "newsletter_sync_health": "accounts",
+    "plan_genmedia_decisions": "courses",
     "preview_peer_review_email": "courses",
     "recover_failed_registrations": "courses",
     "referral_rewards": "courses",

@@ -21,6 +21,7 @@ from django.test import SimpleTestCase, override_settings
 
 from accounts.models import User
 from core.tests import test_bootstrap_context
+from courses.genmedia_policy import CAMPAIGN_SLUG
 from courses.models import (
     Cohort,
     CourseRegistration,
@@ -192,6 +193,45 @@ class RegistrationDigestTests(RegistrationCampaignBase):
         # Counts only: no registrant personal data in the operator mail.
         self.assertNotIn("@example.com", str(context))
         self.assertNotIn("Learner", str(context))
+
+    def test_overdue_applications_send_the_digest_on_a_day_without_new_signups(self):
+        self.media_campaign.slug = CAMPAIGN_SLUG
+        self.media_campaign.save(update_fields=["slug"])
+        pending = CourseRegistration.Status.PENDING
+        old = MORNING - timedelta(days=3)
+        self.registration(self.media_campaign, old, status=pending)
+        self.registration(self.media_campaign, MORNING - timedelta(days=2), status=pending)
+        self.registration(self.media_campaign, old, status=CourseRegistration.Status.REJECTED)
+        unbound = self.registration(self.media_campaign, old, status=pending)
+        CourseRegistration.objects.filter(pk=unbound.pk).update(course=None)
+        self.media_campaign.current_course = None
+        self.media_campaign.save(update_fields=["current_course"])
+
+        # A cohort can require approval even when its campaign does not.
+        self.course.requires_registration_approval = True
+        self.course.save(update_fields=["requires_registration_approval"])
+        self.registration(self.campaign, old, status=pending)
+
+        digest = send_registration_digest(now=MORNING)
+        self.assertEqual(digest.status, RegistrationDigest.Status.SENT)
+        self.assertEqual(digest.total_count, 0)
+        self.assertEqual(digest.recipient_count, 2)
+        delivery = digest_deliveries().first()
+        context = delivery.context_data
+        self.assertEqual(context["digest_courses"], [])
+        self.assertEqual(
+            [queue["count_label"] for queue in context["overdue_applications"]],
+            ["1 application", "1 application"],
+        )
+        self.assertEqual(
+            {queue["review_url"].split("/")[-1] for queue in context["overdue_applications"]},
+            {f"{CAMPAIGN_SLUG}?status=pending", "llm-zoomcamp?status=pending"},
+        )
+        body = render_delivery(delivery, context).body_html
+        self.assertIn("Applications pending for more than 2 days", body)
+        self.assertIn("Oldest: 3 days.", body)
+        self.assertIsNone(send_registration_digest(now=MORNING))
+        self.assertEqual(digest_deliveries().count(), 2)
 
     def test_repeat_signups_count_once_and_never_beside_a_registration(self):
         hour_ago = MORNING - timedelta(hours=1)

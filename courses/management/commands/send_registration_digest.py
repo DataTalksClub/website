@@ -50,6 +50,12 @@ class Command(BaseCommand):
                 if course["review_url"]:
                     line += f"; {course['pending_review_label']} to review: {course['review_url']}"
                 self.stdout.write(line)
+            for queue in context["overdue_applications"]:
+                self.stdout.write(
+                    f"{queue['title']}: {queue['count_label']} pending for more than "
+                    f"{context['overdue_days']} days. Oldest: {queue['oldest_age_label']}. "
+                    f"Review: {queue['review_url']}"
+                )
             return
         digest = send_registration_digest(now=now)
         if digest is None:

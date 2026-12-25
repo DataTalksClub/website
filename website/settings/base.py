@@ -582,6 +582,8 @@ APPLICATION_NOTIFICATION_OPERATORS = env_list(
     "APPLICATION_NOTIFICATION_OPERATORS",
     default="alexey@datatalks.club",
 )
+# The owner reviews the closed GenMedia cohort's plan before enabling decisions.
+GENMEDIA_NIGHTLY_DECISIONS_ENABLED = env_flag("GENMEDIA_NIGHTLY_DECISIONS_ENABLED")
 # Cross-sell after registration (_docs/runbooks/cross-sell.md): how many
 # other courses the success page and confirmation email suggest, and campaign
 # slugs that are never suggested (in addition to the per-campaign flag).

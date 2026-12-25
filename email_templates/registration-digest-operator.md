@@ -1,7 +1,7 @@
 ---
 name: Daily registration digest
 subject: "Daily registration digest: {{ total_count }} new ({{ digest_date }})"
-optional_context: [recipient_name]
+optional_context: [recipient_name, overdue_days]
 ---
 
 Hi{% if recipient_name %} {{ recipient_name }}{% elif user_name %} {{ user_name }}{% endif %},
@@ -12,4 +12,8 @@ Hi{% if recipient_name %} {{ recipient_name }}{% elif user_name %} {{ user_name 
 
 [Review applications]({{ course.review_url }}){% endif %}
 
-{% endfor %}Unconfirmed means the registrant has not clicked the link in their email yet. This digest is sent once a day, only when new registrations arrived.
+{% endfor %}{% if overdue_applications %}## Applications pending for more than {{ overdue_days }} days
+
+{% for queue in overdue_applications %}- {{ queue.title }}: {{ queue.count_label }}. Oldest: {{ queue.oldest_age_label }}. [Review applications]({{ queue.review_url }}).
+{% endfor %}
+{% endif %}Unconfirmed means the registrant has not clicked the link in their email yet. This digest is sent when there are new registrations or overdue applications.

@@ -1,6 +1,7 @@
 """Configured eligibility policy for the Production AI Agents campaign."""
 
 CAMPAIGN_SLUG = "production-ai-agents-generative-media"
+DECISION_COHORT_SLUG = "production-ai-agents-generative-media-2026"
 AUTO_APPROVAL_LIMIT = 2000
 AUTO_APPROVAL_TIMEZONE = "Europe/Berlin"
 AUTO_APPROVAL_HOUR = 20

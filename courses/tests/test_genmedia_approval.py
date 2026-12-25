@@ -1,10 +1,14 @@
+import json
 from datetime import datetime
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import registered_schedules
+from community_base.mail.backends.ses_local import render_delivery
+from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
 
@@ -15,12 +19,13 @@ from courses.genmedia_approval import AUTO_APPROVAL_SCHEDULE, decide_pending_reg
 from courses.genmedia_policy import (
     AUTO_APPROVAL_LIMIT,
     CAMPAIGN_SLUG,
+    DECISION_COHORT_SLUG,
     EXCLUDED_UKRAINE_REGIONS,
     RESTRICTED_COUNTRIES,
     RESTRICTED_ENTRIES,
     excluded_reason,
 )
-from courses.models import CourseRegistration
+from courses.models import Cohort, CourseRegistration
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
 from courses.tests.test_application_notifications import (
     approved_deliveries,
@@ -78,7 +83,9 @@ class GenmediaPolicyTests(RegistrationCampaignBase):
 
 
 @override_settings(
-    REGISTRATION_REQUIRES_ACCOUNT=False, PUBLIC_BASE_URL="https://courses.example.com"
+    REGISTRATION_REQUIRES_ACCOUNT=False,
+    PUBLIC_BASE_URL="https://courses.example.com",
+    GENMEDIA_NIGHTLY_DECISIONS_ENABLED=True,
 )
 class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
     def setUp(self):
@@ -86,6 +93,8 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         self.campaign.slug = CAMPAIGN_SLUG
         self.campaign.requires_approval = True
         self.campaign.save(update_fields=["slug", "requires_approval"])
+        self.course.slug = DECISION_COHORT_SLUG
+        self.course.save(update_fields=["slug"])
 
     def registration(self, *, email, country, ukraine_region=""):
         return CourseRegistration.objects.create(
@@ -164,27 +173,56 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         eligible.refresh_from_db()
         self.assertEqual(eligible.auto_approved_at, first_approved_at)
 
-    def test_reapproving_pending_row_after_course_cleared_replays_delivery_without_error(self):
+    def test_pending_decisions_target_the_named_cohort_after_registration_closes(self):
         eligible = self.registration(email="eligible@example.test", country="Germany")
-        first = decide_pending_registrations(now=self.BERLIN_EVENING)
-        self.assertEqual((first["approved"], first["failed"]), (1, 0))
-        self.assertEqual(approved_deliveries().count(), 1)
-
-        # Cohort cleared on campaign + registration reset to pending: re-running
-        # builds a different course_url context hash for the same idempotency key.
+        unbound = self.registration(email="next@example.test", country="Germany")
+        unrelated = self.registration(email="other@example.test", country="Germany")
+        next_cohort = Cohort.objects.create(slug="genmedia-next", title="GenMedia Next")
+        CourseRegistration.objects.filter(pk=unbound.pk).update(course=None)
+        CourseRegistration.objects.filter(pk=unrelated.pk).update(course=next_cohort)
         self.campaign.current_course = None
         self.campaign.save(update_fields=["current_course"])
-        CourseRegistration.objects.filter(pk=eligible.pk).update(
-            course=None,
-            status=CourseRegistration.Status.PENDING,
-        )
 
-        second = decide_pending_registrations(now=self.BERLIN_EVENING)
-
-        self.assertEqual((second["approved"], second["failed"]), (1, 0))
+        result = decide_pending_registrations(now=self.BERLIN_EVENING)
+        self.assertEqual((result["approved"], result["failed"]), (1, 0))
         eligible.refresh_from_db()
         self.assertEqual(eligible.status, CourseRegistration.Status.APPROVED)
-        self.assertEqual(approved_deliveries().count(), 1)
+        self.assertEqual(
+            approved_deliveries().get().idempotency_key, f"application-approved:{eligible.pk}"
+        )
+        for registration in (unbound, unrelated):
+            registration.refresh_from_db()
+            self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+
+    @override_settings(GENMEDIA_NIGHTLY_DECISIONS_ENABLED=False)
+    def test_read_only_plan_lists_decisions_while_scheduled_notifications_are_held(self):
+        eligible = self.registration(email="eligible@example.test", country="Germany")
+        restricted = self.registration(email="restricted@example.test", country="Iran")
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+
+        output = StringIO()
+        call_command("plan_genmedia_decisions", stdout=output)
+        plan = json.loads(output.getvalue())
+        self.assertEqual(plan["pending_count"], 2)
+        self.assertFalse(plan["scheduled_decisions_enabled"])
+        self.assertEqual(
+            [
+                (row["registration_id"], row["decision"], row["mail_purpose"])
+                for row in plan["entries"]
+            ],
+            [
+                (eligible.pk, "approved", "application-approved"),
+                (restricted.pk, "rejected", "application-rejected"),
+            ],
+        )
+        self.assertNotIn("@example.test", output.getvalue())
+        self.assertEqual(decide_pending_registrations(now=self.BERLIN_EVENING)["held"], 2)
+        for registration in (eligible, restricted):
+            registration.refresh_from_db()
+            self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+        self.assertFalse(approved_deliveries().exists())
+        self.assertFalse(rejected_deliveries().exists())
 
     def test_a_row_decided_by_an_overlapping_run_is_left_alone(self):
         row = self.registration(email="eligible@example.test", country="Germany")
@@ -220,19 +258,29 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         self.assertEqual(pending.status, CourseRegistration.Status.PENDING)
         self.assertEqual(restricted.status, CourseRegistration.Status.PENDING)
 
-    def test_limit_stops_approval_but_still_rejects_restricted(self):
+    def test_cap_issues_a_capacity_decision_and_preserves_restricted_rejection(self):
         pending = self.registration(email="pending@example.test", country="Germany")
         restricted = self.registration(email="restricted@example.test", country="Iran")
 
         with patch("courses.genmedia_approval.AUTO_APPROVAL_LIMIT", 2):
             result = decide_pending_registrations(now=self.BERLIN_EVENING)
+            decide_pending_registrations(now=self.BERLIN_EVENING)
 
         self.assertTrue(result["stopped_at_limit"])
-        self.assertEqual((result["approved"], result["rejected"]), (0, 1))
+        self.assertEqual((result["approved"], result["rejected"], result["cohort_full"]), (0, 1, 1))
         pending.refresh_from_db()
         restricted.refresh_from_db()
-        self.assertEqual(pending.status, CourseRegistration.Status.PENDING)
+        self.assertEqual(pending.status, CourseRegistration.Status.REJECTED)
+        self.assertIsNone(pending.auto_approved_at)
         self.assertEqual(restricted.status, CourseRegistration.Status.REJECTED)
+        self.assertFalse(approved_deliveries().exists())
+        self.assertEqual(rejected_deliveries().count(), 2)
+        for row, expected in ((pending, True), (restricted, False)):
+            delivery = rejected_deliveries().get(idempotency_key=f"application-rejected:{row.pk}")
+            self.assertEqual(
+                "This cohort is full" in render_delivery(delivery, delivery.context_data).body_html,
+                expected,
+            )
 
     def test_production_worker_fires_the_nightly_decisions(self):
         definition = {item.name: item for item in registered_schedules()}[AUTO_APPROVAL_SCHEDULE]

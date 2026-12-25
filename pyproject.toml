@@ -529,6 +529,7 @@ module = [
     "courses.tests.test_scoring_async",
     "courses.genmedia_policy",
     "courses.genmedia_approval",
+    "courses.management.commands.plan_genmedia_decisions",
     "courses.tests.test_genmedia_approval",
     "courses.services.repo_availability",
     "courses.services.project_repo_status_admin",

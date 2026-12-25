@@ -171,19 +171,22 @@ def notify_application_approved(registration):
     )
 
 
-def notify_application_rejected(registration):
+def notify_application_rejected(registration, *, cohort_full=False):
     """Email the applicant about a rejection decision, once per decision."""
 
     campaign = registration.campaign
     course = registration.course or campaign.current_course
     course_context = registration_confirmation_course_context(course)
     course_title = course_context["course_title"] or campaign.title
+    context = {"course_title": course_title}
+    if cohort_full:
+        context["cohort_full_message"] = (
+            "This cohort is full, so we can't offer you a place in this cohort."
+        )
     return _send_decision_mail(
         purpose=PURPOSE_APPLICATION_REJECTED,
         registration=registration,
-        context={
-            "course_title": course_title,
-        },
+        context=context,
         key_prefix="application-rejected",
     )
 
@@ -195,7 +198,7 @@ _DECISION_SENDERS = {
 
 
 @transaction.atomic
-def review_registration(registration, decision):
+def review_registration(registration, decision, *, cohort_full=False):
     """Apply an operator approve/reject decision and notify the applicant.
 
     The status change and the applicant notification commit together, so a
@@ -213,6 +216,8 @@ def review_registration(registration, decision):
     }
     if decision not in valid:
         raise ValueError(f"decision must be approved or rejected, got {decision!r}")
+    if cohort_full and decision != CourseRegistration.Status.REJECTED:
+        raise ValueError("the cohort-full notice requires a rejection")
     # Same FOR UPDATE/outer-join constraint as the confirmation flow:
     # never ``select_related("course")`` on a locked query; ``campaign``
     # is non-nullable and stays prefetched.
@@ -226,7 +231,9 @@ def review_registration(registration, decision):
         locked.status = decision
         locked.save(update_fields=["status", "updated_at"])
     sender = _DECISION_SENDERS[decision]
-    delivery = sender(locked)
+    delivery = (
+        notify_application_rejected(locked, cohort_full=True) if cohort_full else sender(locked)
+    )
     if decision == CourseRegistration.Status.APPROVED:
         from event_registrants.signup_events import queue_signup_events
 

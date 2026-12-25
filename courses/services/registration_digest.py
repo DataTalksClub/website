@@ -8,8 +8,8 @@ operator one counts-only email of the registrations that arrived since the
 previous digest, grouped by course, with confirmed and unconfirmed counts.
 Open campaigns and application campaigns alike are counted; an application
 campaign also shows how many applications wait for review in total and its
-review link, so the approval workflow keeps its daily nudge. An empty period
-sends nothing. One ``RegistrationDigest`` row per day plus per-day,
+review link. Overdue applications are flagged even when nobody signed up.
+One ``RegistrationDigest`` row per day plus per-day,
 per-recipient idempotency keys make re-runs send nothing new.
 
 Who counts, without naming anyone (the email carries counts only):
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from onboarding.models import PendingIntent
 
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Min, Q
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
@@ -57,6 +58,7 @@ from course_management.package_mail import (
     mail_idempotency_key,
     send_package_mail,
 )
+from courses.genmedia_policy import CAMPAIGN_SLUG as GENMEDIA_CAMPAIGN_SLUG
 from courses.services.application_notifications import (
     application_review_url,
     operator_recipients,
@@ -70,6 +72,7 @@ logger = logging.getLogger(__name__)
 #: CMP ``registration-digest-operator`` cadence.
 DIGEST_TIMEZONE = ZoneInfo("Europe/Berlin")
 DIGEST_SEND_HOUR = 9
+APPLICATION_OVERDUE_DAYS = 2
 #: The first digest (no earlier row) looks back one day, like CMP's window.
 DIGEST_FIRST_WINDOW = timedelta(hours=24)
 #: Each window starts this much before the previous one ended, so a
@@ -376,6 +379,35 @@ def _period_label(start, end) -> str:
     return f"{format_date(local_start, 'M j, H:i')} to {format_date(local_end, 'M j, H:i')}"
 
 
+def overdue_application_groups(now) -> list[dict]:
+    """Counts of overdue applications by review queue, without learner data."""
+
+    from courses.models import CourseRegistration, RegistrationCampaign
+
+    groups = list(
+        CourseRegistration.objects.filter(
+            Q(campaign__requires_approval=True) | Q(course__requires_registration_approval=True),
+            status=CourseRegistration.Status.PENDING,
+            created_at__lt=now - timedelta(days=APPLICATION_OVERDUE_DAYS),
+        )
+        .exclude(campaign__slug=GENMEDIA_CAMPAIGN_SLUG, course__isnull=True)
+        .values("campaign_id")
+        .annotate(count=Count("pk"), oldest=Min("created_at"))
+        .order_by("oldest", "campaign_id")
+    )
+    campaigns = RegistrationCampaign.objects.in_bulk(group["campaign_id"] for group in groups)
+    return [
+        {
+            "title": campaign.title,
+            "count_label": _plural(group["count"], "application"),
+            "oldest_age_label": _plural((now - group["oldest"]).days, "day"),
+            "review_url": application_review_url(campaign),
+        }
+        for group in groups
+        if (campaign := campaigns.get(group["campaign_id"])) is not None
+    ]
+
+
 def digest_context(collection: DigestCollection, day, start, end) -> dict:
     """The send context shared by every recipient (counts only, no personal data)."""
 
@@ -389,6 +421,8 @@ def digest_context(collection: DigestCollection, day, start, end) -> dict:
         "registration_count_label": _plural(collection.total, "new registration"),
         "period_label": _period_label(start, end),
         "digest_courses": groups,
+        "overdue_days": APPLICATION_OVERDUE_DAYS,
+        "overdue_applications": overdue_application_groups(end),
     }
 
 
@@ -406,9 +440,8 @@ def preview_registration_digest(now=None) -> dict | None:
         intent_ids,
         counted_intent_ids(moment),
     )
-    if not collection.total:
-        return None
-    return digest_context(collection, digest_day(moment), start, end)
+    context = digest_context(collection, digest_day(moment), start, end)
+    return context if collection.total or context["overdue_applications"] else None
 
 
 def _recipient_user(email: str):
@@ -425,8 +458,8 @@ def send_registration_digest(now=None):
     """Queue today's operator digest of new registrations, at most once per day.
 
     Returns the day's new ``RegistrationDigest`` row, or ``None`` when the day
-    already has one (nothing is queued again). An empty period records
-    ``skipped_empty`` and sends nothing. The row and the durable deliveries
+    already has one (nothing is queued again). With no new registrations or
+    overdue applications, records ``skipped_empty``. The row and the durable deliveries
     commit together, so a failure records nothing and the next run retries.
     """
 
@@ -450,12 +483,13 @@ def send_registration_digest(now=None):
                 intent_ids,
                 counted_intent_ids(moment),
             )
-            context = digest_context(collection, day, start, end) if collection.total else {}
+            context = digest_context(collection, day, start, end)
+            has_updates = bool(collection.total or context["overdue_applications"])
             digest = RegistrationDigest.objects.create(
                 date=day,
                 status=(
                     RegistrationDigest.Status.SENT
-                    if collection.total
+                    if has_updates
                     else RegistrationDigest.Status.SKIPPED_EMPTY
                 ),
                 window_start=start,
@@ -463,13 +497,13 @@ def send_registration_digest(now=None):
                 total_count=collection.total,
                 confirmed_count=collection.confirmed,
                 unconfirmed_count=collection.unconfirmed,
-                course_count=context.get("course_count", 0),
+                course_count=context["course_count"],
                 registration_ids=[item.pk for item in collection.registrations],
                 pending_ids=[item.pk for item in collection.pending],
                 intent_ids=[item.intent.pk for item in collection.intents],
-                recipient_count=len(recipients) if collection.total else 0,
+                recipient_count=len(recipients) if has_updates else 0,
             )
-            for recipient in recipients if collection.total else []:
+            for recipient in recipients if has_updates else []:
                 user = _recipient_user(recipient)
                 send_package_mail(
                     purpose=PURPOSE_REGISTRATION_DIGEST_OPERATOR,

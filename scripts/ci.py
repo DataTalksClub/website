@@ -569,6 +569,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Intake baa84282: configured eligibility, nightly approval, and preview.
     "courses/genmedia_policy.py",
     "courses/genmedia_approval.py",
+    "courses/management/commands/plan_genmedia_decisions.py",
     "courses/tests/test_genmedia_approval.py",
     # Project repository availability (repo_status, hourly worker batches).
     "courses/services/repo_availability.py",
