@@ -203,6 +203,14 @@ def test_the_edge_refresh_follows_scheduled_promotions() -> None:
     assert '--selected-output "$selected"' in runs(promote)
 
 
+def test_production_indexnow_runs_after_edge_refresh_and_is_non_blocking() -> None:
+    prod = workflow("deploy-coolify-prod.yml")
+    job = prod["jobs"]["indexnow"]
+    assert job["needs"] == ["promote", "edge-refresh"]
+    assert "needs.promote.outputs.status == 'promoted'" in job["if"]
+    assert job["steps"][0]["continue-on-error"] == "true"
+
+
 def test_release_docs_say_fixes_reach_production_within_30_minutes() -> None:
     for doc in ("AGENTS.md", "_docs/runbooks/coolify-production-deployments.md"):
         text = (ROOT / doc).read_text(encoding="utf-8")

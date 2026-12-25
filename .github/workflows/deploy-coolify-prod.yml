@@ -237,3 +237,35 @@ jobs:
       expect_source_sha: ${{ needs.promote.outputs.source_sha || needs.promote.outputs.selected_source_sha }}
       previous_source_sha: ${{ needs.promote.outputs.previous_source_sha }}
       require_convergence: ${{ needs.promote.outputs.status != 'promoted' }}
+
+  indexnow:
+    name: Notify IndexNow After Promotion
+    needs: [promote, edge-refresh]
+    # An edge refresh failure still leaves the successfully promoted site live.
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.promote.outputs.status == 'promoted'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    permissions: {}
+    environment: indexnow-production
+    steps:
+      - name: Ping IndexNow for new and updated sitemap URLs
+        continue-on-error: true
+        shell: bash
+        env:
+          INDEXNOW_SSH_KEY: ${{ secrets.INDEXNOW_SSH_KEY }}
+          INDEXNOW_SSH_KNOWN_HOSTS: ${{ vars.INDEXNOW_SSH_KNOWN_HOSTS }}
+        run: |
+          : "${INDEXNOW_SSH_KEY:?Missing IndexNow SSH key}"
+          : "${INDEXNOW_SSH_KNOWN_HOSTS:?Missing IndexNow SSH host key}"
+          ssh_dir="$(mktemp -d)"
+          trap 'unlink "$ssh_dir/key"; unlink "$ssh_dir/known_hosts"; rmdir "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$INDEXNOW_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$INDEXNOW_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          timeout 210 ssh -T -i "$ssh_dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            alexey@161.97.85.10 indexnow-ping

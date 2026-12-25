@@ -391,3 +391,20 @@ checks (`Deploy Website Coolify (Contabo)`):
   merged directly on `main` at `1bf041cec1d19219779b3687b7c0c6a15166fa8f`.
 - `731f29f2-fcca-4e19-a2c6-243d9b6f7e17` (`deploy-peak-hour-batching`):
   merged directly on `main` at `820326ece1daff47e0abc68bfc6b6ca86d8db91b`.
+
+## IndexNow after promotion
+
+The production workflow pings IndexNow after the edge refresh job finishes.
+The management command inherits its key and database settings from a ready
+production web container. A ping failure is visible in the step log and the
+promotion can still succeed.
+
+The Contabo CI runner connects to contabo-c over SSH. Install
+`deploy/indexnow-prod.sh` as root-owned, mode 0755 at
+`/usr/local/sbin/dtc-indexnow-ping` on contabo-c. The dedicated SSH public key
+in Alexey's authorized keys is restricted to the CI host's source IP
+and forced to run `sudo -n /usr/local/sbin/dtc-indexnow-ping`. Store the
+matching private key as `INDEXNOW_SSH_KEY` and the verified production SSH host
+key entry as `INDEXNOW_SSH_KNOWN_HOSTS` in the workflow's `indexnow-production`
+environment. Reinstall the script and re-pin the host key when replacing the
+production host.
