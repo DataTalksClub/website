@@ -140,7 +140,7 @@ def assert_homework_reminder_deliveries(test_case, expectation, submit_mock):
     test_case.assertEqual(metadata["user_name"], "there")
     test_case.assertEqual(
         metadata["deadline"],
-        "Thursday, 18 June 2026, 01:00 Europe/Berlin",
+        "Thursday, 18 June 2026, 01:00 GMT+02:00",
     )
     test_case.assertEqual(
         metadata["intro_text"],
@@ -148,5 +148,5 @@ def assert_homework_reminder_deliveries(test_case, expectation, submit_mock):
     )
     test_case.assertEqual(
         metadata["email_subject"],
-        "ML Zoomcamp 2026: Homework 1 is due on Thursday, 18 June 2026, 01:00 Europe/Berlin",
+        "ML Zoomcamp 2026: Homework 1 is due on Thursday, 18 June 2026, 01:00 GMT+02:00",
     )
