@@ -180,6 +180,16 @@ def test_the_release_lag_check_does_not_alert_before_45_minutes() -> None:
     assert DEFAULT_MAX_LAG_MINUTES == 45.0
 
 
+def test_the_heavy_regression_lag_check_uses_the_release_train_threshold() -> None:
+    # 25 Dec 2026: the heavy regression still checked 15 minutes, the limit
+    # from before production moved to 30-minute batches, so a release waiting
+    # for its tick failed the change gate and skipped every heavy suite.
+    heavy = workflow("scheduled-heavy.yml")
+    step = next(s for s in heavy["jobs"]["change-gate"]["steps"] if "check-lag" in s.get("run", ""))
+    assert "--max-lag-minutes 45" in step["run"]
+    assert "PROD_PROMOTE_PEAK_UTC_HOURS" in step["env"]
+
+
 def test_the_edge_refresh_follows_scheduled_promotions() -> None:
     prod = workflow("deploy-coolify-prod.yml")
     refresh = prod["jobs"]["edge-refresh"]
