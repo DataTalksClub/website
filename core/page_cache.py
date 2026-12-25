@@ -1125,6 +1125,8 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # Per-enrollment certificate closeout ledger; only deadline closeout
         # and notice jobs read it, never a public page.
         "courses.automatedcertificateissue",
+        # Printed on the rendered certificate files only.
+        "courses.certificatesigner",
         # Per-occurrence Studio/Dapier livestream state machine; publishing a
         # stream link writes events.event via launch_event, which invalidates
         # the events family on its own commit.
