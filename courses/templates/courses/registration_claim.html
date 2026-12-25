@@ -1,0 +1,111 @@
+{% extends "core/content_page.html" %}
+{% comment %}
+  Page goal: get a learner who registered with another email address to the
+  registration they already have.  One primary action per state: send the
+  link, move the registrations, or go on to the courses.
+{% endcomment %}
+
+{% block document_title %}Find your registration - DataTalks.Club{% endblock %}
+
+{% block metadata %}<meta name="robots" content="noindex">{% endblock %}
+
+{% block header_band_class %}registration-hero{% endblock %}
+{% block header_attributes %}aria-labelledby="registration-claim-heading"{% endblock %}
+
+{% block page_header %}
+        <h1 id="registration-claim-heading">Find your registration</h1>
+{% endblock %}
+
+{% block page_content %}
+      <section class="registration-section">
+        <div class="card registration-panel" data-registration-claim="{{ state|default:'form' }}">
+          {% if state == "requested" %}
+            <h2>Check your inbox</h2>
+            <p class="registration-note">
+              If a course registration exists under <strong>{{ claimed_email }}</strong>, we sent a link to that address.
+              Open it in this browser, while signed in as <strong>{{ account_email }}</strong>, to move the registration to this account.
+            </p>
+            <p class="registration-note">The link works for 24 hours. Check Spam and Promotions too.</p>
+            <p class="registration-note"><a href="{% url 'registration_claim' %}">Try another address</a></p>
+          {% elif state == "ready" %}
+            <h2>Move your registration to this account</h2>
+            <p class="registration-note">
+              You opened the link we sent to <strong>{{ claimed_email }}</strong>.
+              These registrations will move to the account you are signed in with, <strong>{{ account_email }}</strong>:
+            </p>
+            {% if claimable_registrations %}
+              <ul class="registration-note" data-claimable-registrations>
+                {% for registration in claimable_registrations %}
+                  <li>{{ registration.campaign.title }}</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="registration-note">There is no registration under that address any more.</p>
+            {% endif %}
+            <p class="registration-note">Each one keeps its review status. Course emails will go to {{ account_email }} from now on.</p>
+            <form method="post" action="{% url 'registration_claim_confirm' token %}">
+              {% csrf_token %}
+              {% include "core/_button.html" with tag="button" type="submit" label="Move to this account" variant="primary" %}
+            </form>
+          {% elif state == "completed" %}
+            <h2>{% if just_completed %}Your registration is on this account{% else %}This link was already used{% endif %}</h2>
+            {% if just_completed %}
+              {% if moved_registrations %}
+                <p class="registration-note">Now registered as <strong>{{ account_email }}</strong>:</p>
+                <ul class="registration-note" data-moved-registrations>
+                  {% for registration in moved_registrations %}
+                    <li>
+                      {{ registration.campaign.title }}{% if registration.status == "approved" %}: approved{% elif registration.status == "rejected" %}: not accepted{% else %}: pending review{% endif %}
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
+              {% if already_registered %}
+                <p class="registration-note">
+                  This account was already registered for {{ already_registered|join:", " }}; that registration stays as it is.
+                </p>
+              {% endif %}
+              {% if not moved_registrations and not already_registered %}
+                <p class="registration-note">There was no registration left to move under that address.</p>
+              {% endif %}
+            {% else %}
+              <p class="registration-note">The registrations it was for are already on this account.</p>
+            {% endif %}
+            {% url 'course_list' as courses_url %}
+            <div class="registration-actions">
+              {% include "core/_button.html" with href=courses_url label="Go to your courses" variant="primary" %}
+            </div>
+          {% elif state == "refused" %}
+            <h2>That address has its own account</h2>
+            <p class="registration-note">
+              The address you registered with belongs to another account that already holds homework or project submissions, so we did not move anything.
+              Sign in with that address instead: choose "Forgot password" on the sign-in page to set a password for it.
+            </p>
+          {% elif state == "wrong_account" %}
+            <h2>This link is for another account</h2>
+            <p class="registration-note">
+              You are signed in as <strong>{{ account_email }}</strong>, and this link was requested from a different account.
+              Sign in with the account that requested it, or request a new link from this one.
+            </p>
+            {% url 'registration_claim' as claim_form_url %}
+            <div class="registration-actions">
+              {% include "core/_button.html" with href=claim_form_url label="Request a new link" variant="primary" %}
+            </div>
+          {% elif state == "expired" or state == "invalid" %}
+            <h2>{% if state == "expired" %}This link has expired{% else %}This link does not work{% endif %}</h2>
+            <p class="registration-note">Links work for 24 hours and only once. Request a new one.</p>
+            {% url 'registration_claim' as claim_form_url %}
+            <div class="registration-actions">
+              {% include "core/_button.html" with href=claim_form_url label="Request a new link" variant="primary" %}
+            </div>
+          {% else %}
+            <h2>Registered with a different email?</h2>
+            <p class="registration-note">
+              You are signed in as <strong>{{ account_email }}</strong>. If you registered or applied for a course with another address,
+              enter it here. We send a link to that address; opening it moves the registration, with its review status, to this account.
+            </p>
+            {% include "forms/_signup_form.html" with form=form action=request.path csrf=True required_note="no" form_error=form_error submit_label="Send me the link" busy_label="Sending" %}
+          {% endif %}
+        </div>
+      </section>
+{% endblock %}

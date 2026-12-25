@@ -80,6 +80,9 @@ _MANDATORY_RELATIONS = (
     # collision, matching courses.Enrollment and courses.UnitReadState.
     AccountRelationSpec("accounts.ResourceDownload", "user", "reparent"),
     AccountRelationSpec("courses.CourseRegistration", "user", "reparent"),
+    # A 24-hour claim link is bound to the account that asked for it; the row
+    # is also that account's rate-limit ledger. Neither moves to a survivor.
+    AccountRelationSpec("courses.RegistrationClaim", "user", "no_handling_required"),
     # Scoped Studio grants are authority, with the same merge policy as
     # groups and user permissions. The grantor is audit provenance.
     AccountRelationSpec("courses.CourseOperatorScope", "user", "source_authority_only"),

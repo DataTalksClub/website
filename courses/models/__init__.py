@@ -14,6 +14,7 @@ from . import (  # noqa: F401
     project,
     project_repo_enrichment,
     referral_rewards,
+    registration_claim,
     registration_digest,
     shared_curriculum,
     testimonial,
@@ -69,6 +70,7 @@ from .learner_profile import (
 )
 from .operator_scope import CourseOperatorScope
 from .pending_registration import PendingCourseRegistration
+from .registration_claim import RegistrationClaim
 from .project import (
     CriteriaResponse,
     InvalidCriteriaAnswerError,
@@ -121,6 +123,7 @@ __all__ = (
     "CurriculumSource",
     "CourseRegistration",
     "PendingCourseRegistration",
+    "RegistrationClaim",
     "CourseCurriculumImportRun",
     "Course",
     "CourseOperatorScope",

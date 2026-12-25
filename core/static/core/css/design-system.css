@@ -5870,6 +5870,9 @@ body.dark-mode .form-check-input {
   font-size: 1.1rem;
 }
 
+/* The approval notice keeps the same distance from the work it gates on the
+   homework and project pages. */
+.registration-approval + :is(.homework-state-notices, .submission-notices),
 .prose > * + h2 {
   margin-top: var(--space-6);
 }

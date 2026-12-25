@@ -1036,6 +1036,9 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "courses.unitreadstate",
         "courses.sharedlessonreadstate",
         "courses.pendingcourseregistration",
+        # A learner's request to claim registrations made under another
+        # address: per-account, never on a public page.
+        "courses.registrationclaim",
         # One row per normalized address that confirms registrations (added
         # in b0acd217).  Unlisted, it caused every anonymous_page_cache_
         # invalidated event on 9 Dec 2026 (about one every 3 minutes).

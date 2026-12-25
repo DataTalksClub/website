@@ -35,6 +35,7 @@ _EMAIL_RECORDS = (
     ("accounts.CourseInterestSignup", "normalized_email", None),
     ("onboarding.PendingIntent", "email_normalized", "user_id"),
     ("courses.PendingCourseRegistration", "email_normalized", "registration__user_id"),
+    ("courses.RegistrationClaim", "email_normalized", "user_id"),
     ("courses.CourseRegistration", "email_normalized", "user_id"),
     ("cb_coursework.CourseRegistration", "email_normalized", "user_id"),
     ("events.EventRegistration", "normalized_email", "user_id"),

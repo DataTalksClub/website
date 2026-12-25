@@ -340,6 +340,7 @@ EXCLUDED_SOURCES: dict[str, str] = {
     "accounts.CmpLearnerClaim": "internal import mapping to the retained CMP database",
     "courses.CmpHistoryClaim": "internal import mapping to the retained CMP database",
     "courses.EmailVerification": "internal address-verification bookkeeping",
+    "courses.RegistrationClaim": "internal registration-claim bookkeeping",
     "courses.AnnouncementDelivery": "delivery bookkeeping for a broadcast",
     "cb_coursework.ProjectResultsNotificationRecipient": "delivery bookkeeping for a broadcast",
     "cb_mail.SequenceEnrollment": "delivery bookkeeping for an email sequence",

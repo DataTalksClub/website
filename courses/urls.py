@@ -27,6 +27,7 @@ from .views import (
     project_submissions,
     referrals,
     registration,
+    registration_claim,
     registration_confirmation,
     self_paced,
     shared_course,
@@ -233,6 +234,16 @@ urlpatterns = [
         "register/fix-email/",
         registration_confirmation.registration_confirmation_fix_email_view,
         name="registration_confirmation_fix_email",
+    ),
+    path(
+        "register/claim/",
+        registration_claim.registration_claim_view,
+        name="registration_claim",
+    ),
+    path(
+        "register/claim/<str:token>/",
+        registration_claim.registration_claim_confirm_view,
+        name="registration_claim_confirm",
     ),
     path(
         "register/finish/<str:token>/",

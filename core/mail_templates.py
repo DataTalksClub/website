@@ -122,6 +122,7 @@ UNCONFIRMED_BANNER_EXEMPT_PURPOSES = frozenset(
         "onboarding-verify",
         "course-registration-confirmation",
         "course-registration-pending",
+        "course-registration-claim",
         "course-interest-confirm",
         "event-registration-verify",
         "academy-signup-confirm",

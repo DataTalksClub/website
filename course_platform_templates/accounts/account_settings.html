@@ -811,6 +811,9 @@
           {% else %}
             <p class="settings-note">You have no course registrations yet.</p>
           {% endif %}
+          <p class="settings-note" data-registration-claim-link>
+            Registered with a different email? <a href="{% url 'registration_claim' %}">Find your registration</a>
+          </p>
         </div>
       </section>
 

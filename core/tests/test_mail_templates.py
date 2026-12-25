@@ -47,6 +47,7 @@ EXPECTED_KEYS = frozenset(
         "course-cohort-announced",
         "course-registered",
         "course-registered-self-paced",
+        "course-registration-claim",
         "course-registration-confirmation",
         "course-registration-pending",
         "course-registration-recovered",

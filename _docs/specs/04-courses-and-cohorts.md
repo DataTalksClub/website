@@ -292,6 +292,18 @@ registration company may suggest organization. A non-empty account value always 
 reported, and every imported/suggested value remains unconfirmed until member submission. Historical
 `accepted_newsletter` evidence is preserved.
 
+### Registration ownership and the claim (added 2026-12-25)
+
+A registration belongs to the address it was made with: the approval wall and the
+coursework gates find it by comparing that address with the signed-in account's. A
+learner who registered with one address and signs in with an account that has another
+claims the registration: the account names the other address, a link goes to it, and
+opening that link while signed in to the same account moves every registration under
+that address to the account, each with its own review status. Approval is never carried
+without that click. An address whose own account holds homework or project submissions
+is refused; accounts are not merged. The full rules, limits and audit events are in
+[`_docs/runbooks/registration-claim.md`](../runbooks/registration-claim.md).
+
 ### Personal invite links
 
 Every member whose registration can invite has one personal invite link per course:

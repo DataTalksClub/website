@@ -21,5 +21,13 @@
         {% include "core/_button.html" with href=application_url label="Apply for this course" variant="primary" compact=True %}
       {% endif %}
     {% endif %}
+    {% comment %}
+      The wall is where a learner who registered with another address gets
+      stuck: their approved registration is under that address, not this
+      account's.  A quiet text link, never a second button.
+    {% endcomment %}
+    <p data-registration-claim-link>
+      Registered with a different email? <a href="{% url 'registration_claim' %}">Find your registration</a>
+    </p>
   </div>
 {% endif %}

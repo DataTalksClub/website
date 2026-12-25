@@ -157,6 +157,9 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # never both mail. PostgreSQL locks the row; SQLite serializes the
     # transaction at database level.
     Path("courses/services/email_verification.py"): frozenset({"select_for_update"}),
+    # A claim locks the asking account (its request limits), then the claim and
+    # the registrations it moves, so a double click moves them once.
+    Path("courses/services/registration_claim.py"): frozenset({"select_for_update"}),
     # The CMP registration-referral reconciler inspects the columns of the
     # SQLite CMP export it reads with ``PRAGMA table_info``; that source file
     # is SQLite by contract, and the Django connection is never touched.
