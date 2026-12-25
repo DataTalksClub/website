@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import re
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -57,6 +57,19 @@ class AuditBrowserTests(TestCase):
         self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
         self.assertIn("private", response.headers["Cache-Control"])
         self.assertIn("no-store", response.headers["Cache-Control"])
+
+    def test_filtered_list_displays_timestamp_with_timezone(self) -> None:
+        recorded_at = datetime(2026, 8, 10, 12, 34, 56, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=recorded_at):
+            event = make_event()
+
+        response = self.client.get(reverse("studio:audit-list"), {"action": event.action})
+
+        self.assertContains(
+            response,
+            '<time datetime="2026-08-10T12:34:56+00:00">2026-08-10 12:34 UTC+00:00</time>',
+            html=True,
+        )
 
     def test_bounded_list_exact_filters_and_pagination(self) -> None:
         for index in range(45):

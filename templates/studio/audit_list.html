@@ -110,7 +110,7 @@
             </div>
             <p class="admin-note">{{ event.target_type }}</p>
             <p class="admin-note">
-              <time datetime="{{ event.created_at }}">{{ event.created_at|slice:":10" }} {{ event.created_at|slice:"11:16" }}</time>
+              <time datetime="{{ event.created_at }}">{{ event.created_at|slice:":10" }} {{ event.created_at|slice:"11:16" }} UTC{{ event.created_at|slice:"-6:" }}</time>
             </p>
             <p class="admin-note">
               {% if event.outcome == "succeeded" %}
