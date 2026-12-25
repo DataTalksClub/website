@@ -3,6 +3,8 @@
 import uuid
 
 from community_base.kernel.services import ServiceContext
+from community_base.studio.impersonation import SESSION_KEY as IMPERSONATOR_SESSION_KEY
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
@@ -21,7 +23,7 @@ from .management_services import (
     use_studio_principal,
 )
 from .models import Application, Suspension
-from .moderator_decisions import review_queue_context
+from .moderator_decisions import StaffApprovalDenied, review_queue_context
 from .rate_limits import business_rate
 from .services import LINKEDIN_CHECKLIST, appealing
 from .views import private
@@ -57,13 +59,21 @@ def _invoke(request, key, payload):
         actor_ref=f"user:{request.user.pk}",
         idempotency_key=request.POST.get("idempotency_key") if request.method == "POST" else None,
     )
-    with use_studio_principal(getattr(request, "studio_principal", None)):
+    with use_studio_principal(
+        getattr(request, "studio_principal", None),
+        impersonator_id=request.session.get(IMPERSONATOR_SESSION_KEY),
+    ):
         return CAPABILITY_REGISTRY.require(key).service(payload, context=context)
 
 
 def _error(error, request):
     principal = getattr(request, "studio_principal", None)
     if principal and principal.capability.service_kind is ServiceKind.COMMAND:
+        actor = None
+        if isinstance(error, SlackManagementError) and error.code == StaffApprovalDenied.code:
+            impersonator_id = request.session.get(IMPERSONATOR_SESSION_KEY)
+            if impersonator_id is not None:
+                actor = get_user_model().objects.filter(pk=impersonator_id).first()
         audit_capability_denial(
             request,
             capability_key=principal.capability.key,
@@ -77,6 +87,7 @@ def _error(error, request):
                 else "invalid_request"
             ),
             idempotency_key=request.POST.get("idempotency_key", ""),
+            actor=actor,
         )
     if isinstance(error, PermissionDenied):
         return HttpResponse("Slack management permission is denied.", status=403)

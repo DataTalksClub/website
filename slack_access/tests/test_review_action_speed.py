@@ -14,7 +14,7 @@ review first, like the list speed tests warm theirs.
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.studio_test_support import authenticated_studio_client
@@ -38,6 +38,7 @@ class ReviewActionSpeedTests(TestCase):
 
     def setUp(self):
         self.staff = _person("staff", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.staff.user_permissions.add(
             *Permission.objects.filter(
                 content_type__app_label="slack_access",
@@ -86,7 +87,7 @@ class ReviewActionSpeedTests(TestCase):
     def test_approve_redirects_within_budget(self):
         tag = self._warmed_review("approve")
         app = self._application(f"approve-{tag}", sponsor=True)
-        with self.assertNumQueries(36):
+        with self.assertNumQueries(37):
             response = self._post(app.public_id, "approve", f"review-speed-{tag}")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], reverse("studio:slack-review"))

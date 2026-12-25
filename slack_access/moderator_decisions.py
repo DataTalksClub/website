@@ -1,7 +1,10 @@
 """Persist reviewed Slack access outcomes and their delivery."""
 
 import uuid
+from contextlib import contextmanager
 
+from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
@@ -71,7 +74,50 @@ def require_not_joined(application):
         raise PermissionDenied("This applicant has already joined Slack.")
 
 
-def record_approval(application, actor, *, source):
+class StaffApprovalDenied(PermissionDenied):
+    code = "staff_approval_owner_only"
+    message = "Only Alexey can approve a Slack application on staff grounds."
+
+    def __init__(self, application, actor_id):
+        super().__init__(self.message)
+        self.application_id = application.pk
+        self.actor_id = actor_id
+
+
+@contextmanager
+def audit_staff_approval_denial():
+    """Record the refusal after the enclosed review transaction rolls back."""
+
+    try:
+        yield
+    except StaffApprovalDenied as error:
+        Decision.objects.create(
+            application_id=error.application_id,
+            actor_id=error.actor_id,
+            action="deny_approve_staff",
+        )
+        raise
+
+
+def is_staff_approver(user_id):
+    owner_email = settings.SLACK_STAFF_APPROVER_EMAIL
+    return bool(
+        owner_email
+        and user_id is not None
+        and EmailAddress.objects.filter(
+            user_id=user_id,
+            user__is_staff=True,
+            user__is_active=True,
+            email__iexact=owner_email,
+            verified=True,
+        ).exists()
+    )
+
+
+def record_approval(application, actor, *, source, impersonator_id=None):
+    actor_id = actor.pk if actor is not None else None
+    if source == "staff" and (impersonator_id is not None or not is_staff_approver(actor_id)):
+        raise StaffApprovalDenied(application, impersonator_id or actor_id)
     application.state = Application.State.APPROVED
     application.vouch_key = None
     application.approval_source = source
@@ -113,13 +159,15 @@ def _review_source(application):
     raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
 
 
-def approve_or_confirm(application, actor):
+def approve_or_confirm(application, actor, *, impersonator_id=None):
     if confirmed_memberships().filter(user_id=application.user_id).exists():
         return _confirm_membership(application, actor)
     require_not_joined(application)
     if application.invite_status() != "expired":
         raise PermissionDenied("This application already has an issued or used invitation.")
-    record_approval(application, actor, source=_review_source(application))
+    record_approval(
+        application, actor, source=_review_source(application), impersonator_id=impersonator_id
+    )
     issue_invite(application)
     return application
 

@@ -718,9 +718,14 @@ def _record_vouch(user, key):
     return application
 
 
-@transaction.atomic
 def review(user, application_id, *, approve, reason=""):
-    """A staff decision applies to a pending application or renewal."""
+    with moderator_decisions.audit_staff_approval_denial():
+        return review_in_transaction(user, application_id, approve=approve, reason=reason)
+
+
+@transaction.atomic
+def review_in_transaction(user, application_id, *, approve, reason="", impersonator_id=None):
+    """Review a pending application or renewal inside the caller's denial audit."""
 
     _lock()
     reviewer(user)
@@ -733,7 +738,9 @@ def review(user, application_id, *, approve, reason=""):
     actor = _actor_user(user)
     if approve:
         _unbanned(application.user)
-        return moderator_decisions.approve_or_confirm(application, actor)
+        return moderator_decisions.approve_or_confirm(
+            application, actor, impersonator_id=impersonator_id
+        )
     return moderator_decisions.decline(application, actor, reason=reason)
 
 

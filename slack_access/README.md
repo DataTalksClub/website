@@ -77,6 +77,13 @@ verified evidence without a sponsor records `approval_source="linkedin"`, sends
 the same approval email and 24-hour invite, and never creates an invitation
 edge. The audit row and replay record carry no URLs or code.
 
+Staff-ground approval (`approval_source="staff"`) is Alexey's personal vouch.
+The reviewer must hold the existing review permission and own the verified
+platform address configured in `SLACK_STAFF_APPROVER_EMAIL`. Studio uses its
+signed-in reviewer and the API uses the human principal bound to that account.
+An impersonated session cannot use staff approval or authorize a device for
+Alexey. Other reviewers receive a 403, and the request records `deny_approve_staff`.
+
 On approval the site mints one **DTC invite** (account-bound, single-use, valid
 24 hours from issue) and records one `slack-access` approval email carrying it.
 The same invite is on the request page, where the signed-in applicant can use

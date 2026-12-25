@@ -19,7 +19,7 @@ from core.idempotency import execute_idempotent, hash_idempotency_key
 from core.models import AuditEvent
 from management_auth.models import APIPrincipal
 
-from . import request_details, services
+from . import moderator_decisions, request_details, services
 from .models import (
     Application,
     Decision,
@@ -34,10 +34,11 @@ _review_queue_preloaded: ContextVar[dict[str, Any] | None] = ContextVar(
     "slack_review_queue_preloaded", default=None
 )
 _studio_principal: ContextVar[Any | None] = ContextVar("slack_studio_principal", default=None)
+_studio_impersonator: ContextVar[int | None] = ContextVar("slack_studio_impersonator", default=None)
 
 
 @contextmanager
-def use_studio_principal(principal: Any) -> Iterator[None]:
+def use_studio_principal(principal: Any, *, impersonator_id: int | None = None) -> Iterator[None]:
     """Reuse the freshly authorized ``StudioPrincipal`` from ``@capability_required``.
 
     ``authorize_studio_request`` has just reloaded the user row, verified
@@ -48,9 +49,11 @@ def use_studio_principal(principal: Any) -> Iterator[None]:
     """
 
     token = _studio_principal.set(principal)
+    impersonation_token = _studio_impersonator.set(impersonator_id)
     try:
         yield
     finally:
+        _studio_impersonator.reset(impersonation_token)
         _studio_principal.reset(token)
 
 
@@ -396,15 +399,23 @@ def review_application(payload, *, context: ServiceContext):
             raise SlackManagementError(404, "not_found", "The application was not found.")
         if application.state != Application.State.PENDING:
             raise SlackManagementError(409, "state_conflict", "The application state has changed.")
-        reviewed = services.review(
-            actor, application.pk, approve=action == "approve", reason=payload.get("reason", "")
+        reviewed = services.review_in_transaction(
+            actor,
+            application.pk,
+            approve=action == "approve",
+            reason=payload.get("reason", ""),
+            impersonator_id=_studio_impersonator.get(),
         )
-        # services.review rereads the row without its sponsor; reuse the
+        # The review service rereads the row without its sponsor; reuse the
         # sponsor joined above (same lock-held row) so _summary skips a reload.
         reviewed.sponsor = application.sponsor
         return {"application": _summary(reviewed)}
 
-    return _command("slack.applications.review", payload, context, actor, effect)
+    try:
+        with moderator_decisions.audit_staff_approval_denial():
+            return _command("slack.applications.review", payload, context, actor, effect)
+    except moderator_decisions.StaffApprovalDenied as error:
+        raise SlackManagementError(403, error.code, error.message) from error
 
 
 def review_linkedin_evidence(payload, *, context: ServiceContext):

@@ -99,7 +99,10 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
             assert request.headers["Idempotency-Key"] == "controlled-review"
             assert json.loads(request.content) == {"action": "approve", "expected_state": "pending"}
             state = "approved"
-            return httpx.Response(200, json={"application": {"id": TARGET, "state": state}})
+            return httpx.Response(
+                200,
+                json={"application": {"id": TARGET, "state": state, "approval_source": "staff"}},
+            )
         assert request.url.path == API
         if state == "approved" and request.url.params["state"] == "pending":
             return httpx.Response(200, json={"applications": [], "next_after": None})
@@ -120,7 +123,11 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
         handler, "review", TARGET, "approve", "--idempotency-key", "controlled-review"
     )
     assert approved.exit_code == 0, approved.output
-    assert json.loads(approved.output)["application"] == {"id": TARGET, "state": "approved"}
+    assert json.loads(approved.output)["application"] == {
+        "id": TARGET,
+        "state": "approved",
+        "approval_source": "staff",
+    }
     readback = invoke(handler, "show", TARGET)
     assert readback.exit_code == 0, readback.output
     assert json.loads(readback.output) == _application(TARGET, "approved")
@@ -164,6 +171,21 @@ def test_review_surfaces_permission_refusal(invoke):
     assert "credential scope slack.applications.review" in result.output
     assert "slack_access.review_applications" in result.output
     assert "dtc slack login --url https://controlled.example" in result.output
+
+
+def test_review_surfaces_owner_only_refusal(invoke):
+    message = "Only Alexey can approve a Slack application on staff grounds."
+
+    def handler(request):
+        assert request.url.path == f"{API}/{TARGET}/review"
+        assert json.loads(request.content) == {"action": "approve", "expected_state": "pending"}
+        return httpx.Response(
+            403, json={"error": {"code": "staff_approval_owner_only", "message": message}}
+        )
+
+    result = invoke(handler, "review", TARGET, "approve")
+    assert result.exit_code == 1
+    assert result.output.strip() == f"Error: staff_approval_owner_only: {message}"
 
 
 def test_linkedin_correction_preserves_the_pending_application(invoke):

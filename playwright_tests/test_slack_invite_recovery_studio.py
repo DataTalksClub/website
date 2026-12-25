@@ -22,6 +22,7 @@ def test_reviewers_can_recover_a_consumed_invite(page, live_server, settings, wi
     screenshots = settings.BASE_DIR / ".tmp" / "screenshots" / "slack-invite-recovery"
     screenshots.mkdir(parents=True, exist_ok=True)
     staff = _person(f"invite-recovery-staff-{width}", staff=True)
+    settings.SLACK_STAFF_APPROVER_EMAIL = staff.email
     staff.user_permissions.add(
         *Permission.objects.filter(
             Q(content_type__app_label="core", codename="access_studio")

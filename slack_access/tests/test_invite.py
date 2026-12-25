@@ -52,6 +52,7 @@ class Base(TestCase):
         self.sponsor_user = self.person("invite-sponsor")
         self.sponsor = Membership.objects.create(user=self.sponsor_user, slack_user_id="UINV0001")
         self.staff = self.person("invite-reviewer", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.grant(self.staff, "review_applications", "ban_members")
 
     def apply(self, user=None, sponsor=True):
@@ -105,6 +106,38 @@ class StaffOnlyApprovalTests(Base):
         self.assertEqual(application.state, Application.State.PENDING)
         self.assertFalse(Decision.objects.filter(action__startswith="approve").exists())
         self.assertFalse(self.deliveries().exists())
+
+    def test_other_superuser_is_refused_and_the_attempt_is_recorded(self):
+        application = self.apply()
+        operator = self.person("another-reviewer", staff=True)
+        operator.is_superuser = True
+        operator.save(update_fields=["is_superuser"])
+        self.grant(operator, "review_applications")
+
+        with self.assertRaisesMessage(PermissionDenied, "Only Alexey can approve"):
+            services.review(operator, application.pk, approve=True)
+
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(application.approval_source, "")
+        decision = Decision.objects.get(application=application, action="deny_approve_staff")
+        self.assertEqual(decision.actor_id, operator.pk)
+        self.assertFalse(self.deliveries().exists())
+
+    def test_unverified_owner_address_does_not_authorize_an_operator(self):
+        application = self.apply()
+        EmailAddress.objects.create(
+            user=self.staff, email="unverified-owner@example.test", verified=False
+        )
+        with override_settings(SLACK_STAFF_APPROVER_EMAIL="unverified-owner@example.test"):
+            with self.assertRaisesMessage(PermissionDenied, "Only Alexey can approve"):
+                services.review(self.staff, application.pk, approve=True)
+
+        self.assertTrue(
+            Decision.objects.filter(
+                application=application, actor=self.staff, action="deny_approve_staff"
+            ).exists()
+        )
 
     def test_staff_approval_records_its_source(self):
         application = self.approve()

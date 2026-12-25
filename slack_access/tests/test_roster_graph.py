@@ -326,6 +326,7 @@ class RosterBaselineTests(Fixtures, TestCase):
 class InvitationEdgeTests(Fixtures, TestCase):
     def setUp(self):
         self.staff = self.person("staff", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.staff.user_permissions.add(
             *Permission.objects.filter(
                 content_type__app_label="slack_access",

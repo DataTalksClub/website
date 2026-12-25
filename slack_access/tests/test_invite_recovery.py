@@ -70,6 +70,7 @@ class InviteRecoveryTests(TestCase):
             content_type__app_label="slack_access", codename="review_applications"
         )
         self.staff = self.person("recover-staff", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.staff.user_permissions.add(*self.perms)
         self.token = self.credential()
         services.rotate_destination(self.staff, OLD_URL)

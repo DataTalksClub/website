@@ -248,6 +248,7 @@ MIDDLEWARE = [
     "core.middleware.ReadinessProbeCommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "slack_access.device_approval.StaffApproverDeviceMiddleware",
     "core.home_auth_cache.HomeSessionAuthCacheMiddleware",
     # Labels the viewer class (user/session/anon) for the access log; outside
     # the page cache so cached hits are labelled too.
@@ -937,10 +938,12 @@ COMMUNITY_BASE: dict[str, Any] = {
     EVENT_LIVESTREAM_SLACK_CONNECTION,
     EVENT_LIVESTREAM_ANNOUNCE_SITE_URL,
 ) = livestream_announcement_configuration(os.environ)
+_DTC_OWNER_EMAIL = "alexey.s.grigoriev@gmail.com"
 # Matches the existing private organizer calendar's verified staff sign-in.
-EVENT_LIVESTREAM_HOST_EMAIL = os.getenv(
-    "EVENT_LIVESTREAM_HOST_EMAIL", "alexey.s.grigoriev@gmail.com"
-).strip()
+EVENT_LIVESTREAM_HOST_EMAIL = os.getenv("EVENT_LIVESTREAM_HOST_EMAIL", _DTC_OWNER_EMAIL).strip()
+
+# Personal staff approval uses the owner's verified platform address.
+SLACK_STAFF_APPROVER_EMAIL = os.getenv("SLACK_STAFF_APPROVER_EMAIL", _DTC_OWNER_EMAIL).strip()
 
 # Provider secrets are resolved only at the Slack boundary, never persisted in content.
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")

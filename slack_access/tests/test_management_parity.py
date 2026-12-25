@@ -9,7 +9,7 @@ from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import resolve, reverse
 from django.utils import timezone
 
@@ -55,6 +55,7 @@ class ManagementParityTests(TestCase):
 
     def setUp(self):
         self.staff = self.person("staff", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.permissions = list(
             Permission.objects.filter(
                 content_type__app_label="slack_access",
@@ -94,6 +95,28 @@ class ManagementParityTests(TestCase):
         self.sponsor = Membership.objects.create(
             user=self.person("sponsor"), slack_user_id="UPARITY1"
         )
+
+    def use_human_credential(self, user):
+        principal = APIPrincipal.objects.create(
+            kind=APIPrincipal.Kind.HUMAN,
+            user=user,
+            name="Synthetic human reviewer",
+            identity_snapshot=f"human:{user.pk}",
+        )
+        principal.permissions.add(*self.permissions)
+        token = generate_token()
+        APICredential.objects.create(
+            principal=principal,
+            name="Synthetic human bearer",
+            prefix=token.prefix,
+            secret_digest=encode_secret(token.secret),
+            digest_algorithm="pbkdf2_sha256",
+            digest_version=1,
+            scopes=["slack.applications.review"],
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        self.token = token.raw
+        return principal
 
     def api(self, method, path, payload=None, *, key="synthetic-command", bearer=True):
         extra: dict[str, Any] = {"HTTP_AUTHORIZATION": f"Bearer {self.token}"} if bearer else {}
@@ -153,6 +176,7 @@ class ManagementParityTests(TestCase):
         self.assertFalse(parity_errors())
 
     def test_api_and_studio_approve_using_the_same_domain_policy_and_audit(self):
+        principal = self.use_human_credential(self.staff)
         api_application = self.application("api-approved")
         html_application = self.application("html-approved")
         response = self.review_api(api_application)
@@ -164,11 +188,14 @@ class ManagementParityTests(TestCase):
         self.assertEqual(api_application.state, html_application.state)
         self.assertEqual(api_application.approval_source, html_application.approval_source)
         self.assertEqual(api_application.state, Application.State.APPROVED)
+        self.assertEqual(api_application.approval_source, "staff")
+        self.assertEqual(api_application.approved_by, self.staff)
+        self.assertEqual(html_application.approved_by, self.staff)
         self.assertEqual(AuditEvent.objects.filter(action="slack.applications.review").count(), 2)
         self.assertTrue(
             AuditEvent.objects.filter(
                 action="slack.applications.review",
-                api_principal=self.principal,
+                api_principal=principal,
             ).exists()
         )
         self.assertNotIn("Synthetic questionnaire canary", response.content.decode())
@@ -209,6 +236,7 @@ class ManagementParityTests(TestCase):
         )
 
     def test_review_replay_and_stale_state_match_for_html_and_api(self):
+        self.use_human_credential(self.staff)
         application = self.application("replay")
         first = self.review_api(application)
         self.assertEqual(first.status_code, 200)
@@ -237,6 +265,86 @@ class ManagementParityTests(TestCase):
         conflict = self.review_api(application, action="reject")
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(conflict.json()["error"]["code"], "idempotency_conflict")
+
+    def _impersonate_staff_approver(self):
+        operator = self.person("impersonating-admin", staff=True)
+        operator.is_superuser = True
+        operator.save(update_fields=["is_superuser"])
+        self.studio = authenticated_studio_client(operator)
+        response = self.studio.post(reverse("studio_impersonate", args=[self.staff.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(self.studio.session["_auth_user_id"]), self.staff.pk)
+        return operator
+
+    def test_staff_approval_denied_in_impersonated_owner_session(self):
+        operator = self._impersonate_staff_approver()
+        application = self.application("impersonation-denied")
+
+        response = self.review_html(application)
+
+        self.assertContains(response, "Only Alexey can approve", status_code=403)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertTrue(
+            Decision.objects.filter(
+                application=application, actor=operator, action="deny_approve_staff"
+            ).exists()
+        )
+
+    def test_impersonated_owner_cannot_authorize_cli_credentials(self):
+        operator = self._impersonate_staff_approver()
+        for route, data in (
+            ("community_device_login_page", {"action": "decide"}),
+            ("community_device_login_approve", {}),
+        ):
+            with self.subTest(route=route):
+                response = self.studio.post(reverse(route), data)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["error"], "staff_approval_owner_impersonated")
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="auth.device_login.approval",
+                outcome=AuditEvent.Outcome.DENIED,
+                actor=operator,
+            ).count(),
+            2,
+        )
+
+    def test_staff_approval_denied_for_service_and_other_operator_on_both_adapters(self):
+        operator = self.person("ordinary-reviewer", staff=True)
+        operator.user_permissions.add(*self.permissions)
+        self.studio = authenticated_studio_client(operator)
+        service_application = self.application("service-denied")
+        service_response = self.review_api(service_application)
+        human = self.use_human_credential(operator)
+        api_application = self.application("human-denied")
+        api_response = self.review_api(api_application)
+        html_application = self.application("studio-denied")
+        html_response = self.review_html(html_application)
+
+        for response, application, actor in (
+            (service_response, service_application, None),
+            (api_response, api_application, operator),
+            (html_response, html_application, operator),
+        ):
+            with self.subTest(application=application.pk):
+                self.assertContains(response, "Only Alexey can approve", status_code=403)
+                application.refresh_from_db()
+                self.assertEqual(application.state, Application.State.PENDING)
+                self.assertEqual(application.approval_source, "")
+                self.assertFalse(EmailDelivery.objects.filter(recipient_user=application.user))
+                decision = Decision.objects.get(application=application)
+                self.assertEqual(decision.action, "deny_approve_staff")
+                self.assertEqual(decision.actor, actor)
+        for response in (service_response, api_response):
+            self.assertEqual(response.json()["error"]["code"], "staff_approval_owner_only")
+        denied = AuditEvent.objects.filter(
+            action="slack.applications.review", outcome=AuditEvent.Outcome.DENIED
+        )
+        self.assertCountEqual(
+            denied.values_list("api_principal_id", flat=True),
+            [self.principal.pk, human.pk, None],
+        )
 
     def test_review_without_sponsor_is_denied_by_both_adapters(self):
         application = self.application("no-sponsor")

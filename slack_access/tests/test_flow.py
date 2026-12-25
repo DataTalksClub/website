@@ -55,6 +55,7 @@ class FlowTests(TestCase):
         self.sponsor = self.person("sponsor")
         self.member = Membership.objects.create(user=self.sponsor, slack_user_id="U000001")
         self.staff = self.person("reviewer", staff=True)
+        self.enterContext(override_settings(SLACK_STAFF_APPROVER_EMAIL=self.staff.email))
         self.staff.user_permissions.add(
             *Permission.objects.filter(
                 content_type__app_label="slack_access",
