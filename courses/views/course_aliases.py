@@ -566,7 +566,9 @@ def _replace_segment_after(path: str, marker: str, old_value: str, new_value: st
 
 @csrf_exempt
 @require_http_methods(["GET", "HEAD", "POST"])
-def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpResponse:
+def legacy_cmp_redirect(
+    request: HttpRequest, *, require_destination: bool = False, **route_kwargs: object
+) -> HttpResponse:
     """Answer one of the exact CMP root URL shapes built by :func:`legacy_cmp_url_patterns`."""
 
     if (
@@ -618,6 +620,8 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
     projects_of_cohort = cohort_key is not None and path_info.rstrip("/").endswith("/projects")
 
     if cohort_key is not None:
+        if require_destination and not smap.cohort_visible.get(cohort_key, False):
+            raise Http404("No course matches the given query.")
         if homework_slug is not None:
             hw_slug_str = str(homework_slug)
             cohort_homeworks = smap.homeworks.get(cohort_key, frozenset())
@@ -627,7 +631,7 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
                     path_info = _replace_segment_after(
                         path_info, "homework", hw_slug_str, mapped_hw
                     )
-                elif cohort_homeworks:
+                elif cohort_homeworks or require_destination:
                     raise Http404("No homework matches the given query.")
 
         if project_slug is not None:
@@ -639,7 +643,7 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
                     path_info = _replace_segment_after(
                         path_info, "project", proj_slug_str, mapped_proj
                     )
-                elif cohort_projects:
+                elif cohort_projects or require_destination:
                     raise Http404("No project matches the given query.")
 
     target = _page_behind_courses_prefix(path_info)

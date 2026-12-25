@@ -85,74 +85,54 @@ submission started on the old host keeps its method and body, and the view is CS
 token belongs to the old host). When the request arrives on the `CMP_BASE_URL` host the
 `Location` is absolute on the canonical origin.
 
-Still open — needs the operator and the phase-one owner, because `website/cutover.py` and
-`MIDDLEWARE` are theirs:
+The original cutover plan assumed a running CMP service, old-host API consumers and an app
+proxy route. For the retired host, use §3a. Its Traefik 3.7 redirects preserve POST methods.
 
-1. `courses.datatalks.club` must be added as a domain of the Coolify website app
-   (`DJANGO_ALLOWED_HOSTS`, TLS) for the views above to answer there. A proxy-level
-   redirect-regex is **not** equivalent: it cannot send 308, so an in-flight form POST would
-   arrive as a GET and lose its answers.
-2. `https://courses.datatalks.club/` itself (the homepage) needs a host rule that redirects to
-   `https://datatalks.club/courses`; without it the apex homepage would be served under the old
-   host.
-3. `/api/…` and `/accounts/…` must stay reachable on the old host, not redirected (today they stay on CMP, §3a, §3b): GitHub
-   Actions and other API consumers call `https://courses.datatalks.club/api/...` with a bearer
-   token, and OAuth callbacks are registered against that host. The routes exist at the root of
-   the site (probed on dev: 401 for unauthenticated API calls, which is the expected answer).
-4. Rotate the API tokens the old consumers hold; do not copy CMP tokens (checklist, Accounts).
+### 3a. Redirect-only routing for the retired host
 
-### 3a. The prepared routing change (inactive, reversible)
+The proxy on `contabo-ci-2` answers for the old host. The legacy IP
+(`169.58.119.163`) forwards ports 80 and 443 to that node over HAProxy with PROXY protocol.
+The site runs on `contabo-c`. The control-node proxy uses Traefik's file provider and
+can answer redirects itself without a Docker service on either host.
 
-`scripts/render_courses_host_routing.py` (over `courses/services/courses_host_routing.py`) prints
-one Traefik file-provider file, the same mechanism as `cmp-ratelimit.yml` on contabo-a. Installing
-it at `/data/coolify/proxy/dynamic/courses-host-website.yml` is a hot reload and **is the switch**;
-**deleting it is the rollback** (Coolify's own routers at priority 110 answer again, i.e. CMP).
-Nothing installs it, and no DNS, shadow write or CMP change is part of it.
+`scripts/render_courses_host_routing.py` generates `courses-host-website.yml`. It upgrades
+HTTP to HTTPS, then sends known links to the apex. Course, registration campaign, Wrapped,
+certificate and API links that require a lookup use the apex's `/_retired-courses/` route.
+It reuses the site's course aliases, API URLconf and certificate lookup. A path without a
+destination goes to `/courses`. This includes the five D25 cohorts unless they are migrated
+in a separate, reviewed change. Root links keep their query. The general fallback discards it.
 
-It is an allowlist: CMP keeps everything not named. Priorities: 400 pins the five D25 cohorts
-(`ai-bootcamp-2025`, `ai-hero-2025`, `ai-hero-2026`, `ai-buildcamp-2`, `ai-buildcamp-3`) to CMP —
-the renderer refuses to route one of them to the site — 300 sends `GET`/`HEAD` `/` to
-`https://datatalks.club/courses` (query kept), 290 sends the visible cohort and family slugs,
-active `/register/<campaign>` pages, including waitlists without a current cohort, and `/wrapped/…`
-to the site. Registration campaigns for pinned cohorts remain on CMP. The site
-answers each with one 301 (308 for a POST, so the form and its query survive). Unnamed, so still
-on CMP: `/api/…`, `/accounts/…` (OAuth), `/admin/…`, `/register/confirm|resend-confirmation|fix-email`
-(links already mailed carry CMP-issued tokens) and any unknown path. The site's
-`LEGACY_COURSES_HOST_ROUTING_ENABLED` (default **off**) adds the same root rule inside the
-application. Tests: `courses/tests/test_courses_host_routing.py`. The `PathRegexp` and `Method`
-matchers were loaded by a throwaway `traefik:v3.7` on 2026-12-17 (§3a.1); the site's Traefik
-service name is an operator-supplied argument.
+Legacy registration confirmation links use the native confirmation page, which offers a resend
+flow for invalid or expired links. The old unsubscribe link carries a Relay token, so the path is
+translated to the apex Relay unsubscribe page. Calendar links use the same course alias as
+other course links. Certificate mail used the stored certificate URL. Old-host
+`/certificates/<course>/<year>/<id>.pdf` links can reach an existing certificate page,
+and unrecognized certificate paths go to the catalogue. The old admin landing page goes to Studio.
 
-Excluded cohorts keep live access until their **served native destination is proven**; lifting
-the pin is a reviewed change to `SKIPPED_COHORTS`, never an edit of the generated file.
+#### 3a.1 Render and install on the old host's control-node proxy
 
-#### 3a.1 After the 2026-12-16 move the proxy cannot reach the site
-
-The proxy that answers `courses.datatalks.club` is no longer on the old web host. The legacy IP
-(`169.58.119.163`, now the CI machine) forwards `:80` and `:443` through a host-level haproxy to
-the Coolify proxy on the control node `contabo-ci-2` (`10.100.0.5`, PROXY protocol), and the
-site's web runs on `contabo-c`. The dynamic directory was copied as it was, so
-`courses-migrated-to-website` still named the site's Docker service from the old host, which does
-not exist there: every migrated path answered Traefik's 503 from the move until 2026-12-17 05:30
-UTC (Hub intake `04297173`).
-
-The installed file is therefore rendered **without** `--website-service`.
-`courses-migrated-to-website` keeps its allowlist and priority and, through `noop@internal` and
-the `courses-migrated-to-apex` redirect, answers each migrated path with one permanent redirect
-to the same path and query on the apex; the apex answers that with its own redirect to the
-canonical page (one hop more). Traefik 3.7 gives a POST a 308, so the method survives both hops;
-verified by loading the file in a throwaway `traefik:v3.7` and by live probes. Forwarding to the
-site is not available on that node: `contabo-c` has no WireGuard peer for `10.100.0.5`. Re-render
-the installed file from a current database with:
+First confirm production `/health/ready` serves a revision containing the apex lookup route.
+Render from a current local SQLite snapshot:
 
     uv run --frozen python scripts/render_courses_host_routing.py \
-        --database <sqlite snapshot> > courses-host-website.yml
+        --database .tmp/current.sqlite3 > .tmp/courses-host-website.yml
 
-Rollback: restore `courses-host-website.yml.bak-20261217-hub04297173` from the same directory
-(that form returns every migrated path to 503). Still naming services of the old host on the
-control node, and inert only because their hostnames no longer resolve to the legacy IP:
-`origin-enforce.yml` and `origin-verify-canary.yml` (`…-web-2567@docker`); the proxy reports
-them as missing on every reload.
+When using the deployed database, run the renderer read-only through the documented
+[one-off runner](coolify-production-deployments.md), then copy the job's `out/output.log`
+to `.tmp/courses-host-website.yml` after the job exits 0. The output contains routing rules
+derived from public slugs.
+
+    deploy/oneoff.sh run --name courses-host-routing --target production \
+        --session <session-id> --follow -- \
+        python scripts/render_courses_host_routing.py --runtime-database
+
+On `contabo-ci-2`, back up the active
+`/data/coolify/proxy/dynamic/courses-host-website.yml` to a unique filename ending in
+`.bak` in the same directory. Stage the reviewed file in that directory with a `.pending`
+suffix, and rename it over the active file. Traefik hot-reloads it. Check HTTP and HTTPS
+old-host URLs with `curl --location`, including unknown links and the login, registration,
+course and calendar routes. To roll back, copy the backup into a new `.pending` file and
+rename it over the active file.
 
 `qna-socket.yml` (the Q&A websocket route, `Host(datatalks.club) && PathPrefix(/ws/qna/)` to
 `http://dtc-qna-relay:8002`) belongs only on the host that runs `dtc-qna-relay` and is the
@@ -177,9 +157,8 @@ host must bring this route file with it on the same host.
 Live finding: CMP `/accounts/login/` offers Google, GitHub and Slack; the website offers
 email/password only, and every provider route 404s on it. `SocialApp` credentials are
 intentionally not imported, and no credential record dedicated to website production OAuth exists.
-Therefore legacy auth paths stay on CMP (the routing above never names `/accounts/`), and the
-courses switch is blocked until all four hold, none by copying a source `SocialApp`, token or
-another project's client:
+This was a migration-time finding. The retired host now uses the redirect policy in §3a.
+The historical OAuth readiness checklist required all four of the following:
 
 1. legitimate provider credentials created for the website production origin (Google, GitHub,
    Slack) and stored through the approved secret store;
@@ -252,7 +231,9 @@ equals the created count and the second run is a no-op.
 - The delta is idempotent: claims (`CmpHistoryClaim`, `CmpLearnerClaim`) map source id → target
   row, so a re-run attaches or skips and never duplicates.
 
-## 6. Live checklist (operator + agent, in order)
+## 6. Historical CMP data-cutover checklist
+
+Use §3a.1 for changes to the retired host's routing file.
 
 1. [ ] Phase one live acceptance recorded; the operator names the switch window.
 2. [ ] `courses.datatalks.club` added to the website app (§3.1); old host still pointing at CMP.
@@ -272,7 +253,9 @@ equals the created count and the second run is a no-op.
         to an old URL returns 308 and lands.
 13. [ ] CMP stays read-only and **not deleted** through the rollback window; no migration mail sent.
 
-## 7. Rollback
+## 7. Historical CMP data-cutover rollback
+
+Use §3a.1 to restore the prior retired-host routing file.
 
 Triggers (from the roadmap): unexplained URL failures, elevated 5xx, registration or enrollment
 failure, authentication failure, score or data corruption, email duplication.

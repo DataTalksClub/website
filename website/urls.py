@@ -30,6 +30,7 @@ from core.mail_canary import mail_canary_health
 from core.page_routes import page_routes, slashless_routes
 from courses import urls as course_urls
 from courses.mcp_catalog import mcp_catalog
+from courses.services.courses_host_routing import APEX_LOOKUP_PREFIX
 from courses.views import certificate_page as certificate_page_views
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
@@ -45,6 +46,7 @@ from slack_access import join_views as slack_join_views
 from studio import mail_views as studio_mail_views
 from studio import urls as studio_urls
 from studio_courses import urls as studio_course_urls
+from website.legacy_courses_host import retired_courses_destination
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
 #: as a GitHub Pages project site.  A project site is served independently of
@@ -153,6 +155,7 @@ urlpatterns = [
         name="section-sitemap",
     ),
     path("", core_views.home, name="home"),
+    path(f"{APEX_LOOKUP_PREFIX}/<path:old_path>", retired_courses_destination),
     # Public page of a course certificate; the path mirrors the certificate file's address
     # (courses/certificate_pages.py), so every certificate ever issued has one.
     path("certificates/", include("community_base.coursework.certificate_reissue_urls")),
