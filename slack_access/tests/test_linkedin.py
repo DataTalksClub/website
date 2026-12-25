@@ -723,8 +723,8 @@ class ModerationCopyTests(Base):
     def test_rows_are_labelled_and_the_outcome_form_follows_suspension(self):
         page = self.studio.get(reverse("studio:slack-moderation"), {"slack_user_id": "UMODSPM01"})
         body = page.content.decode()
-        self.assertIn('UMODSPM01 <span class="chip chip-plain">Incident</span>', body)
-        self.assertIn('UMODVCH01 <span class="chip chip-plain">Direct voucher</span>', body)
+        self.assertIn('UMODSPM01 <span class="status-pill">Incident</span>', body)
+        self.assertIn('UMODVCH01 <span class="status-pill">Direct voucher</span>', body)
         self.assertIn("Root (not walked up)", body)
         self.assertNotIn("Record a confirmed Slack outcome", body)
         preview = page.context["preview"]

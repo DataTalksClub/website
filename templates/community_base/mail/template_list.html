@@ -1,0 +1,30 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Mail templates · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Mail templates</h1>
+  </div>
+{% endblock %}
+{% block content %}
+  {% if error %}<div class="admin-notice admin-notice-error" role="alert"><p>Relay did not return its templates: {{ error }}</p></div>{% endif %}
+  <section class="admin-section" aria-label="Mail templates">
+    {% if templates %}
+      <div class="row-list">
+        {% for template in templates %}
+          <article class="list-row admin-row">
+            <div>
+              <h3><a class="admin-row-link" href="{% url 'community_base_mail_template' template.key %}">{{ template.name|default:template.key }}</a></h3>
+              <p class="admin-note">{{ template.key }}</p>
+            </div>
+            <p class="admin-note">{% if template.latest_version %}Version {{ template.latest_version }}{% else %}Not published{% endif %}</p>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No templates.</p>
+    {% endif %}
+  </section>
+{% endblock %}

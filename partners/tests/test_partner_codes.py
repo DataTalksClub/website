@@ -302,7 +302,7 @@ class StudioTests(TestCase):
         make_code(max_redemptions=25)
         self.client.force_login(self.staff)
         body = self.client.get(self.list_url).content.decode()
-        self.assertIn('class="admin-table partner-code-table"', body)
+        self.assertIn('class="admin-table admin-table-stack partner-code-table"', body)
         self.assertIn("@media (max-width: 35.99rem)", body)
         for label in ("Partner", "Status", "Redemptions", "Expires (UTC)", "Destination"):
             self.assertIn(f'data-label="{label}"', body)

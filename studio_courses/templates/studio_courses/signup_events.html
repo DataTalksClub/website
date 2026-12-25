@@ -65,18 +65,18 @@
     {% if rows %}
       <div class="row-list">
         {% for row in rows %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) auto">
+          <article class="list-row{% if row.path %} admin-row{% endif %}" style="--row-cols: minmax(0, 1fr) auto">
             <div>
-              <h3>{% if row.path %}<a href="{{ row.path }}">{{ row.event.title }}</a>{% else %}{{ row.event.title }}{% endif %}</h3>
+              <h3>{% if row.path %}<a class="admin-row-link" href="{{ row.path }}">{{ row.event.title }}</a>{% else %}{{ row.event.title }}{% endif %}</h3>
               <p class="admin-note">
                 <span class="local-date" data-timestamp="{{ row.event.start_datetime|date:'U' }}">{{ row.event.start_datetime|date:"j F Y, H:i" }}</span>
               </p>
             </div>
-            <p>
+            <p class="admin-note">
               {% if row.is_kickoff %}
-                <span class="status-pill">Kickoff</span>
+                Kickoff
               {% else %}
-                <span class="status-pill">Series</span>
+                Series
               {% endif %}
             </p>
           </article>

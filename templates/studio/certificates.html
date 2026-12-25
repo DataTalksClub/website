@@ -11,18 +11,13 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Courses
-    </p>
     <h1>
       Certificates
     </h1>
     <p class="admin-lede">
-      Each course has its own certificate template. The date printed on a certificate is the
-      deadline of the cohort's last project unless the cohort sets its own. The instructor and
-      signature are the cohort's own, and nothing is issued without them. Preview renders a
-      throwaway certificate and publishes nothing. Generate issues a certificate to every graduate
-      who has none, in the background, and emails them.
+      Preview publishes nothing. Generate issues and emails a certificate to every graduate who
+      has none. The date is the cohort's own, or its last project deadline. A cohort needs an
+      instructor and a signature first.
     </p>
   </div>
 {% endblock %}
@@ -45,27 +40,27 @@
       <form class="admin-form" method="post" target="_blank"
             action="{% url 'studio:cohort-certificate-preview' item.cohort %}">
         {% csrf_token %}
-        <p>
+        <div class="field">
           <label class="field-label" for="name-{{ item.cohort }}">Preview name</label>
           <input class="field-input" id="name-{{ item.cohort }}" name="name" value="Rick Astley" required>
-        </p>
+        </div>
         <input type="hidden" name="format" value="pdf">
         {% include "core/_button.html" with tag="button" type="submit" label="Preview certificate" variant="secondary" %}
       </form>
       {% if can_issue %}
         <form class="admin-form" method="post" action="{% url 'studio:cohort-certificate-issue' item.cohort %}">
           {% csrf_token %}
-          <p>
+          <div class="field">
             <label class="field-label" for="confirm-{{ item.cohort }}">
               Type <strong>{{ item.cohort }}</strong> to generate {{ item.missing_count }} real certificates
             </label>
             <input class="field-input" id="confirm-{{ item.cohort }}" name="confirm" autocomplete="off">
-          </p>
+          </div>
           {% include "core/_button.html" with tag="button" type="submit" label="Generate certificates" variant="secondary" %}
         </form>
       {% endif %}
     </section>
   {% empty %}
-    <p>No course has a certificate template yet.</p>
+    <p class="admin-empty">No course has a certificate template yet.</p>
   {% endfor %}
 {% endblock %}

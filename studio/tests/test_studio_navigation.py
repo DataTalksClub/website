@@ -83,7 +83,11 @@ class StudioPagesRenderWithFullNavigationTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, reverse("studio:event-identity-list"))
+                # The section list is on the home page; other pages link back to it.
+                section = (
+                    "studio:event-identity-list" if url == reverse("studio:home") else "studio:home"
+                )
+                self.assertContains(response, f'href="{reverse(section)}"')
 
     def test_every_home_link_opens_a_page(self) -> None:
         # The home listed JSON endpoints and a route that answers 400 without

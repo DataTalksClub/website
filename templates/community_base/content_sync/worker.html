@@ -1,0 +1,24 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Content sync worker · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% url 'community_base_content_sources' as sources_url %}{% breadcrumbs "Studio" studio_home_url "Content sources" sources_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Content sync worker</h1>
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section">
+    <h2>Jobs</h2>
+    {% if counts %}<dl class="admin-facts">{% for status, count in counts %}<div><dt>{{ status|capfirst }}</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>{% else %}<p class="admin-empty">No jobs.</p>{% endif %}
+  </section>
+  <section class="admin-section">
+    <h2>Locked sources</h2>
+    {% if locked_sources %}
+      <div class="row-list">{% for source in locked_sources %}<article class="list-row"><h3>{{ source.repo_name }}</h3><p class="admin-note">Locked {{ source.sync_locked_at|date:"j M Y, H:i" }}</p></article>{% endfor %}</div>
+    {% else %}
+      <p class="admin-empty">None.</p>
+    {% endif %}
+  </section>
+{% endblock %}

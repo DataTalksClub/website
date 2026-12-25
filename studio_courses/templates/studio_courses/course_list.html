@@ -17,13 +17,6 @@
 {% block page_head %}
   <div class="admin-head">
     <h1>Courses</h1>
-    <p class="admin-lede">
-      {% if is_global_course_operator %}
-        Every course in the catalogue, with its visibility and completion state.
-      {% else %}
-        Courses assigned to your operator scope, with their visibility and completion state.
-      {% endif %}
-    </p>
     <div class="admin-toolbar">
       {% url 'studio_courses_campaign_create' as new_landing_page_url %}
       {% include "core/_button.html" with href=new_landing_page_url label="New landing page" variant="primary" compact=True %}
@@ -44,33 +37,29 @@
     {% if courses %}
       <div class="row-list">
         {% for course in courses %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) auto">
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) auto">
             <div>
               <h3>
-                <a href="{% url 'studio_courses_course' course.slug %}">{{ course.title }}</a>
+                <a class="admin-row-link" href="{% url 'studio_courses_course' course.slug %}">{{ course.title }}</a>
               </h3>
-              <p class="mono-note">{{ course.slug }}</p>
+              <p class="mono-note">{{ course.slug }}{% if course.finished %} · Finished{% endif %}</p>
               <p class="admin-toolbar">
-                <a href="{% url 'cohort' course.course.slug course.identifier %}" title="Open student view">
-                  Student view
+                <a href="{% url 'cohort' course.course.slug course.identifier %}">
+                  Public page
                 </a>
                 {% if is_global_course_operator %}
-                  <a href="/admin/courses/course/{{ course.id }}/change/" title="Edit in Django Admin">
-                    Django record
+                  <a href="/admin/courses/course/{{ course.id }}/change/">
+                    Django admin
                   </a>
                 {% endif %}
               </p>
             </div>
             <p class="admin-toolbar">
-              {% if course.visible %}
-                <span class="status-pill status-pill-live">Visible</span>
-              {% else %}
+              {% if not course.visible %}
                 <span class="status-pill">Hidden</span>
               {% endif %}
-              {% if course.finished %}
-                <span class="status-pill status-pill-open">Finished</span>
-              {% else %}
-                <span class="status-pill status-pill-wait">In progress</span>
+              {% if not course.finished %}
+                <span class="status-pill status-pill-live">In progress</span>
               {% endif %}
             </p>
           </article>

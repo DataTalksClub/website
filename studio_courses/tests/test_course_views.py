@@ -178,8 +178,8 @@ class CourseStudioCoursesViewTests(TestCase):
         self.assertNotContains(response, "Course Admin")
         self.assertContains(response, public_course_url)
         self.assertContains(response, django_admin_url)
-        self.assertContains(response, 'title="View public course page"')
-        self.assertContains(response, 'title="Edit in Django Admin"')
+        self.assertContains(response, "Public page")
+        self.assertContains(response, "Django admin")
         # The per-row disclosure of the actions on a homework or a project is
         # still there; design system (issue #179) renamed it to the Studio admin
         # menu the whole surface shares.

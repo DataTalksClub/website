@@ -5,18 +5,18 @@
   applicant the reason and a way to resubmit.
 {% endcomment %}
 <h3>LinkedIn ownership evidence</h3>
-<dl>
-  <dt>Expected code</dt><dd><code>{{ evidence.code }}</code></dd>
-  <dt>Post</dt><dd><a href="{{ evidence.post_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.post_url }}</a></dd>
-  <dt>Claimed profile</dt><dd>{% if evidence.profile_url %}<a href="{{ evidence.profile_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.profile_url }}</a>{% else %}None given: use the post's author{% endif %}</dd>
+<dl class="admin-facts">
+  <div><dt>Expected code</dt><dd><code>{{ evidence.code }}</code></dd></div>
+  <div><dt>Post</dt><dd><a href="{{ evidence.post_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.post_url }}</a></dd></div>
+  <div><dt>Claimed profile</dt><dd>{% if evidence.profile_url %}<a href="{{ evidence.profile_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.profile_url }}</a>{% else %}None given: use the post's author{% endif %}</dd></div>
 </dl>
-<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="cmp-form">
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-form">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-verify-{{ application.id }}">
   <input type="hidden" name="expected_status" value="submitted">
   <input type="hidden" name="application_id" value="{{ application.id }}">
   <p>Open the post, then its author's profile. Verify only when every check passes; approve in the queue after that.</p>
-  <fieldset class="cmp-form-fields">
+  <fieldset class="admin-form">
     <legend class="field-label">Reviewer checklist <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(all required)</span></legend>
     <div class="form-check">
       <input class="form-check-input" id="li-public-{{ application.id }}" type="checkbox" name="check_post_public" required>
@@ -35,17 +35,17 @@
       <label class="form-check-label" for="li-code-{{ application.id }}">The post matches the approved template, with the request code {{ evidence.code }} on the final line.</label>
     </div>
   </fieldset>
-  <div class="cmp-form-actions">
+  <div class="admin-form-actions">
     {% include "core/_button.html" with tag="button" type="submit" label="Verify evidence" variant="secondary" name="outcome" value="verify" %}
   </div>
 </form>
 <p>If any evidence is missing, private or mismatched, or the profile lacks LinkedIn identity verification, mark it here. A work-email verification alone does not count. The request stays pending and the applicant sees what to correct.</p>
-<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="cmp-form">
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-form">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-mismatch-{{ application.id }}">
   <input type="hidden" name="expected_status" value="submitted">
   <input type="hidden" name="application_id" value="{{ application.id }}">
-  <div class="cmp-form-fields">
+  <div class="admin-form">
     <div class="field">
       <label class="field-label" for="li-issue-{{ application.id }}">What is wrong</label>
       <select class="field-input" id="li-issue-{{ application.id }}" name="issue" required>
@@ -56,7 +56,7 @@
       </select>
     </div>
   </div>
-  <div class="cmp-form-actions">
+  <div class="admin-form-actions">
     {% include "core/_button.html" with tag="button" type="submit" label="Mark mismatched" variant="subtle" name="outcome" value="mismatch" %}
   </div>
 </form>

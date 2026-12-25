@@ -11,22 +11,17 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Site
-    </p>
     <h1>
       Site navigation
     </h1>
     <p class="admin-lede">
-      Manage the public masthead row. Labels are plain text only. Targets must be
-      registered public routes. Authentication links stay code-owned.
+      The links in the public header. Keys are lowercase letters, numbers and underscores;
+      keys and positions (1 to 12) must be unique. Leave an entry empty to skip it.
     </p>
   </div>
 {% endblock %}
 
 {% block content %}
-  {% include "studio/_section_nav.html" %}
-
   {% if saved %}
     {% include "studio/_saved_notice.html" with message="Site navigation saved." %}
   {% endif %}
@@ -56,10 +51,7 @@
 
   <section class="admin-section" aria-labelledby="site-navigation-heading">
     <div class="admin-section-head">
-      <h2 id="site-navigation-heading">Primary navigation</h2>
-      <p class="mono-note">
-        Current source: {{ source_label }}. Revision {{ menu.revision }}.
-      </p>
+      <h2 id="site-navigation-heading">Entries</h2>
     </div>
 
     <form class="admin-form" method="post" action="{% url 'studio:navigation' %}">
@@ -81,12 +73,8 @@
                 value="{{ slot.key }}"
                 maxlength="32"
                 autocomplete="off"
-                aria-describedby="entry-{{ slot.index }}-key-help"
                 {% if not can_write %}readonly{% endif %}
               >
-              <p class="field-hint" id="entry-{{ slot.index }}-key-help">
-                Lowercase letters, numbers, and underscores. Unique in this menu.
-              </p>
             </div>
 
             <div class="field">
@@ -97,12 +85,8 @@
                 name="entry-{{ slot.index }}-label"
                 value="{{ slot.label }}"
                 maxlength="80"
-                aria-describedby="entry-{{ slot.index }}-label-help"
                 {% if not can_write %}readonly{% endif %}
               >
-              <p class="field-hint" id="entry-{{ slot.index }}-label-help">
-                One plain-text line of 1 to 80 characters. Markup is rejected.
-              </p>
             </div>
 
             <div class="field">
@@ -111,10 +95,9 @@
                 class="field-input"
                 id="entry-{{ slot.index }}-target"
                 name="entry-{{ slot.index }}-target"
-                aria-describedby="entry-{{ slot.index }}-target-help"
                 {% if not can_write %}disabled{% endif %}
               >
-                <option value="">Select a public route</option>
+                <option value="">Select a page</option>
                 {% for target, target_label in target_choices %}
                   <option
                     value="{{ target }}"
@@ -124,9 +107,6 @@
                   </option>
                 {% endfor %}
               </select>
-              <p class="field-hint" id="entry-{{ slot.index }}-target-help">
-                Named public routes only. Remote or free-text URLs are rejected.
-              </p>
             </div>
 
             <div class="field">
@@ -137,12 +117,8 @@
                 name="entry-{{ slot.index }}-position"
                 value="{{ slot.position }}"
                 inputmode="numeric"
-                aria-describedby="entry-{{ slot.index }}-position-help"
                 {% if not can_write %}readonly{% endif %}
               >
-              <p class="field-hint" id="entry-{{ slot.index }}-position-help">
-                Unique integer from 1 to 12.
-              </p>
             </div>
 
             <label class="admin-check" for="entry-{{ slot.index }}-visible">
@@ -154,7 +130,7 @@
                 {% if slot.visible %}checked{% endif %}
                 {% if not can_write %}disabled{% endif %}
               >
-              <span>Visible in the public masthead</span>
+              <span>Visible</span>
             </label>
           </fieldset>
         {% endfor %}

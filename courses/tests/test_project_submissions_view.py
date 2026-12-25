@@ -288,7 +288,7 @@ class ProjectSubmissionsCopyEmailTests(ProjectSubmissionsViewTestBase):
         self.assertEqual(response.status_code, 200)
         # Check that the copy button is present
         self.assertContains(response, 'id="copyEmailsBtn"')
-        self.assertContains(response, "Copy All Emails")
+        self.assertContains(response, "Copy all emails")
         # Check that the feedback span is present
         self.assertContains(response, 'id="copyFeedback"')
 

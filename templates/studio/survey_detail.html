@@ -6,7 +6,7 @@
   <div class="admin-head">
     <h1>{{ survey.title }}</h1>
     <p class="admin-lede"><span class="status-pill{% if survey.status == 'open' %} status-pill-live{% endif %}">{{ survey.get_status_display }}</span>
-      {% if survey.status != 'draft' %}<a href="{% url 'surveys:take' survey.slug %}">/surveys/{{ survey.slug }}/</a>{% else %}Not public: a draft returns 404.{% endif %}</p>
+      {% if survey.status != 'draft' %}<a href="{% url 'surveys:take' survey.slug %}">/surveys/{{ survey.slug }}/</a>{% else %}Not public until you publish it.{% endif %}</p>
     <div class="admin-toolbar">
       <form method="post" action="{% url 'studio:survey-action' survey.slug 'publish' %}">{% csrf_token %}{% if stats.live_version %}{% include "core/_button.html" with tag="button" type="submit" label="Publish new version" variant="primary" compact=True %}{% else %}{% include "core/_button.html" with tag="button" type="submit" label="Publish and open" variant="primary" compact=True %}{% endif %}</form>
       {% url 'studio:survey-preview' survey.slug as survey_preview_url %}
@@ -18,22 +18,22 @@
 {% endblock %}
 {% block content %}
   {% if error %}<p class="a11y-error" role="alert">{{ error }}</p>{% endif %}
-  <section>
+  <section class="admin-section">
     <h2>Responses</h2>
-    <p><strong>{{ stats.total }}</strong> total{% for number, count in stats.per_version %} · v{{ number }}: {{ count }}{% endfor %}. Free-text answers are not shown here.{% if stats.with_results_address %} {{ stats.with_results_address }} left an optional address (not shown here).{% endif %}</p>
+    <p><strong>{{ stats.total }}</strong> total{% for number, count in stats.per_version %} · v{{ number }}: {{ count }}{% endfor %}. Free-text answers are not listed.{% if stats.with_results_address %} {{ stats.with_results_address }} left an address.{% endif %}</p>
     {% for q in stats.questions %}
       <h3>{{ q.prompt }} <span class="mono-note">{{ q.answered }} answered</span></h3>
-      <ul>{% for row in q.rows %}<li>{{ row.label }}: {{ row.count }}</li>{% endfor %}</ul>
+      <ul class="admin-list">{% for row in q.rows %}<li>{{ row.label }}: {{ row.count }}</li>{% endfor %}</ul>
     {% endfor %}
   </section>
-  <section>
-    <h2>Draft definition</h2>
+  <section class="admin-section">
+    <h2>Questions</h2>
     {% if problems %}<div class="a11y-error-summary" role="alert"><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
-    <form method="post" class="cmp-form">
+    <form method="post" class="admin-form">
       {% csrf_token %}
       <div class="field"><label class="field-label" for="definition">Definition (JSON)</label>
         <textarea class="field-input" id="definition" name="definition" rows="22" spellcheck="false">{{ definition_text }}</textarea></div>
-      <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Save draft" variant="secondary" compact=True %}</div>
+      <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Save draft" variant="secondary" compact=True %}</div>
     </form>
   </section>
 {% endblock %}

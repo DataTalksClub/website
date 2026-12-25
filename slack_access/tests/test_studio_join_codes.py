@@ -226,7 +226,7 @@ class StudioJoinCodeListTests(TestCase):
     def test_timezone_is_named_once_and_matches_the_fields(self):
         page = self.client.get(self.list_url).content.decode()
         self.assertIn("Window (UTC)", page)
-        self.assertIn("In UTC, the same clock the table above uses.", page)
+        self.assertIn("In UTC.", page)
         self.assertNotIn("Your local timezone", page)
 
     def test_expired_codes_offer_no_action_and_the_page_links_to_the_form(self):
@@ -239,7 +239,7 @@ class StudioJoinCodeListTests(TestCase):
 
     def test_form_copy_says_the_code_is_never_displayed_again(self):
         page = self.client.get(self.list_url).content.decode()
-        self.assertIn("Save your chosen code before you submit", page)
+        self.assertIn("Save it now: this page never shows it again.", page)
         self.assertNotIn("takes effect at once", page)
 
     def test_counts_come_from_the_seat_rows(self):

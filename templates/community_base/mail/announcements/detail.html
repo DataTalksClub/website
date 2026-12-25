@@ -79,7 +79,7 @@
           <article class="list-row" data-testid="announcement-recipient-row">
             <div><code class="mono-code">{{ row.masked_email }}</code></div>
             <dl class="admin-facts">
-              <div><dt>Status</dt><dd><span class="status-pill">{{ row.status_display }}</span></dd></div>
+              <div><dt>Status</dt><dd>{{ row.status_display }}</dd></div>
               <div><dt>Reason</dt><dd>{{ row.reason_code|default:"-" }}</dd></div>
             </dl>
           </article>

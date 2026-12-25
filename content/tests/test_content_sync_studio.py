@@ -67,7 +67,7 @@ class ContentSyncStudioViewTests(TestCase):
         response = self.client.get(reverse("community_base_content_sources"))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "community_base/content_sync/sources.html")
-        self.assertTemplateUsed(response, "community_base/studio/base.html")
+        self.assertTemplateUsed(response, "studio/base.html")
         self.assertContains(response, 'class="no-js"')
         self.assertContains(response, "Content sources")
         self.assertContains(response, "DataTalksClub/studio-fixture-content")

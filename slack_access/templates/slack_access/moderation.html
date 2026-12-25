@@ -1,32 +1,44 @@
-{% extends "public/text_page.html" %}
+{% extends "studio/base.html" %}
 {% load breadcrumbs %}
-{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
-{% block title %}Suspend a Slack invitation branch{% endblock %}
+
+{% block title %}Suspend a Slack invitation branch · Studio · {{ brand_name }}{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% url 'studio:slack-review' as review_url %}
+  {% breadcrumbs "Studio" studio_home_url "Slack applications" review_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Suspend a Slack invitation branch</h1>
+    <p class="admin-lede">Start from the Slack member in a confirmed incident. The branch is the member who vouched for them, if one is recorded, and everyone that person brought in. Suspending removes website Slack access only; deactivate the Slack accounts in Moderator.</p>
+  </div>
+{% endblock %}
+
 {% block content %}
-<p>Start from a confirmed incident. The branch is the incident's direct voucher when one is recorded (otherwise the incident member) and everyone they brought in, at any depth. It never reaches further up or into unrelated branches. A member without a recorded inviter never pulls in anyone else.</p>
-<p>Suspending revokes website Slack access for exactly the previewed members and their pending vouched requests. It does not deactivate Slack accounts; record each confirmed Slack outcome separately.</p>
+<section class="admin-section">
 {% if status %}
-  <p role="status">Recorded Slack state {{ status.slack_state }} for {{ status.slack_user_id }}{% if not status.changed %} (unchanged){% endif %}.</p>
+  <div class="admin-notice admin-notice-success" role="status"><p>Recorded Slack state {{ status.slack_state }} for {{ status.slack_user_id }}{% if not status.changed %} (unchanged){% endif %}.</p></div>
   <p><a href="{% url 'studio:slack-moderation' %}?slack_user_id={{ status.slack_user_id }}">Preview this branch again</a></p>
 {% elif suspended %}
-  <p role="status">Website access suspended for {{ suspended.affected_count }} members of the branch rooted at {{ suspended.root_slack_user_id }}.</p>
+  <div class="admin-notice admin-notice-success" role="status"><p>Website access suspended for {{ suspended.affected_count }} members of the branch rooted at {{ suspended.root_slack_user_id }}.</p></div>
   {% include "slack_access/_branch_members.html" with members=suspended.members incident=suspended.incident_slack_user_id root=suspended.root_slack_user_id root_relation=suspended.root_relation %}
   {% include "slack_access/_slack_outcome_form.html" with members=suspended.members %}
 {% elif preview %}
   <p>Incident {{ preview.incident_slack_user_id }}. Root {{ preview.root_slack_user_id }} ({% if preview.root_relation == "direct_voucher" %}the incident's direct voucher{% else %}the incident itself: no voucher is recorded{% endif %}). {{ preview.affected_count }} members are in scope.</p>
   {% include "slack_access/_branch_members.html" with members=preview.members incident=preview.incident_slack_user_id root=preview.root_slack_user_id root_relation=preview.root_relation %}
   {% if preview_suspended %}
-  <p role="status">Website access is already suspended for every member of this branch.</p>
+  <div class="admin-notice admin-notice-success" role="status"><p>Website access is already suspended for every member of this branch.</p></div>
   {% include "slack_access/_slack_outcome_form.html" with members=preview.members %}
   {% else %}
-  <form method="post" action="{% url 'studio:slack-moderation-action' %}" class="cmp-form">
+  <form method="post" action="{% url 'studio:slack-moderation-action' %}" class="admin-form">
     {% csrf_token %}
     <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
     <input type="hidden" name="expected_count" value="{{ preview.affected_count }}">
     <input type="hidden" name="scope_token" value="{{ preview.scope_token }}">
     <input type="hidden" name="slack_user_id" value="{{ preview.incident_slack_user_id }}">
-    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-    <div class="cmp-form-fields">
+    <div class="admin-form">
       <div class="field">
         <div class="form-check">
           <input class="form-check-input" id="slack-ban-confirmed" type="checkbox" name="confirmed" value="true" required aria-describedby="slack-ban-confirmation-help">
@@ -35,20 +47,20 @@
         <p class="a11y-help" id="slack-ban-confirmation-help">This affects all {{ preview.affected_count }} members listed above.</p>
       </div>
     </div>
-    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Suspend website access" variant="primary" %}</div>
+    <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Suspend website access" variant="primary" %}</div>
   </form>
   {% endif %}
 {% else %}
-  <form method="get" class="cmp-form">
-    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-    <div class="cmp-form-fields">
+  <form method="get" class="admin-form">
+    <div class="admin-form">
       <div class="field">
         <label class="field-label" for="slack-member-id">Incident Slack member ID <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
         <input class="field-input" id="slack-member-id" name="slack_user_id" type="text" required autocomplete="off" spellcheck="false" aria-describedby="slack-member-id-help">
         <p class="a11y-help" id="slack-member-id-help">Enter the confirmed incident's Slack member ID, for example U0123ABCD, to preview its branch.</p>
       </div>
     </div>
-    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Preview branch" variant="secondary" %}</div>
+    <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Preview branch" variant="secondary" %}</div>
   </form>
 {% endif %}
+</section>
 {% endblock %}

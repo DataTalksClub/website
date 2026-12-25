@@ -47,9 +47,9 @@
     <h1>{{ course.title }}</h1>
     <div class="admin-toolbar">
       {% url 'cohort' course.course.slug course.identifier as cohort_public_url %}
-      {% include "core/_button.html" with href=cohort_public_url label="Public" variant="secondary" compact=True title="View public course page" %}
+      {% include "core/_button.html" with href=cohort_public_url label="Public page" variant="secondary" compact=True %}
       {% with course.id|stringformat:"s" as course_id_text %}
-        {% include "core/_button.html" with href="/admin/courses/course/"|add:course_id_text|add:"/change/" label="Django" variant="secondary" compact=True title="Edit in Django Admin" %}
+        {% include "core/_button.html" with href="/admin/courses/course/"|add:course_id_text|add:"/change/" label="Django admin" variant="secondary" compact=True %}
       {% endwith %}
       {% url 'studio_courses_signup_events' course.slug as signup_events_url %}
       {% include "core/_button.html" with href=signup_events_url label="Signup events" variant="secondary" compact=True title="Events signups are registered for" %}
@@ -73,7 +73,6 @@
     <div class="admin-section-head">
       <h2 id="student-support-heading">Student support</h2>
     </div>
-    <p class="admin-note">Find students, inspect rankings, and resolve leaderboard flags.</p>
     <div class="admin-toolbar">
       {% url 'studio_courses_enrollments' course.slug as enrollments_url %}
       {% include "core/_button.html" with href=enrollments_url label="Find student" variant="primary" compact=True %}
@@ -89,7 +88,7 @@
       </div>
       <div class="stat-tile">
         <strong>{{ support_metrics.disabled_lip }}</strong>
-        <span>LiP disabled</span>
+        <span>Learning in public off</span>
       </div>
       <div class="stat-tile">
         <strong>{{ support_metrics.zero_score }}</strong>
@@ -97,7 +96,7 @@
       </div>
       <div class="stat-tile">
         <strong>{{ support_metrics.hidden_leaderboard }}</strong>
-        <span>Hidden</span>
+        <span>Hidden from leaderboard</span>
       </div>
       <div class="stat-tile">
         <strong>{{ support_metrics.open_complaints }}</strong>
@@ -110,13 +109,14 @@
     <section class="admin-section" aria-labelledby="registrations-heading">
       <div class="admin-section-head">
         <h2 id="registrations-heading">Registrations</h2>
-        <p class="mono-note">{{ registration_metrics|length }} campaigns</p>
+        <p class="mono-note">{{ registration_metrics|length }} campaign{{ registration_metrics|length|pluralize }}</p>
       </div>
       <div class="row-list">
         {% for item in registration_metrics %}
           <article class="list-row campaign-row" style="--row-cols: minmax(0, 1fr)">
             <div>
               <h3>{{ item.campaign.title }}</h3>
+              <p class="admin-note">{{ item.total }} registration{{ item.total|pluralize }}</p>
               <p>
                 <a href="{% url 'registration_campaign' item.campaign.slug %}">/courses/register/{{ item.campaign.slug }}/</a>
               </p>
@@ -127,12 +127,6 @@
               {% url 'studio_courses_campaign_edit' item.campaign.slug as item_campaign_edit_url %}
               {% include "core/_button.html" with href=item_campaign_edit_url label="Edit landing page" variant="secondary" compact=True %}
             </div>
-            <div class="stat-tiles workspace-tiles">
-              <div class="stat-tile">
-                <strong>{{ item.total }}</strong>
-                <span>Total registrations</span>
-              </div>
-            </div>
             <div class="breakdown-grid">
               <div>
                 <h4 class="mono-label">Roles</h4>
@@ -140,7 +134,7 @@
                   <div class="row-list">
                     {% for role in item.by_role|slice:":6" %}
                       <a class="list-row" style="--row-cols: minmax(0, 1fr) auto" href="{% url 'studio_courses_campaign_registrations' item.campaign.slug %}?role={{ role.role|urlencode }}">
-                        <span>{{ role.role|default:"Unset" }}</span>
+                        <span>{{ role.role|registration_role_label|default:"Unset" }}</span>
                         <span>{{ role.count }}</span>
                       </a>
                     {% endfor %}
@@ -189,31 +183,31 @@
   <section class="admin-section" aria-labelledby="homework-heading">
     <div class="admin-section-head">
       <h2 id="homework-heading">Homework</h2>
-      <p class="mono-note">{{ homeworks|length }} items</p>
+      <p class="mono-note">{{ homeworks|length }} homework{{ homeworks|length|pluralize }}</p>
     </div>
     {% if homeworks %}
       <div class="row-list">
         {% for hw in homeworks %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) 12rem 7rem auto">
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) 14rem 8rem auto">
             <div>
               <h3>
-                <a href="{% url 'studio_courses_homework_submissions' course.slug hw.slug %}">{{ hw.title }}</a>
+                <a class="admin-row-link" href="{% url 'studio_courses_homework_submissions' course.slug hw.slug %}">{{ hw.title }}</a>
               </h3>
-              <p class="admin-note">{{ hw.submissions_count }} submissions</p>
+              <p class="admin-note">{{ hw.submissions_count }} submission{{ hw.submissions_count|pluralize }}</p>
             </div>
             <p class="admin-note">
               Due
               <span class="local-date" data-timestamp="{{ hw.due_date|date:'U' }}">{{ hw.due_date|date:"j F Y, H:i" }}</span>
             </p>
-            <p>
+            <p class="admin-note">
               {% if hw.state == 'OP' %}
                 <span class="status-pill status-pill-live">Open</span>
               {% elif hw.state == 'CL' %}
-                <span class="status-pill">Closed</span>
+                Closed
               {% elif hw.state == 'SC' %}
-                <span class="status-pill status-pill-open">Scored</span>
+                Scored
               {% else %}
-                <span class="status-pill status-pill-wait">{{ hw.get_state_display }}</span>
+                {{ hw.get_state_display }}
               {% endif %}
             </p>
             <details class="admin-menu user-menu">
@@ -222,13 +216,10 @@
               </summary>
               <div class="admin-menu-panel">
                 <a href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}" class="admin-menu-item">
-                  Public
+                  Public page
                 </a>
                 <a href="/admin/courses/homework/{{ hw.id }}/change/" class="admin-menu-item">
-                  Django
-                </a>
-                <a href="{% url 'studio_courses_homework_submissions' course.slug hw.slug %}" class="admin-menu-item">
-                  Submissions
+                  Django admin
                 </a>
                 {% if hw.can_open %}
                   <form method="post" action="{% url 'studio_courses_homework_open' course.slug hw.slug %}" data-confirm-message="Open {{ hw.title }} for student submissions?">
@@ -248,7 +239,7 @@
                 {% endif %}
                 <form method="post" action="{% url 'studio_courses_homework_set_correct_answers' course.slug hw.slug %}" data-confirm-message="Set missing correct answers for {{ hw.title }} to the most frequent submitted answers?">
                   {% csrf_token %}
-                  {% include "core/_button.html" with tag="button" type="submit" label="Select most frequent answer" variant="text" classes="admin-menu-item" %}
+                  {% include "core/_button.html" with tag="button" type="submit" label="Use most frequent answers" variant="text" classes="admin-menu-item" %}
                 </form>
                 <form method="post" action="{% url 'studio_courses_homework_clear_correct_answers' course.slug hw.slug %}" data-confirm-message="Clear all correct answers for {{ hw.title }}? Scores will need to be recalculated after setting answers again.">
                   {% csrf_token %}
@@ -263,7 +254,7 @@
                 {% if hw.can_notify_scores %}
                   <form method="post" action="{% url 'studio_courses_homework_notify_scores' course.slug hw.slug %}" data-confirm-message="Email score notifications to all students who submitted {{ hw.title }}?">
                     {% csrf_token %}
-                    {% include "core/_button.html" with tag="button" type="submit" label="Recover score emails" variant="text" classes="admin-menu-item" %}
+                    {% include "core/_button.html" with tag="button" type="submit" label="Resend score emails" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
               </div>
@@ -279,39 +270,38 @@
   <section class="admin-section" aria-labelledby="projects-heading">
     <div class="admin-section-head">
       <h2 id="projects-heading">Projects</h2>
-      {% if course.course_id %}
-        <p><a class="band-link" href="{% url 'studio_courses_project_criteria' course.slug %}">Project Evaluation Criteria</a></p>
-      {% endif %}
-      <p class="mono-note">{{ projects|length }} items</p>
+      <p class="mono-note">
+        {{ projects|length }} project{{ projects|length|pluralize }}{% if course.course_id %} · <a href="{% url 'studio_courses_project_criteria' course.slug %}">Evaluation criteria</a>{% endif %}
+      </p>
     </div>
     {% if projects %}
       <div class="row-list">
         {% for proj in projects %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) 12rem 8rem auto">
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) 14rem 8rem auto">
             <div>
               <h3>
-                <a href="{% url 'studio_courses_project_submissions' course.slug proj.slug %}">{{ proj.title }}</a>
+                <a class="admin-row-link" href="{% url 'studio_courses_project_submissions' course.slug proj.slug %}">{{ proj.title }}</a>
               </h3>
-              <p class="admin-note">{{ proj.submissions_count }} submissions</p>
+              <p class="admin-note">{{ proj.submissions_count }} submission{{ proj.submissions_count|pluralize }}</p>
             </div>
             <p class="admin-note">
-              Sub
+              Due
               <span class="local-date" data-timestamp="{{ proj.submission_due_date|date:'U' }}">{{ proj.submission_due_date|date:"j F Y, H:i" }}</span>
               <br>
-              Rev
+              Reviews due
               <span class="local-date" data-timestamp="{{ proj.peer_review_due_date|date:'U' }}">{{ proj.peer_review_due_date|date:"j F Y, H:i" }}</span>
             </p>
-            <p>
+            <p class="admin-note">
               {% if proj.state == 'CL' %}
-                <span class="status-pill">Closed</span>
+                Closed
               {% elif proj.state == 'CS' %}
-                <span class="status-pill status-pill-live">Collecting</span>
+                <span class="status-pill status-pill-live">Collecting submissions</span>
               {% elif proj.state == 'PR' %}
-                <span class="status-pill status-pill-wait">Peer Review</span>
+                <span class="status-pill status-pill-wait">Peer review</span>
               {% elif proj.state == 'CO' %}
-                <span class="status-pill status-pill-open">Completed</span>
+                Completed
               {% else %}
-                <span class="status-pill status-pill-open">{{ proj.get_state_display }}</span>
+                {{ proj.get_state_display }}
               {% endif %}
             </p>
             <details class="admin-menu user-menu">
@@ -320,13 +310,10 @@
               </summary>
               <div class="admin-menu-panel">
                 <a href="{% url 'cohort_project' course.course.slug course.identifier proj.slug %}" class="admin-menu-item">
-                  Public
+                  Public page
                 </a>
                 <a href="/admin/courses/project/{{ proj.id }}/change/" class="admin-menu-item">
-                  Django
-                </a>
-                <a href="{% url 'studio_courses_project_submissions' course.slug proj.slug %}" class="admin-menu-item">
-                  Submissions
+                  Django admin
                 </a>
                 {% if proj.can_extend_deadline %}
                   {% url 'studio_courses_project_extend_deadline' course.slug proj.slug as proj_extend_url %}
@@ -356,18 +343,14 @@
 
   {% if announcement_relay_statuses %}
     <section class="admin-section" data-relay-campaign-status>
-      <div class="admin-section-header">
-        <h2>Relay Campaign Status</h2>
+      <div class="admin-section-head">
+        <h2>Announcement delivery</h2>
       </div>
-      <div class="admin-cards">
+      <div class="row-list">
         {% for item in announcement_relay_statuses %}
-          <article class="admin-card">
-            <div class="admin-card-header">
-              <div>
-                <h3 class="admin-card-title">{{ item.external_key }}</h3>
-                <p class="admin-card-meta">Status: {{ item.status }} · Sent: {{ item.sent_count }} · Delivered: {{ item.delivered_count }} · Pending: {{ item.pending_count }}</p>
-              </div>
-            </div>
+          <article class="list-row">
+            <h3>{{ item.external_key }}</h3>
+            <p class="admin-note">{{ item.status|capfirst }} · {{ item.sent_count }} sent · {{ item.delivered_count }} delivered · {{ item.pending_count }} pending</p>
           </article>
         {% endfor %}
       </div>

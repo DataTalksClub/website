@@ -89,8 +89,6 @@ def test_operator_updates_public_announcement_without_restart(
     expect(page.get_by_label("Show site announcement")).to_be_visible()
     message = page.get_by_label("Announcement message")
     expect(message).to_have_attribute("maxlength", "500")
-    expect(page.get_by_text("Type: Boolean. Default: Off.", exact=False)).to_be_visible()
-    expect(page.get_by_text("Type: String. Default: empty.", exact=False)).to_be_visible()
     message.focus()
     assert message.evaluate(
         "element => { const style = getComputedStyle(element); "

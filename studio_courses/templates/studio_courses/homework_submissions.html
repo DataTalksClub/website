@@ -19,35 +19,21 @@
   {{ homework.title }} submissions
 {% endblock %}
 
-{% block extra_styles %}
-  /* The sortable column headers were click-only div-like cells; they are real
-     buttons now, so a keyboard reaches the sort.  They inherit the header
-     row's mono uppercase treatment and carry no surface of their own. */
-  .admin-sort {
-    background: none;
-    border: 0;
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    padding: 0;
-    text-align: inherit;
-  }
-{% endblock %}
-
 {% block breadcrumb_trail %}
-  {% comment %}
-    "<homework> Submissions" used to be one crumb.  The homework is its own level
-    now; Studio has no page of its own for a homework, so that level names it
-    without linking rather than pointing at this list or off to the public page.
-  {% endcomment %}
   {% url 'studio_courses_course' course.slug as studio_course_url %}
-  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url homework.title "" %}
+  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url %}
 {% endblock %}
 
 {% block page_head %}
   <div class="admin-head">
-    <h1>{{ homework.title }} - Submissions</h1>
-    <p class="admin-lede">Review, score and notify the students who submitted this homework.</p>
+    <h1>{{ homework.title }}</h1>
+    <div class="admin-toolbar">
+      {% url 'cohort_homework' course.course.slug course.identifier homework.slug as public_page_url %}
+      {% include "core/_button.html" with href=public_page_url label="Public page" variant="secondary" compact=True %}
+      {% with homework.id|stringformat:"s" as record_id %}
+        {% include "core/_button.html" with href="/admin/courses/homework/"|add:record_id|add:"/change/" label="Django admin" variant="secondary" compact=True %}
+      {% endwith %}
+    </div>
   </div>
 {% endblock %}
 
@@ -55,11 +41,6 @@
   <section class="admin-section" aria-labelledby="homework-actions-heading">
     <div class="admin-section-head">
       <h2 id="homework-actions-heading">Homework actions</h2>
-    </div>
-
-    <div class="admin-toolbar">
-      <a href="{% url 'cohort_homework' course.course.slug course.identifier homework.slug %}" title="View public homework page">Public</a>
-      <a href="/admin/courses/homework/{{ homework.id }}/change/" title="Edit in Django Admin">Django</a>
     </div>
 
     <div class="admin-toolbar">
@@ -71,7 +52,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          {% include "core/_button.html" with tag="button" type="submit" label="Open homework" variant="primary" compact=True %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Open homework" variant="secondary" compact=True %}
         </form>
       {% endif %}
       <form method="post"
@@ -81,7 +62,7 @@
         <input type="hidden"
                name="next"
                value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-        {% include "core/_button.html" with tag="button" type="submit" label="Select most frequent answer" variant="secondary" compact=True %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Use most frequent answers" variant="secondary" compact=True %}
       </form>
       <form method="post"
             action="{% url 'studio_courses_homework_clear_correct_answers' course.slug homework.slug %}"
@@ -119,7 +100,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          {% include "core/_button.html" with tag="button" type="submit" label="Recover score emails" variant="secondary" compact=True %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Resend score emails" variant="secondary" compact=True %}
         </form>
       {% endif %}
     </div>
@@ -136,8 +117,7 @@
         {% for question in questions %}
           <fieldset class="admin-fieldset">
             <legend>
-              {{ forloop.counter }}. {{ question.text }}
-              <span class="status-pill">{{ question.get_question_type_display }}</span>
+              {{ forloop.counter }}. {{ question.text }} · {{ question.get_question_type_display }}
             </legend>
 
             {% if question.has_choice_answers %}
@@ -180,7 +160,7 @@
           </fieldset>
         {% endfor %}
         <div class="admin-form-actions">
-          {% include "core/_button.html" with tag="button" type="submit" label="Save answers" variant="primary" compact=True %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Save answers" variant="secondary" compact=True %}
         </div>
       </form>
     </section>
@@ -205,7 +185,7 @@
                  class="field-input"
                  placeholder="Email or username">
         </div>
-        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="secondary" compact=True %}
         {% if search_query %}
           {% url 'studio_courses_homework_submissions' course.slug homework.slug as clear_search_url %}
           {% include "core/_button.html" with href=clear_search_url label="Clear" variant="secondary" compact=True %}
@@ -219,31 +199,32 @@
               <tr>
                 <th scope="col">
                   <button type="button" class="admin-sort" onclick="sortTable('email')">
-                    Email <span id="arrow-email"></span>
+                    Email <span class="admin-sort-arrow" id="arrow-email" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col">
                   <button type="button" class="admin-sort" onclick="sortTable('submitted')">
-                    Submitted At <span id="arrow-submitted"></span>
+                    Submitted <span class="admin-sort-arrow" id="arrow-submitted" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="admin-cell-numeric">
                   <button type="button" class="admin-sort" onclick="sortTable('score')">
-                    Score <span id="arrow-score"></span>
+                    Score <span class="admin-sort-arrow" id="arrow-score" aria-hidden="true"></span>
                   </button>
                 </th>
-                <th scope="col" class="admin-cell-numeric">Actions</th>
               </tr>
             </thead>
             <tbody>
               {% for data in submissions_data %}
-                <tr>
+                <tr class="admin-row">
                   <td>
+                    <a class="admin-row-link" href="{% url 'studio_courses_homework_submission_edit' course.slug homework.slug data.submission.id %}">
                     {% if data.submission.student.email %}
                       {{ data.submission.student.email }}
                     {% else %}
                       {{ data.submission.student.username }}
                     {% endif %}
+                    </a>
                   </td>
                   <td>
                     {{ data.submission.submitted_at|date:"Y-m-d H:i" }}
@@ -254,9 +235,6 @@
                     {% else %}
                       -
                     {% endif %}
-                  </td>
-                  <td class="admin-cell-numeric">
-                    <a href="{% url 'studio_courses_homework_submission_edit' course.slug homework.slug data.submission.id %}">Open</a>
                   </td>
                 </tr>
               {% endfor %}
@@ -315,7 +293,7 @@
 
         const arrowEl = document.getElementById('arrow-' + currentSort);
         if (arrowEl) {
-          arrowEl.textContent = currentDir === 'asc' ? ' ▲' : ' ▼';
+          arrowEl.textContent = currentDir === 'asc' ? '▲' : '▼';
         }
       }
 

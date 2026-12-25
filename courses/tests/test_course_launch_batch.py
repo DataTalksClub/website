@@ -894,8 +894,7 @@ class BatchStudioPositiveTests(LaunchFixture, TestCase):
             {"resource": "batch_preview", "cohort_id": str(self.cohort.pk)},
         )
         self.assertEqual(preview.status_code, 200, preview.content[:500])
-        self.assertContains(preview, "Batch preview")
-        self.assertContains(preview, "Fingerprint:")
+        self.assertContains(preview, "batch-confirmed")
         from courses.services.launch_batch import build_preview
 
         built = build_preview(self.cohort)

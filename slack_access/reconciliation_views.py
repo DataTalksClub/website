@@ -17,6 +17,19 @@ from .rate_limits import business_rate
 from .studio_views import _error, _integer
 from .views import private
 
+_EXCLUSION_LABELS = {
+    "timestamp_only": "Join time but no linked Slack account",
+    "unmatched": "No linked Slack account",
+    "not_present": "Not in Slack now",
+    "banned": "Banned or suspended",
+    "no_roster": "Not in the imported member list",
+    "not_baseline": "Not confirmed as an earlier member",
+    "slack_inactive": "Slack account not active",
+    "workspace_mismatch": "Linked to another workspace or account",
+    "identity_ineligible": "No verified, active website account",
+    "identity_ambiguous": "Slack account matches another person",
+}
+
 _POST_FIELDS = {
     "csrfmiddlewaretoken",
     "idempotency_key",
@@ -60,7 +73,15 @@ def review(request):
         return render(
             request,
             "slack_access/reconciliation.html",
-            {"preview": preview, "idempotency_key": uuid.uuid4()},
+            {
+                "preview": preview,
+                "excluded": [
+                    (_EXCLUSION_LABELS[reason], count)
+                    for reason, count in preview["excluded"].items()
+                    if count
+                ],
+                "idempotency_key": uuid.uuid4(),
+            },
         )
 
 

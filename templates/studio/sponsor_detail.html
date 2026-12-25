@@ -12,22 +12,13 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Site
-    </p>
     <h1>
-      {{ sponsor.key }}
+      {{ sponsor.name }}
     </h1>
-    <p class="admin-lede">
-      Inspect one sponsor record. Source {{ sponsor.source }}. Revision {{ sponsor.revision }}.
-      Lifecycle {{ sponsor.lifecycle }}.
-    </p>
   </div>
 {% endblock %}
 
 {% block content %}
-  {% include "studio/_section_nav.html" %}
-
   {% if saved %}
     {% include "studio/_saved_notice.html" with message="Sponsor saved." %}
   {% endif %}
@@ -86,8 +77,8 @@
         <dd>{{ sponsor.key }}</dd>
       </div>
       <div>
-        <dt>Lifecycle</dt>
-        <dd>{{ sponsor.lifecycle }}</dd>
+        <dt>Status</dt>
+        <dd>{{ sponsor.lifecycle|capfirst }}</dd>
       </div>
       <div>
         <dt>Source</dt>
@@ -98,7 +89,7 @@
         <dd>{{ sponsor.revision }}</dd>
       </div>
       <div>
-        <dt>Featured on home</dt>
+        <dt>On homepage</dt>
         <dd>{{ sponsor.featured_on_home|yesno:"Yes,No" }}</dd>
       </div>
       <div>
@@ -171,8 +162,7 @@
           {% if not can_write %}readonly{% endif %}
         >{{ submitted.description }}</textarea>
         <p class="mono-note">
-          Longer copy shown on the public sponsor directory. Leave empty for short-line
-          placements such as events_hub.
+          Shown on the public sponsors page. Leave empty for one-line placements.
         </p>
       </div>
       <div class="field">
@@ -188,8 +178,7 @@
           {% if not can_write %}readonly{% endif %}
         >
         <p class="mono-note">
-          Key relative to the site-assets prefix. The file itself must already exist there;
-          empty renders no logo.
+          Path of a file already uploaded to site assets.
         </p>
       </div>
       <label class="admin-check" for="sponsor-featured-on-home">
@@ -201,7 +190,7 @@
           {% if submitted.featured_on_home %}checked{% endif %}
           {% if not can_write %}disabled{% endif %}
         >
-        <span>Feature on the homepage (in addition to /sponsors)</span>
+        <span>Also show on the homepage</span>
       </label>
       <div class="field">
         <label class="field-label" for="sponsor-lifecycle">Lifecycle</label>

@@ -9,9 +9,7 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">Studio · Event Q&amp;A</p>
     <h1>{{ event.title }}</h1>
-    <p class="admin-lede">Configure the event session, share its website link, and moderate questions.</p>
   </div>
 {% endblock %}
 
@@ -43,7 +41,7 @@
 
 {% block content %}
   {% if request.GET.saved or request.GET.retried %}
-  <p class="admin-status" role="status">Saved.</p>
+  {% include "studio/_saved_notice.html" with message="Saved." %}
   {% endif %}
   <section class="admin-section" aria-labelledby="qna-summary-heading">
     <div class="admin-section-head">
@@ -53,7 +51,7 @@
     <div class="qna-session-summary">
       <div class="admin-stack">
         <dl class="admin-facts">
-      <div><dt>State</dt><dd>{{ qna.state }}</dd></div>
+      <div><dt>State</dt><dd>{{ qna.state|capfirst }}</dd></div>
       <div><dt>Share URL</dt><dd><a href="{{ qna.share_url }}">Open attendee Q&amp;A</a></dd></div>
       {% if event.event_series_id %}
         <div><dt>Room</dt><dd>{% if separate_room %}Separate room for this event{% else %}Shared with {{ event.event_series.name }}{% endif %}</dd></div>
@@ -81,24 +79,25 @@
   </section>
 
   <section class="admin-section" aria-labelledby="qna-settings-heading">
-    <div class="admin-section-head"><h2 id="qna-settings-heading">Settings and lifecycle</h2></div>
-    <form method="post" action="{% url 'studio:event-qna-update' event.id %}">
+    <div class="admin-section-head"><h2 id="qna-settings-heading">Settings</h2></div>
+    <form class="admin-form" method="post" action="{% url 'studio:event-qna-update' event.id %}">
       {% csrf_token %}
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
       <input type="hidden" name="revision" value="{{ qna.revision }}">
       <input type="hidden" name="session_id" value="{{ qna.session_id }}">
-      <label>State <select name="state">
+      <div class="field"><label class="field-label" for="qna-state">State</label><select class="field-input" id="qna-state" name="state">
         {% for value, label in states %}<option value="{{ value }}"{% if qna.state == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select></label>
-      <label><input type="checkbox" name="allow_names"{% if qna.settings.allow_names %} checked{% endif %}> Allow names</label>
-      <label><input type="checkbox" name="require_names"{% if qna.settings.require_names %} checked{% endif %}> Require names</label>
-      <label>Default sort <select name="default_sort"><option value="popular"{% if qna.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option><option value="recent"{% if qna.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option></select></label>
+      </select></div>
+      <label class="admin-check"><input type="checkbox" name="allow_names"{% if qna.settings.allow_names %} checked{% endif %}> Allow names</label>
+      <label class="admin-check"><input type="checkbox" name="require_names"{% if qna.settings.require_names %} checked{% endif %}> Require names</label>
+      <div class="field"><label class="field-label" for="qna-sort">Default sort</label><select class="field-input" id="qna-sort" name="default_sort"><option value="popular"{% if qna.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option><option value="recent"{% if qna.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option></select></div>
       {% include "core/_button.html" with tag="button" type="submit" label="Save session" variant="secondary" %}
     </form>
   </section>
 
   <section class="admin-section" aria-labelledby="qna-questions-heading">
-    <div class="admin-section-head"><h2 id="qna-questions-heading">Moderation</h2></div>
+    <div class="admin-section-head"><h2 id="qna-questions-heading">Questions</h2></div>
+    {% if qna.items %}
     <ol class="admin-list">
       {% for question in qna.items %}
         <li>
@@ -118,7 +117,10 @@
             {% endif %}
           </form>
         </li>
-      {% empty %}<li>No questions yet.</li>{% endfor %}
+      {% endfor %}
     </ol>
+    {% else %}
+      <p class="admin-empty">No questions yet.</p>
+    {% endif %}
   </section>
 {% endblock %}

@@ -108,9 +108,9 @@ class RelayClientContractTest(TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "data-relay-campaign-status")
-        self.assertContains(response, "Sent: 30")
-        self.assertContains(response, "Delivered: 28")
-        self.assertContains(response, "Pending: 20")
+        self.assertContains(response, "30 sent")
+        self.assertContains(response, "28 delivered")
+        self.assertContains(response, "20 pending")
 
 
 class _RecordingSession:

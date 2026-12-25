@@ -34,12 +34,10 @@
 
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">Leaderboard moderation</p>
-    <h1>Flags for {{ course.title }}</h1>
-    <p class="admin-lede">Student records are sorted by open flag count, then total flag count.</p>
+    <h1>Leaderboard flags</h1>
     <div class="admin-toolbar">
       {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
-      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
+      {% include "core/_button.html" with href=leaderboard_url label="Leaderboard" variant="secondary" compact=True %}
     </div>
     <div class="stat-tiles flag-tiles">
       <div class="stat-tile">
@@ -69,12 +67,11 @@
               -
             {% endif %}
             ·
-            {{ enrollment.total_score }} points
+            {{ enrollment.total_score }} points ·
+            {{ enrollment.open_complaints }} of {{ enrollment.total_complaints }} open
           </p>
         </div>
         <div class="admin-toolbar">
-          <span class="status-pill status-pill-wait">{{ enrollment.open_complaints }} open</span>
-          <span class="status-pill">{{ enrollment.total_complaints }} total</span>
           {% url 'cohort_leaderboard_score_breakdown' course.course.slug course.identifier enrollment.id as breakdown_url %}
           {% include "core/_button.html" with href=breakdown_url label="Scores" variant="secondary" compact=True %}
           {% url 'studio_courses_enrollment_edit' course.slug enrollment.id as manage_enrollment_url %}
@@ -102,9 +99,7 @@
                 {% endif %}
               </div>
               <div class="admin-toolbar">
-                {% if complaint.resolved %}
-                  <span class="status-pill status-pill-live">Resolved</span>
-                {% else %}
+                {% if not complaint.resolved %}
                   <span class="status-pill status-pill-wait">Open</span>
                   <form method="post" action="{% url 'studio_courses_leaderboard_complaint_resolve' course.slug complaint.id %}">
                     {% csrf_token %}

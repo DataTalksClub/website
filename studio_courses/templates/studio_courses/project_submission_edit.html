@@ -52,7 +52,7 @@
 
 {% block page_head %}
   <div class="admin-head">
-    <h1>Edit Project Submission</h1>
+    <h1>Project submission</h1>
   </div>
 {% endblock %}
 
@@ -63,8 +63,8 @@
     </div>
 
     <div class="admin-toolbar">
-      <a href="{% url 'cohort_project' course.course.slug course.identifier project.slug %}" title="View public project page">Public</a>
-      <a href="/admin/courses/projectsubmission/{{ submission.id }}/change/" title="Edit in Django Admin">Django</a>
+      <a href="{% url 'cohort_project' course.course.slug course.identifier project.slug %}" >Public page</a>
+      <a href="/admin/courses/projectsubmission/{{ submission.id }}/change/" >Django admin</a>
     </div>
 
     <dl class="admin-facts">
@@ -104,7 +104,7 @@
 
     <section class="admin-section" aria-labelledby="criteria-scores-heading">
       <div class="admin-section-head">
-        <h2 id="criteria-scores-heading">Review Criteria Scores</h2>
+        <h2 id="criteria-scores-heading">Criteria scores</h2>
       </div>
       {% if criteria_with_scores %}
         <div class="row-list">
@@ -138,7 +138,7 @@
         <p class="admin-empty">No review criteria defined for this course.</p>
       {% endif %}
       <dl>
-        <dt class="mono-label">Total Project Score</dt>
+        <dt class="mono-label">Project total</dt>
         <dd class="admin-total" id="project_score">{{ submission.project_score }}</dd>
         <dd class="admin-note">Automatically calculated from the criteria scores above.</dd>
       </dl>
@@ -146,7 +146,7 @@
 
     <section class="admin-section" aria-labelledby="additional-scores-heading">
       <div class="admin-section-head">
-        <h2 id="additional-scores-heading">Additional Project Scores</h2>
+        <h2 id="additional-scores-heading">Additional scores</h2>
       </div>
       <div class="admin-form">
         <div class="field">
@@ -159,7 +159,7 @@
                  required>
         </div>
         <div class="field">
-          <label class="field-label" for="project_learning_in_public_score">Project Learning in Public Score</label>
+          <label class="field-label" for="project_learning_in_public_score">Learning in public score</label>
           <input type="number"
                  class="field-input additional-score"
                  id="project_learning_in_public_score"
@@ -168,18 +168,18 @@
                  required>
         </div>
         <div class="admin-form-actions">
-          {% include "core/_button.html" with tag="button" type="button" label="Remove LiP Score" variant="secondary" compact=True onclick="clearProjectLearningInPublicScore()" %}
+          {% include "core/_button.html" with tag="button" type="button" label="Set to zero" variant="secondary" compact=True onclick="clearProjectLearningInPublicScore()" %}
         </div>
       </div>
     </section>
 
     <section class="admin-section" aria-labelledby="peer-review-scores-heading">
       <div class="admin-section-head">
-        <h2 id="peer-review-scores-heading">Peer Review Scores</h2>
+        <h2 id="peer-review-scores-heading">Peer review scores</h2>
       </div>
       <div class="admin-form">
         <div class="field">
-          <label class="field-label" for="peer_review_score">Peer Review Score</label>
+          <label class="field-label" for="peer_review_score">Peer review score</label>
           <input type="number"
                  class="field-input peer-review-score"
                  id="peer_review_score"
@@ -188,7 +188,7 @@
                  required>
         </div>
         <div class="field">
-          <label class="field-label" for="peer_review_learning_in_public_score">Peer Review Learning in Public Score</label>
+          <label class="field-label" for="peer_review_learning_in_public_score">Peer review learning in public score</label>
           <input type="number"
                  class="field-input peer-review-score"
                  id="peer_review_learning_in_public_score"
@@ -197,17 +197,17 @@
                  required>
         </div>
         <div class="admin-form-actions">
-          {% include "core/_button.html" with tag="button" type="button" label="Remove LiP Score" variant="secondary" compact=True onclick="clearPeerReviewLearningInPublicScore()" %}
+          {% include "core/_button.html" with tag="button" type="button" label="Set to zero" variant="secondary" compact=True onclick="clearPeerReviewLearningInPublicScore()" %}
         </div>
       </div>
     </section>
 
     <section class="admin-section" aria-labelledby="overall-results-heading">
       <div class="admin-section-head">
-        <h2 id="overall-results-heading">Overall Results</h2>
+        <h2 id="overall-results-heading">Result</h2>
       </div>
       <dl>
-        <dt class="mono-label">Total Score</dt>
+        <dt class="mono-label">Total</dt>
         <dd class="admin-total" id="total_score">{{ submission.total_score }}</dd>
         <dd class="admin-note">Calculated from the individual scores above.</dd>
       </dl>
@@ -228,7 +228,7 @@
     </section>
 
     <div class="admin-form-actions">
-      {% include "core/_button.html" with tag="button" type="submit" label="Save Changes" variant="primary" compact=True %}
+      {% include "core/_button.html" with tag="button" type="submit" label="Save changes" variant="primary" compact=True %}
       {% url 'studio_courses_project_submissions' course.slug project.slug as submissions_url %}
       {% include "core/_button.html" with href=submissions_url label="Cancel" variant="secondary" compact=True %}
     </div>

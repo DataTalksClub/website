@@ -1,53 +1,67 @@
-{% extends "public/text_page.html" %}
+{% extends "studio/base.html" %}
 {% load breadcrumbs %}
-{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
-{% block title %}Slack join checks{% endblock %}
-{% block article_attributes %}
-  class="text-page-wide"
+
+{% block title %}Slack join checks · Studio · {{ brand_name }}{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
 {% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Slack join checks</h1>
+    <p class="admin-lede">New Slack members reported by Dapier. Approved members keep access; confirmed unapproved joins go to the Moderator ban queue.</p>
+    <p class="admin-toolbar"><a href="{% url 'studio:slack-report' %}">Join report</a> <a href="{% url 'studio:slack-appeals' %}">Suspension appeals</a> <a href="{% url 'studio:slack-join-codes' %}">Join codes</a></p>
+  </div>
+{% endblock %}
+
 {% block content %}
-<p>Dapier reports new Slack members. Members with approval keep their access. The website sends confirmed unapproved joins to the Moderator ban queue for Slack deactivation.</p>
-{% if saved == "outcome" %}<p role="status">The outcome was recorded.</p>{% endif %}
-<dl>
-  <dt>Moderator ban queue</dt>
-  <dd>{% if moderator_configured %}Configured{% else %}Unavailable. Ban requests are saved and retried.{% endif %}</dd>
-</dl>
-<p><a href="{% url 'studio:slack-report' %}">Slack join monitoring report</a></p>
-<p><a href="{% url 'studio:slack-appeals' %}">Join-flow suspension appeals</a> · <a href="{% url 'studio:slack-join-codes' %}">Join codes</a></p>
-
-<h2>Agreement with actual outcomes</h2>
-<dl>
-  <dt>Compared joins</dt><dd>{{ agreement.compared }}</dd>
-  <dt>Check agreed with the outcome</dt><dd>{{ agreement.agreed }}</dd>
-  <dt>Legitimate joins flagged for a ban</dt><dd>{{ agreement.would_ban_legitimate }}</dd>
-  <dt>Missed a confirmed bypass</dt><dd>{{ agreement.missed_bypass }}</dd>
-  <dt>Sent to review: legitimate / bypass</dt><dd>{{ agreement.review_legitimate }} / {{ agreement.review_bypass }}</dd>
-  <dt>Outcome unknown</dt><dd>{{ agreement.unknown }}</dd>
-  <dt>No outcome recorded yet</dt><dd>{{ agreement.unrecorded }}</dd>
+<section class="admin-section">
+{% if saved == "outcome" %}<div class="admin-notice admin-notice-success" role="status"><p>The outcome was recorded.</p></div>{% endif %}
+<dl class="admin-facts">
+  <div><dt>Moderator ban queue</dt><dd>{% if moderator_configured %}Configured{% else %}Unavailable. Ban requests are saved and retried.{% endif %}</dd></div>
 </dl>
 
+</section>
+<section class="admin-section">
+<h2>Were the checks right?</h2>
+<dl class="admin-facts">
+  <div><dt>Compared joins</dt><dd>{{ agreement.compared }}</dd></div>
+  <div><dt>Check was right</dt><dd>{{ agreement.agreed }}</dd></div>
+  <div><dt>Real members flagged for a ban</dt><dd>{{ agreement.would_ban_legitimate }}</dd></div>
+  <div><dt>Missed an unapproved join</dt><dd>{{ agreement.missed_bypass }}</dd></div>
+  <div><dt>Sent to review: real / unapproved</dt><dd>{{ agreement.review_legitimate }} / {{ agreement.review_bypass }}</dd></div>
+  <div><dt>Outcome unknown</dt><dd>{{ agreement.unknown }}</dd></div>
+  <div><dt>No outcome recorded yet</dt><dd>{{ agreement.unrecorded }}</dd></div>
+</dl>
+
+</section>
+<section class="admin-section">
 <h2>Totals</h2>
-<div class="prose-scroll" tabindex="0" role="region" aria-label="Joins by check result">
-  <table>
-    <thead><tr><th scope="col">Check result</th><th scope="col">Joins</th></tr></thead>
+<div class="admin-scroll" tabindex="0" role="region" aria-label="Joins by check result">
+  <table class="admin-table admin-table-stack">
+    <thead><tr><th scope="col">Check result</th><th scope="col" class="admin-cell-numeric">Joins</th></tr></thead>
     <tbody>
-      {% for label, value in classification_counts %}<tr><td>{{ label }}</td><td data-label="Joins">{{ value }}</td></tr>{% endfor %}
+      {% for label, value in classification_counts %}<tr><td>{{ label }}</td><td class="admin-cell-numeric" data-label="Joins">{{ value }}</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>
-<div class="prose-scroll" tabindex="0" role="region" aria-label="Joins by intended action">
-  <table>
-    <thead><tr><th scope="col">Intended action</th><th scope="col">Joins</th></tr></thead>
+<div class="admin-scroll" tabindex="0" role="region" aria-label="Joins by intended action">
+  <table class="admin-table admin-table-stack">
+    <thead><tr><th scope="col">Intended action</th><th scope="col" class="admin-cell-numeric">Joins</th></tr></thead>
     <tbody>
-      {% for label, value in action_counts %}<tr><td>{{ label }}</td><td data-label="Joins">{{ value }}</td></tr>{% endfor %}
+      {% for label, value in action_counts %}<tr><td>{{ label }}</td><td class="admin-cell-numeric" data-label="Joins">{{ value }}</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>
 
+</section>
+<section class="admin-section">
 <h2>Recent joins</h2>
 {% if joins %}
-<div class="prose-scroll" tabindex="0" role="region" aria-label="Recent joins">
-  <table>
+<div class="admin-scroll" tabindex="0" role="region" aria-label="Recent joins">
+  <table class="admin-table admin-table-stack">
     <thead>
       <tr>
         <th scope="col">Slack member</th>
@@ -63,34 +77,34 @@
         <tr>
           <td>{{ join.slack_user_id }}</td>
           <td data-label="Joined">{{ join.event_time|date:"j M Y, H:i e" }}{% if join.redeliveries %} ({{ join.redeliveries }} repeat{{ join.redeliveries|pluralize }}){% endif %}</td>
-          <td data-label="Check result">{{ join.classification_label }} <span class="fineprint">({{ join.reason_label }})</span></td>
+          <td data-label="Check result">{{ join.classification_label }} <span class="admin-note">{{ join.reason_label }}</span></td>
           <td data-label="Intended action">{{ join.intended_action_label }}</td>
           <td data-label="Ban status">
             {{ join.enforcement_label }}
             {% if join.queued_at %}
-              <br><span class="fineprint">Queued {{ join.queued_at|date:"j M Y, H:i:s e" }}</span>
+              <br><span class="admin-note">Queued {{ join.queued_at|date:"j M Y, H:i:s e" }}</span>
             {% endif %}
             {% if join.deactivated_at %}
-              <br><span class="fineprint">Deactivation confirmed {{ join.deactivated_at|date:"j M Y, H:i:s e" }}
+              <br><span class="admin-note">Deactivation confirmed {{ join.deactivated_at|date:"j M Y, H:i:s e" }}
               {% if join.ban_delay_seconds != None %}
                 ({{ join.ban_delay_seconds }} s after queueing)
               {% endif %}
               </span>
             {% elif join.pending_ban_age_seconds != None %}
-              <br><span class="fineprint">Pending for {{ join.pending_ban_age_seconds }} s</span>
+              <br><span class="admin-note">Pending for {{ join.pending_ban_age_seconds }} s</span>
             {% endif %}
             {% if join.suspension_label %}
-              <br><span class="fineprint">{{ join.suspension_label }}</span>
+              <br><span class="admin-note">{{ join.suspension_label }}</span>
             {% endif %}
             {% if join.notice_label %}
-              <br><span class="fineprint">{{ join.notice_label }}</span>
+              <br><span class="admin-note">{{ join.notice_label }}</span>
             {% endif %}
             {% if join.moderator_error %}
-              <br><span class="fineprint">Moderator: {{ join.moderator_error }}</span>
+              <br><span class="admin-note">Moderator: {{ join.moderator_error }}</span>
             {% endif %}
           </td>
           <td data-label="Actual outcome">
-            <form method="post" action="{% url 'studio:slack-member-join-outcome' %}">
+            <form class="admin-toolbar" method="post" action="{% url 'studio:slack-member-join-outcome' %}">
               {% csrf_token %}
               <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-{{ join.id }}">
               <input type="hidden" name="join_id" value="{{ join.id }}">
@@ -99,7 +113,7 @@
                 {% if not join.outcome %}<option value="" selected disabled>Not recorded</option>{% endif %}
                 {% for value, label in outcomes %}<option value="{{ value }}"{% if value == join.outcome %} selected{% endif %}>{{ label }}</option>{% endfor %}
               </select>
-              {% include "core/_button.html" with tag="button" type="submit" label="Save" variant="subtle" aria_label="Save outcome for "|add:join.slack_user_id %}
+              {% include "core/_button.html" with tag="button" type="submit" label="Save" variant="secondary" compact=True aria_label="Save outcome for "|add:join.slack_user_id %}
             </form>
           </td>
         </tr>
@@ -109,6 +123,7 @@
 </div>
 {% if next_after %}<p><a href="{% querystring after=next_after saved=None %}">Older joins</a></p>{% endif %}
 {% else %}
-<p>No joins have been reported yet. Joins appear here once the Dapier workflow is published and Slack sends join events.</p>
+<p class="admin-empty">No joins have been reported yet.</p>
 {% endif %}
+</section>
 {% endblock %}

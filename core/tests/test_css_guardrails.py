@@ -101,7 +101,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/shared_module.html": 1,
     "courses/templates/courses/user_wrapped.html": 4,
     "courses/templates/courses/wrapped.html": 6,
-    "courses/templates/homework/stats.html": 9,
+    "courses/templates/homework/stats.html": 6,
     "courses/templates/projects/_base.html": 9,
     "surveys/templates/surveys/take.html": 1,
     "templates/core/home.html": 5,
@@ -126,7 +126,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/review/_docs_styles.html": 6,
     "templates/review/faq_home.html": 1,
     "templates/review/slack.html": 6,
-    "templates/studio/base.html": 17,
+    "templates/studio/base.html": 15,
 }
 
 #: Shipped bytes per sheet (minified, gzipped) -- just above today's size.  Growing a

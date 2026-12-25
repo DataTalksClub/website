@@ -75,7 +75,7 @@
     {% if campaign %}
       <div class="admin-toolbar">
         {% url 'registration_campaign' campaign.slug as public_campaign_url %}
-        {% include "core/_button.html" with href=public_campaign_url label="Public" variant="secondary" compact=True %}
+        {% include "core/_button.html" with href=public_campaign_url label="Public page" variant="secondary" compact=True %}
         {% url 'studio_courses_campaign_registrations' campaign.slug as campaign_registrations_url %}
         {% include "core/_button.html" with href=campaign_registrations_url label="Registrations" variant="secondary" compact=True %}
       </div>

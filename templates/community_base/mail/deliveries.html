@@ -1,0 +1,35 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Mail deliveries · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Mail deliveries</h1>
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section" aria-label="Mail deliveries">
+    <form class="admin-filters" method="get">
+      <div class="field"><label class="field-label" for="delivery-state">State</label><select class="field-input" id="delivery-state" name="state"><option value="">All</option>{% for value, label in states %}<option value="{{ value }}"{% if selected_state == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label class="field-label" for="delivery-purpose">Purpose</label><input class="field-input" id="delivery-purpose" name="purpose" value="{{ selected_purpose }}"></div>
+      {% include "core/_button.html" with tag="button" type="submit" label="Filter" variant="secondary" compact=True %}
+    </form>
+    {% if rows %}
+      <div class="row-list">
+        {% for delivery, recipient in rows %}
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) 10rem 12rem">
+            <div>
+              <h3><a class="admin-row-link" href="{% url 'community_base_mail_delivery' delivery.id %}">{{ delivery.purpose }}</a></h3>
+              <p class="admin-note"><span class="admin-row-copy">{{ recipient }}</span></p>
+            </div>
+            <p class="admin-note">{{ delivery.get_state_display|default:delivery.state }}</p>
+            <p class="admin-note">{{ delivery.created_at|date:"j M Y, H:i" }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No mail deliveries.</p>
+    {% endif %}
+  </section>
+{% endblock %}

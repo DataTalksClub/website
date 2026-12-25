@@ -31,9 +31,9 @@ def test_template_compose_preview_approve_schedule(page, live_server, width):
         has=page.locator(f"input[name=cohort_id][value='{cohort.pk}']")
     )
     page.reload()
-    launch_form.get_by_role("button", name="Generate unarmed schedules").click()
+    launch_form.get_by_role("button", name="Create draft announcements").click()
     expect(page.get_by_text("draft", exact=True)).to_be_visible()
-    expect(page.get_by_text("Unarmed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Not scheduled", exact=True)).to_be_visible()
     capture_state(page, width, "unarmed")
     expect(page.get_by_text("Start Browser module", exact=False)).to_be_visible()
     approve_and_schedule(page)
@@ -69,9 +69,9 @@ def open_saved_template(page, summary_text):
 
 
 def compose_browser_draft(page, cohort, module):
-    page.get_by_label("Cohort", exact=True).select_option(str(cohort.pk))
-    page.get_by_label("Start owner", exact=True).select_option("module")
-    page.get_by_label("Target ID (copy from Starts)", exact=True).fill(str(module.pk))
+    page.locator("#compose-cohort").select_option(str(cohort.pk))
+    page.locator("#compose-kind").select_option("module")
+    page.get_by_label("ID (copy it from Start times)", exact=True).fill(str(module.pk))
     page.get_by_role("button", name="Save draft and preview", exact=True).click()
     expect(page.get_by_text("draft", exact=True)).to_be_visible()
 
@@ -87,7 +87,7 @@ def approve_and_schedule(page):
     schedule = page.locator("form").filter(
         has=page.get_by_role("button", name="Schedule approved announcement", exact=True)
     )
-    schedule.get_by_label("Absolute schedule (ISO 8601 with offset)").fill(
+    schedule.get_by_label("Send at, for example").fill(
         (timezone.now() + timedelta(days=8)).isoformat()
     )
     schedule.get_by_role("checkbox").check()
@@ -101,7 +101,7 @@ def create_browser_course(page, width):
     page.get_by_label("Body", exact=True).fill("Start {{ module_title }} at {{ module_url }}")
     page.get_by_role("button", name="Save template draft", exact=True).click()
     open_saved_template(page, "Browser module email · email · revision 1")
-    page.get_by_role("button", name="Publish immutable version", exact=True).click()
+    page.get_by_role("button", name="Publish version", exact=True).click()
     page.get_by_label("Course title", exact=True).fill("Browser course")
     page.get_by_label("Course slug", exact=True).fill(f"browser-course-{width}")
     page.get_by_role("button", name="Create course", exact=True).click()

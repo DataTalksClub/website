@@ -58,8 +58,6 @@ class StudioSiteSettingsTests(TestCase):
         self.assertEqual(self.url, "/studio/settings")
         self.assertContains(response, "Site settings")
         self.assertContains(response, "Site announcement")
-        self.assertContains(response, "Type: Boolean. Default: Off.")
-        self.assertContains(response, "Type: String. Default: empty.")
         self.assertContains(response, 'maxlength="500"')
         self.assertContains(response, "Save site settings")
         self.assertContains(response, 'name="csrfmiddlewaretoken"')

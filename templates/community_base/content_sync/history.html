@@ -1,0 +1,34 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Content sync history · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% url 'community_base_content_sources' as sources_url %}{% breadcrumbs "Studio" studio_home_url "Content sources" sources_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Content sync history</h1>
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section" aria-label="Sync history">
+    <form class="admin-filters" method="get">
+      <div class="field"><label class="field-label" for="sync-source">Source</label><select class="field-input" id="sync-source" name="source"><option value="">All</option>{% for source in sources %}<option value="{{ source.slug }}"{% if source.slug == selected_source %} selected{% endif %}>{{ source.repo_name }}</option>{% endfor %}</select></div>
+      {% include "core/_button.html" with tag="button" type="submit" label="Filter" variant="secondary" compact=True %}
+    </form>
+    {% if logs %}
+      <div class="row-list">
+        {% for log in logs %}
+          <article class="list-row" style="--row-cols: minmax(0, 1fr) 12rem">
+            <div>
+              <h3>{{ log.source.repo_name }}</h3>
+              <p class="admin-note">{{ log.items_created }} created · {{ log.items_updated }} updated · {{ log.items_unchanged }} unchanged · {{ log.items_deleted }} deleted · commit {{ log.commit_sha|default:"none"|slice:":12" }}</p>
+              {% if log.errors %}<p>{{ log.errors|length }} parser error{{ log.errors|length|pluralize }}</p>{% endif %}
+            </div>
+            <p class="admin-note">{{ log.status|capfirst }}<br>{{ log.started_at|date:"j M Y, H:i" }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No sync history.</p>
+    {% endif %}
+  </section>
+{% endblock %}

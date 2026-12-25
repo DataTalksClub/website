@@ -45,7 +45,7 @@
       {% url 'studio_courses_campaign_edit' campaign.slug as campaign_edit_url %}
       {% include "core/_button.html" with href=campaign_edit_url label="Edit landing page" variant="secondary" compact=True %}
       {% with campaign.id|stringformat:"s" as campaign_id_text %}
-        {% include "core/_button.html" with href="/admin/courses/registrationcampaign/"|add:campaign_id_text|add:"/change/" label="Django" variant="secondary" compact=True %}
+        {% include "core/_button.html" with href="/admin/courses/registrationcampaign/"|add:campaign_id_text|add:"/change/" label="Django admin" variant="secondary" compact=True %}
       {% endwith %}
     </div>
   </div>
@@ -94,7 +94,7 @@
           <div class="row-list">
             {% for role in metrics.by_role %}
               <a class="list-row" style="--row-cols: minmax(0, 1fr) auto" href="?role={{ role.role|urlencode }}">
-                <span>{{ role.role|default:"Unset" }}</span>
+                <span>{{ role.role|registration_role_label|default:"Unset" }}</span>
                 <span>{{ role.count }}</span>
               </a>
             {% endfor %}
@@ -136,7 +136,7 @@
   <section class="admin-section" id="archive" aria-labelledby="registration-list-heading">
     <div class="admin-section-head">
       <h2 id="registration-list-heading">Registration list</h2>
-      <p class="mono-note">{{ registrations_page.paginator.count }} records</p>
+      <p class="mono-note">{{ registrations_page.paginator.count }} registration{{ registrations_page.paginator.count|pluralize }}</p>
     </div>
     <form method="get" class="admin-filters">
       <div class="field">
@@ -147,7 +147,7 @@
           name="q"
           value="{{ search_query }}"
           class="field-input"
-          placeholder="Search email, name, or company"
+          placeholder="Email, name or company"
         >
       </div>
       {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="secondary" compact=True %}

@@ -17,33 +17,6 @@
   Enrollments · {{ course.title }} · Studio
 {% endblock %}
 
-{% block extra_styles %}
-  /* The sortable column headers: real links so the sort is operable from
-     the keyboard and works without JavaScript, drawn as the mono uppercase
-     header cell they sit in. */
-  .admin-sort {
-    align-items: center;
-    background: none;
-    border: 0;
-    color: inherit;
-    cursor: pointer;
-    display: inline-flex;
-    font: inherit;
-    gap: var(--space-1);
-    letter-spacing: inherit;
-    min-height: 2.75rem;
-    padding: 0;
-    text-align: inherit;
-    text-decoration: none;
-    text-transform: inherit;
-  }
-
-  .admin-sort-arrow {
-    display: inline-block;
-    width: 0.75rem;
-  }
-{% endblock %}
-
 {% block breadcrumb_trail %}
   {% url 'studio_courses_course' course.slug as studio_course_url %}
   {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url %}
@@ -52,26 +25,23 @@
 {% block page_head %}
   <div class="admin-head">
     <p class="mono-label mono-label-indigo">Student support</p>
-    <h1>Enrollments for {{ course.title }}</h1>
-    <p class="admin-lede">
-      Find students, inspect score visibility, and handle Learning in Public exceptions.
-    </p>
+    <h1>Enrollments</h1>
     <div class="admin-toolbar">
       {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
-      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
+      {% include "core/_button.html" with href=leaderboard_url label="Leaderboard" variant="secondary" compact=True %}
     </div>
     <nav class="filter-pills" aria-label="Enrollment views">
       <a href="{% querystring status=None page=None %}" class="filter-pill" {% if status_filter == 'all' %}aria-current="page"{% endif %}>
         All · {{ enrollment_filter_counts.all }}
       </a>
       <a href="{% querystring status='lip-disabled' page=None %}" class="filter-pill" {% if status_filter == 'lip-disabled' %}aria-current="page"{% endif %}>
-        LiP disabled · {{ enrollment_filter_counts.lip_disabled }}
+        Learning in public off · {{ enrollment_filter_counts.lip_disabled }}
       </a>
       <a href="{% querystring status='zero-score' page=None %}" class="filter-pill" {% if status_filter == 'zero-score' %}aria-current="page"{% endif %}>
         Zero score · {{ enrollment_filter_counts.zero_score }}
       </a>
       <a href="{% querystring status='hidden' page=None %}" class="filter-pill" {% if status_filter == 'hidden' %}aria-current="page"{% endif %}>
-        Hidden · {{ enrollment_filter_counts.hidden }}
+        Hidden from leaderboard · {{ enrollment_filter_counts.hidden }}
       </a>
       <a href="{% querystring status='no-submissions' page=None %}" class="filter-pill" {% if status_filter == 'no-submissions' %}aria-current="page"{% endif %}>
         No submissions · {{ enrollment_filter_counts.no_submissions }}
@@ -90,9 +60,6 @@
           {% if search_query %}
             for "{{ search_query }}"
           {% endif %}
-          {% if current_sort != 'position' or current_direction != 'asc' %}
-            · sorted by {{ current_sort }} ({{ current_direction }})
-          {% endif %}
         </p>
       </div>
       <form method="get" class="admin-filters">
@@ -109,10 +76,10 @@
             name="q"
             value="{{ search_query }}"
             class="field-input"
-            placeholder="Search by email, username, or display name..."
+            placeholder="Email, username or display name"
           >
         </div>
-        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="secondary" compact=True %}
         {% if search_query %}
           {% querystring q=None page=None as clear_search_url %}
           {% include "core/_button.html" with href=clear_search_url label="Clear" variant="secondary" compact=True %}
@@ -122,20 +89,20 @@
         <table class="admin-table" id="enrollmentsTable">
           <thead>
             <tr>
-              {% include "studio_courses/include/sort_header.html" with column="position" next_dir=sort_next.position label="Pos" sort_label="position" numeric=True %}
+              {% include "studio_courses/include/sort_header.html" with column="position" next_dir=sort_next.position label="Position" sort_label="position" numeric=True %}
               {% include "studio_courses/include/sort_header.html" with column="student" next_dir=sort_next.student label="Student" sort_label="student" %}
-              <th scope="col">Display</th>
+              <th scope="col">Display name</th>
               {% include "studio_courses/include/sort_header.html" with column="total_score" next_dir=sort_next.total_score label="Score" sort_label="score" numeric=True %}
-              {% include "studio_courses/include/sort_header.html" with column="hw_count" next_dir=sort_next.hw_count label="HW" sort_label="homework count" numeric=True %}
+              {% include "studio_courses/include/sort_header.html" with column="hw_count" next_dir=sort_next.hw_count label="Homework" sort_label="homework count" numeric=True %}
               {% include "studio_courses/include/sort_header.html" with column="proj_count" next_dir=sort_next.proj_count label="Projects" sort_label="project count" numeric=True %}
               <th scope="col">Flags</th>
               {% include "studio_courses/include/sort_header.html" with column="enrolled" next_dir=sort_next.enrolled label="Enrolled" sort_label="enrollment date" %}
-              <th scope="col">Actions</th>
+              <th scope="col"><span class="sr-only">Links</span></th>
             </tr>
           </thead>
           <tbody>
             {% for enrollment in enrollments %}
-              <tr>
+              <tr class="admin-row">
                 <td class="admin-cell-numeric">
                   {% if enrollment.position_on_leaderboard %}
                     {{ enrollment.position_on_leaderboard }}
@@ -144,10 +111,10 @@
                   {% endif %}
                 </td>
                 <td>
-                  <strong>{{ enrollment.student.username }}</strong>
+                  <a class="admin-row-link" href="{% url 'studio_courses_enrollment_edit' course.slug enrollment.id %}">{{ enrollment.student.username }}</a>
                   {% if enrollment.student.email %}
                     <br>
-                    <span class="admin-note">{{ enrollment.student.email }}</span>
+                    <span class="admin-note admin-row-copy">{{ enrollment.student.email }}</span>
                   {% endif %}
                 </td>
                 <td>{{ enrollment.display_name }}</td>
@@ -157,13 +124,13 @@
                 <td>
                   <span class="admin-toolbar">
                     {% if enrollment.disable_learning_in_public %}
-                      <span class="status-pill status-pill-wait">LiP disabled</span>
+                      <span class="status-pill status-pill-wait">Learning in public off</span>
                     {% endif %}
                     {% if not enrollment.display_on_leaderboard %}
                       <span class="status-pill status-pill-wait">Hidden</span>
                     {% endif %}
                     {% if enrollment.has_no_submissions %}
-                      <span class="status-pill">No submissions</span>
+                      <span class="admin-note">No submissions</span>
                     {% endif %}
                     {% if not enrollment.has_support_flags %}
                       <span>-</span>
@@ -173,10 +140,7 @@
                 <td>{{ enrollment.enrollment_date|date:"Y-m-d" }}</td>
                 <td>
                   <span class="admin-toolbar">
-                    <a href="{% url 'studio_courses_enrollment_edit' course.slug enrollment.id %}" title="Manage enrollment">
-                      Manage
-                    </a>
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}" title="Scores">
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}">
                       Scores
                     </a>
                   </span>
@@ -196,11 +160,7 @@
     <p class="admin-empty">No enrollments found for this course.</p>
   {% endif %}
 
-  <div class="admin-notice admin-notice-info">
-    <p class="mono-label">Note</p>
-    <p>
-      LiP-disabled enrollments have learning-in-public scores set to zero and cannot earn new
-      learning-in-public points until re-enabled.
-    </p>
-  </div>
+  {% if status_filter == 'lip-disabled' %}
+    <p class="admin-note">Their learning in public score is zero, and new links earn no points until you turn it back on.</p>
+  {% endif %}
 {% endblock %}

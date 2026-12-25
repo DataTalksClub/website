@@ -306,7 +306,7 @@ class EventQnaManagementTests(TestCase):
             reverse("studio:event-qna-detail", kwargs={"event_id": self.event.pk})
         )
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertContains(response, "Configure the event session")
+        self.assertContains(response, "Save session")
         self.assertIn("private", response["Cache-Control"])
         self.assertIn("no-store", response["Cache-Control"])
 

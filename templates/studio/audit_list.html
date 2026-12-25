@@ -20,22 +20,13 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Read only
-    </p>
     <h1>
       Audit events
     </h1>
-    <p class="admin-lede">
-      The immutable record of authorized actions. Fields you are not cleared to read are redacted
-      before they reach this page.
-    </p>
   </div>
 {% endblock %}
 
 {% block content %}
-  {% include "studio/_section_nav.html" %}
-
   {% if error_message %}
     <section
       id="audit-errors"
@@ -95,14 +86,14 @@
         <label class="field-label" for="audit-correlation-id">Correlation ID</label>
         <input class="field-input" id="audit-correlation-id" name="correlation_id" value="{{ filters.correlation_id|default:'' }}">
       </div>
-      {% include "core/_button.html" with tag="button" type="submit" label="Apply filters" variant="primary" compact=True %}
+      {% include "core/_button.html" with tag="button" type="submit" label="Apply filters" variant="secondary" compact=True %}
     </form>
   </section>
 
   <section class="admin-section" aria-labelledby="audit-events-heading">
     <div class="admin-section-head">
       <h2 id="audit-events-heading">
-        Recorded events
+        Events
       </h2>
       <p class="mono-note">
         {{ audit_page.total_count }} event{{ audit_page.total_count|pluralize }} · page {{ audit_page.number }} of {{ audit_page.total_pages }}
@@ -111,36 +102,23 @@
     {% if events %}
       <div class="row-list">
         {% for event_id, event in events %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) minmax(0, 1.6fr); align-items: start">
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) minmax(0, 1fr) 12rem 7rem">
             <div>
               <h3>
-                <a href="{% url 'studio:audit-detail' event_id=event_id %}">{{ event.action }}</a>
+                <a class="admin-row-link" href="{% url 'studio:audit-detail' event_id=event_id %}">{{ event.action }}</a>
               </h3>
             </div>
-            <dl class="admin-facts">
-              <div>
-                <dt>Outcome</dt>
-                <dd>
-                  {% if event.outcome == "succeeded" %}
-                    <span class="status-pill status-pill-live">{{ event.outcome }}</span>
-                  {% else %}
-                    <span class="status-pill status-pill-wait">{{ event.outcome }}</span>
-                  {% endif %}
-                </dd>
-              </div>
-              <div>
-                <dt>Target</dt>
-                <dd>
-                  <code class="mono-code">{{ event.target_type }}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Recorded</dt>
-                <dd>
-                  <time datetime="{{ event.created_at }}">{{ event.created_at }}</time>
-                </dd>
-              </div>
-            </dl>
+            <p class="admin-note">{{ event.target_type }}</p>
+            <p class="admin-note">
+              <time datetime="{{ event.created_at }}">{{ event.created_at|slice:":10" }} {{ event.created_at|slice:"11:16" }}</time>
+            </p>
+            <p class="admin-note">
+              {% if event.outcome == "succeeded" %}
+                Succeeded
+              {% else %}
+                <span class="status-pill status-pill-wait">{{ event.outcome|capfirst }}</span>
+              {% endif %}
+            </p>
           </article>
         {% endfor %}
       </div>
@@ -160,13 +138,13 @@
   {% if can_export %}
     <section class="admin-section" id="audit-export" aria-labelledby="audit-export-heading">
       <div class="admin-section-head">
-        <h2 id="audit-export-heading">Export snapshot</h2>
+        <h2 id="audit-export-heading">Export</h2>
         <p class="mono-note">
           {{ audit_page.total_count }} matching event{{ audit_page.total_count|pluralize }} · maximum {{ audit_export_max_rows }}
         </p>
       </div>
       <p>
-        Exports use the filters shown above and contain redacted display fields only.
+        The export uses the filters above.
         {% if audit_page.total_count > audit_export_max_rows %}Narrow the filters before exporting.{% endif %}
       </p>
       <form class="admin-form" method="post" action="{% url 'studio:audit-export' %}">
@@ -196,7 +174,7 @@
             required
             {% if field_errors.confirmed %}aria-invalid="true"{% endif %}
           >
-          <span>Confirm a bounded, redacted CSV export of {{ audit_page.total_count }} matching events</span>
+          <span>Export {{ audit_page.total_count }} matching event{{ audit_page.total_count|pluralize }}</span>
         </label>
         <div class="admin-form-actions">
           {% include "core/_button.html" with tag="button" type="submit" label="Export CSV" variant="secondary" %}

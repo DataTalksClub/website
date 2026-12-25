@@ -822,4 +822,4 @@ class RegistrationHeardFromTests(RegistrationFlowBase):
         response = self.client.get(url, {"family": self.family.slug})
         self.assertContains(response, self.cohort.title)
         self.assertContains(response, '<th scope="row">A podcast</th>', html=True)
-        self.assertContains(response, "1 saved registration")
+        self.assertContains(response, "1 registration")

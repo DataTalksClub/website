@@ -22,9 +22,6 @@
 
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Immutable · Read only
-    </p>
     <h1>
       Audit event
     </h1>
@@ -32,16 +29,11 @@
 {% endblock %}
 
 {% block content %}
-  {% include "studio/_section_nav.html" %}
-
   <section class="admin-section" aria-labelledby="audit-event-heading">
     <div class="admin-section-head">
       <h2 id="audit-event-heading">
-        Recorded fields
+        Details
       </h2>
-      <p class="mono-note">
-        Immutable record
-      </p>
     </div>
     <dl class="admin-facts">
       {% for label, value in event.items %}
@@ -60,10 +52,10 @@
   <section class="admin-section" aria-labelledby="audit-payload-heading">
     <div class="admin-section-head">
       <h2 id="audit-payload-heading">
-        Recorded payload
+        Changes and metadata
       </h2>
       <p class="mono-note">
-        Redacted before display
+        Private values are removed
       </p>
     </div>
     {% comment %}

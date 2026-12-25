@@ -6,12 +6,11 @@
   {% breadcrumbs "Studio" studio_home_url %}
 {% endblock %}
 {% block page_head %}
-<div class="admin-head"><p class="mono-label mono-label-indigo">Studio · Courses</p><h1>Course announcements</h1><p class="admin-lede">Compose and review messages for email, DTC Slack and Telegram. Launch generates unarmed drafts. Approve the current copy before explicitly scheduling or sending.</p></div>
+<div class="admin-head"><h1>Course announcements</h1><p class="admin-lede">Messages to enrolled learners by email, Slack and Telegram. Nothing is sent until you approve it and schedule it.</p></div>
 {% endblock %}
 {% block content %}
-{% if launch_error %}<div role="alert" class="admin-notice"><h2>Changes were not saved</h2><p>{{ launch_error }}</p><p>Your submitted values: {{ submitted }}</p></div>{% endif %}
-<p class="admin-notice">Delivery defaults to simulation. Email audience: enrolled learners who allow course updates. Telegram destinations resolve from a configured setting at send time. Provider acceptance does not mean delivery.</p>
-<nav class="filter-pills" aria-label="Announcement resources"><a class="filter-pill" href="?resource=announcements">Announcements</a><a class="filter-pill" href="?resource=templates">Templates</a><a class="filter-pill" href="?resource=timings">Starts</a><a class="filter-pill" href="?resource=assignments">Assignments</a></nav>
+{% if launch_error %}<div role="alert" class="admin-notice"><h2>Changes were not saved</h2><p>{{ launch_error }}</p></div>{% endif %}
+<nav class="filter-pills" aria-label="Announcement resources">{% with current=request.GET.resource|default:"announcements" %}<a class="filter-pill" href="?resource=announcements"{% if current == "announcements" %} aria-current="page"{% endif %}>Announcements</a><a class="filter-pill" href="?resource=templates"{% if current == "templates" %} aria-current="page"{% endif %}>Templates</a><a class="filter-pill" href="?resource=timings"{% if current == "timings" %} aria-current="page"{% endif %}>Start times</a><a class="filter-pill" href="?resource=assignments"{% if current == "assignments" %} aria-current="page"{% endif %}>Assignments</a>{% endwith %}</nav>
 {% if is_global_course_operator %}{% include "studio/launch_templates.html" %}{% endif %}
 {% include "studio/launch_courses.html" %}
 <section class="admin-section"><h2>Compose announcement</h2>
@@ -25,37 +24,37 @@
 <form class="admin-form" method="post" action="{% url 'studio:course-launch-write' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{% launch_key %}"><input type="hidden" name="action" value="compose">
 <p><label class="field-label" for="compose-cohort">Cohort</label><select class="field-input" id="compose-cohort" name="cohort_id" required>{% for cohort in collections.cohorts %}<option value="{{ cohort.id }}">{{ cohort.title }} · {{ cohort.delivery_mode }}</option>{% empty %}<option value="">Create a cohort first</option>{% endfor %}</select></p>
 <p><label class="field-label" for="compose-version">Published template</label><select class="field-input" id="compose-version" name="version_id" required>{% for version in collections.versions %}<option value="{{ version.id }}">{{ version.kind }} · {{ version.channel }} · v{{ version.number }}</option>{% empty %}<option value="">Publish a template first</option>{% endfor %}</select></p>
-<p><label class="field-label" for="compose-kind">Start owner</label><select class="field-input" id="compose-kind" name="target_kind"><option value="cohort">Cohort</option><option value="module">Module</option><option value="shared_module_placement">Shared module placement</option><option value="project">Project</option></select></p>
-<p><label class="field-label" for="compose-target">Target ID (copy from Starts)</label><input class="field-input" id="compose-target" name="target_id" required></p>
-<p><label class="field-label" for="compose-context">Optional template context (JSON object)</label><textarea class="field-input" id="compose-context" name="context" rows="3">{}</textarea></p>{% include "core/_button.html" with tag="button" type="submit" label="Save draft and preview" variant="secondary" %}</form></section></section>
-<section class="admin-section"><h2>Cohort launch and schedule</h2>
-<p>Preview first, then explicitly confirm. Preview is read-only: it classifies every generated and prospective row, returns a fingerprint plus per-row expectations, and writes nothing. Confirming approves and schedules each still-eligible row through the single-row dispatch path; changed rows skip with a reason, unseen rows never ship.</p>
+<p><label class="field-label" for="compose-kind">Start of</label><select class="field-input" id="compose-kind" name="target_kind"><option value="cohort">Cohort</option><option value="module">Module</option><option value="shared_module_placement">Shared module</option><option value="project">Project</option></select></p>
+<p><label class="field-label" for="compose-target">ID (copy it from Start times)</label><input class="field-input" id="compose-target" name="target_id" required></p>
+<p><label class="field-label" for="compose-context">Extra template values (JSON, optional)</label><textarea class="field-input" id="compose-context" name="context" rows="3">{}</textarea></p>{% include "core/_button.html" with tag="button" type="submit" label="Save draft and preview" variant="secondary" %}</form></section>
+<section class="admin-section"><h2>Schedule a whole cohort</h2>
+<p>The preview changes nothing. Confirming schedules every announcement that has not changed since the preview.</p>
 <form class="admin-form" method="get" action="{% url 'studio:course-launch-read' %}">
-<p><label class="field-label" for="batch-cohort">Batch cohort</label><select class="field-input" id="batch-cohort" name="cohort_id" required>{% for cohort in collections.cohorts %}<option value="{{ cohort.id }}">{{ cohort.title }} · {{ cohort.delivery_mode }}</option>{% empty %}<option value="">Create a cohort first</option>{% endfor %}</select></p>
-<input type="hidden" name="resource" value="batch_preview">{% include "core/_button.html" with tag="button" type="submit" label="Preview batch schedule" variant="secondary" %}</form>
+<p><label class="field-label" for="batch-cohort">Cohort</label><select class="field-input" id="batch-cohort" name="cohort_id" required>{% for cohort in collections.cohorts %}<option value="{{ cohort.id }}">{{ cohort.title }} · {{ cohort.delivery_mode }}</option>{% empty %}<option value="">Create a cohort first</option>{% endfor %}</select></p>
+<input type="hidden" name="resource" value="batch_preview">{% include "core/_button.html" with tag="button" type="submit" label="Preview schedule" variant="secondary" %}</form>
 {% if batch %}
-<h3>Batch preview</h3>
-<p>Fingerprint: <code style="overflow-wrap:anywhere">{{ batch.preview_fingerprint }}</code> · Eligible {{ batch.eligible_count }} · Skipped {{ batch.skipped_count }}</p>
+<h3>Preview</h3>
+<p>{{ batch.eligible_count }} ready to schedule · {{ batch.skipped_count }} skipped</p>
 {% if batch.guidance %}<p class="admin-empty">{{ batch.guidance }}</p>{% endif %}
 <ul>{% for item in batch.rows %}<li><code>{{ item.generated_key }}</code> · {{ item.status }} · {{ item.reason }}{% if item.expected_proposed_at %} · {{ item.expected_proposed_at }}{% endif %}</li>{% endfor %}</ul>
 <form class="admin-form" method="post" action="{% url 'studio:course-launch-send' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{% launch_key %}"><input type="hidden" name="action" value="launch_and_schedule">
 <input type="hidden" name="cohort_id" value="{{ batch.cohort_id }}"><input type="hidden" name="preview_token" value="{{ batch.preview_token }}">
-<p><label class="field-label" for="batch-confirmed"><input type="checkbox" id="batch-confirmed" name="confirmed" value="true" required> I reviewed the preview, audience and destination above</label></p>{% include "core/_button.html" with tag="button" type="submit" label="Confirm and schedule eligible rows" variant="secondary" %}</form>
+<p><label class="field-label" for="batch-confirmed"><input type="checkbox" id="batch-confirmed" name="confirmed" value="true" required> I reviewed the preview, audience and destination above</label></p>{% include "core/_button.html" with tag="button" type="submit" label="Schedule announcements" variant="secondary" %}</form>
 {% endif %}
 {% if batch_result %}
-<h3>Batch result</h3>
+<h3>Result</h3>
 <p>Scheduled {{ batch_result.enqueued_count }} · Skipped {{ batch_result.skipped_count }}</p>
 <ul>{% for item in batch_result.enqueued %}<li><code>{{ item.generated_key }}</code> · scheduled {{ item.scheduled_at }}</li>{% endfor %}{% for item in batch_result.skipped %}<li><code>{{ item.generated_key }}</code> · {{ item.reason }}</li>{% endfor %}</ul>
 {% endif %}
 </section>
-<section class="admin-section"><h2>Start times</h2><p>Unknown starts stay empty. Enter a timestamp with an offset, for example 2027-01-11T17:00:00+00:00. Deadlines are never used to infer starts.</p>
+<section class="admin-section"><h2>Start times</h2><p>Use a time with an offset, for example 2027-01-11T17:00:00+00:00. Changing a start clears the approval.</p>
 <form class="admin-form" method="post" action="{% url 'studio:course-launch-write' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{% launch_key %}"><input type="hidden" name="action" value="timing_update">
-<p><label class="field-label" for="timing-kind">Owner</label><select class="field-input" id="timing-kind" name="target_kind"><option>cohort</option><option>module</option><option>shared_module_placement</option><option>project</option><option>homework</option></select></p>
-<p><label class="field-label" for="timing-id">Target ID</label><input class="field-input" id="timing-id" name="id" required></p><p><label class="field-label" for="timing-revision">Current revision</label><input class="field-input" id="timing-revision" name="expected_revision" type="number" min="0" required></p><p><label class="field-label" for="starts-at">Starts at (leave blank to clear)</label><input class="field-input" id="starts-at" name="starts_at"></p><p><label class="field-label" for="provenance">Source / provenance</label><input class="field-input" id="provenance" name="provenance" maxlength="200" required></p>{% include "core/_button.html" with tag="button" type="submit" label="Save start and invalidate approval" variant="secondary" %}</form>
+<p><label class="field-label" for="timing-kind">Start of</label><select class="field-input" id="timing-kind" name="target_kind"><option>cohort</option><option>module</option><option>shared_module_placement</option><option>project</option><option>homework</option></select></p>
+<p><label class="field-label" for="timing-id">ID</label><input class="field-input" id="timing-id" name="id" required></p><p><label class="field-label" for="timing-revision">Current revision</label><input class="field-input" id="timing-revision" name="expected_revision" type="number" min="0" required></p><p><label class="field-label" for="starts-at">Starts at (leave blank to clear)</label><input class="field-input" id="starts-at" name="starts_at"></p><p><label class="field-label" for="provenance">Where this time comes from</label><input class="field-input" id="provenance" name="provenance" maxlength="200" required></p>{% include "core/_button.html" with tag="button" type="submit" label="Save start time" variant="secondary" %}</form>
 <p>Inspect: <a href="?resource=timings&amp;target_kind=cohort">Cohorts</a> · <a href="?resource=timings&amp;target_kind=module">Modules</a> · <a href="?resource=timings&amp;target_kind=shared_module_placement">Shared placements</a> · <a href="?resource=timings&amp;target_kind=project">Projects</a></p></section>
 <section class="admin-section"><h2>Saved records</h2>
 {% for item in result.items %}
 {% if item.status %}{% include "studio/launch_announcement.html" with item=item %}{% else %}<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ item }}</pre>{% endif %}
-{% empty %}<p class="admin-empty">No records yet. Publish templates, assign them to a course, add known starts, and launch a live cohort to generate unarmed schedules.</p>{% endfor %}
-<p>Page {{ result.page }} · {{ result.total_count }} records. API and CLI provide paginated access to the full collection.</p></section>
+{% empty %}<p class="admin-empty">No records yet.</p>{% endfor %}
+<p>Page {{ result.page }} · {{ result.total_count }} records.</p></section>
 {% endblock %}

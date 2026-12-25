@@ -1,12 +1,43 @@
-{% extends "public/text_page.html" %}
+{% extends "studio/base.html" %}
 {% load breadcrumbs %}
-{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
-{% block title %}Slack join report{% endblock %}
+
+{% block title %}Slack join report · Studio · {{ brand_name }}{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Slack join report</h1>
+    <p class="admin-lede">New Slack members found by checking the member list. Slack does not say who invited someone, so some joins stay unresolved.</p>
+    <p class="admin-toolbar"><a href="{% url 'studio:slack-member-joins' %}">Slack join checks</a></p>
+  </div>
+{% endblock %}
+
 {% block content %}
-<p>Read-only visibility. Monitoring takes no moderation action. Inviter evidence from Slack is separate from the website sponsor.</p>
-<p><a href="{% url 'studio:slack-member-joins' %}">Slack join checks</a> (joins reported by Dapier)</p>
-{% if monitor.last_success_at %}<p>Last successful poll: {{ monitor.last_success_at }}. Baseline: {{ monitor.baseline_at }}.</p>{% else %}<p role="alert">Monitoring has not completed a successful poll. Join coverage is unavailable.</p>{% endif %}
-<p>Outside-flow and unresolved joins need review. Ordinary Slack member data does not identify the inviter. A roster poll cannot prove an exact join time; those approvals remain unresolved.</p>
-{% for observation in observations %}<section><h2>{{ observation.slack_user_id }}</h2><p>Classification: {{ observation.classification }}. Slack inviter: {{ observation.inviter_slack_id|default:'Unknown' }}. Website sponsor: {{ observation.sponsor_id|default:'None recorded' }}.</p><p>Observed {{ observation.observed_at }}{% if observation.joined_at %}; joined {{ observation.joined_at }}{% endif %}.</p></section>{% empty %}<p>No joins after the baseline have been recorded.</p>{% endfor %}
+<section class="admin-section">
+{% if monitor.last_success_at %}<p>Last checked: {{ monitor.last_success_at|date:"j M Y, H:i" }} UTC. Counting from: {{ monitor.baseline_at|date:"j M Y, H:i" }} UTC.</p>{% else %}<p role="alert">The member list has not been checked successfully yet, so joins are missing here.</p>{% endif %}
+{% if observations %}
+<div class="admin-scroll" tabindex="0" role="region" aria-label="Joins">
+  <table class="admin-table admin-table-stack">
+    <thead><tr><th scope="col">Slack member</th><th scope="col">Result</th><th scope="col">Slack inviter</th><th scope="col">Website sponsor</th><th scope="col">Joined (UTC)</th><th scope="col">Observed (UTC)</th></tr></thead>
+    <tbody>
+    {% for observation in observations %}
+      <tr>
+        <th scope="row">{{ observation.slack_user_id }}</th>
+        <td data-label="Result">{{ observation.classification }}</td>
+        <td data-label="Slack inviter">{{ observation.inviter_slack_id|default:"Unknown" }}</td>
+        <td data-label="Website sponsor">{{ observation.sponsor_id|default:"None recorded" }}</td>
+        <td data-label="Joined (UTC)">{{ observation.joined_at|date:"j M Y, H:i"|default:"Unknown" }}</td>
+        <td data-label="Observed (UTC)">{{ observation.observed_at|date:"j M Y, H:i" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}<p class="admin-empty">No joins recorded yet.</p>{% endif %}
 {% if next_after %}<p><a href="?after={{ next_after }}">More joins</a></p>{% endif %}
+</section>
 {% endblock %}

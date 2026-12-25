@@ -12,15 +12,11 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Partner codes
-    </p>
     <h1>
       {{ code.code }}
     </h1>
     <p class="admin-lede">
-      {{ code.partner_name }}. Attribution and routing only: this code never approves Slack
-      access or skips a check.
+      {{ code.partner_name }}
     </p>
   </div>
 {% endblock %}
@@ -31,7 +27,7 @@
   {% elif saved == "updated" %}
     {% include "studio/_saved_notice.html" with message="Partner code saved." %}
   {% elif saved == "disabled" %}
-    {% include "studio/_saved_notice.html" with message="Partner code disabled. Its link now shows the neutral unavailable page." %}
+    {% include "studio/_saved_notice.html" with message="Partner code disabled. Its link no longer works." %}
   {% elif saved == "enabled" %}
     {% include "studio/_saved_notice.html" with message="Partner code enabled." %}
   {% endif %}
@@ -48,7 +44,7 @@
       <div>
         <dt>Status</dt>
         <dd>
-          <span class="status-pill{% if status == 'active' %} status-pill-live{% endif %}">{{ status|capfirst }}</span>
+          {{ status|capfirst }}
         </dd>
       </div>
       <div>
@@ -96,7 +92,7 @@
     <form class="admin-form" method="post" action="{% url 'studio:partner-code-disable' code.public_id %}">
       {% csrf_token %}
       {% if code.is_disabled %}
-        <p>Disabled {{ code.disabled_at|date:"Y-m-d H:i" }} UTC. Enabling lets the link attribute signups again while the code is unexpired and under its limit.</p>
+        <p>Disabled {{ code.disabled_at|date:"Y-m-d H:i" }} UTC. Enabling makes the link count signups again until it expires or reaches its limit.</p>
         <div class="admin-form-actions">
           {% include "core/_button.html" with tag="button" type="submit" name="action" value="enable" label="Enable code" variant="secondary" %}
         </div>

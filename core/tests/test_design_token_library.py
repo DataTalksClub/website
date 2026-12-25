@@ -124,8 +124,6 @@ RAW_FONT_SIZES: dict[str, int] = {
     "event_qna/static/events/qna/qna.css": 13,
     "event_qna/static/events/qna/qna_present.css": 18,
     "event_qna/static/events/qna/qna_room.css": 8,
-    "partners/templates/partners/studio_list.html": 1,
-    "slack_access/templates/slack_access/join_codes.html": 1,
     "studio_courses/templates/studio_courses/campaign_form.html": 2,
     "studio_courses/templates/studio_courses/cloudwatch_dashboard.html": 2,
     "studio_courses/templates/studio_courses/project_submission_edit.html": 2,
@@ -158,7 +156,7 @@ RAW_FONT_SIZES: dict[str, int] = {
     "templates/review/_docs_styles.html": 21,
     "templates/review/faq_home.html": 3,
     "templates/review/slack.html": 3,
-    "templates/studio/base.html": 10,
+    "templates/studio/base.html": 6,
 }
 
 

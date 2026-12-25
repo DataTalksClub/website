@@ -59,8 +59,6 @@ class StudioSiteNavigationTests(TestCase):
         self.assertLessEqual(len(navigation_queries), 2)
         self.assertEqual(self.url, "/studio/navigation")
         self.assertContains(response, "Site navigation")
-        self.assertContains(response, "Code default")
-        self.assertContains(response, "Revision 0")
         self.assertContains(response, "Save site navigation")
         self.assertContains(response, 'name="csrfmiddlewaretoken"')
         self.assertContains(response, 'name="expected_revision"')
@@ -165,7 +163,7 @@ class StudioSiteNavigationTests(TestCase):
         self.assertContains(stale, stale_key, status_code=409)
         self.assertContains(stale, 'href="#site-navigation-fields"', status_code=409)
         self.assertContains(stale, "Studio", status_code=409)
-        self.assertContains(stale, "Revision 1", status_code=409)
+        self.assertContains(stale, 'name="expected_revision"', status_code=409)
         self.assertEqual(SiteNavigationEntry.objects.get(key="events").label, "First save")
 
     def test_csrf_method_anonymous_and_permission_removal_fail_before_mutation(self) -> None:

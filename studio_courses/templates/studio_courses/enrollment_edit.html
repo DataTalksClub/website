@@ -23,10 +23,7 @@
 
 {% block page_head %}
   <div class="admin-head">
-    <h1>Edit Enrollment</h1>
-    <p class="admin-lede">
-      Review a student record, inspect submissions, and manage learning-in-public eligibility.
-    </p>
+    <h1>{{ enrollment.display_name|default:enrollment.student.username }}</h1>
     <div class="admin-toolbar">
       {% if login_as_enabled %}
       <form method="post" action="{% url 'loginas-user-login' enrollment.student.id %}">
@@ -36,9 +33,9 @@
       </form>
       {% endif %}
       {% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id as score_breakdown_url %}
-      {% include "core/_button.html" with href=score_breakdown_url label="View Score Breakdown" variant="secondary" compact=True %}
+      {% include "core/_button.html" with href=score_breakdown_url label="Scores" variant="secondary" compact=True %}
       {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
-      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
+      {% include "core/_button.html" with href=leaderboard_url label="Leaderboard" variant="secondary" compact=True %}
     </div>
   </div>
 {% endblock %}
@@ -50,19 +47,19 @@
     </div>
     <dl class="admin-facts">
       <div>
-        <dt>Student Username</dt>
+        <dt>Username</dt>
         <dd>{{ enrollment.student.username }}</dd>
       </div>
       <div>
-        <dt>Display Name</dt>
+        <dt>Display name</dt>
         <dd>{{ enrollment.display_name }}</dd>
       </div>
       <div>
-        <dt>Total Score</dt>
+        <dt>Total score</dt>
         <dd>{{ enrollment.total_score }}</dd>
       </div>
       <div>
-        <dt>Leaderboard Position</dt>
+        <dt>Leaderboard position</dt>
         <dd>{{ enrollment.position_on_leaderboard|default:"Not ranked" }}</dd>
       </div>
     </dl>
@@ -70,8 +67,8 @@
 
   <section class="admin-section" aria-labelledby="homework-submissions-heading">
     <div class="admin-section-head">
-      <h2 id="homework-submissions-heading">Homework Submissions</h2>
-      <p class="mono-note">{{ homework_submissions|length }} submissions</p>
+      <h2 id="homework-submissions-heading">Homework submissions</h2>
+      <p class="mono-note">{{ homework_submissions|length }} submission{{ homework_submissions|length|pluralize }}</p>
     </div>
     {% if homework_submissions %}
       <div class="admin-scroll" tabindex="0" role="region" aria-labelledby="homework-submissions-heading">
@@ -81,20 +78,14 @@
               <th scope="col">Homework</th>
               <th scope="col">Submitted</th>
               <th class="admin-cell-numeric" scope="col">Score</th>
-              <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
             {% for submission in homework_submissions %}
-              <tr>
-                <td>{{ submission.homework.title }}</td>
+              <tr class="admin-row">
+                <td><a class="admin-row-link" href="{% url 'studio_courses_homework_submission_edit' course.slug submission.homework.slug submission.id %}">{{ submission.homework.title }}</a></td>
                 <td>{{ submission.submitted_at|date:"Y-m-d H:i" }}</td>
                 <td class="admin-cell-numeric">{{ submission.total_score }}</td>
-                <td>
-                  <a href="{% url 'studio_courses_homework_submission_edit' course.slug submission.homework.slug submission.id %}" title="Edit homework submission">
-                    Edit
-                  </a>
-                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -107,8 +98,8 @@
 
   <section class="admin-section" aria-labelledby="project-submissions-heading">
     <div class="admin-section-head">
-      <h2 id="project-submissions-heading">Project Submissions</h2>
-      <p class="mono-note">{{ project_submissions|length }} submissions</p>
+      <h2 id="project-submissions-heading">Project submissions</h2>
+      <p class="mono-note">{{ project_submissions|length }} submission{{ project_submissions|length|pluralize }}</p>
     </div>
     {% if project_submissions %}
       <div class="admin-scroll" tabindex="0" role="region" aria-labelledby="project-submissions-heading">
@@ -118,20 +109,14 @@
               <th scope="col">Project</th>
               <th scope="col">Submitted</th>
               <th class="admin-cell-numeric" scope="col">Score</th>
-              <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
             {% for submission in project_submissions %}
-              <tr>
-                <td>{{ submission.project.title }}</td>
+              <tr class="admin-row">
+                <td><a class="admin-row-link" href="{% url 'studio_courses_project_submission_edit' course.slug submission.project.slug submission.id %}">{{ submission.project.title }}</a></td>
                 <td>{{ submission.submitted_at|date:"Y-m-d H:i" }}</td>
                 <td class="admin-cell-numeric">{{ submission.total_score }}</td>
-                <td>
-                  <a href="{% url 'studio_courses_project_submission_edit' course.slug submission.project.slug submission.id %}" title="Edit project submission">
-                    Edit
-                  </a>
-                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -144,32 +129,22 @@
 
   <section class="admin-section" aria-labelledby="learning-in-public-heading">
     <div class="admin-section-head">
-      <h2 id="learning-in-public-heading">Learning in Public</h2>
+      <h2 id="learning-in-public-heading">Learning in public</h2>
       {% if enrollment.disable_learning_in_public %}
-        <span class="status-pill status-pill-wait">Disabled</span>
-      {% else %}
-        <span class="status-pill status-pill-live">Enabled</span>
+        <span class="status-pill status-pill-wait">Off</span>
       {% endif %}
     </div>
     <dl class="admin-facts">
       <div>
-        <dt>Homework Submissions</dt>
-        <dd>{{ homework_submissions_count }}</dd>
-      </div>
-      <div>
-        <dt>Homework LiP Score</dt>
+        <dt>Homework score</dt>
         <dd>{{ total_homework_lip_score }}</dd>
       </div>
       <div>
-        <dt>Project Submissions</dt>
-        <dd>{{ project_submissions_count }}</dd>
-      </div>
-      <div>
-        <dt>Project LiP Score</dt>
+        <dt>Project score</dt>
         <dd>{{ total_project_lip_score }}</dd>
       </div>
       <div>
-        <dt>Total LiP Score</dt>
+        <dt>Total</dt>
         <dd>{{ total_homework_lip_score|add:total_project_lip_score }}</dd>
       </div>
     </dl>
@@ -179,16 +154,16 @@
       <input type="hidden" name="action" value="toggle_learning_in_public">
       <p class="admin-lede">
         {% if enrollment.disable_learning_in_public %}
-          Learning in public is currently disabled for this student. All their learning in public scores are zero and they cannot submit new learning in public links.
+          Scores are zero and new links earn no points.
         {% else %}
-          Disabling learning in public will zero homework/project LiP scores, recalculate the leaderboard, and prevent future LiP submissions from counting.
+          Turning this off sets these scores to zero, recalculates the leaderboard and stops new links from counting.
         {% endif %}
       </p>
       <div class="admin-form-actions">
         {% if enrollment.disable_learning_in_public %}
-          {% include "core/_button.html" with tag="button" type="submit" label="Enable LiP" variant="secondary" compact=True %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Turn on" variant="secondary" compact=True %}
         {% else %}
-          {% include "core/_button.html" with tag="button" type="submit" label="Disable LiP" variant="secondary" compact=True %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Turn off" variant="secondary" compact=True %}
         {% endif %}
       </div>
     </form>

@@ -1,0 +1,38 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Content sources · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Content sources</h1>
+    <div class="admin-toolbar">
+      {% url 'community_base_content_sync_history' as sync_history_url %}{% include "core/_button.html" with href=sync_history_url label="History" variant="secondary" compact=True %}
+      {% url 'community_base_content_sync_worker' as sync_worker_url %}{% include "core/_button.html" with href=sync_worker_url label="Worker status" variant="secondary" compact=True %}
+    </div>
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section" aria-label="Content sources">
+    {% if sources %}
+      <div class="row-list">
+        {% for source in sources %}
+          <article class="list-row admin-row">
+            <div>
+              <h3><a class="admin-row-link" href="{% url 'community_base_content_source_edit' source.id %}">{{ source.repo_name }}</a></h3>
+              <p class="admin-note">{{ source.last_sync_status|default:"never synced"|capfirst }} · commit {{ source.short_synced_commit|default:"none" }}</p>
+              {% if not source.is_enabled %}<span class="status-pill">Disabled</span>{% endif %}
+            </div>
+            <form class="admin-toolbar" method="post" action="{% url 'community_base_content_source_sync' source.id %}">
+              {% csrf_token %}
+              {% if not source.is_enabled %}<label class="admin-check"><input type="checkbox" name="force" value="1"> Sync although disabled</label>{% endif %}
+              {% include "core/_button.html" with tag="button" type="submit" label="Sync now" variant="secondary" compact=True %}
+            </form>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No content sources yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

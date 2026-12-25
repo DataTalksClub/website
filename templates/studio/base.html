@@ -30,9 +30,8 @@
   heading here would give every page that has not been rebuilt yet two.  Its recipe:
 
     <div class="admin-head">
-      <p class="mono-label mono-label-indigo">Studio · Events</p>
       <h1>Event identities</h1>
-      <p class="admin-lede">One sentence on what this page is for.</p>
+      <p class="admin-lede">Only what the title and the page do not already say.</p>
     </div>
 
   And the actions menu, whose classes the style block defines.  It is a native
@@ -144,7 +143,7 @@
 
       .admin-note {
         color: var(--muted);
-        font-size: 0.85rem;
+        font-size: var(--text-sm);
       }
 
       /* One vertical rhythm for the page body, so a page can emit sections
@@ -187,8 +186,15 @@
         justify-content: space-between;
       }
 
+      .admin-section > h2,
+      .admin-section .list-row h2,
       .admin-section-head h2 {
         font-size: 1.15rem;
+      }
+
+      /* The card edge closes the list, so its last row needs no rule. */
+      .admin-section .row-list > :last-child {
+        border-bottom: 0;
       }
 
       /* A row of actions: above a table, beside a heading, under a form. */
@@ -212,6 +218,7 @@
         max-width: 100%;
         overflow-x: auto;
         overscroll-behavior-inline: contain;
+        position: relative;
       }
 
       .admin-scroll:focus-visible {
@@ -220,7 +227,7 @@
 
       .admin-table {
         border-collapse: collapse;
-        font-size: 0.92rem;
+        font-size: var(--text-md);
         text-align: left;
         width: 100%;
       }
@@ -244,15 +251,32 @@
         font-size: 0.8125rem;
         font-weight: 700;
         padding-block: var(--space-2) var(--space-2);
+        vertical-align: middle;
         white-space: nowrap;
       }
 
-      .admin-table td {
+      .admin-table tbody :is(th, td) {
         border-bottom: var(--rule);
       }
 
-      .admin-table tbody tr:last-child td {
+      .admin-table tbody tr:last-child :is(th, td) {
         border-bottom: 0;
+      }
+
+      /* Rows that carry a button centre their one-line cells on it. */
+      .admin-table-actions tbody :is(th, td) {
+        vertical-align: middle;
+      }
+
+      /* A cell's links and buttons stay on one line; the frame scrolls. */
+      .admin-table .admin-toolbar {
+        flex-wrap: nowrap;
+        white-space: nowrap;
+      }
+
+      .admin-table .admin-toolbar .field-input {
+        flex: none;
+        width: auto;
       }
 
       /* A link inside a dense table is surrounded by text, so it is underlined:
@@ -266,6 +290,114 @@
         font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         text-align: right;
+      }
+
+      /* A sortable column header, a link or a button.  The arrow keeps its
+         width while empty, so sorting never moves the columns. */
+      .admin-sort {
+        align-items: center;
+        background: none;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        display: inline-flex;
+        font: inherit;
+        gap: var(--space-1);
+        min-height: 2.75rem;
+        padding: 0;
+        text-align: inherit;
+        text-decoration: none;
+      }
+
+      .admin-cell-numeric .admin-sort {
+        flex-direction: row-reverse;
+      }
+
+      .admin-sort-arrow {
+        display: inline-block;
+        width: 0.75rem;
+      }
+
+      /* --- rows that open a record -------------------------------------- *
+       * Put .admin-row on the <tr> or .list-row and .admin-row-link on its one
+       * real link: the link covers the whole row.  Every other control, and
+       * any .admin-row-copy text a reader selects, stays above it. */
+      .admin-row {
+        position: relative;
+      }
+
+      .admin-row-link::after {
+        content: "";
+        inset: 0;
+        position: absolute;
+      }
+
+      .admin-row-copy,
+      .admin-row form,
+      .admin-row a:not(.admin-row-link, .admin-menu-item) {
+        position: relative;
+        z-index: 1;
+      }
+
+      .admin-row .admin-menu {
+        z-index: 1;
+      }
+
+      .admin-row .admin-menu[open] {
+        z-index: 40;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .admin-row:hover {
+          background: var(--lavender);
+        }
+      }
+
+      /* A wide table on a phone: each row becomes a block led by its header
+         cell, and every other cell prints its data-label above its value.
+         The heading row stays in the page for a screen reader. */
+      @media (max-width: 35.99rem) {
+        .admin-table-stack,
+        .admin-table-stack :is(tbody, tr, th, td) {
+          display: block;
+          min-width: 0;
+        }
+
+        .admin-table-stack thead {
+          clip-path: inset(50%);
+          height: 1px;
+          overflow: hidden;
+          position: absolute;
+          white-space: nowrap;
+          width: 1px;
+        }
+
+        .admin-table-stack tbody tr {
+          border-bottom: var(--rule);
+          padding-block: var(--space-3);
+        }
+
+        .admin-table-stack tbody tr:last-child {
+          border-bottom: 0;
+        }
+
+        .admin-table-stack tbody tr :is(th, td) {
+          border-bottom: 0;
+          padding: 0;
+          text-align: start;
+        }
+
+        .admin-table-stack tbody tr td {
+          margin-top: var(--space-2);
+        }
+
+        .admin-table-stack td[data-label]::before {
+          color: var(--muted);
+          content: attr(data-label);
+          display: block;
+          font-size: var(--text-xs);
+          font-weight: 700;
+        }
       }
 
       /* --- facts -------------------------------------------------------- *
@@ -302,7 +434,7 @@
         color: var(--ink);
         display: block;
         font-family: var(--font-code);
-        font-size: 0.85rem;
+        font-size: var(--text-sm);
         overflow-x: auto;
         overflow-wrap: anywhere;
         padding: var(--space-3) var(--space-4);
@@ -318,6 +450,10 @@
         display: grid;
         gap: var(--space-4);
         max-width: 46rem;
+      }
+
+      .admin-form > .cta {
+        justify-self: start;
       }
 
       .admin-form-grid {
@@ -415,7 +551,7 @@
 
       .a11y-error {
         color: var(--olive);
-        font-size: 0.85rem;
+        font-size: var(--text-sm);
         font-weight: 700;
       }
 

@@ -39,7 +39,7 @@ class StudioSponsorTests(TestCase):
     def test_empty_state_create_detail_and_navigation(self) -> None:
         response = self.client.get(self.url)
         self.assert_private(response, 200)
-        self.assertContains(response, "There are no sponsors yet.")
+        self.assertContains(response, "No sponsors yet.")
         self.assertContains(response, "Create the first sponsor")
         self.assertContains(self.client.get(reverse("studio:home")), self.url)
         created = self.client.post(self.url, self.create_payload())
@@ -51,7 +51,7 @@ class StudioSponsorTests(TestCase):
         self.assertContains(detail, "acme")
         self.assertContains(detail, "draft")
         self.assertContains(detail, "studio")
-        self.assertContains(detail, "Revision 1")
+        self.assertContains(detail, "<dt>Revision</dt><dd>1</dd>", html=True)
 
     def test_auditor_is_read_only_and_unrelated_role_is_denied(self) -> None:
         auditor = make_studio_user(username="sponsor-auditor", roles=("auditor",))

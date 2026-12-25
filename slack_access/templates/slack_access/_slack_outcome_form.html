@@ -3,11 +3,10 @@
 {% endcomment %}
 <h2>Record a confirmed Slack outcome</h2>
 <p>Deactivate the Slack accounts in Moderator, then record each outcome here.</p>
-<form method="post" action="{% url 'studio:slack-member-status' %}" class="cmp-form">
+<form method="post" action="{% url 'studio:slack-member-status' %}" class="admin-form">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-status">
-  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-  <div class="cmp-form-fields">
+  <div class="admin-form">
     <div class="field">
       <label class="field-label" for="slack-status-member">Slack member ID <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
       <select class="field-input" id="slack-status-member" name="slack_user_id" required>
@@ -22,5 +21,5 @@
       </select>
     </div>
   </div>
-  <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Record Slack outcome" variant="secondary" %}</div>
+  <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Record Slack outcome" variant="secondary" %}</div>
 </form>

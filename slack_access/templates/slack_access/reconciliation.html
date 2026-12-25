@@ -1,22 +1,37 @@
-{% extends "public/text_page.html" %}
+{% extends "studio/base.html" %}
 {% load breadcrumbs %}
-{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
-{% block title %}Reconcile already-member Slack requests{% endblock %}
+
+{% block title %}Existing Slack members · Studio · {{ brand_name }}{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% url 'studio:slack-review' as review_url %}
+  {% breadcrumbs "Studio" studio_home_url "Slack applications" review_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Existing Slack members</h1>
+    <p class="admin-lede">Pending requests from people who are already in Slack. Marking them as joined sends no email and changes no ban.</p>
+  </div>
+{% endblock %}
+
 {% block content %}
-<p>A pending request whose applicant is already an active, unbanned member of the Slack workspace (present at the validated baseline) needs no approval and no invite. Reconciling marks exactly those requests as joined. It sends no email or invite, creates no approval or vouch, and changes no roster record or ban. The actual joined date, approval source and sponsor stay as recorded.</p>
+<section class="admin-section">
 {% if result %}
-  <p role="status">Reconciled {{ result.reconciled_count }} request{{ result.reconciled_count|pluralize }}. {{ result.remaining_eligible }} still eligible.</p>
+  <div class="admin-notice admin-notice-success" role="status"><p>Marked {{ result.reconciled_count }} request{{ result.reconciled_count|pluralize }} as joined. {{ result.remaining_eligible }} left.</p></div>
   <p><a href="{% url 'studio:slack-reconciliation' %}">Preview again</a></p>
 {% else %}
-  <h2>Scope</h2>
-  <p>{{ preview.eligible_count }} pending request{{ preview.eligible_count|pluralize }} would be reconciled.</p>
-  <h2>Left alone</h2>
-  <dl>
-    {% for reason, count in preview.excluded.items %}<dt>{{ reason }}</dt><dd>{{ count }}</dd>{% endfor %}
+  <p>{{ preview.eligible_count }} pending request{{ preview.eligible_count|pluralize }} can be marked as joined.</p>
+  {% if excluded %}
+  <h2>Not included</h2>
+  <dl class="admin-facts">
+    {% for reason, count in excluded %}<div><dt>{{ reason }}</dt><dd>{{ count }}</dd></div>{% endfor %}
   </dl>
+  {% endif %}
   {% if preview.applications %}
-  <div class="prose-scroll" tabindex="0" role="region" aria-label="Eligible requests">
-    <table>
+  <div class="admin-scroll" tabindex="0" role="region" aria-label="Eligible requests">
+    <table class="admin-table admin-table-stack">
       <caption>Eligible requests{% if preview.next_after %} (first page){% endif %}</caption>
       <thead><tr><th scope="col">Request</th><th scope="col">Slack member</th><th scope="col">Joined</th><th scope="col">Source</th></tr></thead>
       <tbody>
@@ -27,25 +42,25 @@
     </table>
   </div>
   {% if preview.next_after %}<p><a href="?after={{ preview.next_after }}">Next page</a></p>{% endif %}
-  <form method="post" action="{% url 'studio:slack-reconciliation-action' %}" class="cmp-form">
+  <form method="post" action="{% url 'studio:slack-reconciliation-action' %}" class="admin-form">
     {% csrf_token %}
     <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
     <input type="hidden" name="expected_count" value="{{ preview.eligible_count }}">
     <input type="hidden" name="scope_token" value="{{ preview.scope_token }}">
-    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-    <div class="cmp-form-fields">
+    <div class="admin-form">
       <div class="field">
         <div class="form-check">
           <input class="form-check-input" id="slack-reconcile-confirmed" type="checkbox" name="confirmed" value="true" required aria-describedby="slack-reconcile-help">
           <label class="form-check-label" for="slack-reconcile-confirmed">I confirm these requests are from existing Slack members. <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
         </div>
-        <p class="a11y-help" id="slack-reconcile-help">This affects all {{ preview.eligible_count }} requests in scope, not only the page shown.</p>
+        <p class="a11y-help" id="slack-reconcile-help">This affects all {{ preview.eligible_count }} requests, not only the page shown.</p>
       </div>
     </div>
-    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Mark as already members" variant="primary" %}</div>
+    <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Mark as already members" variant="primary" %}</div>
   </form>
   {% else %}
-  <p>Nothing to reconcile.</p>
+  <p class="admin-empty">Nothing to mark.</p>
   {% endif %}
 {% endif %}
+</section>
 {% endblock %}

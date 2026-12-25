@@ -75,7 +75,7 @@ def test_operator_manages_sponsors_and_public_strip(
     assert response is not None and response.status == 200
     assert_private(response)
     expect(page.get_by_role("heading", name="Sponsors", exact=True)).to_be_visible()
-    expect(page.get_by_text("There are no sponsors yet.")).to_be_visible()
+    expect(page.get_by_text("No sponsors yet.")).to_be_visible()
     assert_no_horizontal_overflow(page)
     screenshot(page, "sponsors-empty", suffix)
 
@@ -90,7 +90,7 @@ def test_operator_manages_sponsors_and_public_strip(
     create.get_by_label("Enable this placement").check()
     create.get_by_role("button", name="Create sponsor").click()
     expect(page.get_by_role("status")).to_contain_text("Sponsor saved.")
-    expect(page.get_by_text("Revision 1", exact=True)).to_be_visible()
+    expect(page.get_by_text("Revision", exact=True)).to_be_visible()
     assert_no_horizontal_overflow(page)
     screenshot(page, "sponsors-detail", suffix)
 
@@ -106,10 +106,10 @@ def test_operator_manages_sponsors_and_public_strip(
     screenshot(page, "events-supported-by", suffix)
 
     page.goto(f"{live_server.url}/studio/sponsors")
-    page.get_by_role("link", name=f"acme-{suffix}").click()
+    page.get_by_role("link", name="Acme Analytics").click()
     page.get_by_label(f"Confirm archival of acme-{suffix}").check()
     page.get_by_role("button", name="Archive sponsor").click()
-    expect(page.get_by_text("archived", exact=True)).to_be_visible()
+    expect(page.locator("dd").get_by_text("Archived", exact=True)).to_be_visible()
     omitted = page.goto(f"{live_server.url}/events")
     assert omitted is not None and omitted.status == 200
     expect(page.get_by_role("heading", name="Supported by", exact=True)).to_have_count(0)

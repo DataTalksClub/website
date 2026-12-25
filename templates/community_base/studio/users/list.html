@@ -1,0 +1,81 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs studio_filters %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}Users · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Users</h1>
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section" aria-labelledby="user-list-heading">
+    <div class="admin-section-head">
+      <h2 id="user-list-heading">Accounts</h2>
+      <p class="mono-note">{{ filtered_total }} account{{ filtered_total|pluralize }}</p>
+    </div>
+    <form method="get" class="admin-filters">
+      <div class="field">
+        <label class="field-label" for="user-search">Search</label>
+        <input class="field-input" id="user-search" name="q" type="text" value="{{ query }}" placeholder="Name or email">
+      </div>
+      <div class="field">
+        <label class="field-label" for="user-status">Status</label>
+        <select class="field-input" id="user-status" name="status">
+          <option value="">All statuses</option>
+          <option value="active"{% if status == 'active' %} selected{% endif %}>Active</option>
+          <option value="staff"{% if status == 'staff' %} selected{% endif %}>Staff</option>
+          <option value="inactive"{% if status == 'inactive' %} selected{% endif %}>Inactive</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="user-tag">Tag</label>
+        <input class="field-input" id="user-tag" name="tag" value="{{ tag }}" list="known-user-tags">
+        <datalist id="known-user-tags">{% for item in known_tags %}<option value="{{ item }}">{% endfor %}</datalist>
+      </div>
+      {% include "core/_button.html" with tag="button" type="submit" label="Filter" variant="secondary" compact=True %}
+      {% studio_url 'studio_user_export' as export_url %}
+      {% if export_query %}
+        {% include "core/_button.html" with href=export_url|add:"?"|add:export_query label="Export CSV" variant="secondary" compact=True %}
+      {% else %}
+        {% include "core/_button.html" with href=export_url label="Export CSV" variant="secondary" compact=True %}
+      {% endif %}
+    </form>
+    {% if rows %}
+      <div class="admin-scroll" tabindex="0" role="region" aria-labelledby="user-list-heading">
+        <table class="admin-table admin-table-stack">
+          <thead>
+            <tr>
+              <th scope="col">User</th>
+              <th scope="col">Status</th>
+              <th scope="col">Tags</th>
+              {% for column in columns %}<th scope="col">{{ column.label }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr class="admin-row">
+                <th scope="row">
+                  <a class="admin-row-link" href="{% studio_url 'studio_user_detail' row.user.pk %}">{{ row.display_name }}</a>
+                  {% if row.display_name != row.user.email %}<br><span class="admin-note admin-row-copy">{{ row.user.email }}</span>{% endif %}
+                </th>
+                <td data-label="Status">{% if row.status == "active" %}Active{% else %}<span class="status-pill">{{ row.status|title }}</span>{% endif %}</td>
+                <td data-label="Tags">{{ row.tags|join:", "|default:"–" }}</td>
+                {% for extra in row.columns %}<td data-label="{{ extra.definition.label }}">{{ extra.value }}</td>{% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if show_pager %}
+        <nav class="admin-pagination" aria-label="User pages">
+          <p class="mono-note">{{ page_start_index }}–{{ page_end_index }} of {{ filtered_total }}</p>
+          {% if pager_prev_url %}{% include "core/_button.html" with href=pager_prev_url label="Previous" variant="secondary" compact=True %}{% endif %}
+          {% if pager_next_url %}{% include "core/_button.html" with href=pager_next_url label="Next" variant="secondary" compact=True %}{% endif %}
+        </nav>
+      {% endif %}
+    {% else %}
+      <p class="admin-empty">No users match these filters.</p>
+    {% endif %}
+  </section>
+{% endblock %}

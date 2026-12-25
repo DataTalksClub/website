@@ -1,17 +1,31 @@
-{% extends "public/text_page.html" %}
+{% extends "studio/base.html" %}
 {% load breadcrumbs %}
-{% block breadcrumbs %}{% url 'studio:slack-review' as review_url %}{% breadcrumbs "Slack applications" review_url %}{% endblock %}
-{% block title %}Recover a Slack invitation{% endblock %}
+
+{% block title %}Recover a Slack invitation · Studio · {{ brand_name }}{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% url 'studio:slack-review' as review_url %}
+  {% breadcrumbs "Studio" studio_home_url "Slack applications" review_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Recover a Slack invitation</h1>
+  </div>
+{% endblock %}
+
 {% block content %}
+<section class="admin-section">
   {% if user_id %}
     <p><strong>{% if applicant_name %}{{ applicant_name }}{% else %}Applicant{% endif %} #{{ user_id }}</strong></p>
   {% endif %}
   <p>Application ID {{ application_id }}</p>
   {% if result %}
     {% if result.replayed %}
-      <p role="status">This invitation was already issued.</p>
+      <div class="admin-notice admin-notice-success" role="status"><p>This invitation was already issued.</p></div>
     {% else %}
-      <p role="status">A fresh invitation is active and its email is queued.</p>
+      <div class="admin-notice admin-notice-success" role="status"><p>A fresh invitation is active and its email is queued.</p></div>
     {% endif %}
     <p><a href="{% url 'studio:slack-invite-recovery' %}?application_id={{ result.application_id }}">Check invitation status</a></p>
   {% else %}
@@ -19,22 +33,22 @@
       <p>{{ reason }}</p>
     {% endfor %}
     {% if not destination.usable %}
-      <p>Set a working Slack destination before sending a fresh invitation.</p>
+      <p>Set a working Slack invite link before sending a new invitation.</p>
     {% endif %}
     {% if destination_needs_attention %}
       {% if can_manage_destination %}
-        <p><a href="{% url 'studio:slack-destination' %}">Manage the upstream Slack invite</a></p>
+        <p><a href="{% url 'studio:slack-destination' %}">Change the Slack invite link</a></p>
       {% else %}
-        <p>Ask a staff member who manages the upstream Slack invite to check the destination.</p>
+        <p>Ask a staff member who manages the Slack invite link to check it.</p>
       {% endif %}
     {% endif %}
     {% if row and destination.usable %}
-      <form method="post" class="cmp-form" action="{% url 'studio:slack-invite-recovery-apply' %}">
+      <form method="post" class="admin-form" action="{% url 'studio:slack-invite-recovery-apply' %}">
         {% csrf_token %}
         <input type="hidden" name="application_id" value="{{ row.id }}">
         <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
         <input type="hidden" name="scope_token" value="{{ row.scope_token }}">
-        <div class="cmp-form-fields">
+        <div class="admin-form">
           <div class="field">
             <div class="form-check">
               <input class="form-check-input" id="slack-recovery-confirmed" type="checkbox" name="confirmed" value="true" required>
@@ -42,10 +56,11 @@
             </div>
           </div>
         </div>
-        <div class="cmp-form-actions">
+        <div class="admin-form-actions">
           {% include "core/_button.html" with tag="button" type="submit" label="Send fresh invitation" variant="primary" %}
         </div>
       </form>
     {% endif %}
   {% endif %}
+</section>
 {% endblock %}

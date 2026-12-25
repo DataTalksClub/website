@@ -86,21 +86,19 @@ def test_staff_previews_confirms_and_reads_back_reconciliation(page, live_server
     _sign_in(page, live_server, staff)
 
     page.goto(live_server.url + reverse("studio:slack-reconciliation"))
-    expect(
-        page.get_by_role("heading", name="Reconcile already-member Slack requests")
-    ).to_be_visible()
-    expect(page.get_by_text("3 pending requests would be reconciled.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Existing Slack members")).to_be_visible()
+    expect(page.get_by_text("3 pending requests can be marked as joined.")).to_be_visible()
     expect(page.get_by_role("button", name="Mark as already members")).to_be_visible()
     _shot(page, f"{width}-preview")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
     page.get_by_label("I confirm these requests are from existing Slack members.").check()
     page.get_by_role("button", name="Mark as already members").click()
-    expect(page.get_by_role("status")).to_contain_text("Reconciled 3 requests")
+    expect(page.get_by_role("status")).to_contain_text("Marked 3 requests as joined")
     _shot(page, f"{width}-result")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert {Application.objects.get(pk=a.pk).state for a in applications} == {"joined"}
 
     page.goto(live_server.url + reverse("studio:slack-reconciliation"))
-    expect(page.get_by_text("Nothing to reconcile.")).to_be_visible()
+    expect(page.get_by_text("Nothing to mark.")).to_be_visible()
     _shot(page, f"{width}-empty")

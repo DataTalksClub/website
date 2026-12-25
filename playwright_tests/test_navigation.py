@@ -76,8 +76,6 @@ def test_operator_updates_public_navigation_without_restart(
     assert response is not None and response.status == 200
     assert_private(response)
     expect(page.get_by_role("heading", name="Site navigation", exact=True)).to_be_visible()
-    expect(page.get_by_text("Current source: Code default.", exact=False)).to_be_visible()
-    expect(page.get_by_text("Revision 0", exact=False)).to_be_visible()
     label = page.locator("#entry-0-label")
     expect(label).to_have_value("Events")
     label.focus()

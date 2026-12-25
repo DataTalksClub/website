@@ -278,7 +278,7 @@ class AuditBrowserTests(TestCase):
         make_event()
         listed = self.client.get(reverse("studio:audit-list"))
         self.assert_private(listed, 200)
-        self.assertContains(listed, "Export snapshot")
+        self.assertContains(listed, "Export CSV")
         self.assertContains(listed, "maximum 1000")
 
         operator = make_studio_user(username="audit-operator", roles=("content_operator",))

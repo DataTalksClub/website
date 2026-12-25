@@ -26,7 +26,7 @@
 
 {% block page_head %}
   <div class="admin-head">
-    <h1>Edit Homework Submission</h1>
+    <h1>Homework submission</h1>
   </div>
 {% endblock %}
 
@@ -37,8 +37,8 @@
     </div>
 
     <div class="admin-toolbar">
-      <a href="{% url 'cohort_homework' course.course.slug course.identifier homework.slug %}" title="View public homework page">Public</a>
-      <a href="/admin/courses/submission/{{ submission.id }}/change/" title="Edit in Django Admin">Django</a>
+      <a href="{% url 'cohort_homework' course.course.slug course.identifier homework.slug %}" >Public page</a>
+      <a href="/admin/courses/submission/{{ submission.id }}/change/" >Django admin</a>
     </div>
 
     <dl class="admin-facts">
@@ -68,23 +68,23 @@
 
     <section class="admin-section" aria-labelledby="current-scores-heading">
       <div class="admin-section-head">
-        <h2 id="current-scores-heading">Current Scores (Read-Only)</h2>
+        <h2 id="current-scores-heading">Current scores</h2>
       </div>
       <dl class="admin-facts">
         <div>
-          <dt>Questions Score</dt>
+          <dt>Questions</dt>
           <dd>{{ submission.questions_score }}</dd>
         </div>
         <div>
-          <dt>FAQ Score</dt>
+          <dt>FAQ</dt>
           <dd>{{ faq_score }}</dd>
         </div>
         <div>
-          <dt>LiP Score</dt>
+          <dt>Learning in public</dt>
           <dd>{{ submission.learning_in_public_score }}</dd>
         </div>
         <div>
-          <dt>Total Score</dt>
+          <dt>Total</dt>
           <dd>{{ submission.total_score }}</dd>
         </div>
       </dl>
@@ -93,7 +93,7 @@
 
     <section class="admin-section" aria-labelledby="question-answers-heading">
       <div class="admin-section-head">
-        <h2 id="question-answers-heading">Question Answers</h2>
+        <h2 id="question-answers-heading">Answers</h2>
       </div>
       {% if questions_with_answers %}
         <div class="row-list">
@@ -147,7 +147,7 @@
 
     <section class="admin-section" aria-labelledby="learning-in-public-heading">
       <div class="admin-section-head">
-        <h2 id="learning-in-public-heading">Learning in Public Links</h2>
+        <h2 id="learning-in-public-heading">Learning in public links</h2>
       </div>
       <div class="admin-form">
         <div class="field">
@@ -156,14 +156,14 @@
           <p class="field-hint">Each link contributes to the learning in public score, capped at {{ homework.learning_in_public_cap }}.</p>
         </div>
         <div class="admin-form-actions">
-          {% include "core/_button.html" with tag="button" type="button" label="Remove LiP Links" variant="secondary" compact=True id="clear-lip-links" onclick="clearLearningInPublicLinks()" %}
+          {% include "core/_button.html" with tag="button" type="button" label="Remove links" variant="secondary" compact=True id="clear-lip-links" onclick="clearLearningInPublicLinks()" %}
         </div>
       </div>
     </section>
 
     <section class="admin-section" aria-labelledby="faq-contribution-heading">
       <div class="admin-section-head">
-        <h2 id="faq-contribution-heading">FAQ Contribution</h2>
+        <h2 id="faq-contribution-heading">FAQ contribution</h2>
       </div>
       <div class="admin-form">
         <div class="field">
@@ -189,7 +189,7 @@
     </section>
 
     <div class="admin-form-actions">
-      {% include "core/_button.html" with tag="button" type="submit" label="Save Changes" variant="primary" compact=True %}
+      {% include "core/_button.html" with tag="button" type="submit" label="Save changes" variant="primary" compact=True %}
       {% url 'studio_courses_homework_submissions' course.slug homework.slug as submissions_url %}
       {% include "core/_button.html" with href=submissions_url label="Cancel" variant="secondary" compact=True %}
     </div>

@@ -439,7 +439,7 @@ class ProtectedDestinationTests(Base):
         self.assertEqual(services.destination_status()["source"], "environment")
         response = self.rotate(STUDIO_URL)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "The upstream Slack invite was saved.")
+        self.assertContains(response, "The Slack invite link was saved.")
         self.assertEqual(services.destination(), STUDIO_URL)
         with override_settings(SLACK_INVITE_URL=""):
             self.assertEqual(services.destination(), STUDIO_URL)

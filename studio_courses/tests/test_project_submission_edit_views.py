@@ -18,7 +18,7 @@ class ProjectSubmissionEditViewTests(ProjectStudioCoursesViewTestBase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Edit Project Submission")
+        self.assertContains(response, "Project submission")
         self.assertContains(response, self.user.username)
         self.assertContains(response, "Problem Description")
         self.assertContains(response, "Code Quality")

@@ -224,9 +224,9 @@ class EnrollmentSortViewTests(TestCase):
         self.assertIn('name="sort" value="hw_count"', body)
         self.assertIn('name="dir" value="asc"', body)
 
-    def test_sorted_state_is_announced_in_the_results_line(self):
+    def test_sorted_state_is_announced_on_the_column_header(self):
         response = self.client.get(self.url, {"sort": "total_score", "dir": "desc"})
-        self.assertContains(response, "sorted by total_score (desc)")
+        self.assertContains(response, 'aria-sort="descending"', count=1)
 
     def test_second_page_of_a_sorted_view_is_the_sorted_sequence(self):
         response = self.client.get(self.url, {"sort": "total_score", "dir": "desc", "page": "2"})

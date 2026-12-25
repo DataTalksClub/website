@@ -26,6 +26,15 @@ register = template.Library()
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 
 
+@register.filter
+def registration_role_label(value):
+    """Show a registration role's label; the breakdowns group by its stored key."""
+
+    from courses.models.cohort import CourseRegistration
+
+    return dict(CourseRegistration.Role.choices).get(value, value)
+
+
 @register.filter(is_safe=True)
 @stringfilter
 def inline_code(value):

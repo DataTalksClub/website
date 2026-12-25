@@ -148,9 +148,6 @@ def test_audit_filter_detail_redaction_and_layout(
 
     page.get_by_role("link", name="browser.audit.fixture").click()
     expect(page.get_by_role("heading", name="Audit event", exact=True)).to_be_visible()
-    # The immutability note by its full text: the design system studio page head
-    # also stamps "Studio · Immutable · Read only" above the record.
-    expect(page.get_by_text("Immutable record", exact=True)).to_be_visible()
     expect(page.get_by_text("visible browser fixture", exact=False)).to_be_visible()
     html = page.content()
     for protected in (

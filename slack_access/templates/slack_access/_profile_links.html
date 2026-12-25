@@ -2,4 +2,4 @@
   The profile step's links (intake 2955fb98) as a staff review row: the
   applicant's stored LinkedIn, X and website links, when any. Only http(s)
   values reach ``profile_links``.
-{% endcomment %}{% if links %}<dt>Profile links</dt><dd>{% for label, url in links %}{% if not forloop.first %} · {% endif %}<a href="{{ url }}" rel="noopener noreferrer nofollow">{{ label }}</a>{% endfor %}</dd>{% endif %}
+{% endcomment %}{% if links %}<div><dt>Profile links</dt><dd>{% for label, url in links %}{% if not forloop.first %} · {% endif %}<a href="{{ url }}" rel="noopener noreferrer nofollow">{{ label }}</a>{% endfor %}</dd></div>{% endif %}

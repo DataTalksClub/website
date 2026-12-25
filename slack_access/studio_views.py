@@ -22,7 +22,7 @@ from .management_services import (
     capture_review_queue_preloaded,
     use_studio_principal,
 )
-from .models import Application, Suspension
+from .models import Application, JoinObservation, Suspension
 from .moderator_decisions import StaffApprovalDenied, review_queue_context
 from .rate_limits import business_rate
 from .services import LINKEDIN_CHECKLIST, appealing
@@ -164,6 +164,7 @@ def review_action(request):
     return redirect("studio:slack-review")
 
 
+_JOIN_LABELS = dict(JoinObservation._meta.get_field("classification").flatchoices)
 _ACTION_ERRORS = (
     SlackManagementError,
     IdempotencyConflict,
@@ -295,8 +296,21 @@ def report(request):
             request,
             "slack_access/report.html",
             {
-                "observations": result["joins"],
-                "monitor": result["monitor"],
+                "observations": [
+                    {
+                        **join,
+                        "classification": _JOIN_LABELS[join["classification"]],
+                        "observed_at": parse_datetime(join["observed_at"]),
+                        "joined_at": parse_datetime(join["joined_at"])
+                        if join["joined_at"]
+                        else None,
+                    }
+                    for join in result["joins"]
+                ],
+                "monitor": {
+                    key: parse_datetime(value) if isinstance(value, str) else value
+                    for key, value in result["monitor"].items()
+                },
                 "next_after": result["next_after"],
             },
         )

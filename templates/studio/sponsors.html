@@ -11,22 +11,16 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Site
-    </p>
     <h1>
       Sponsors
     </h1>
     <p class="admin-lede">
-      Manage the public sponsor directory. Use plain organization names only. Never enter
-      personal data, attendee details, consent statements, or HTML.
+      Everything here is public. Do not enter personal data.
     </p>
   </div>
 {% endblock %}
 
 {% block content %}
-  {% include "studio/_section_nav.html" %}
-
   {% if saved %}
     {% include "studio/_saved_notice.html" with message="Sponsor directory updated." %}
   {% endif %}
@@ -79,7 +73,7 @@
   <section class="admin-section" aria-labelledby="sponsor-list-heading">
     <div class="admin-section-head">
       <h2 id="sponsor-list-heading">Directory</h2>
-      <p class="mono-note">{{ total_count }} records</p>
+      <p class="mono-note">{{ total_count }} sponsor{{ total_count|pluralize }}</p>
     </div>
     <form class="admin-form" method="get" action="{% url 'studio:sponsor-list' %}">
       <div class="admin-form-grid">
@@ -112,36 +106,32 @@
     </form>
     {% if sponsors %}
       <div class="admin-scroll" tabindex="0" role="region" aria-label="Sponsor directory">
-        <table class="admin-table">
+        <table class="admin-table admin-table-stack">
           <thead>
             <tr>
-              <th scope="col">Key</th>
               <th scope="col">Name</th>
-              <th scope="col">Lifecycle</th>
-              <th scope="col">Featured on home</th>
-              <th scope="col">Source</th>
-              <th scope="col">Revision</th>
+              <th scope="col">Key</th>
+              <th scope="col">Status</th>
+              <th scope="col">On homepage</th>
             </tr>
           </thead>
           <tbody>
             {% for sponsor in sponsors %}
-              <tr>
+              <tr class="admin-row">
                 <th scope="row">
-                  <a href="{% url 'studio:sponsor-detail' sponsor.id %}">{{ sponsor.key }}</a>
+                  <a class="admin-row-link" href="{% url 'studio:sponsor-detail' sponsor.id %}">{{ sponsor.name }}</a>
                 </th>
-                <td>{{ sponsor.name }}</td>
-                <td>{{ sponsor.lifecycle }}</td>
-                <td>{{ sponsor.featured_on_home|yesno:"Yes,No" }}</td>
-                <td>{{ sponsor.source }}</td>
-                <td>{{ sponsor.revision }}</td>
+                <td data-label="Key">{{ sponsor.key }}</td>
+                <td data-label="Status">{{ sponsor.lifecycle|capfirst }}</td>
+                <td data-label="On homepage">{{ sponsor.featured_on_home|yesno:"Yes,No" }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
     {% else %}
-      <p>
-        There are no sponsors yet.
+      <p class="admin-empty">
+        No sponsors yet.
         {% if can_write %}
           <a href="#create-sponsor">Create the first sponsor</a>.
         {% endif %}
@@ -214,8 +204,7 @@
             {% if field_errors.description %}aria-invalid="true"{% endif %}
           >{{ submitted.description }}</textarea>
           <p class="mono-note">
-            Longer copy shown on the public sponsor directory. Leave empty for short-line
-            placements such as events_hub.
+            Shown on the public sponsors page. Leave empty for one-line placements.
           </p>
         </div>
         <div class="field">
@@ -230,8 +219,7 @@
             {% if field_errors.logo_asset_key %}aria-invalid="true"{% endif %}
           >
           <p class="mono-note">
-            Key relative to the site-assets prefix. The file itself must already exist there;
-            empty renders no logo.
+            Path of a file already uploaded to site assets.
           </p>
         </div>
         <label class="admin-check" for="sponsor-featured-on-home">
@@ -242,7 +230,7 @@
             value="true"
             {% if submitted.featured_on_home %}checked{% endif %}
           >
-          <span>Feature on the homepage (in addition to /sponsors)</span>
+          <span>Also show on the homepage</span>
         </label>
         <div class="field">
           <label class="field-label" for="sponsor-lifecycle">Lifecycle</label>
@@ -309,7 +297,7 @@
         </div>
         <label class="admin-check" for="sponsor-export-confirmed">
           <input id="sponsor-export-confirmed" type="checkbox" name="confirmed" value="true" required>
-          <span>Confirm a public-safe CSV export of the sponsor directory</span>
+          <span>Export the whole directory</span>
         </label>
         <div class="admin-form-actions">
           {% include "core/_button.html" with tag="button" type="submit" label="Export CSV" variant="secondary" %}

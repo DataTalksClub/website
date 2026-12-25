@@ -177,13 +177,11 @@ class InviteRecoveryTests(TestCase):
         # Consumed without a join: re-issuable to the unchanged destination (intake 62522b65).
         unchanged = self.client.get(url, params)
         self.assertContains(unchanged, "Send fresh invitation")
-        self.assertNotContains(
-            unchanged, "Ask a staff member who manages the upstream Slack invite"
-        )
-        self.assertNotContains(unchanged, "Manage the upstream Slack invite")
+        self.assertNotContains(unchanged, "Ask a staff member who manages the Slack invite link")
+        self.assertNotContains(unchanged, "Change the Slack invite link")
         InviteDestination.objects.update(ciphertext="unreadable")
         blocked = self.client.get(url, params)
-        self.assertContains(blocked, "Ask a staff member who manages the upstream Slack invite")
+        self.assertContains(blocked, "Ask a staff member who manages the Slack invite link")
         self.assertNotContains(blocked, "Send fresh invitation")
         self.rotate()
         response = self.client.get(url, params)

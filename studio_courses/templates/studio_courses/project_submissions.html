@@ -23,15 +23,6 @@
   /* The sortable column headers were click-only cells; they are real buttons
      now, so a keyboard reaches the sort.  They inherit the header row's mono
      uppercase treatment and carry no surface of their own. */
-  .admin-sort {
-    background: none;
-    border: 0;
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    padding: 0;
-    text-align: inherit;
-  }
 
   /* The copy-emails confirmation, revealed by the page's own script. */
   .admin-copy-feedback {
@@ -41,34 +32,30 @@
 {% endblock %}
 
 {% block breadcrumb_trail %}
-  {% comment %}
-    "<project> Submissions" used to be one crumb.  The project is its own level
-    now; Studio has no page of its own for a project, so that level names it
-    without linking rather than pointing at this list or off to the public page.
-  {% endcomment %}
   {% url 'studio_courses_course' course.slug as studio_course_url %}
-  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url project.title "" %}
+  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url %}
 {% endblock %}
 
 {% block page_head %}
   <div class="admin-head">
-    <h1>{{ project.title }} - Submissions</h1>
-    <p class="admin-lede">Peer review progress and scoring for every project submitted to this course.</p>
+    <h1>{{ project.title }}</h1>
+    <div class="admin-toolbar">
+      {% url 'cohort_project' course.course.slug course.identifier project.slug as public_page_url %}
+      {% include "core/_button.html" with href=public_page_url label="Public page" variant="secondary" compact=True %}
+      {% with project.id|stringformat:"s" as record_id %}
+        {% include "core/_button.html" with href="/admin/courses/project/"|add:record_id|add:"/change/" label="Django admin" variant="secondary" compact=True %}
+      {% endwith %}
+    </div>
   </div>
 {% endblock %}
 
 {% block studio_courses_content %}
+  {% if project.needs_review_assignment or project.needs_scoring %}
   <section class="admin-section" aria-labelledby="project-actions-heading">
     <div class="admin-section-head">
       <h2 id="project-actions-heading">Project actions</h2>
     </div>
 
-    <div class="admin-toolbar">
-      <a href="{% url 'cohort_project' course.course.slug course.identifier project.slug %}" title="View public project page">Public</a>
-      <a href="/admin/courses/project/{{ project.id }}/change/" title="Edit in Django Admin">Django</a>
-    </div>
-
-    {% if project.needs_review_assignment or project.needs_scoring %}
       <div class="admin-toolbar">
         {% if project.needs_review_assignment %}
           <form method="post"
@@ -93,8 +80,8 @@
           </form>
         {% endif %}
       </div>
-    {% endif %}
   </section>
+  {% endif %}
 
   {% if submissions or search_query or status_filter != 'all' %}
     <section class="admin-section" id="archive" aria-labelledby="project-submissions-heading">
@@ -118,7 +105,7 @@
                  class="field-input"
                  placeholder="Email or username">
         </div>
-        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="secondary" compact=True %}
         {% if search_query %}
           {% if status_filter != 'all' %}
             {% with status_filter|urlencode as status_qs %}
@@ -128,8 +115,8 @@
             {% include "core/_button.html" with href="?" label="Clear" variant="secondary" compact=True %}
           {% endif %}
         {% endif %}
-        {% include "core/_button.html" with tag="button" type="button" label="Copy All Emails" variant="secondary" compact=True id="copyEmailsBtn" onclick="copyEmails()" %}
-        <span id="copyFeedback" class="admin-copy-feedback" role="status" style="display: none">Copied!</span>
+        {% include "core/_button.html" with tag="button" type="button" label="Copy all emails" variant="secondary" compact=True id="copyEmailsBtn" onclick="copyEmails()" %}
+        <span id="copyFeedback" class="admin-copy-feedback" role="status"></span>
       </form>
 
       <nav class="filter-pills" aria-label="Submission status">
@@ -146,7 +133,7 @@
         <a href="?status=missing-repository{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
            class="filter-pill"
            {% if status_filter == 'missing-repository' %}aria-current="page"{% endif %}>
-          Missing repo · {{ project_filter_counts.missing_repository }}
+          Missing repository · {{ project_filter_counts.missing_repository }}
         </a>
         <a href="?status=unscored{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
            class="filter-pill"
@@ -162,43 +149,43 @@
 
       {% if submissions %}
         <div class="admin-scroll" tabindex="0" role="region" aria-label="Project submissions">
-          <table class="admin-table" id="submissionsTable">
+          <table class="admin-table admin-table-actions" id="submissionsTable">
             <thead>
               <tr>
                 <th scope="col">
                   <button type="button" class="admin-sort" onclick="sortTable('email')">
-                    Email <span id="arrow-email"></span>
+                    Email <span class="admin-sort-arrow" id="arrow-email" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col">
                   <button type="button" class="admin-sort" onclick="sortTable('submitted')">
-                    Submitted <span id="arrow-submitted"></span>
+                    Submitted <span class="admin-sort-arrow" id="arrow-submitted" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="admin-cell-numeric">
                   <button type="button" class="admin-sort" onclick="sortTable('reviews')">
-                    Reviews <span id="arrow-reviews"></span>
+                    Reviews <span class="admin-sort-arrow" id="arrow-reviews" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="admin-cell-numeric">
                   <button type="button" class="admin-sort" onclick="sortTable('project_score')">
-                    Project <span id="arrow-project_score"></span>
+                    Project <span class="admin-sort-arrow" id="arrow-project_score" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="admin-cell-numeric">
                   <button type="button" class="admin-sort" onclick="sortTable('total_score')">
-                    Total <span id="arrow-total_score"></span>
+                    Total <span class="admin-sort-arrow" id="arrow-total_score" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col">Status</th>
-                <th scope="col" class="admin-cell-numeric">Actions</th>
+                <th scope="col"><span class="sr-only">Links</span></th>
               </tr>
             </thead>
             <tbody>
               {% for submission in submissions %}
-                <tr>
+                <tr class="admin-row">
                   <td>
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=submission.enrollment.id %}">
+                    <a class="admin-row-link" href="{% url 'studio_courses_project_submission_edit' course.slug project.slug submission.id %}">
                       {% if submission.student.email %}
                         {{ submission.student.email }}
                       {% else %}
@@ -234,18 +221,19 @@
                   </td>
                   <td>
                     {% if submission.passed %}
-                      <span class="status-pill status-pill-live">Passed</span>
+                      Passed
                     {% elif submission.passed is not None %}
                       <span class="status-pill status-pill-wait">Not passed</span>
                     {% else %}
                       -
                     {% endif %}
                   </td>
-                  <td class="admin-cell-numeric">
+                  <td>
+                    <div class="admin-toolbar">
                     {% if submission.github_link %}
                       <a href="{{ submission.github_link }}" target="_blank">Repository</a>
                     {% endif %}
-                    <a href="{% url 'studio_courses_project_submission_edit' course.slug project.slug submission.id %}">Edit</a>
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=submission.enrollment.id %}">Scores</a>
                     {% if login_as_enabled %}
                     <form method="post" action="{% url 'loginas-user-login' submission.student.id %}">
                       {% csrf_token %}
@@ -257,6 +245,7 @@
                       {% endwith %}
                     </form>
                     {% endif %}
+                    </div>
                   </td>
                 </tr>
               {% endfor %}
@@ -297,9 +286,9 @@
       document.body.removeChild(textarea);
 
       const feedback = document.getElementById('copyFeedback');
-      feedback.style.display = 'inline';
+      feedback.textContent = 'Copied';
       setTimeout(() => {
-        feedback.style.display = 'none';
+        feedback.textContent = '';
       }, 2000);
     }
 
@@ -349,7 +338,7 @@
 
       const arrowEl = document.getElementById('arrow-' + currentSort);
       if (arrowEl) {
-        arrowEl.textContent = currentDir === 'asc' ? ' ▲' : ' ▼';
+        arrowEl.textContent = currentDir === 'asc' ? '▲' : '▼';
       }
     }
 

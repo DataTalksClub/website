@@ -5,37 +5,38 @@
 {% block page_head %}
   <div class="admin-head">
     <h1>Surveys</h1>
-    <p class="admin-lede">Reusable first-party surveys. A draft is private until you publish it.</p>
   </div>
 {% endblock %}
 {% block content %}
-  <section>
+  <section class="admin-section" aria-labelledby="survey-list-heading">
+    <div class="admin-section-head">
+      <h2 id="survey-list-heading">All surveys</h2>
+      <p class="mono-note">{{ surveys|length }} survey{{ surveys|length|pluralize }}</p>
+    </div>
     {% if surveys %}
       <div class="row-list">
         {% for survey in surveys %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) auto">
+          <article class="list-row admin-row" style="--row-cols: minmax(0, 1fr) auto">
             <div>
-              <h3><a href="{% url 'studio:survey-detail' survey.slug %}">{{ survey.title }}</a></h3>
+              <h3><a class="admin-row-link" href="{% url 'studio:survey-detail' survey.slug %}">{{ survey.title }}</a></h3>
               <p class="mono-note">/surveys/{{ survey.slug }}/</p>
             </div>
-            <p class="admin-toolbar"><span class="status-pill{% if survey.status == 'open' %} status-pill-live{% endif %}">{{ survey.get_status_display }}</span></p>
+            <p class="admin-note">{% if survey.status == 'open' %}<span class="status-pill status-pill-live">{{ survey.get_status_display }}</span>{% else %}{{ survey.get_status_display }}{% endif %}</p>
           </article>
         {% endfor %}
       </div>
     {% else %}
-      <p class="admin-empty">No surveys yet</p>
+      <p class="admin-empty">No surveys yet.</p>
     {% endif %}
   </section>
-  <section>
-    <h2>New survey</h2>
+  <section class="admin-section" aria-labelledby="new-survey-heading">
+    <h2 id="new-survey-heading">New survey</h2>
     {% if error %}<p class="a11y-error" role="alert">{{ error }}</p>{% endif %}
-    <form method="post" class="cmp-form">
+    <form method="post" class="admin-form">
       {% csrf_token %}
-      <div class="cmp-form-fields">
         <div class="field"><label class="field-label" for="survey-title">Title</label><input class="field-input" id="survey-title" name="title" maxlength="200" required></div>
         <div class="field"><label class="field-label" for="survey-slug">Slug</label><input class="field-input" id="survey-slug" name="slug" maxlength="80" required></div>
-      </div>
-      <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Create draft" variant="primary" compact=True %}</div>
+      <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Create draft" variant="primary" compact=True %}</div>
     </form>
   </section>
 {% endblock %}

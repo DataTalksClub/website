@@ -50,7 +50,6 @@
       <section class="admin-section" aria-labelledby="preview-heading" data-testid="announcement-preview-panel">
         <div class="admin-section-head">
           <h2 id="preview-heading">Preview before sending</h2>
-          <span class="status-pill status-pill-wait">Not sent</span>
         </div>
         <p class="admin-note">
           To: {{ preview.audience_label }} · {{ preview.recipient_count }} recipient{{ preview.recipient_count|pluralize }}
@@ -101,7 +100,7 @@
           <textarea class="field-input" id="announcement-body" name="body" rows="8" required placeholder="A short service update for everyone registered" data-testid="announcement-body-input">{{ body }}</textarea>
         </p>
         <p class="admin-note">
-          Sent through Relay once per recipient. Unsubscribed and suppressed addresses are skipped; marketing preferences are unchanged.
+          Unsubscribed addresses are skipped.
         </p>
         <div class="admin-toolbar">
           <button type="submit" name="action" value="preview" class="cta cta-compact {% if preview %}cta-secondary{% else %}cta-primary{% endif %}" data-testid="announcement-preview-submit">
@@ -122,15 +121,15 @@
         <div class="row-list">
           {% for item in history %}
             {% with summary=summaries|dict_get:item.pk %}
-              <article class="list-row" data-testid="scope-announcement-history-row">
+              <article class="list-row admin-row" data-testid="scope-announcement-history-row">
                 <div>
-                  <h3><a href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
+                  <h3><a class="admin-row-link" href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
                   <p class="admin-note">{{ item.created_at|date:"j M Y, H:i" }}</p>
                 </div>
                 <dl class="admin-facts">
                   <div>
                     <dt>Status</dt>
-                    <dd><span class="status-pill">{{ summary.status_label }}</span></dd>
+                    <dd>{{ summary.status_label }}</dd>
                   </div>
                   <div>
                     <dt>Sent</dt>
@@ -142,7 +141,7 @@
           {% endfor %}
         </div>
       {% else %}
-        <p class="admin-note">No announcements sent to this audience yet.</p>
+        <p class="admin-empty">No announcements sent to this audience yet.</p>
       {% endif %}
     </section>
   {% endif %}

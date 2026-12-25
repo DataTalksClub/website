@@ -301,12 +301,12 @@ class HomeworkStudioCoursesViewTestBase(TestCase):
 
     def assert_homework_submission_edit_page(self, response, fixture):
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Edit Homework Submission")
+        self.assertContains(response, "Homework submission")
         self.assertContains(response, self.user.username)
         self.assertContains(response, fixture.question1.text)
         self.assertContains(response, fixture.question2.text)
         # Total score is shown as a read-only meta row, not an input.
-        self.assertContains(response, "Total Score")
+        self.assertContains(response, "<dt>Total</dt>")
         self.assertContains(response, ">3</dd>")
         self.assertContains(response, "Manage enrollment")
         enrollment_url = reverse(
@@ -404,7 +404,7 @@ class HomeworkStudioCoursesViewTestBase(TestCase):
             response,
             score_url,
         )
-        self.assertContains(response, "Select most frequent answer")
+        self.assertContains(response, "Use most frequent answers")
         self.assertContains(response, "Clear correct answers")
         self.assertContains(response, "Score submissions")
 

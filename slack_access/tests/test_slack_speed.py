@@ -410,7 +410,7 @@ class SlackStudioGetSpeedTests(TransactionTestCase):
         self.assertContains(response, "UJOBS000")
         self.assertContains(response, "UJINV000")
         self.assertContains(response, str(sponsor.public_id))
-        self.assertContains(response, "Last successful poll:")
+        self.assertContains(response, "Last checked:")
         self.assertNotContains(response, "UJHIST01")
 
         all_statements = _routed_orm_statements(routed)
@@ -439,8 +439,8 @@ class SlackStudioGetSpeedTests(TransactionTestCase):
 
         response, routed = self._get(reverse("studio:slack-report"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Last successful poll:")
-        self.assertContains(response, "No joins after the baseline have been recorded.")
+        self.assertContains(response, "Last checked:")
+        self.assertContains(response, "No joins recorded yet.")
 
         all_statements = _routed_orm_statements(routed)
         post_auth = _after_studio_auth(routed)

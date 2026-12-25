@@ -47,7 +47,7 @@
         </select>
       </p>
       <div class="admin-toolbar">
-        <button type="submit" class="cta cta-primary cta-compact">Filter</button>
+        <button type="submit" class="cta cta-secondary cta-compact">Filter</button>
       </div>
     </form>
   </section>
@@ -58,13 +58,13 @@
       <div class="row-list">
         {% for item in announcements %}
           {% with summary=summaries|dict_get:item.pk %}
-            <article class="list-row" data-testid="announcement-history-row">
+            <article class="list-row admin-row" data-testid="announcement-history-row">
               <div>
-                <h3><a href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
+                <h3><a class="admin-row-link" href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
                 <p class="admin-note">{{ item.scope_label|default:item.scope_id }} · {{ item.created_at|date:"j M Y, H:i" }}</p>
               </div>
               <dl class="admin-facts">
-                <div><dt>Status</dt><dd><span class="status-pill">{{ summary.status_label }}</span></dd></div>
+                <div><dt>Status</dt><dd>{{ summary.status_label }}</dd></div>
                 <div>
                   <dt>Sent</dt>
                   <dd>{% if item.status == "draft" %}—{% else %}<span data-testid="announcement-list-sent">{{ summary.sent_count }}/{{ summary.recipient_count }}</span>{% if summary.suppressed_count %} ({{ summary.suppressed_count }} suppressed){% endif %}{% endif %}</dd>
@@ -75,7 +75,7 @@
         {% endfor %}
       </div>
     {% else %}
-      <p class="admin-note">No announcements yet.</p>
+      <p class="admin-empty">No announcements yet.</p>
     {% endif %}
   </section>
 {% endblock %}

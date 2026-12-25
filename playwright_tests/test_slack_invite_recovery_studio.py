@@ -47,7 +47,7 @@ def test_reviewers_can_recover_a_consumed_invite(page, live_server, settings, wi
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, staff)
     page.goto(live_server.url + reverse("studio:slack-review"))
-    page.get_by_role("link", name="Approved applications").click()
+    page.get_by_role("link", name="Approved", exact=True).click()
     link = page.get_by_role("link", name=f"Preview invite recovery for applicant #{applicant.pk}")
     expect(link).to_be_visible()
     page.screenshot(path=str(screenshots / f"{width}-approved.png"), full_page=True)

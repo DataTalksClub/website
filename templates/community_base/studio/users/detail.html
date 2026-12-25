@@ -1,0 +1,84 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs studio_filters %}
+{# Site override: the package page is written for its own stylesheet, which the site shell does not load. #}
+{% block title %}{{ display_name }} · Users · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% studio_url 'studio_user_list' as user_list_url %}{% breadcrumbs "Studio" studio_home_url "Users" user_list_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>{{ display_name }}</h1>
+    {% if display_name != detail_user.email %}<p class="admin-lede">{{ detail_user.email }}</p>{% endif %}
+    {% if badges or status != "active" %}
+      <p class="admin-toolbar">
+        {% if status != "active" %}<span class="status-pill">{{ status|title }}</span>{% endif %}
+        {% for badge in badges %}<span class="status-pill">{% if badge.label %}{{ badge.label }}{% else %}{{ badge }}{% endif %}</span>{% endfor %}
+      </p>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block content %}
+  <section class="admin-section">
+    <h2>Account</h2>
+    <dl class="admin-facts">
+      <div><dt>Login</dt><dd>{{ detail_user.get_username }}</dd></div>
+      <div><dt>Joined</dt><dd>{{ detail_user.date_joined|operator_datetime|default:"–" }}</dd></div>
+      <div><dt>Last login</dt><dd>{{ detail_user.last_login|operator_datetime|default:"Never" }}</dd></div>
+    </dl>
+  </section>
+  <section class="admin-section">
+    <h2>Tags</h2>
+    {% if tags %}
+      <div class="admin-toolbar">
+        {% for tag in tags %}
+          <form method="post" action="{% studio_url 'studio_user_tag_remove' detail_user.pk tag %}">
+            {% csrf_token %}
+            {% with "Remove "|add:tag as remove_label %}{% include "core/_button.html" with tag="button" type="submit" label=tag|add:" ×" variant="secondary" compact=True title=remove_label %}{% endwith %}
+          </form>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <form class="admin-filters" method="post" action="{% studio_url 'studio_user_tag_add' detail_user.pk %}">
+      {% csrf_token %}
+      <div class="field"><label class="field-label" for="user-new-tag">New tag</label><input class="field-input" id="user-new-tag" name="tag" required></div>
+      {% include "core/_button.html" with tag="button" type="submit" label="Add tag" variant="secondary" compact=True %}
+    </form>
+  </section>
+  {% for panel in panels %}
+    <section class="admin-section">
+      <h2>{{ panel.title }}</h2>
+      <div>{{ panel.html|safe }}</div>
+    </section>
+  {% endfor %}
+  <section class="admin-section" id="member-notes">
+    <h2>Member notes</h2>
+    {% if notes %}
+      <div class="row-list">
+        {% for note in notes %}
+          <article class="list-row">
+            <div>
+              {{ note.body|linebreaks }}
+              <p class="admin-note">{{ note.get_kind_display }} · {{ note.get_visibility_display }} · {{ note.created_at|operator_datetime }}</p>
+            </div>
+            <div class="admin-toolbar">
+              {% studio_url 'studio_member_note_edit' detail_user.pk note.pk as note_edit_url %}
+              {% include "core/_button.html" with href=note_edit_url label="Edit" variant="secondary" compact=True %}
+              <form method="post" action="{% studio_url 'studio_member_note_delete' detail_user.pk note.pk %}">
+                {% csrf_token %}
+                {% include "core/_button.html" with tag="button" type="submit" label="Delete" variant="secondary" compact=True %}
+              </form>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <form class="admin-form" method="post" action="{% studio_url 'studio_member_note_create' detail_user.pk %}">
+      {% csrf_token %}
+      <div class="field"><label class="field-label" for="note-body">New note</label><textarea class="field-input" id="note-body" name="body" rows="4" required></textarea></div>
+      <div class="admin-form-grid">
+        <div class="field"><label class="field-label" for="note-kind">Kind</label><select class="field-input" id="note-kind" name="kind">{% for value,label in note_kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label class="field-label" for="note-visibility">Who can see it</label><select class="field-input" id="note-visibility" name="visibility">{% for value,label in note_visibilities %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label class="field-label" for="note-tags">Tags, comma separated</label><input class="field-input" id="note-tags" name="tags"></div>
+      </div>
+      <div class="admin-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Add note" variant="primary" compact=True %}</div>
+    </form>
+  </section>
+{% endblock %}

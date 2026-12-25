@@ -19,15 +19,11 @@
 {% endblock %}
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Studio · Events
-    </p>
     <h1>
       Event identities
     </h1>
     <p class="admin-lede">
-      Reviewed UUID identities. The UUID is the only lookup key; slugs are cosmetic and source
-      provenance is visible only on this authorized page.
+      The permanent IDs and public address of each event.
     </p>
   </div>
 {% endblock %}
@@ -36,53 +32,38 @@
   <section class="admin-section" aria-labelledby="event-identities-heading">
     <div class="admin-section-head">
       <h2 id="event-identities-heading">
-        Reviewed identities
+        Events
       </h2>
       <p class="mono-note">
-        {{ identities|length }} identit{{ identities|length|pluralize:"y,ies" }}
+        {{ identities|length }} event{{ identities|length|pluralize }}
       </p>
     </div>
     {% if identities %}
-      <div class="row-list">
-        {% for identity in identities %}
-          <article class="list-row" style="--row-cols: minmax(0, 1fr) minmax(0, 1.8fr); align-items: start">
-            <div>
-              <h3>
-                <a href="{% url 'studio:event-identity-detail' event_id=identity.id %}">{{ identity.title }}</a>
-              </h3>
-            </div>
-            <dl class="admin-facts">
-              <div>
-                <dt>UUID</dt>
-                <dd>
-                  <code class="mono-code">{{ identity.id }}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Public ID (read-only)</dt>
-                <dd>
-                  <code class="mono-code">{{ identity.public_id }}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Slug</dt>
-                <dd>
-                  <code class="mono-code">{{ identity.slug }}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Canonical</dt>
-                <dd>
-                  <code class="mono-code">{{ identity.canonical_path }}</code>
-                </dd>
-              </div>
-            </dl>
-          </article>
-        {% endfor %}
+      <div class="admin-scroll" tabindex="0" role="region" aria-label="Event identities">
+        <table class="admin-table admin-table-stack">
+          <thead>
+            <tr>
+              <th scope="col">Event</th>
+              <th scope="col">Public ID</th>
+              <th scope="col">Public address</th>
+              <th scope="col">UUID</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for identity in identities %}
+              <tr class="admin-row">
+                <th scope="row"><a class="admin-row-link" href="{% url 'studio:event-identity-detail' event_id=identity.id %}">{{ identity.title }}</a></th>
+                <td data-label="Public ID"><code class="mono-code admin-row-copy">{{ identity.public_id }}</code></td>
+                <td data-label="Public address"><code class="mono-code admin-row-copy">{{ identity.canonical_path }}</code></td>
+                <td data-label="UUID"><code class="mono-code admin-row-copy">{{ identity.id }}</code></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
     {% else %}
       <p class="admin-empty">
-        No Event identities are available.
+        No events yet.
       </p>
     {% endif %}
   </section>

@@ -57,7 +57,6 @@ class HomeworkStudioCoursesSubmissionViewTests(HomeworkStudioCoursesViewTestBase
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "This long answer should only")
-        self.assertContains(response, "Open")
         edit_url = self.homework_submission_edit_url(submission)
         self.assertContains(
             response,
