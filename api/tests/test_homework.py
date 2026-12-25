@@ -15,11 +15,13 @@ from api.tests.staff_credentials import issue_staff_bearer
 from courses.models import (
     Answer,
     Cohort,
+    CourseRegistration,
     Enrollment,
     Homework,
     HomeworkState,
     Question,
     QuestionTypes,
+    RegistrationCampaign,
     Submission,
 )
 from courses.tests.util import join_possible_answers
@@ -90,6 +92,70 @@ class HomeworkDataAPITestCase(TestCase):
                 "homework_slug": homework.slug,
             },
         )
+
+    def test_homework_consent_split_is_distinct_and_campaign_scoped(self):
+        homework = self.create_homework()
+        self.create_submission(homework)
+        self.create_submission(homework)
+        campaign = RegistrationCampaign.objects.create(
+            slug="report-campaign", current_course=self.course
+        )
+        other_campaign = RegistrationCampaign.objects.create(
+            slug="different-campaign", current_course=self.course
+        )
+
+        students = {}
+        for label in ("unlinked", "declined", "other-campaign", "missing", "different-cohort"):
+            student = User.objects.create(username=label, email=f"{label}@example.test")
+            students[label] = student
+            enrollment = Enrollment.objects.create(student=student, course=self.course)
+            Submission.objects.create(homework=homework, student=student, enrollment=enrollment)
+        for label, kwargs in (
+            ("unlinked", {"user": None, "email_confirmed": True}),
+            ("declined", {"accepted_nebius_sharing": False}),
+            ("other-campaign", {"campaign": other_campaign}),
+            ("different-cohort", {"course": Cohort.objects.create(slug="another-cohort")}),
+        ):
+            student = students[label]
+            fields = {
+                "user": student,
+                "campaign": campaign,
+                "email": student.email,
+                "accepted_nebius_sharing": True,
+            }
+            CourseRegistration.objects.create(**(fields | kwargs))
+        CourseRegistration.objects.create(
+            user=self.user,
+            campaign=campaign,
+            email="former@example.test",
+            accepted_nebius_sharing=True,
+        )
+
+        url = self.homework_export_url(homework)
+        params = {"view": "consent-split", "campaign": campaign.slug}
+        response = self.client.get(url, params)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(
+            response.json(),
+            {
+                "consented": {"count": 2, "student_ids": [self.user.pk, students["unlinked"].pk]},
+                "not_consented": {
+                    "count": 4,
+                    "student_ids": [
+                        students[label].pk
+                        for label in ("declined", "other-campaign", "missing", "different-cohort")
+                    ],
+                },
+            },
+        )
+        self.assertEqual(
+            self.client.get(url, params | {"counts_only": "true"}).json(),
+            {
+                "consented": {"count": 2},
+                "not_consented": {"count": 4},
+            },
+        )
+        self.assertGreaterEqual(Client().get(url, params).status_code, 400)
 
     def expected_course_data(self):
         return {

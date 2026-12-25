@@ -170,6 +170,7 @@ COURSE_REGISTRATION_SCHEMA = model_object_schema(
         "country",
         "region",
         "role",
+        "status",
         "comment",
         "accepted_nebius_sharing",
         "created_at",

@@ -249,6 +249,28 @@ def homework_submissions_cmd(cohort_slug: str, homework: str) -> None:
     emit(data, "json")
 
 
+@courses.command("homework-consent")
+@click.argument("cohort_slug")
+@click.argument("homework_slug")
+@click.option("--campaign", required=True, help="Campaign that records sharing consent.")
+@click.option("--counts-only", is_flag=True, help="Omit internal student IDs.")
+def homework_consent_cmd(
+    cohort_slug: str, homework_slug: str, campaign: str, counts_only: bool
+) -> None:
+    """Report distinct homework submitters by sharing consent for internal use."""
+    data = get_client().get(
+        f"/api/courses/{cohort_slug}/homeworks/{homework_slug}/submissions",
+        params={
+            "view": "consent-split",
+            "campaign": campaign,
+            "counts_only": str(counts_only).lower(),
+        },
+    )
+    if not {"consented", "not_consented"} <= data.keys():
+        raise click.ClickException("The server did not return a homework consent split.")
+    emit(data, "json")
+
+
 # --- planned writes: score, state, assign reviews, delete -----------------
 
 

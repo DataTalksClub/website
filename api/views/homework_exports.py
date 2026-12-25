@@ -4,7 +4,8 @@ Homework-related data API views.
 Provides views for retrieving homework submission data.
 """
 
-from django.db.models import Prefetch
+from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.db.models.functions import Lower, Trim
 from django.forms.models import model_to_dict
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -12,8 +13,8 @@ from django.utils.cache import add_never_cache_headers
 from django.views.decorators.http import require_GET
 
 from accounts.auth import token_required
-from api.safety import require_staff_token
-from courses.models.cohort import Cohort
+from api.safety import error_response, require_staff_token
+from courses.models.cohort import Cohort, CourseRegistration, RegistrationCampaign
 from courses.models.homework import (
     Answer,
     Homework,
@@ -80,6 +81,54 @@ def homework_submission_summary(homework):
     return response
 
 
+def homework_consent_split(homework, params):
+    campaign_slug = params.get("campaign")
+    if not campaign_slug:
+        return error_response("A registration campaign is required.", "campaign_required")
+    campaign = get_object_or_404(RegistrationCampaign, slug=campaign_slug)
+    if campaign.owning_course_id and campaign.owning_course_id != homework.course.course_id:
+        return error_response("The campaign does not belong to this course.", "campaign_mismatch")
+    counts_only = params.get("counts_only", "false")
+    if counts_only not in {"true", "false"}:
+        return error_response("counts_only must be true or false.", "invalid_counts_only")
+    consent = (
+        CourseRegistration.objects.filter(
+            campaign=campaign,
+            course_id=homework.course_id,
+            accepted_nebius_sharing=True,
+        )
+        .exclude(email_normalized="")
+        .filter(
+            Q(user_id=OuterRef("student_id"))
+            | Q(
+                user__isnull=True,
+                email_confirmed=True,
+                email_normalized=Lower(Trim(OuterRef("student__email"))),
+            )
+        )
+    )
+    submitters = (
+        homework.submission_set.annotate(consented=Exists(consent))
+        .order_by("student_id")
+        .values_list("student_id", "consented")
+        .distinct()
+    )
+    groups = {True: [], False: []}
+    for student_id, consented in submitters:
+        groups[consented].append(student_id)
+
+    payload = {}
+    for key, ids in (("consented", groups[True]), ("not_consented", groups[False])):
+        payload[key] = (
+            {"count": len(ids)}
+            if counts_only == "true"
+            else {"count": len(ids), "student_ids": ids}
+        )
+    response = JsonResponse(payload)
+    add_never_cache_headers(response)
+    return response
+
+
 @require_GET
 @token_required
 def homework_data_view(request, course_slug: str, homework_slug: str):
@@ -95,6 +144,8 @@ def homework_data_view(request, course_slug: str, homework_slug: str):
     homework = get_object_or_404(Homework, course=course, slug=homework_slug)
     if request.GET.get("view") == "summary":
         return homework_submission_summary(homework)
+    if request.GET.get("view") == "consent-split":
+        return homework_consent_split(homework, request.GET)
 
     submissions = homework_export_submissions(homework)
 

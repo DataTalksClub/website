@@ -40,7 +40,39 @@ def registration_to_dict(registration):
         "region": registration.region,
         "role": registration.role,
         "role_display": role_display,
+        "status": registration.status,
         "comment": registration.comment,
         "accepted_nebius_sharing": registration.accepted_nebius_sharing,
         "created_at": created_at,
     }
+
+
+REGISTRATION_EXPORT_FIELDS = (
+    "id",
+    "email",
+    "name",
+    "company",
+    "country",
+    "region",
+    "role",
+    "status",
+    "created_at",
+    "consent",
+)
+
+
+def registration_export_row(registration, *, partner_ready):
+    row = dict.fromkeys(REGISTRATION_EXPORT_FIELDS)
+    row.update(email=registration.email_normalized, consent=registration.accepted_nebius_sharing)
+    if not partner_ready:
+        row.update(
+            id=registration.pk,
+            name=registration.name,
+            company=registration.company_name,
+            country=registration.country,
+            region=registration.region,
+            role=registration.role,
+            status=registration.status,
+            created_at=datetime_to_iso(registration.created_at),
+        )
+    return row

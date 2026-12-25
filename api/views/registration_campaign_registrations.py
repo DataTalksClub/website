@@ -1,15 +1,79 @@
+import csv
+import io
+import json
+
 from django.db import transaction
 from django.db.models import Count, Q
 
 from api.safety import error_response
 from api.views.registration_campaign_serializers import (
+    REGISTRATION_EXPORT_FIELDS,
     campaign_to_dict,
+    registration_export_row,
     registration_to_dict,
 )
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent
+from core.security import neutralize_csv_formula
 from courses.models.cohort import Cohort, CourseRegistration
 from courses.services.self_paced import reopen_registration
+
+
+def registration_export_payload(campaign, params):
+    consented_only = params.get("consented_only", "false")
+    partner_ready = params.get("partner_ready", "false")
+    fmt = params.get("format", "json")
+    if (
+        consented_only not in {"true", "false"}
+        or partner_ready not in {"true", "false"}
+        or fmt not in {"csv", "json"}
+    ):
+        return None, error_response(
+            "Invalid registration export options.", "invalid_export_options"
+        )
+    if partner_ready == "true" and consented_only != "true":
+        return None, error_response(
+            "Partner-ready exports require consented_only=true.", "invalid_export_options"
+        )
+
+    registrations = campaign.registrations.all()
+    if params.get("view") == "export-counts":
+        groups = (
+            registrations.order_by()
+            .values("status")
+            .annotate(
+                total=Count("pk"), consented=Count("pk", filter=Q(accepted_nebius_sharing=True))
+            )
+        )
+        by_status = {status.value: 0 for status in CourseRegistration.Status}
+        consented = 0
+        for group in groups:
+            by_status[group["status"]] = group["total"]
+            consented += group["consented"]
+        return {
+            "total": sum(by_status.values()),
+            "consented": consented,
+            "by_status": dict(sorted(by_status.items())),
+        }, None
+
+    if params.get("confirmed") != "true":
+        return None, error_response("Confirm registration export first.", "export_not_confirmed")
+    if consented_only == "true":
+        registrations = registrations.filter(accepted_nebius_sharing=True)
+    rows = [
+        registration_export_row(registration, partner_ready=partner_ready == "true")
+        for registration in registrations.order_by("pk").iterator()
+    ]
+    if fmt == "csv":
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream)
+        writer.writerow(REGISTRATION_EXPORT_FIELDS)
+        for row in rows:
+            writer.writerow(neutralize_csv_formula(value) for value in row.values())
+        content = stream.getvalue()
+    else:
+        content = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
+    return {"content": content, "count": len(rows)}, None
 
 
 def registration_campaign_registrations_payload(campaign, params):

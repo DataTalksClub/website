@@ -95,7 +95,9 @@ HOMEWORK_SUBMISSIONS_EXPORT_DATA = OperationData(
     description=(
         "Requires a course-operations staff credential. Pass `?view=summary` "
         "to return homework_state and submissions containing only student_id, "
-        "submitted_at and the stored score fields."
+        "submitted_at and the stored score fields. Pass `view=consent-split&campaign=<slug>` "
+        "for distinct submitters grouped by recorded consent, with counts and student IDs. "
+        "Add `counts_only=true` to omit the IDs."
     ),
 )
 HOMEWORK_SUBMISSIONS_EXPORT_OPERATION = operation(HOMEWORK_SUBMISSIONS_EXPORT_DATA)

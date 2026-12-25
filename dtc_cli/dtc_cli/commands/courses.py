@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import subprocess
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import click
 
@@ -1021,7 +1024,98 @@ def questions_delete_cmd(cohort_slug: str, homework: str, question_id: int) -> N
 
 @courses.group("registration")
 def registration_group() -> None:
-    """Registration campaign lifecycle: show state or stop registration."""
+    """Inspect, export or stop registration campaigns."""
+
+
+def _registration_export_path(fmt: str, *, partner_ready: bool) -> Path:
+    """Choose a filename in the current repository's ignored scratch directory."""
+    try:
+        root = Path(
+            subprocess.check_output(
+                ["git", "rev-parse", "--show-toplevel"], text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        )
+        purpose = "partner-ready" if partner_ready else "internal"
+        path = root / ".tmp" / f"registrations-{purpose}-{uuid4().hex}.{fmt}"
+        ignored = subprocess.run(
+            ["git", "check-ignore", "--quiet", "--", str(path)],
+            cwd=root,
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise click.ClickException(
+            "Run the export from a Git checkout with an ignored .tmp directory."
+        ) from exc
+    if ignored.returncode != 0 or path.parent.is_symlink():
+        raise click.ClickException("The export requires a local, Git-ignored .tmp directory.")
+    return path
+
+
+@registration_group.command("export")
+@click.argument("campaign")
+@click.option(
+    "--format", "fmt", type=click.Choice(["csv", "json"]), default="csv", show_default=True
+)
+@click.option(
+    "--consented-only",
+    type=bool,
+    is_flag=False,
+    flag_value=True,
+    default=False,
+    help="Require explicit Nebius sharing consent. Accepts true or false.",
+)
+@click.option("--partner-ready", is_flag=True, help="Populate only email and consent.")
+@click.option("--counts-only", is_flag=True, help="Show campaign totals without fetching rows.")
+@click.option(
+    "--yes", is_flag=True, help="Confirm writing a private file under the ignored .tmp directory."
+)
+def registration_export_cmd(
+    campaign: str, fmt: str, consented_only: bool, partner_ready: bool, counts_only: bool, yes: bool
+) -> None:
+    """Export CAMPAIGN with fixed columns and rows ordered by registration ID.
+
+    Columns: id, email, name, company, country, region, role, status, created_at, consent.
+    Files with the full set of fields are for internal use.
+    """
+    if partner_ready and not consented_only:
+        raise click.UsageError("--partner-ready requires --consented-only=true.")
+    url = f"/api/registration-campaigns/{campaign}/registrations/"
+    if counts_only:
+        data = get_client().get(url, params={"view": "export-counts"})
+        if not {"total", "consented", "by_status"} <= data.keys():
+            raise click.ClickException("The server did not return registration export counts.")
+        emit({key: data[key] for key in ("total", "consented", "by_status")}, "json")
+        return
+    if not yes:
+        raise click.UsageError(
+            "Pass --yes to write the export, or --counts-only to inspect totals."
+        )
+    path = _registration_export_path(fmt, partner_ready=partner_ready)
+    data = get_client().get(
+        url,
+        params={
+            "view": "export",
+            "confirmed": "true",
+            "format": fmt,
+            "consented_only": str(consented_only).lower(),
+            "partner_ready": str(partner_ready).lower(),
+        },
+    )
+    if not isinstance(data.get("content"), str) or not isinstance(data.get("count"), int):
+        raise click.ClickException("The server did not return a registration export.")
+    try:
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+                stream.write(data["content"])
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        raise click.ClickException(f"Could not write registration export to {path}.") from exc
+    click.echo(f"Wrote {data['count']} registration rows to {path}")
 
 
 @registration_group.command("show")

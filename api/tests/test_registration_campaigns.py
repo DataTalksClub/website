@@ -1,4 +1,8 @@
+import csv
+import io
 import json
+
+from django.test import Client
 
 from core.models import AuditEvent
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
@@ -240,3 +244,90 @@ class RegistrationCampaignAPITestCase(RegistrationCampaignAPITestBase):
         self.assertIsNone(reg1.course_id)
         self.assertTrue(reg1.rollover)
         self.assertEqual(reg2.course_id, self.course.id)
+
+
+class RegistrationExportTests(RegistrationCampaignAPITestBase):
+    def test_registration_export_fixed_header_status_and_complete_campaign(self):
+        campaign = self.create_campaign()
+        registration = self.create_registration(campaign)
+        registration.name = "=1+1"
+        registration.role = CourseRegistration.Role.DATA_ENGINEER
+        registration.status = CourseRegistration.Status.APPROVED
+        registration.accepted_nebius_sharing = True
+        registration.save()
+        CourseRegistration.objects.bulk_create(
+            CourseRegistration(
+                campaign=campaign,
+                email=f"fixture-{i}@example.test",
+                email_normalized=f"fixture-{i}@example.test",
+            )
+            for i in range(500)
+        )
+        url = self.campaign_registrations_url()
+        params = {"view": "export", "confirmed": "true"}
+        response = self.client.get(url, params | {"format": "csv", "limit": 1})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertIn("private", response.headers["Cache-Control"])
+        rows = list(csv.reader(io.StringIO(response.json()["content"])))
+        header = "id,email,name,company,country,region,role,status,created_at,consent".split(",")
+        self.assertEqual(rows[0], header)
+        self.assertEqual(len(rows), 502)
+        self.assertEqual(
+            rows[1],
+            [
+                str(registration.pk),
+                "student@example.com",
+                "'=1+1",
+                "Acme Data",
+                "Germany",
+                "Europe",
+                "data_engineer",
+                "approved",
+                registration.created_at.isoformat(),
+                "True",
+            ],
+        )
+        data = self.client.get(url, params | {"consented_only": "true"}).json()
+        self.assertEqual(data["count"], 1)
+        [row] = json.loads(data["content"])
+        self.assertEqual(list(row), header)
+        self.assertIs(row["consent"], True)
+        self.assertEqual(row["status"], "approved")
+
+        counts = self.client.get(url, {"view": "export-counts"}).json()
+        self.assertEqual(
+            counts,
+            {
+                "total": 501,
+                "consented": 1,
+                "by_status": {"approved": 1, "pending": 500, "rejected": 0},
+            },
+        )
+        self.assertEqual(self.client.get(url, {"view": "export"}).status_code, 400)
+        self.assertIn(Client().get(url, params).status_code, (401, 403))
+        audits = AuditEvent.objects.filter(action="courses.registration_campaign.exported")
+        self.assertEqual(audits.count(), 2)
+        self.assertEqual(
+            audits.get(metadata__consented_only=True).metadata,
+            {"count": 1, "consented_only": True, "partner_ready": False},
+        )
+
+    def test_registration_export_partner_ready_requires_consent_and_only_contains_email(self):
+        campaign = self.create_campaign()
+        registration = self.create_registration(campaign)
+        registration.accepted_nebius_sharing = True
+        registration.save()
+        url = self.campaign_registrations_url()
+        params = {
+            "view": "export",
+            "confirmed": "true",
+            "partner_ready": "true",
+            "consented_only": "false",
+        }
+        self.assertEqual(self.client.get(url, params).status_code, 400)
+        params["consented_only"] = "true"
+        [row] = json.loads(self.client.get(url, params).json()["content"])
+        self.assertEqual(
+            {key: value for key, value in row.items() if value is not None},
+            {"email": "student@example.com", "consent": True},
+        )

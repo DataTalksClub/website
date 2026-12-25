@@ -176,6 +176,12 @@ REGISTRATION_CAMPAIGN_REGISTRATIONS_DATA = OperationData(
     ["Registration Campaigns"],
     "List registration campaign registrations and stats",
     REGISTRATION_CAMPAIGN_REGISTRATIONS_RESPONSES,
+    description=(
+        "Pass `view=export&confirmed=true` for the whole campaign in registration ID order. "
+        "`format=csv|json` selects the content encoding. `consented_only=true` filters "
+        "to explicit consent. `partner_ready=true` requires that filter and populates only "
+        "email and consent. `view=export-counts` returns total, consented and by_status."
+    ),
 )
 REGISTRATION_CAMPAIGN_REGISTRATIONS_OPERATION = operation(
     REGISTRATION_CAMPAIGN_REGISTRATIONS_DATA
