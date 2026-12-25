@@ -743,6 +743,9 @@ module = [
     "scripts.build_design_tokens_reference",
     "courses.certificate_jobs",
     "courses.tests.test_certificate_reconcile",
+    "courses.tests.test_certificate_critical_coverage",
+    "courses.tests.test_homework_scoring_critical_coverage",
+    "courses.tests.test_registration_critical_coverage",
 ]
 ignore_errors = false
 

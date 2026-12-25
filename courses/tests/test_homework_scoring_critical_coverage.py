@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 from community_base.coursework.deadlines import DeadlineStage, close_due_deadlines
 from django.conf import settings
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
@@ -92,6 +93,7 @@ class FreeFormAnswerTypeTests(SimpleTestCase):
 
     def test_exact_string_ignores_case_and_outer_whitespace_only(self) -> None:
         question = free_form(AnswerTypes.EXACT_STRING.value, "  New York ")
+        answer_text: str | None
         for answer_text in ("new york", "NEW YORK", "\tNew York\n"):
             with self.subTest(accepted=answer_text):
                 self.assertTrue(graded(question, answer_text))
@@ -139,6 +141,7 @@ class ChoiceAnswerTypeTests(SimpleTestCase):
 
     def test_checkboxes_need_exactly_the_keyed_set_in_any_order(self) -> None:
         question = choice(QuestionTypes.CHECKBOXES.value, "1,3,4")
+        answer_text: str | None
         for answer_text in ("4,3,1", "1,1,3,4", " 1,3,4 "):
             with self.subTest(accepted=answer_text):
                 self.assertTrue(graded(question, answer_text))
@@ -188,7 +191,9 @@ class HomeworkRescoringTests(HomeworkScoringBase):
     ANSWERS_2 = ["london", "20", "nitrogen", "1", "1", "1,3,4"]
     SCORE_2 = 0 + 0 + 100 + 0 + 10000 + 100000
 
-    def submit(self, student: User, enrollment: Enrollment, answers: list[str]) -> Submission:
+    def submit(
+        self, student: AbstractBaseUser, enrollment: Enrollment, answers: list[str]
+    ) -> Submission:
         submission = self.create_submission(student, enrollment)
         self.create_answers(submission, answers)
         return submission
@@ -197,7 +202,7 @@ class HomeworkRescoringTests(HomeworkScoringBase):
         status, message = score_homework_submissions(self.homework.id, force=force)
         self.assertEqual(status, HomeworkScoringStatus.OK, message)
 
-    def snapshot(self) -> dict[str, list[tuple[int, ...]]]:
+    def snapshot(self) -> dict[str, list[tuple[int | None, ...]]]:
         return {
             "submissions": list(
                 Submission.objects.order_by("pk").values_list(
@@ -329,7 +334,7 @@ class HomeworkRescoringTests(HomeworkScoringBase):
             homework=other, student=self.student1, enrollment=self.enrollment1
         )
         Answer.objects.create(submission=other_submission, question=other_question, answer_text="2")
-        status, message = score_homework_submissions(other.id)
+        status, message = score_homework_submissions(str(other.id))
         self.assertEqual(status, HomeworkScoringStatus.OK, message)
         self.assert_enrollment_total_score(self.enrollment1, self.SCORE_1 + 7)
 

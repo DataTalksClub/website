@@ -90,6 +90,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/certificate_jobs.py",
     "courses/tests/test_certificate_reconcile.py",
     "courses/tests/test_zoomcamp_certificate_template_migration.py",
+    # Critical-path coverage added 25 Dec 2026 (certificates, homework scoring,
+    # registration attribution).
+    "courses/tests/test_certificate_critical_coverage.py",
+    "courses/tests/test_homework_scoring_critical_coverage.py",
+    "courses/tests/test_registration_critical_coverage.py",
     # `dtc courses instructors`: a course family's instructor list (2026-12-09).
     "courses/instructor_capabilities.py",
     "courses/services/instructors_admin.py",

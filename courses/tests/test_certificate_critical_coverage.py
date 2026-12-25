@@ -128,6 +128,7 @@ class CertificateCoverageFixture(TestCase):
 
     @staticmethod
     def submit(enrollment: Enrollment, project: Project | None, passed: bool = True) -> None:
+        assert project is not None
         ProjectSubmission.objects.create(
             project=project,
             student=enrollment.student,
