@@ -4,7 +4,7 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.utils import timezone
 
-from courses.models.certificate import CertificateTemplate
+from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Course, User
 from courses.models.project import Project
 from management_auth.constants import DIGEST_ALGORITHM, DIGEST_VERSION
@@ -84,7 +84,7 @@ class CertificateTemplateAdminApiTests(TestCase):
     def test_write_then_read_reports_last_project_deadline(self):
         write = self.client.put(
             self.url("ai-dev-tools"),
-            data='{"banner_template": "dtc-zoomcamp-certificate"}',
+            data='{"banner_template": "dtc-cohort-certificate"}',
             content_type="application/json",
             headers=self.headers,
         )
@@ -113,6 +113,55 @@ class CertificateTemplateAdminApiTests(TestCase):
             )
             self.assertEqual(response.status_code, 400)
             self.assertEqual(response.json()["error"]["code"], code)
+
+    def put(self, payload, slug="ai-dev-tools-2026"):
+        return self.client.put(
+            self.url(slug), data=payload, content_type="application/json", headers=self.headers
+        )
+
+    def test_signer_is_set_per_cohort_and_survives_a_partial_update(self):
+        signer = {
+            "instructor_name": "Ivan Brigida",
+            "instructor_title": "Instructor",
+            "signature_image": "data:image/png;base64,iVBORw0KGgo=",
+        }
+        self.assertEqual(self.put(signer).status_code, 200)
+        body = self.put({"instructor_title": "Lead instructor"}).json()
+        self.assertEqual(body["cohort"]["signer"]["instructor_name"], "Ivan Brigida")
+        self.assertEqual(body["cohort"]["signer"]["instructor_title"], "Lead instructor")
+        other = Cohort.objects.create(
+            course=self.course, identifier="2027", slug="ai-dev-tools-2027", title="X", year=2027
+        )
+        # The next cohort of the course does not inherit an instructor.
+        self.assertIsNone(
+            self.client.get(self.url(other.slug), headers=self.headers).json()["cohort"]["signer"]
+        )
+
+    def test_signer_needs_a_cohort_every_field_and_a_real_image(self):
+        image = "data:image/png;base64,iVBORw0KGgo="
+        for slug, payload, code in (
+            ("ai-dev-tools", {"instructor_name": "Ivan"}, "cohort_required"),
+            ("ai-dev-tools-2026", {"instructor_name": "Ivan"}, "validation_error"),
+            (
+                "ai-dev-tools-2026",
+                {
+                    "instructor_name": "Ivan",
+                    "instructor_title": "Instructor",
+                    "signature_image": image.replace("png", "gif"),
+                },
+                "validation_error",
+            ),
+        ):
+            with self.subTest(slug=slug, payload=payload):
+                response = self.put(payload, slug)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"]["code"], code)
+        self.assertFalse(CertificateSigner.objects.exists())
+
+    def test_a_layout_with_a_drawn_in_instructor_is_refused(self):
+        for layout in ("dtc-zoomcamp-certificate", "dtc-zoomcamp-certificate-sma"):
+            response = self.put({"banner_template": layout})
+            self.assertEqual(response.json()["error"]["code"], "validation_error")
 
     def test_missing_scope_is_denied(self):
         self.assertEqual(self.client.get(self.url()).status_code, 401)

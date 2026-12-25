@@ -30,3 +30,10 @@ class ZoomcampCertificateTemplateMigrationTests(TestCase):
         custom_template.refresh_from_db()
         self.assertEqual(custom_template.banner_template, "custom-layout")
         self.assertFalse(CertificateTemplate.objects.filter(course=other_course).exists())
+
+        switch = import_module("courses.migrations.0100_cohort_certificate_template")
+        switch.use_cohort_template(apps, schema_editor)
+        created.refresh_from_db()
+        custom_template.refresh_from_db()
+        self.assertEqual(created.banner_template, "dtc-cohort-certificate")
+        self.assertEqual(custom_template.banner_template, "custom-layout")

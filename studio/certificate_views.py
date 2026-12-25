@@ -87,11 +87,12 @@ def cohort_certificate_issue(request, slug: str):
         request.session["certificate_message"] = f"Issuing failed: {error}"
     elif result["executed"]:
         request.session["certificate_message"] = (
-            f"Issued {len(result['issued'])} certificates for {slug} (date {result['date']})."
+            f"Queued {result['queued']} certificates for {slug} (date {result['date']}). "
+            "They are issued in the background and each graduate is emailed."
         )
     else:
         request.session["certificate_message"] = (
             "Nothing issued: type the cohort slug in the confirmation box to issue "
-            f"{result['graduate_count']} certificates."
+            f"{result['missing_count']} certificates."
         )
     return redirect("studio:certificates")

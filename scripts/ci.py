@@ -89,6 +89,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_deadline_reminder_automation.py",
     "courses/tests/test_deadline_automation.py",
     "courses/certificate_jobs.py",
+    "courses/services/certificate_health.py",
+    "courses/services/certificate_queue.py",
     "courses/tests/test_certificate_reconcile.py",
     "courses/tests/test_zoomcamp_certificate_template_migration.py",
     # Critical-path coverage added 25 Dec 2026 (certificates, homework scoring,

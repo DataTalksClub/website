@@ -10,6 +10,7 @@ from api.views.course_mutations import (
     course_create_data_from_request,
     course_patch_data_from_request,
     course_validation_error,
+    issued_year_change_response,
     validated_course_from_create_data,
 )
 from api.views.course_serializers import (
@@ -69,6 +70,10 @@ def patch_course_response(request, course):
         return staff_error
 
     data, err = course_patch_data_from_request(request)
+    if err:
+        return err
+
+    err = issued_year_change_response(course, data)
     if err:
         return err
 

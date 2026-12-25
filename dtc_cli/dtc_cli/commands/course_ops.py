@@ -154,6 +154,7 @@ def cohort_cmd(cohort_slug: str, as_json: bool) -> None:
 @click.argument("cohort_slug")
 @click.option("--title", default=None)
 @click.option("--identifier", default=None, help="Cohort identifier (e.g. 2027).")
+@click.option("--year", type=int, default=None, help="Year in the cohort's certificate URLs.")
 @click.option("--description", default=None)
 @click.option("--start-date", default=None, help="YYYY-MM-DD.")
 @click.option("--end-date", default=None, help="YYYY-MM-DD.")
@@ -178,6 +179,7 @@ def cohort_update_cmd(
     cohort_slug: str,
     title: str | None,
     identifier: str | None,
+    year: int | None,
     description: str | None,
     start_date: str | None,
     end_date: str | None,
@@ -196,6 +198,7 @@ def cohort_update_cmd(
     for key, value in (
         ("title", title),
         ("identifier", identifier),
+        ("year", year),
         ("description", description),
         ("start_date", start_date),
         ("end_date", end_date),

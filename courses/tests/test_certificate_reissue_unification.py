@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from courses.certificate_pages import cb_certificate_for_address, recipient_name
-from courses.models.certificate import CertificateTemplate
+from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Course, Enrollment, resolve_leaderboard_display_name
 from courses.models.learner_profile import LearnerProfile
 from courses.models.project import Project, ProjectSubmission
@@ -50,11 +50,17 @@ class DTCCertificateUnificationAndReissueTests(TestCase):
         )
         cls.template = CertificateTemplate.objects.create(
             course=cls.course,
-            banner_template="dtc-zoomcamp-certificate",
+            banner_template="dtc-cohort-certificate",
             banner_size="zoomcamp-certificate",
             url_base="https://certificate.datatalks.club",
             s3_bucket="certificate.datatalks.club",
             cloudfront_distribution_id="EDTC123456",
+        )
+        CertificateSigner.objects.create(
+            cohort=cls.cohort,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image="data:image/png;base64,iVBORw0KGgo=",
         )
         cls.project = Project.objects.create(
             course=cls.cohort,

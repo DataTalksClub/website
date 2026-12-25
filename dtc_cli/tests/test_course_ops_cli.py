@@ -149,6 +149,9 @@ def test_cohort_update_sends_only_the_named_fields() -> None:
     hidden = run(["cohort-update", "ml-zoomcamp-2026", "--hidden", "--unfinished"], fake)
     assert hidden.exit_code == 0, hidden.output
     assert fake.patch.call_args.kwargs["json_body"] == {"finished": False, "visible": False}
+    year = run(["cohort-update", "ml-zoomcamp-2026", "--year", "2027"], fake)
+    assert year.exit_code == 0, year.output
+    assert fake.patch.call_args.kwargs["json_body"] == {"year": 2027}
     empty = run(["cohort-update", "ml-zoomcamp-2026"], fake)
     assert empty.exit_code == 2
     assert "Name at least one field" in empty.output

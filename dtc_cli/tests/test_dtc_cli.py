@@ -509,6 +509,39 @@ def test_certificates_preview_and_issue_commands(tmp_path) -> None:
     assert calls[2].kwargs["json_body"] == {"confirm": "c-2026"}
 
 
+def test_certificates_signer_and_named_issue_commands(tmp_path) -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"cohort": {"signer": None}}
+    fake_client.put.return_value = {"cohort": {"signer": {"instructor_name": "Ivan"}}}
+    fake_client.post.return_value = {"executed": True}
+    image = tmp_path / "ivan.png"
+    image.write_bytes(b"\x89PNG")
+    with patch("dtc_cli.commands.certificates.get_client", return_value=fake_client):
+        show = runner.invoke(cli, ["certificates", "signer", "c-2026"])
+        write = runner.invoke(
+            cli, ["certificates", "signer", "c-2026", "--name", "Ivan", "--signature", str(image)]
+        )
+        ids = [part for pk in range(1, 5) for part in ("--enrollment-id", str(pk))]
+        issue = runner.invoke(cli, ["certificates", "issue", "c-2026", "--yes", *ids])
+    for result in (show, write, issue):
+        assert result.exit_code == 0, result.output
+    path = "/api/v1/admin/courses/c-2026/certificate-template"
+    fake_client.get.assert_called_once_with(path)
+    fake_client.put.assert_called_once_with(
+        path,
+        json_body={
+            "instructor_name": "Ivan",
+            "signature_image": "data:image/png;base64,iVBORw==",
+        },
+    )
+    # The server renders at most three certificates inside one request.
+    assert [call.kwargs["json_body"]["enrollment_ids"] for call in fake_client.post.mock_calls] == [
+        [1, 2, 3],
+        [4],
+    ]
+
+
 def test_events_upload_banner_chunks_large_png(tmp_path) -> None:
     from dtc_cli.client import EdgeBlockedError
 
@@ -1275,6 +1308,8 @@ def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> 
                 "DE Zoomcamp 2027",
                 "--start-date",
                 "2027-01-15",
+                "--year",
+                "2027",
             ],
         )
         r_hw = runner.invoke(
@@ -1355,6 +1390,7 @@ def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> 
             "slug": "de-zoomcamp-2027",
             "title": "DE Zoomcamp 2027",
             "start_date": "2027-01-15",
+            "year": 2027,
         },
     )
     fake.post.assert_any_call(

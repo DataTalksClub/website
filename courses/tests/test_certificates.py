@@ -5,7 +5,7 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 
 from core.models import AuditEvent
-from courses.models.certificate import CertificateTemplate
+from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Course, Enrollment, User
 from courses.models.project import Project, ProjectSubmission
 from courses.services import certificates as svc
@@ -39,6 +39,12 @@ class CertificateFixture(TestCase):
             min_projects_to_pass=1,
         )
         CertificateTemplate.objects.create(course=cls.course)
+        CertificateSigner.objects.create(
+            cohort=cls.cohort,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image="data:image/png;base64,iVBORw0KGgo=",
+        )
         projects = []
         for slug, due in (
             ("project1", datetime(2026, 10, 26, 23, tzinfo=UTC)),
@@ -93,7 +99,7 @@ class CertificateServiceTests(CertificateFixture):
             content = svc.preview_certificate(self.cohort, "Rick Astley")
         self.assertEqual(content, b"%PDF-1.7 fake")
         payload = post.call_args.kwargs["json"]
-        self.assertEqual(payload["template"], "dtc-zoomcamp-certificate")
+        self.assertEqual(payload["template"], "dtc-cohort-certificate")
         self.assertEqual((payload["width"], payload["height"]), (1920, 1080))
         self.assertEqual(payload["data"]["name"], "Rick Astley")
         self.assertEqual(payload["data"]["dates"], "17 November 2026")
@@ -140,12 +146,13 @@ class CertificateServiceTests(CertificateFixture):
         self.assertEqual(result["graduate_count"], 1)
 
     @RENDER
-    def test_issue_with_confirm_publishes_pdf_and_png_and_records_url(self):
+    def test_named_issue_publishes_pdf_and_png_and_records_url(self):
         s3 = MagicMock()
         with patch.object(svc.requests, "post", return_value=_response()):
             with patch.object(svc, "_s3_client", return_value=s3):
                 result = svc.issue_service(
-                    {"confirm": self.cohort.slug}, cohort_slug=self.cohort.slug
+                    {"confirm": self.cohort.slug, "enrollment_ids": [self.graduate.pk]},
+                    cohort_slug=self.cohort.slug,
                 )
         self.assertTrue(result["executed"])
         keys = sorted(call.kwargs["Key"] for call in s3.put_object.call_args_list)

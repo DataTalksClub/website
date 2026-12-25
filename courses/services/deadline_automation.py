@@ -7,7 +7,6 @@ from community_base.coursework.deadlines import DeadlineAction, DeadlineStage, d
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from courses.models.certificate import AutomatedCertificateIssue
 from courses.models.cohort import DeliveryMode
 from courses.models.homework import Homework, HomeworkState
 from courses.models.project import Project, ProjectState
@@ -19,7 +18,7 @@ from courses.package_notifications import (
 from courses.project_assignment import ProjectActionStatus, assign_peer_reviews_for_project
 from courses.project_scoring import score_project
 from courses.scoring import HomeworkScoringStatus, score_homework_submissions
-from courses.services.certificates import graduates, issue_certificates
+from courses.services.certificate_queue import queue_certificates
 from courses.services.deadline_notices import send_new_certificate_notices
 from courses.services.launch_validation import serialize_rows
 
@@ -43,7 +42,11 @@ def _live_projects(stage: DeadlineStage) -> QuerySet[Project]:
     return Project.objects.filter(course__delivery_mode=DeliveryMode.LIVE, state=state)
 
 
-def _issue_missing_certificates(project: Project) -> bool:
+def queue_settled_certificates(project: Project) -> bool:
+    """Queue the cohort's missing certificates once all its projects are settled.
+
+    The queue sends the notices itself after it has issued, so the caller has none to send.
+    """
     cohort = project.course
     if not hasattr(cohort.course, "certificate_template"):
         return False
@@ -62,12 +65,8 @@ def _issue_missing_certificates(project: Project) -> bool:
     ):
         return False
 
-    pending = [
-        graduate.enrollment_id for graduate in graduates(cohort) if not graduate.existing_url
-    ]
-    if pending:
-        issue_certificates(cohort, enrollment_ids=pending, automatic_project=project)
-    return AutomatedCertificateIssue.objects.filter(project=project).exists()
+    queue_certificates(project)
+    return True
 
 
 class DeadlineBackend:
@@ -142,7 +141,8 @@ class DeadlineBackend:
         if action == DeadlineAction.PROJECT_RESULTS:
             send_project_score_notification(project)
         elif action == DeadlineAction.ISSUE_CERTIFICATES:
-            return _issue_missing_certificates(project)
+            queue_settled_certificates(project)
+            return False
         elif action == DeadlineAction.CERTIFICATE_NOTICES:
             send_new_certificate_notices(project)
         return None

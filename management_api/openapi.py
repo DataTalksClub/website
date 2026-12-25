@@ -1423,9 +1423,14 @@ def generate_document() -> dict[str, Any]:
                         "cohort": {"type": "string"},
                         "date": {"type": "string"},
                         "graduate_count": {"type": "integer"},
+                        "missing_count": {"type": "integer"},
                         "graduates": {"type": "array", "items": {"type": "object"}},
                         "executed": {"type": "boolean"},
                         "issued": {"type": "array", "items": {"type": "object"}},
+                        "queued": {
+                            "type": "integer",
+                            "description": "Certificates left to the background queue.",
+                        },
                     },
                 },
                 "CourseCertificateTemplateRequest": {
@@ -1438,6 +1443,12 @@ def generate_document() -> dict[str, Any]:
                         "s3_bucket": {"type": "string"},
                         "cloudfront_distribution_id": {"type": "string"},
                         "date_timezone": {"type": "string"},
+                        "instructor_name": {"type": "string"},
+                        "instructor_title": {"type": "string"},
+                        "signature_image": {
+                            "type": "string",
+                            "description": "PNG or SVG data URI. Signer fields need a cohort slug.",
+                        },
                     },
                 },
                 "CourseCertificateTemplateResponse": {

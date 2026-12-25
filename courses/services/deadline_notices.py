@@ -13,6 +13,7 @@ from course_management.mail_payloads import certificate_availability_urls, norma
 from course_management.package_mail import PURPOSE_CERTIFICATE_READY, mail_idempotency_key
 from courses.models.certificate import AutomatedCertificateIssue
 from courses.models.project import Project
+from courses.services.launch_validation import serialize_rows
 
 
 def _record_notice(issue: AutomatedCertificateIssue, batch_key: str) -> EmailDelivery | None:
@@ -48,29 +49,34 @@ def send_new_certificate_notices(project: Project) -> None:
     A later run for the same project (a certificate issued after an earlier batch) uses a new
     batch generation, so Relay never replays the first batch's recipient set for it.
     """
-    base = f"deadline-certificates:{project.pk}"
-    issues = list(
-        AutomatedCertificateIssue.objects.filter(
-            project=project, enrollment__certificate_url=F("certificate_url")
-        )
-        .select_related("enrollment__student", "enrollment__course__course")
-        .order_by("enrollment_id")
-    )
-    legacy_keys = {
-        mail_idempotency_key("certificate-available", str(issue.enrollment_id)) for issue in issues
-    }
-    existing = EmailDelivery.objects.filter(idempotency_key__startswith=base)
-    recorded = {d.idempotency_key: d for d in existing}
-    recorded.update(EmailDelivery.objects.in_bulk(legacy_keys, field_name="idempotency_key"))
-    batch_of: dict[int, str] = {}
-    for key in recorded:
-        match = _KEY_RE.match(key)
-        if match and match["batch"].startswith(base):
-            batch_of[int(match["enrollment"])] = match["batch"]
-    used = len(set(batch_of.values()))
-    new_batch = base if used == 0 else f"{base}-{used + 1}"
     pending: dict[str, list[EmailDelivery]] = {}
     with transaction.atomic():
+        # Two jobs finishing together must not plan the same batch from different rows.
+        serialize_rows(Project.objects.filter(pk=project.pk))
+        base = f"deadline-certificates:{project.pk}"
+        issues = list(
+            AutomatedCertificateIssue.objects.filter(
+                project=project,
+                state=AutomatedCertificateIssue.State.ISSUED,
+                enrollment__certificate_url=F("certificate_url"),
+            )
+            .select_related("enrollment__student", "enrollment__course__course")
+            .order_by("enrollment_id")
+        )
+        legacy_keys = {
+            mail_idempotency_key("certificate-available", str(issue.enrollment_id))
+            for issue in issues
+        }
+        existing = EmailDelivery.objects.filter(idempotency_key__startswith=base)
+        recorded = {d.idempotency_key: d for d in existing}
+        recorded.update(EmailDelivery.objects.in_bulk(legacy_keys, field_name="idempotency_key"))
+        batch_of: dict[int, str] = {}
+        for key in recorded:
+            match = _KEY_RE.match(key)
+            if match and match["batch"].startswith(base):
+                batch_of[int(match["enrollment"])] = match["batch"]
+        used = len(set(batch_of.values()))
+        new_batch = base if used == 0 else f"{base}-{used + 1}"
         for issue in issues:
             if mail_idempotency_key("certificate-available", str(issue.enrollment_id)) in recorded:
                 continue

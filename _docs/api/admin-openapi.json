@@ -226,6 +226,13 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "missing_count": {
+            "type": "integer"
+          },
+          "queued": {
+            "description": "Certificates left to the background queue.",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -467,7 +474,17 @@
           "date_timezone": {
             "type": "string"
           },
+          "instructor_name": {
+            "type": "string"
+          },
+          "instructor_title": {
+            "type": "string"
+          },
           "s3_bucket": {
+            "type": "string"
+          },
+          "signature_image": {
+            "description": "PNG or SVG data URI. Signer fields need a cohort slug.",
             "type": "string"
           },
           "url_base": {
@@ -7980,7 +7997,7 @@
             ]
           }
         ],
-        "summary": "Plan or issue (render, publish, record URL) certificates for graduates",
+        "summary": "Plan or queue certificates for graduates (render, publish, record URL, email)",
         "x-audit-action": "courses.certificate.issued",
         "x-capability-key": "courses.certificate.issue",
         "x-concurrency": "none",

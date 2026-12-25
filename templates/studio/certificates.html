@@ -19,8 +19,10 @@
     </h1>
     <p class="admin-lede">
       Each course has its own certificate template. The date printed on a certificate is the
-      deadline of the cohort's last project. Preview renders a throwaway certificate and publishes
-      nothing; Generate renders, publishes and records the certificate URL for every graduate.
+      deadline of the cohort's last project unless the cohort sets its own. The instructor and
+      signature are the cohort's own, and nothing is issued without them. Preview renders a
+      throwaway certificate and publishes nothing. Generate issues a certificate to every graduate
+      who has none, in the background, and emails them.
     </p>
   </div>
 {% endblock %}
@@ -35,7 +37,10 @@
       <h2>{{ item.title }}</h2>
       <p>
         Template: {{ item.banner_template }} · Certificate date: {{ item.date|default:"no project deadline yet" }}
-        · Graduates: {{ item.graduate_count }}
+        · Graduates: {{ item.graduate_count }} · Without a certificate: {{ item.missing_count }}
+      </p>
+      <p>
+        Instructor: {{ item.signer|default:"not set, certificates cannot be issued" }}{% if item.queue.pending %} · Waiting: {{ item.queue.pending }}{% endif %}{% if item.queue.failed %} · Failed, will be retried: {{ item.queue.failed }}{% endif %}
       </p>
       <form class="admin-form" method="post" target="_blank"
             action="{% url 'studio:cohort-certificate-preview' item.cohort %}">
@@ -52,7 +57,7 @@
           {% csrf_token %}
           <p>
             <label class="field-label" for="confirm-{{ item.cohort }}">
-              Type <strong>{{ item.cohort }}</strong> to generate {{ item.graduate_count }} real certificates
+              Type <strong>{{ item.cohort }}</strong> to generate {{ item.missing_count }} real certificates
             </label>
             <input class="field-input" id="confirm-{{ item.cohort }}" name="confirm" autocomplete="off">
           </p>

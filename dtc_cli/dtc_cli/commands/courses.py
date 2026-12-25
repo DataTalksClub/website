@@ -642,6 +642,7 @@ def _load_json_items(path: Path) -> list[dict[str, Any]]:
 @click.argument("slug")
 @click.option("--title", required=True, help="Cohort title, e.g. 'Data Engineering Zoomcamp 2027'.")
 @click.option("--identifier", default=None, help="Cohort identifier (e.g. 2027).")
+@click.option("--year", type=int, default=None, help="Year in the cohort's certificate URLs.")
 @click.option("--description", default=None, help="Cohort description.")
 @click.option("--start-date", default=None, help="Start date in YYYY-MM-DD format.")
 @click.option("--end-date", default=None, help="End date in YYYY-MM-DD format.")
@@ -656,6 +657,7 @@ def cohort_create_cmd(
     slug: str,
     title: str,
     identifier: str | None,
+    year: int | None,
     description: str | None,
     start_date: str | None,
     end_date: str | None,
@@ -671,6 +673,7 @@ def cohort_create_cmd(
     body: dict[str, Any] = {"slug": slug, "title": title}
     for key, value in (
         ("identifier", identifier),
+        ("year", year),
         ("description", description),
         ("start_date", start_date),
         ("end_date", end_date),

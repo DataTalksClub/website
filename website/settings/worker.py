@@ -20,6 +20,7 @@ COMMUNITY_BASE = {
         "accounts.newsletter_consent_checked_contacts",
         "accounts.newsletter_consent_contacts",
         "accounts.newsletter_opt_out_contacts",
+        "courses.certificates-issue",
         "courses.registration_contacts",
         "coursework.deadline_action",
         "coursework.deadline_reminder",

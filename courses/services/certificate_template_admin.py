@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
-from courses.models.certificate import CertificateTemplate
+from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project
 
@@ -18,6 +20,8 @@ WRITABLE_FIELDS = (
     "cloudfront_distribution_id",
     "date_timezone",
 )
+# The cohort's own instructor; accepted only when the slug names a cohort.
+SIGNER_FIELDS = ("instructor_name", "instructor_title", "signature_image")
 
 
 class CertificateTemplateError(Exception):
@@ -37,6 +41,17 @@ def _resolve(slug: str) -> tuple[Course, Cohort | None]:
     if cohort is None:
         raise CertificateTemplateError(404, "unknown_course", "Course was not found.")
     return cohort.course, cohort
+
+
+def _serialize_signer(cohort: Cohort) -> dict[str, Any] | None:
+    signer = CertificateSigner.objects.filter(cohort=cohort).first()
+    if signer is None:
+        return None
+    return {
+        "instructor_name": signer.instructor_name,
+        "instructor_title": signer.instructor_title,
+        "signature_sha256": hashlib.sha256(signer.signature_image.encode()).hexdigest(),
+    }
 
 
 def _serialize(
@@ -61,6 +76,7 @@ def _serialize(
             "year": cohort.year,
             # Same layout the legacy pipeline used: <family>/<year>/<hash>.pdf
             "s3_prefix": f"{course.slug}/{cohort.year}",
+            "signer": _serialize_signer(cohort),
         }
         if deadlines:
             result["last_project_deadline"] = deadlines[0].isoformat()
@@ -84,20 +100,34 @@ def write_certificate_template(
     payload: dict[str, Any], *, course_slug: str, context=None
 ) -> dict[str, Any]:
     del context
-    unknown = sorted(set(payload) - set(WRITABLE_FIELDS))
+    unknown = sorted(set(payload) - set(WRITABLE_FIELDS) - set(SIGNER_FIELDS))
     if unknown:
         raise CertificateTemplateError(400, "unknown_field", f"Unknown fields: {unknown}.")
     course, cohort = _resolve(course_slug)
+    signer_values = {field: payload[field] for field in SIGNER_FIELDS if field in payload}
+    if signer_values and cohort is None:
+        raise CertificateTemplateError(
+            400, "cohort_required", "Set the instructor on a cohort, not on the course."
+        )
     template = CertificateTemplate.objects.filter(course=course).first() or CertificateTemplate(
         course=course
     )
     for field, value in payload.items():
         if not isinstance(value, str):
             raise CertificateTemplateError(400, "invalid_field", f"{field} must be a string.")
-        setattr(template, field, value.strip())
+        if field in WRITABLE_FIELDS:
+            setattr(template, field, value.strip())
     try:
-        template.full_clean()
+        with transaction.atomic():
+            template.full_clean()
+            template.save()
+            if signer_values and cohort is not None:
+                signer = CertificateSigner.objects.filter(cohort=cohort).first()
+                signer = signer or CertificateSigner(cohort=cohort)
+                for field, value in signer_values.items():
+                    setattr(signer, field, value.strip())
+                signer.full_clean()
+                signer.save()
     except ValidationError as exc:
         raise CertificateTemplateError(400, "validation_error", "; ".join(exc.messages)) from exc
-    template.save()
     return _serialize(template, course, cohort)

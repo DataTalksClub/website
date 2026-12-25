@@ -134,6 +134,8 @@ module = [
     "courses.certificate_generation_capabilities",
     "courses.models.certificate",
     "courses.services.certificate_template_admin",
+    "courses.services.certificate_health",
+    "courses.services.certificate_queue",
     "courses.services.certificates",
     "courses.certificate_pages",
     "courses.views.certificate_page",

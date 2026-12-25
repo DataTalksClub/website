@@ -24,9 +24,11 @@ _ISSUE_EMPTY = {
     "cohort": "",
     "date": "",
     "graduate_count": 0,
+    "missing_count": 0,
     "graduates": [],
     "executed": False,
     "issued": [],
+    "queued": 0,
 }
 
 CERTIFICATE_PREVIEW = Capability(
@@ -59,7 +61,7 @@ CERTIFICATE_PREVIEW = Capability(
 
 CERTIFICATE_ISSUE = Capability(
     key="courses.certificate.issue",
-    description="Plan or issue (render, publish, record URL) certificates for graduates",
+    description="Plan or queue certificates for graduates (render, publish, record URL, email)",
     service_kind=ServiceKind.COMMAND,
     service=issue_service,
     django_permission="courses.change_certificatetemplate",

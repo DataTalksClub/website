@@ -10,6 +10,7 @@ from core.capabilities import (
     ServiceKind,
 )
 from courses.services.certificate_template_admin import (
+    SIGNER_FIELDS,
     WRITABLE_FIELDS,
     read_certificate_template,
     write_certificate_template,
@@ -65,7 +66,7 @@ CERTIFICATE_TEMPLATE_WRITE = Capability(
         route="studio:course-certificate-template-write",
         method="POST",
         operation_id="courses.certificate_template.write.html",
-        writable_fields=WRITABLE_FIELDS,
+        writable_fields=WRITABLE_FIELDS + SIGNER_FIELDS,
     ),
     admin_api=AdapterMetadata(
         route="/api/v1/admin/courses/{slug}/certificate-template",
@@ -74,7 +75,7 @@ CERTIFICATE_TEMPLATE_WRITE = Capability(
         scopes=("courses.certificate_template.write",),
         request_schema="CourseCertificateTemplateRequest",
         result_schema="CourseCertificateTemplateResponse",
-        writable_fields=WRITABLE_FIELDS,
+        writable_fields=WRITABLE_FIELDS + SIGNER_FIELDS,
         rate_class="write",
         rate_cost=2,
     ),

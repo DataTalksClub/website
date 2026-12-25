@@ -29,6 +29,7 @@ def course_to_dict(course):
         "curriculum_format": course.curriculum_format,
         "social_media_hashtag": course.social_media_hashtag,
         "min_projects_to_pass": course.min_projects_to_pass,
+        "year": course.year,
         "certificate_date": (
             course.certificate_date.isoformat() if course.certificate_date else None
         ),
@@ -43,6 +44,7 @@ def course_to_dict(course):
 def course_summary_to_dict(course):
     result = course_to_dict(course)
     for field in (
+        "year",
         "social_media_hashtag",
         "min_projects_to_pass",
         "certificate_date",

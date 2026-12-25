@@ -104,21 +104,17 @@ only, no recipient addresses) before considering any replay: Relay creates the
 entire transient list atomically and may have already accepted and sent the
 batch if an upstream edge timeout cut the client connection after commit.
 
-## `coursework.deadline_action` dead with `handler_error` (issue_certificates)
+## The "Certificates" section
 
-2026-12-22 case: `issue_certificates` for project 42 (sma-zoomcamp-2026) died
-after 5 attempts. The worker had no `CERTIFICATE_AWS_ACCESS_KEY_ID` /
-`CERTIFICATE_AWS_SECRET_ACCESS_KEY`, so boto3 used the ambient
-`dtc-website-prod-media-reader` identity, which cannot write to
-`certificate.datatalks.club` (S3 AccessDenied). The code now fails fast with
-`certificate_aws_not_configured` before any render.
+Certificates that cannot be issued, a closing cohort without a signer, and an
+expiring `certificates-bot` credential (`courses.services.certificate_health`).
+A failing certificate is retried until it succeeds, so it is never a dead job.
+Errors and fixes: `certificates.md`.
 
-Fix: set both variables in the production worker's environment (a user that can
-`s3:PutObject` on the certificate bucket, plus `cloudfront:CreateInvalidation`
-if the template has a distribution) and redeploy. A dead job is not retried and
-its idempotency key (`coursework.deadline:issue_certificates:<project>`) blocks
-a plain re-dispatch, so replay is needed once credentials are in place: re-queue
-the action under a new key, or use Studio's certificate issue button for the
-cohort. This action sends no Relay batch (the `get_transient_batch` check is for
-`deadline_reminder`, and for the follow-up `certificate_notices` job); the dead
-run published nothing and set no `certificate_url`, so replaying it is safe.
+- `certificate_signer_not_configured`: `dtc certificates signer <cohort> ...`.
+- `certificate_aws_not_configured`: set `CERTIFICATE_AWS_ACCESS_KEY_ID` and
+  `CERTIFICATE_AWS_SECRET_ACCESS_KEY` on the production worker (a user with
+  `s3:PutObject` on the certificate bucket) and redeploy.
+- `renderer_error`, `renderer_unreachable`: the Banner Generator Lambda.
+
+Once the cause is fixed the rows issue themselves; nothing needs a replay.

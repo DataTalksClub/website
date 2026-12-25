@@ -60,6 +60,7 @@ COURSE_CREATE_SCHEMA = model_object_schema(
     Cohort,
     [
         "slug",
+        "year",
         "title",
         "description",
         "start_date",
@@ -87,6 +88,7 @@ COURSE_PATCH_PROPERTIES = model_properties(
         "github_repo_url",
         "social_media_hashtag",
         "min_projects_to_pass",
+        "year",
         "certificate_date",
         "certificate_course_name",
         "homework_problems_comments_field",
@@ -115,6 +117,7 @@ COURSE_DETAIL_SCHEMA = model_object_schema(
         "visible",
         "social_media_hashtag",
         "min_projects_to_pass",
+        "year",
         "certificate_date",
         "certificate_course_name",
         "homework_problems_comments_field",

@@ -79,6 +79,8 @@ class Report:
     #: Per group: the stored Relay answers (mail) or the stored error of a
     #: worker step (job), most common first.
     details: dict[Group, list[tuple[str, int]]] = field(default_factory=dict)
+    #: Certificates that cannot be issued (``courses.services.certificate_health``).
+    certificates: list[str] = field(default_factory=list)
 
     @property
     def total(self) -> int:
@@ -205,6 +207,8 @@ def build_report(now: datetime | None = None, *, digest: bool | None = None) -> 
     """
 
     now = (now or timezone.now()).replace(minute=0, second=0, microsecond=0)
+    from courses.services.certificate_health import certificate_warnings
+
     if digest is None:
         digest = now.hour == DIGEST_HOUR_UTC
     if digest:
@@ -219,9 +223,10 @@ def build_report(now: datetime | None = None, *, digest: bool | None = None) -> 
             for group, count in recent.items()
             if count >= NEW_INCIDENT_MIN and count > earlier.get(group, 0)
         }
-    if not counts:
+    certificates = certificate_warnings(since, now, digest=digest)
+    if not counts and not certificates:
         return None
-    report = Report(since=since, until=now, digest=digest, counts=counts)
+    report = Report(since=since, until=now, digest=digest, counts=counts, certificates=certificates)
     for group in counts:
         if group.kind == "mail":
             report.details[group] = _mail_details(group, since, now)
@@ -236,7 +241,10 @@ def render(report: Report) -> tuple[str, str]:
     mails = sum(count for group, count in report.counts.items() if group.kind == "mail")
     jobs = report.total - mails
     period = "24h digest" if report.digest else "new in the last hour"
-    subject = f"[datatalks.club] dead work: {mails} email deliveries, {jobs} jobs ({period})"
+    issues = f", {len(report.certificates)} certificate problems" if report.certificates else ""
+    subject = (
+        f"[datatalks.club] dead work: {mails} email deliveries, {jobs} jobs{issues} ({period})"
+    )
     stamp = "%Y-%m-%d %H:%M"
     unsent = sum(
         count
@@ -262,6 +270,9 @@ def render(report: Report) -> tuple[str, str]:
             lines.append(f"            {detail_count} x {detail}")
     if len(ordered) > MAX_LINES:
         lines.append(f"... and {len(ordered) - MAX_LINES} more groups")
+    if report.certificates:
+        lines += ["", "Certificates:"]
+        lines += [f"  {warning}" for warning in report.certificates]
     lines += [
         "",
         "Sent by the production host through SES, not through Relay.",

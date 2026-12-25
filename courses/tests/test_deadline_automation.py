@@ -11,7 +11,11 @@ from django.test import TestCase
 from accounts.models import User
 from core.models import AuditEvent
 from courses.coursework_opening_jobs import open_scheduled_coursework
-from courses.models.certificate import AutomatedCertificateIssue, CertificateTemplate
+from courses.models.certificate import (
+    AutomatedCertificateIssue,
+    CertificateSigner,
+    CertificateTemplate,
+)
 from courses.models.cohort import Cohort, Course, DeliveryMode, Enrollment
 from courses.models.homework import Homework, HomeworkState
 from courses.models.project import (
@@ -23,6 +27,7 @@ from courses.models.project import (
 )
 from courses.project_assignment import PEER_REVIEW_WINDOW
 from courses.scoring_jobs import score_homework_job
+from courses.services.certificate_queue import ISSUE_HANDLER, issue_chunk
 from courses.services.deadline_automation import DeadlineBackend
 from courses.services.deadline_availability import (
     homework_accepting_submissions,
@@ -41,7 +46,10 @@ class DeadlineAutomationTests(TestCase):
             **settings.COMMUNITY_BASE,
             "COURSEWORK_DEADLINE_START_AT": ACTIVATED.isoformat(),
             "JOBS_BACKEND": "sync",
-            "JOBS_PARALLEL_HANDLERS": ("coursework.deadline_action",),
+            "JOBS_PARALLEL_HANDLERS": (
+                "coursework.deadline_action",
+                "courses.certificates-issue",
+            ),
         }
         self.enterContext(self.settings(COMMUNITY_BASE=config))
         self.enterContext(patch("django.utils.timezone.now", return_value=NOW))
@@ -204,9 +212,15 @@ class DeadlineAutomationTests(TestCase):
     def test_certificate_notice_targets_only_automatically_issued_enrollment(self) -> None:
         template = CertificateTemplate.objects.create(
             course=self.course,
-            banner_template="dtc-zoomcamp-certificate",
+            banner_template="dtc-cohort-certificate",
             banner_size="test-template",
             s3_bucket="test-template",
+        )
+        CertificateSigner.objects.create(
+            cohort=self.cohort,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image="data:image/png;base64,iVBORw0KGgo=",
         )
         project = self.project(
             "finished",
@@ -230,10 +244,14 @@ class DeadlineAutomationTests(TestCase):
         backend = DeadlineBackend()
         with (
             patch("courses.services.certificates.render", return_value=b"synthetic pdf"),
-            patch("courses.services.certificates._s3_client") as s3,
+            patch("courses.services.certificate_queue._s3_client") as s3,
         ):
-            self.assertTrue(backend.run_action(DeadlineAction.ISSUE_CERTIFICATES, project.pk))
-            self.assertTrue(backend.run_action(DeadlineAction.ISSUE_CERTIFICATES, project.pk))
+            # The queue sends its own notices, so the action never asks for the notice job.
+            self.assertFalse(backend.run_action(DeadlineAction.ISSUE_CERTIFICATES, project.pk))
+            self.assertFalse(backend.run_action(DeadlineAction.ISSUE_CERTIFICATES, project.pk))
+            self.assertEqual(JobIntent.objects.filter(handler=ISSUE_HANDLER).count(), 1)
+            issue_chunk(project)
+            issue_chunk(project)
         self.assertEqual(s3.return_value.put_object.call_count, 2)
         issue = AutomatedCertificateIssue.objects.get(project=project)
         self.assertEqual(issue.enrollment_id, new.pk)

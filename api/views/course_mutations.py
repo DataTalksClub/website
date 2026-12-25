@@ -3,9 +3,10 @@ from django.utils.dateparse import parse_date
 
 from api.safety import error_response, validation_error_response
 from api.utils import parse_json_object
-from courses.models.cohort import Cohort
+from courses.models.cohort import Cohort, Enrollment
 
 COURSE_PATCH_FIELDS = {
+    "year",
     "identifier",
     "title",
     "description",
@@ -100,8 +101,32 @@ def course_validation_error(course):
     return None
 
 
+def issued_year_change_response(course, data):
+    """Refuse a new year once certificates exist: the year is part of their URLs."""
+    if data.get("year", course.year) == course.year:
+        return None
+    issued = Enrollment.objects.filter(course=course).exclude(certificate_url=None)
+    if not issued.exclude(certificate_url="").exists():
+        return None
+    return error_response(
+        "The year is part of this cohort's certificate URLs and certificates are already issued",
+        "year_has_certificates",
+        status=409,
+        details={"field": "year"},
+    )
+
+
 def normalize_course_data(data):
     result = data.copy()
+
+    year = result.get("year", 2026)
+    if type(year) is not int or not 2000 <= year <= 2100:
+        error = error_response(
+            "year must be a whole number between 2000 and 2100",
+            "invalid_year",
+            details={"field": "year"},
+        )
+        return None, error
 
     for field in COURSE_DATE_FIELDS:
         if field not in result:
@@ -163,8 +188,12 @@ def course_create_values(data):
         "slug": slug,
         "title": title,
     }
+    if "year" in data:
+        values["year"] = data["year"]
     if "identifier" in data:
         values["identifier"] = data["identifier"]
+    elif "year" in data:
+        values["identifier"] = str(data["year"])
     else:
         year_field = Cohort._meta.get_field("year")
         values["identifier"] = str(year_field.get_default())

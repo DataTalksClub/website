@@ -20,10 +20,15 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 
 from courses import certificate_pages
-from courses.models.certificate import AutomatedCertificateIssue, CertificateTemplate
+from courses.models.certificate import (
+    AutomatedCertificateIssue,
+    CertificateSigner,
+    CertificateTemplate,
+)
 from courses.models.cohort import Cohort, Course, Enrollment, User
 from courses.models.learner_profile import LearnerProfile
 from courses.models.project import Project, ProjectSubmission
+from courses.services import certificate_queue
 from courses.services import certificates as svc
 from courses.services.certificate_unification import (
     DTCertificateReissueBackend,
@@ -33,7 +38,23 @@ from courses.services.certificate_unification import (
 
 RENDERER_URL = "https://renderer.invalid/render"
 URL_BASE = "https://certificate.datatalks.club"
-SPEC_KEYS = {"name", "course_name", "dates", "certificate_id", "certificate_url", "qr"}
+SPEC_KEYS = {
+    "name",
+    "course_name",
+    "dates",
+    "certificate_id",
+    "certificate_url",
+    "qr",
+    "instructor_name",
+    "instructor_title",
+    "signature",
+}
+SIGNATURE = "data:image/png;base64,iVBORw0KGgo="
+SIGNER_SPEC = {
+    "instructor_name": "Ada Teacher",
+    "instructor_title": "Instructor",
+    "signature": SIGNATURE,
+}
 
 
 class Renderer:
@@ -97,6 +118,12 @@ class CertificateCoverageFixture(TestCase):
             year=year,
             min_projects_to_pass=1,
         )
+        CertificateSigner.objects.create(
+            cohort=cohort,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image=SIGNATURE,
+        )
         return cohort, cls._project(cohort, "capstone", due)
 
     @staticmethod
@@ -146,6 +173,18 @@ class CertificateCoverageFixture(TestCase):
         renderer, s3 = Renderer(), MagicMock()
         with patch.object(svc.requests, "post", side_effect=renderer):
             issued = svc.issue_certificates(cohort or self.cohort, s3_client=s3, **kwargs)
+        return issued, renderer, s3
+
+    def issue_queued(self, cloudfront: MagicMock | None = None) -> tuple[int, Renderer, MagicMock]:
+        renderer, s3 = Renderer(), MagicMock()
+        with (
+            patch.object(svc.requests, "post", side_effect=renderer),
+            patch.object(certificate_queue, "_s3_client", return_value=s3),
+            patch.object(svc, "_cloudfront_client", return_value=cloudfront or MagicMock()),
+            patch.object(certificate_queue, "_start_job"),
+        ):
+            certificate_queue.queue_certificates(self.project)
+            issued = certificate_queue.issue_chunk(self.project)
         return issued, renderer, s3
 
     def url_for(self, email: str, year: int = 2026) -> str:
@@ -201,7 +240,7 @@ class IssuanceIdempotencyTests(CertificateCoverageFixture):
 
     def test_manual_reissue_after_a_scheduled_issue_leaves_the_notice_ledger_alone(self) -> None:
         enrollment = self.graduate()
-        self.issue(automatic_project=self.project)
+        self.issue_queued()
         ledger = AutomatedCertificateIssue.objects.get()
         self.assertEqual(ledger.enrollment_id, enrollment.pk)
         self.assertEqual(ledger.project_id, self.project.pk)
@@ -223,14 +262,12 @@ class IssuanceIdempotencyTests(CertificateCoverageFixture):
         )
         self.graduate()
         cloudfront = MagicMock()
-        self.issue(automatic_project=self.project, cloudfront_client=cloudfront)
+        self.issue_queued(cloudfront)
         cloudfront.create_invalidation.assert_called_once()
         cloudfront.reset_mock()
 
-        issued, renderer, s3 = self.issue(
-            automatic_project=self.project, cloudfront_client=cloudfront
-        )
-        self.assertEqual(issued, [])
+        issued, renderer, s3 = self.issue_queued(cloudfront)
+        self.assertEqual(issued, 0)
         self.assertEqual(renderer.calls, [])
         s3.put_object.assert_not_called()
         cloudfront.create_invalidation.assert_not_called()
@@ -470,12 +507,13 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
             "certificate_id": svc.certificate_hash("ada@example.com")[:6],
             "certificate_url": url,
             "qr": svc.qr_data_uri(url),
+            **SIGNER_SPEC,
         }
         self.assertEqual(
             renderer.payloads,
             [
                 {
-                    "template": "dtc-zoomcamp-certificate",
+                    "template": "dtc-cohort-certificate",
                     "size": "zoomcamp-certificate",
                     "width": 1920,
                     "height": 1080,
@@ -570,6 +608,7 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
                 "certificate_id": "previe",
                 "certificate_url": svc.PREVIEW_URL,
                 "qr": svc.qr_data_uri(svc.PREVIEW_URL),
+                **SIGNER_SPEC,
             },
         )
 
@@ -585,10 +624,25 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
             title="Crit Cert Zoomcamp 2027",
             year=2027,
         )
+        unsigned = Cohort.objects.create(
+            course=self.course,
+            slug="crit-cert-2028",
+            identifier="2028",
+            title="Crit Cert Zoomcamp 2028",
+            year=2028,
+        )
+        self._project(unsigned, "capstone", datetime(2028, 2, 9, 12, tzinfo=UTC))
+        CertificateSigner.objects.create(
+            cohort=undated,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image=SIGNATURE,
+        )
         with patch.object(svc.requests, "post") as post:
             for cohort, code, status in (
                 (untemplated, "no_certificate_template", 404),
                 (undated, "no_project_deadline", 400),
+                (unsigned, "certificate_signer_not_configured", 409),
             ):
                 with self.subTest(code=code), self.assertRaises(svc.CertificateError) as caught:
                     svc.preview_certificate(cohort, "Rick Astley")
@@ -640,7 +694,7 @@ class PerCohortFieldTests(CertificateCoverageFixture):
         # Both cohorts render with the one course template.
         self.assertEqual(
             {payload["template"] for payload in earlier_renderer.payloads + renderer.payloads},
-            {"dtc-zoomcamp-certificate"},
+            {"dtc-cohort-certificate"},
         )
         records = CBCertificate.objects.filter(enrollment__user=learner)
         self.assertEqual(
