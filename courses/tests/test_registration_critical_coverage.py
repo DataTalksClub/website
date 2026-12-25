@@ -23,6 +23,7 @@ import os
 import tempfile
 from io import StringIO
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
@@ -421,7 +422,10 @@ class CampaignSourceAndUtmTests(RegistrationFlowBase):
         waiting = f"{intent.answers} {intent.context}"
         for value in ("utm_", "launch-2027", "hero-button", "referrer.example.com"):
             self.assertNotIn(value, waiting)
-        path = self.visitor_signup(Client(), {**self.new_visitor_payload(), **UTM})
+        delivery = EmailDelivery.objects.get(
+            template_key="onboarding-verify", recipient_email=intent.email_normalized
+        )
+        path = urlsplit(delivery.context_data["confirm_url"]).path
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(Client().post(path).status_code, 302)
         visitor_row = CourseRegistration.objects.get(email_normalized="new.person@example.com")
