@@ -70,7 +70,9 @@ def _set_theme(page: Page, dark: bool) -> None:
 
 
 def _expected_schedule(instant: datetime, tz_name: str) -> str:
-    return instant.astimezone(ZoneInfo(tz_name)).strftime("%a %-d %b %Y, %H:%M")
+    local = instant.astimezone(ZoneInfo(tz_name))
+    offset = local.strftime("%z")
+    return f"{local:%a %-d %b %Y, %H:%M} GMT{offset[:3]}:{offset[3:]}"
 
 
 def _seed_mediagen_course() -> dict[str, object]:
@@ -434,7 +436,7 @@ def test_course_deadlines_localize_across_timezones_and_states(
                     assert not overflow, (
                         f"Horizontal overflow on {label} at {vp_name} ({theme_name})"
                     )
-                    if vp_name in ("360x800", "1440x900", "1920x1080"):
+                    if vp_name in ("390x844", "1440x900", "1920x1080"):
                         berlin_page.screenshot(
                             path=SCREENSHOTS / f"{label}-{theme_name}-{vp_name}-berlin.png",
                             full_page=True,
@@ -454,3 +456,53 @@ def test_course_deadlines_localize_across_timezones_and_states(
     finally:
         berlin_ctx.close()
         kolkata_ctx.close()
+
+
+@pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/Los_Angeles"])
+def test_hard_close_is_visible_on_homework_rail_and_project(
+    browser: Browser, live_server, settings, zone: str
+) -> None:
+    _seed_mediagen_course()
+    due = Homework.objects.get(slug="hw1").due_date
+    close = due + timedelta(hours=12)
+    settings.COMMUNITY_BASE = {
+        **settings.COMMUNITY_BASE,
+        "COURSEWORK_DEADLINE_START_AT": (due - timedelta(days=30)).isoformat(),
+    }
+    Project.objects.filter(slug="capstone-1").update(submission_due_date=due)
+    base = f"{live_server.url}/courses/production-ai-agents-generative-media"
+    routes = {
+        "embedded-homework": (f"{base}/01-generative-media-workloads/homework", ".eh-meta"),
+        "module": (f"{base}/01-generative-media-workloads", '[data-testid="module-homework"]'),
+        "lesson-rail": (
+            f"{base}/01-generative-media-workloads/01-lesson",
+            '[data-testid="rail-homework"]',
+        ),
+        "classic-homework": (
+            f"{base}/2026/homework/hw1?homework_view=classic",
+            ".homework-state-notices",
+        ),
+        "project": (f"{base}/2026/project/capstone-1", ".submission-notices"),
+    }
+    screenshots = Path(".tmp/screenshots/deadline-clarity")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    label = zone.split("/")[-1]
+    expected = _expected_schedule(close, zone)
+
+    with browser.new_context(timezone_id=zone, reduced_motion="reduce") as context:
+        page = context.new_page()
+        for name, (url, selector) in routes.items():
+            for width in (390, 1440, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.goto(url, wait_until="domcontentloaded", timeout=90_000)
+                assert result is not None and result.ok
+                _dismiss_analytics(page)
+                rail = page.locator("details.course-rail-fold")
+                if name == "lesson-rail" and rail.get_attribute("open") is None:
+                    rail.locator("summary").click()
+                stamp = page.locator(selector).locator(f'time[datetime="{close.isoformat()}"]')
+                expect(stamp).to_be_visible(timeout=15_000)
+                expect(stamp).to_have_text(expected, timeout=15_000)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                stamp.scroll_into_view_if_needed()
+                page.screenshot(path=screenshots / f"{name}-{label}-{width}.png")

@@ -28,10 +28,11 @@
           <h1 id="homework-heading">{{ homework.title }}</h1>
           <p class="mono-note eh-meta">
             <span>{{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}</span>
-            {% if embedded_mode == "live" or embedded_mode == "blocked" or embedded_mode == "public" and homework.state == "OP" %}
-              <span>{{ embedded.cohort.identifier }} cohort</span>
-              {% if homework.due_date %}
-                <span class="eh-meta-due">{% if homework.state == "OP" %}{% deadline homework.due_date "Due" countdown=True inline=True done=homework.is_scored %}{% else %}{% deadline homework.due_date "Due" %}{% endif %}</span>
+            {% if embedded.cohort.delivery_mode == "live" %}
+              {% homework_submission_timing homework as timing %}
+              {% if embedded_mode != "practice" or timing.state == "upcoming" and timing.at or timing.state == "closed" and timing.at %}
+                <span>{{ embedded.cohort.identifier }} cohort</span>
+                <span class="eh-meta-due">{% include "courses/_homework_deadline.html" with inline=True %}</span>
                 {% deadline part="note" %}
               {% endif %}
             {% endif %}
@@ -55,7 +56,8 @@
             {% endfor %}
             {% if embedded_mode == "public" %}
               {% url 'login' as login_url %}
-              {% if homework.state == "OP" %}
+              {% homework_submission_timing homework as timing %}
+              {% if embedded.cohort.delivery_mode == "live" and timing.state != "closed" and timing.state != "upcoming" %}
                 {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Answers are saved only for signed-in learners." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to submit" button_variant="primary" %}
               {% else %}
                 {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to practice" button_variant="primary" %}

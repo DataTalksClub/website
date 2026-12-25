@@ -19,9 +19,9 @@ from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime, format_user_timezone
-from courses.registration_questions import campaign_asks_application
+from accounts.services.timezones import format_user_deadline, format_user_timezone
 from courses.models import SharedModule
+from courses.registration_questions import campaign_asks_application
 from courses.services.module_numbering import module_display_title, module_number
 
 
@@ -1319,14 +1319,11 @@ def family_course_sections(
     )
 
 
-_COHORT_DEADLINE_FORMAT = "%a %-d %b %Y, %H:%M"
-
-
 def _cohort_deadline_text(value: Any, viewer: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, datetime):
-        return format_user_datetime(value, viewer, fmt=_COHORT_DEADLINE_FORMAT)
+        return format_user_deadline(value, viewer)
     return schedule_date(value)
 
 

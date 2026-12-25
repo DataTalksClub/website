@@ -246,6 +246,15 @@ def format_user_timezone(value: datetime, viewer=None) -> str:
     return f"{_format_offset(int(offset.total_seconds() // 60))} {timezone_name}"
 
 
+def format_user_deadline(value: datetime, viewer=None) -> str:
+    """Render a schedule timestamp with its visible UTC offset."""
+    stamp = format_user_datetime(value, viewer, fmt=SCHEDULE_DATETIME_FORMAT)
+    if not stamp:
+        return ""
+    offset = format_user_timezone(value, viewer).split()[0]
+    return f"{stamp} {offset}"
+
+
 def format_deadline_for_user(value: datetime, user=None) -> dict:
     """Render a deadline instant using the user's saved timezone."""
     if value.tzinfo is None:
@@ -258,6 +267,12 @@ def format_deadline_for_user(value: datetime, user=None) -> dict:
     deadline_date = local.strftime("%-d %B %Y")
     deadline_time = local.strftime("%H:%M")
     deadline_iso = value.isoformat()
+    offset = local.utcoffset()
+    timezone_label = (
+        _format_offset(int(offset.total_seconds() // 60))
+        if offset is not None and timezone_name != "UTC"
+        else timezone_name
+    )
     return {
         "deadline_iso": deadline_iso,
         "deadline_weekday": deadline_weekday,
@@ -265,7 +280,7 @@ def format_deadline_for_user(value: datetime, user=None) -> dict:
         "deadline_time": deadline_time,
         "deadline_timezone": timezone_name,
         "deadline_summary": (
-            f"{deadline_weekday}, {deadline_date}, {deadline_time} {timezone_name}"
+            f"{deadline_weekday}, {deadline_date}, {deadline_time} {timezone_label}"
         ),
     }
 

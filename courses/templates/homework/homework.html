@@ -74,16 +74,21 @@
   {% endcomment %}
   <div class="homework-facts">
     <p class="submission-meta" data-testid="homework-meta">
-      {% if homework.state == "OP" %}
-        {% deadline homework.due_date "Due" stamp_class="submission-meta-due homework-deadline" countdown=True done=homework.is_scored %}
-      {% else %}
+      {% homework_submission_timing homework as timing %}
+      {% if practice_notice or timing.state == "late" %}
         {% deadline homework.due_date "Due" stamp_class="submission-meta-due homework-deadline" %}
+      {% elif timing.state == "upcoming" and submission.pk %}
+        {% deadline homework.due_date "Closed · Due" stamp_class="submission-meta-due homework-deadline" %}
+      {% else %}
+        {% include "courses/_homework_deadline.html" with stamp_class="submission-meta-due homework-deadline" %}
       {% endif %}
       {% if not registration_wall_blocked %}
-        {% if stepper.homework_state %}
-          {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
-        {% elif homework_state %}
-          {% include "homework/_fact_status.html" with learner_state=homework_state %}
+        {% if timing.state != "upcoming" or submission.pk %}
+          {% if stepper.homework_state %}
+            {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
+          {% elif homework_state %}
+            {% include "homework/_fact_status.html" with learner_state=homework_state %}
+          {% endif %}
         {% endif %}
       {% endif %}
       {% deadline part="note" note_class="submission-meta-note" %}
@@ -158,28 +163,37 @@
         {% include "core/_callout.html" with tone="attention" title="This homework was scored without a submission from you." %}
       {% endif %}
     {% elif accepting_submissions %}
+      {% homework_submission_timing homework as timing %}
+      {% if timing.state == "late" %}
+        {% deadline timing.at "Late submissions are accepted until" as late_notice %}
+      {% endif %}
       {% if not is_authenticated %}
-        {% if deadline_passed %}
+        {% if late_notice %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message=late_notice button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+        {% elif deadline_passed %}
           {% if question_answers %}
             {% include "core/_callout.html" with tone="info" title="Log in to submit — late submissions are still accepted." message="The deadline has passed, but answers are accepted until the homework is closed for scoring. You can preview the questions here." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% else %}
             {% include "core/_callout.html" with tone="info" title="Log in to submit — late submissions are still accepted." message="The deadline has passed, but answers are accepted until the homework is closed for scoring." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% endif %}
+        {% elif question_answers %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="You can preview the questions here, but only logged-in students can save submissions." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
         {% else %}
-          {% if question_answers %}
-            {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="You can preview the questions here, but only logged-in students can save submissions." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
-          {% else %}
-            {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
-          {% endif %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
         {% endif %}
+      {% elif late_notice %}
+        {% include "core/_callout.html" with tone="info" message=late_notice %}
       {% elif deadline_passed %}
         {% include "core/_callout.html" with tone="info" title="Still accepting late submissions." message="Your latest saved version will be scored when the homework closes." %}
       {% endif %}
     {% else %}
-      {% if not is_authenticated %}
-        {% include "core/_callout.html" with tone="attention" title="This homework is closed." link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
-      {% elif submission.pk %}
+      {% homework_submission_timing homework as timing %}
+      {% if submission.pk %}
         {% include "core/_callout.html" with tone="attention" title="This homework is closed." message="Your saved submission is shown below and cannot be changed." %}
+      {% elif timing.state == "upcoming" %}
+        {% include "core/_callout.html" with tone="info" title="Submissions are not open yet." %}
+      {% elif not is_authenticated %}
+        {% include "core/_callout.html" with tone="attention" title="This homework is closed." link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
       {% else %}
         {% include "core/_callout.html" with tone="attention" title="This homework is not open for submissions." %}
       {% endif %}

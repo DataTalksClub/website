@@ -6,8 +6,9 @@ from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import resolve
 
 from core.middleware import apply_private_no_store
+from core.page_cache import PAGE_TRANSITION_AT_ATTR, _response_from_entry
 from courses.models import Cohort, Course, RegistrationCampaign
-from website.cutover import ApexCutoverMiddleware, _public_success
+from website.cutover import ApexCutoverMiddleware, _enable_public_edge_cache, _public_success
 
 
 @override_settings(
@@ -89,6 +90,26 @@ class ApexCutoverTests(TestCase):
         response = HttpResponse("", headers={"Cache-Control": "public, max-age=0"})
         response.set_cookie("sessionid", "opaque")
         self.assertFalse(_public_success(request, response))
+
+    def test_edge_refill_from_origin_cache_expires_at_the_coursework_transition(self):
+        entry = {
+            "body": b"<p>Late submissions are accepted until 11:59 UTC</p>",
+            "status": 200,
+            "content_type": "text/html",
+            "transition_at": 1_000.0,
+        }
+        with patch("core.page_cache._clock", return_value=980.0):
+            response = _response_from_entry(entry, "HIT")
+        assert response is not None
+        self.assertEqual(getattr(response, PAGE_TRANSITION_AT_ATTR), 1_000.0)
+        request = RequestFactory().get("/courses", HTTP_HOST="datatalks.club", secure=True)
+        with patch("website.cutover.time.time", return_value=992.0):
+            _enable_public_edge_cache(request, response, "courses.views.course_list.course_list")
+        self.assertIn("s-maxage=8", response["Cache-Control"])
+        self.assertIn("stale-while-revalidate=0", response["Cache-Control"])
+        self.assertIn("stale-if-error=0", response["Cache-Control"])
+        with patch("core.page_cache._clock", return_value=1_000.0):
+            self.assertIsNone(_response_from_entry(entry, "HIT"))
 
     def test_only_secure_apex_public_pages_opt_in_to_shared_cache(self):
         # Quiet pages keep the edge copy up to a day in total (intakes

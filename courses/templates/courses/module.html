@@ -204,7 +204,7 @@
                   <h3>{{ module.terminal_homework.title }}</h3>
                   {% if module.terminal_homework.due_date %}
                     <p>
-                      {% if module.terminal_homework.state == "OP" %}{% deadline module.terminal_homework.due_date "Due" countdown=True inline=True done=module.terminal_homework.is_scored %}{% else %}{% deadline module.terminal_homework.due_date "Closed" %}{% endif %}
+                      {% include "courses/_homework_deadline.html" with homework=module.terminal_homework inline=True %}
                     </p>
                   {% else %}
                     <p>Complete the homework after working through the lessons.</p>

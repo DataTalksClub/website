@@ -94,9 +94,7 @@ class FormatDeadlineForUserTest(TestCase):
         self.assertEqual(result["deadline_weekday"], "Thursday")
         self.assertEqual(result["deadline_date"], "2 July 2026")
         self.assertEqual(result["deadline_time"], "18:00")
-        self.assertEqual(
-            result["deadline_summary"], "Thursday, 2 July 2026, 18:00 UTC"
-        )
+        self.assertEqual(result["deadline_summary"], "Thursday, 2 July 2026, 18:00 UTC")
         self.assertEqual(result["deadline_timezone"], "UTC")
         deadline_iso = value.isoformat()
         self.assertEqual(result["deadline_iso"], deadline_iso)
@@ -140,7 +138,7 @@ class FormatDeadlineForUserTest(TestCase):
         self.assertEqual(result["deadline_timezone"], "Europe/Berlin")
         self.assertEqual(
             result["deadline_summary"],
-            "Friday, 3 July 2026, 00:00 Europe/Berlin",
+            "Friday, 3 July 2026, 00:00 GMT+02:00",
         )
 
 

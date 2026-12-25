@@ -303,7 +303,7 @@
                 · {{ syllabus.total_minutes|minutes_label }}
               {% endif %}
               {% if rail_homework and rail_homework.due_date and not rail_self_paced %}
-                · {% if rail_homework.state == "OP" %}{% deadline rail_homework.due_date "homework due" countdown=True inline=True done=rail_homework.is_scored %}{% else %}{% deadline rail_homework.due_date "homework closed" %}{% endif %}
+                · {% include "courses/_homework_deadline.html" with homework=rail_homework inline=True %}
               {% endif %}
             </p>
             {% if user.is_authenticated and lessons %}
@@ -427,17 +427,16 @@
                         {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}practice, not graded
                       </p>
                     {% else %}
-                      {% if rail_homework_state %}
+                      {% homework_submission_timing rail_homework as timing %}
+                      {% if rail_homework_state and timing.state != "upcoming" %}
                         {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
-                      {% elif rail_homework.state == "OP" %}
+                      {% elif timing.state == "open" %}
                         <span class="status-pill status-pill-open">Open</span>
                       {% elif rail_homework.state == "SC" %}
                         <span class="status-pill status-pill-mint">Scored</span>
-                      {% else %}
-                        <span class="status-pill status-pill-wait">Closed</span>
                       {% endif %}
                       <p class="mono-note">
-                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · {% if rail_homework.state == "OP" %}{% deadline rail_homework.due_date "due" countdown=True inline=True done=rail_homework.is_scored %}{% else %}{% deadline rail_homework.due_date "closed" %}{% endif %}{% endif %}
+                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · {% include "courses/_homework_deadline.html" with homework=rail_homework inline=True %}{% endif %}
                       </p>
                     {% endif %}
                   </article>
@@ -448,11 +447,34 @@
                     {% if user.is_authenticated and row.status %}
                       <span class="status-pill {{ row.pill }}">{{ row.status }}</span>
                     {% endif %}
-                    {% if row.project.state == "PR" and row.project.peer_review_due_date %}
-                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · {% deadline row.project.peer_review_due_date "peer review due" countdown=True inline=True %}</p>
-                    {% elif row.project.submission_due_date %}
-                      <p class="mono-note">{{ rail_cohort.identifier }} cohort · {% if row.project.state == "CS" %}{% deadline row.project.submission_due_date "submit by" countdown=True inline=True %}{% elif row.project.state == "CO" %}{% deadline row.project.submission_due_date "closed" %}{% else %}{% deadline row.project.submission_due_date "submit by" %}{% endif %}</p>
-                    {% endif %}
+                    <p class="mono-note">
+                      {{ rail_cohort.identifier }} cohort ·
+                      {% if row.project.state == "PR" %}
+                        {% project_review_timing row.project as review_timing %}
+                        {% if review_timing.closed_at %}
+                          {% deadline review_timing.closed_at "Peer review closed" %}
+                        {% elif review_timing.late_until %}
+                          {% deadline review_timing.late_until "Late reviews are accepted until" %}
+                        {% else %}
+                          {% deadline row.project.peer_review_due_date "Peer review due" countdown=True inline=True %}
+                        {% endif %}
+                      {% else %}
+                        {% project_submission_timing row.project as project_timing %}
+                        {% if project_timing.submissions_open_at %}
+                          {% deadline project_timing.submissions_open_at "Opens" %}
+                        {% elif project_timing.submissions_not_open_yet %}
+                          Not open yet
+                        {% elif project_timing.late_submissions_until %}
+                          {% deadline project_timing.late_submissions_until "Late submissions are accepted until" %}
+                        {% elif project_timing.submissions_closed_at %}
+                          {% deadline project_timing.submissions_closed_at "Closed" %}
+                        {% elif row.project.state == "CS" %}
+                          {% deadline row.project.submission_due_date "Submit by" countdown=True inline=True %}
+                        {% else %}
+                          {% deadline row.project.submission_due_date "Due" %}
+                        {% endif %}
+                      {% endif %}
+                    </p>
                   </article>
                 {% endfor %}
               </div>

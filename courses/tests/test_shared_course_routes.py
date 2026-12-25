@@ -239,13 +239,16 @@ class SharedRouteTests(SharedWorldTestCase):
         self.assertIn("Tue 15 Dec 2026, 00:59", berlin_body)
         self.assertIn("GMT+01:00 Europe/Berlin", berlin_body)
 
-        # Closed homework keeps its localized timestamp but drops the live countdown.
+        # A future homework shows its opening time and drops the due countdown.
         self.homework.state = "CL"
-        self.homework.save(update_fields=["state"])
-        closed_body = self.client.get(self.module_url()).content.decode()
-        self.assertIn("homework closed", closed_body)
-        self.assertIn("Tue 15 Dec 2026, 00:59", closed_body)
-        self.assertNotIn(f'data-deadline="{instant.isoformat()}"', closed_body)
+        self.homework.starts_at = instant - timedelta(minutes=5)
+        self.homework.save(update_fields=["state", "starts_at"])
+        upcoming_body = self.client.get(self.module_url()).content.decode()
+        self.assertIn("Opens <time", upcoming_body)
+        self.assertIn("Tue 15 Dec 2026, 00:54 GMT+01:00</time>", upcoming_body)
+        self.assertNotIn('class="status-pill status-pill-wait">Closed', upcoming_body)
+        self.assertNotIn("Closed — not submitted", upcoming_body)
+        self.assertNotIn(f'data-deadline="{instant.isoformat()}"', upcoming_body)
 
     def test_shared_lesson_page_renders_and_links_siblings(self) -> None:
         SharedLesson.objects.create(

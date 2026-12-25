@@ -241,8 +241,15 @@
   {% endcomment %}
   <p class="submission-meta" data-testid="project-meta">
     {% if project.state == "PR" %}
-      {% deadline project.peer_review_due_date "Peer review due" stamp_class="submission-meta-due" countdown=True %}
-    {% elif project.state == "CS" %}
+      {% project_review_timing project as review_timing %}
+      {% if review_timing.closed_at %}
+        {% deadline review_timing.closed_at "Peer review closed" stamp_class="submission-meta-due" %}
+      {% elif review_timing.late_until %}
+        {% deadline review_timing.late_until "Late reviews are accepted until" stamp_class="submission-meta-due" %}
+      {% else %}
+        {% deadline project.peer_review_due_date "Peer review due" stamp_class="submission-meta-due" countdown=True %}
+      {% endif %}
+    {% elif accepting_submissions and not late_submissions_until %}
       {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" countdown=True %}
     {% else %}
       {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" %}
@@ -325,18 +332,26 @@
     {% if practice_notice %}
       {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
     {% elif accepting_submissions %}
+      {% if late_submissions_until %}
+        {% deadline late_submissions_until "Late submissions are accepted until" as submission_notice %}
+      {% elif deadline_passed %}
+        {% firstof "The deadline has passed, but this form still accepts late submissions." as submission_notice %}
+      {% endif %}
       {% if not is_authenticated %}
-        {% if deadline_passed %}
-          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts late submissions." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
-        {% else %}
-          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
-        {% endif %}
+        {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message=submission_notice|default:"Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+      {% elif submission_notice %}
+        {% include "core/_callout.html" with tone="info" message=submission_notice %}
       {% endif %}
     {% elif submissions_not_open_yet %}
       {% if not project_description_html %}
-        {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+        {% include "projects/_submission_opening_notice.html" %}
       {% endif %}
     {% else %}
+      {% if submissions_closed_at %}
+        {% deadline submissions_closed_at "Submissions closed on" as submissions_closed_title %}
+      {% else %}
+        {% firstof "Submissions are closed" as submissions_closed_title %}
+      {% endif %}
       {% if has_submission %}
         {% if project.state == 'PR' %}
           {% if course.course %}
@@ -375,7 +390,7 @@
     </div>
   {% elif submissions_not_open_yet and project_description_html %}
     <div class="submission-target">
-      {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+      {% include "projects/_submission_opening_notice.html" %}
     </div>
   {% endif %}
   {% endif %}

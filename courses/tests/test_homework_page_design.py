@@ -163,7 +163,10 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
                 self.homework.state = closed_state
                 self.homework.save(update_fields=["state"])
                 header = self.header_html(self.get_homework_response())
-                self.assertIn('data-local-deadline="schedule"', header)
+                if closed_state == "CL":
+                    self.assertIn("Not open yet", header)
+                else:
+                    self.assertIn('data-local-deadline="schedule"', header)
                 self.assertNotIn('class="time-left"', header)
 
 
@@ -360,8 +363,7 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
             self.get_homework_response(),
             "info",
             "Log in to submit this homework.",
-            "You can preview the questions here, but only logged-in students "
-            "can save submissions.",
+            "You can preview the questions here, but only logged-in students can save submissions.",
             "Log in to submit",
         )
 

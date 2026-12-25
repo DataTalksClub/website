@@ -745,15 +745,15 @@ class FamilyProgramScheduleTests(SimpleTestCase):
 
         # Closed/scored homework keeps its full timestamp for timezone localization
         # without an active countdown.
-        self.assertEqual(by_title["Module 1"].when.text, "Fri 11 Dec 2026, 23:59")
+        self.assertEqual(by_title["Module 1"].when.text, "Fri 11 Dec 2026, 23:59 GMT+00:00")
         self.assertEqual(by_title["Module 1"].when.timestamp_iso, closed_due.isoformat())
         self.assertEqual(by_title["Module 1"].when.deadline_iso, "")
 
         # Open homework and active project carry both timestamp_iso and deadline_iso.
-        self.assertEqual(by_title["Module 2"].when.text, "Mon 14 Dec 2026, 23:59")
+        self.assertEqual(by_title["Module 2"].when.text, "Mon 14 Dec 2026, 23:59 GMT+00:00")
         self.assertEqual(by_title["Module 2"].when.timestamp_iso, hw2_due.isoformat())
         self.assertEqual(by_title["Module 2"].when.deadline_iso, hw2_due.isoformat())
-        self.assertEqual(by_title["Capstone Project"].when.text, "Fri 15 Jan 2027, 23:59")
+        self.assertEqual(by_title["Capstone Project"].when.text, "Fri 15 Jan 2027, 23:59 GMT+00:00")
         self.assertEqual(by_title["Capstone Project"].when.timestamp_iso, project_due.isoformat())
         self.assertEqual(by_title["Capstone Project"].when.deadline_iso, project_due.isoformat())
 

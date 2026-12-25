@@ -1631,11 +1631,12 @@ def _render_module_homework_get(
 
             stamp = format_user_datetime(saved_at, request)
             submission_recorded_message = (
-                f"Last saved {stamp}. You can update your answers until the deadline."
+                f"Last saved {stamp}. You can update your answers until the form closes."
             )
         else:
             submission_recorded_message = (
-                "Your submitted answers are loaded below. You can update them until the deadline."
+                "Your submitted answers are loaded below. "
+                "You can update them until the form closes."
             )
 
     step_urls = (
@@ -1799,6 +1800,7 @@ def _module_homework_write_meta(
                         hw_title="terminal_homework__title",
                         hw_state="terminal_homework__state",
                         hw_due_date="terminal_homework__due_date",
+                        hw_starts_at="terminal_homework__starts_at",
                         hw_lip_cap="terminal_homework__learning_in_public_cap",
                         hw_url_field="terminal_homework__homework_url_field",
                         hw_lectures_field="terminal_homework__time_spent_lectures_field",
@@ -1893,6 +1895,9 @@ def _module_homework_write_meta(
                     title=p_raw["hw_title"],
                     state=p_raw["hw_state"],
                     due_date=parsed_due,
+                    starts_at=parse_datetime(p_raw["hw_starts_at"])
+                    if p_raw.get("hw_starts_at")
+                    else None,
                     learning_in_public_cap=int(p_raw["hw_lip_cap"]),
                     homework_url_field=bool(p_raw["hw_url_field"]),
                     time_spent_lectures_field=bool(p_raw["hw_lectures_field"]),
@@ -3424,6 +3429,7 @@ def _draft_homework_meta_from_json(raw_value: Any) -> _DraftHomeworkMeta | None:
         title=raw["hw_title"],
         state=raw["hw_state"],
         due_date=parsed_hw_due,
+        starts_at=parse_datetime(raw["hw_starts_at"]) if raw.get("hw_starts_at") else None,
         learning_in_public_cap=int(raw["lip_cap"]),
         homework_url_field=bool(raw["hw_url_field"]),
         time_spent_lectures_field=bool(raw["lectures_field"]),
@@ -4311,7 +4317,8 @@ def _pg_try_cold_single_statement_autosave(
         'co."requires_registration_approval" AS requires_approval, '
         'co."homework_problems_comments_field" AS problems_comments_field, '
         'hw."slug" AS hw_slug, hw."title" AS hw_title, hw."state" AS hw_state, '
-        'hw."due_date" AS hw_due_date, hw."learning_in_public_cap" AS lip_cap, '
+        'hw."due_date" AS hw_due_date, hw."starts_at" AS hw_starts_at, '
+        'hw."learning_in_public_cap" AS lip_cap, '
         'hw."homework_url_field" AS hw_url_field, '
         'hw."time_spent_lectures_field" AS lectures_field, '
         'hw."time_spent_homework_field" AS homework_field, '

@@ -115,8 +115,7 @@ class ModuleRailCollapseTests(TestCase):
         self.assertContains(
             response,
             '<time datetime="2026-07-06T14:30:00+00:00" data-local-deadline="schedule"'
-            ' title="GMT+00:00 UTC">Mon 6 Jul 2026, 14:30'
-            '<span class="sr-only"> (GMT+00:00 UTC)</span></time>',
+            ' title="GMT+00:00 UTC">Mon 6 Jul 2026, 14:30 GMT+00:00</time>',
             html=True,
         )
 

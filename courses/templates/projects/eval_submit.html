@@ -121,12 +121,13 @@
 {% endblock %}
 
 {% block hero_specs %}
+  {% project_review_timing project as timing %}
   <dl class="spec-strip submission-specs">
     <div class="spec">
-      <dt class="mono-label">deadline</dt>
+      <dt class="mono-label">{% if timing.closed_at %}Closed{% elif timing.late_until %}Late reviews accepted until{% else %}Deadline{% endif %}</dt>
       <dd>
-        <strong><time datetime="{{ project.peer_review_due_date|date:'c' }}" data-local-deadline="datetime" title="{{ project.peer_review_due_date|user_timezone:request }}">{{ project.peer_review_due_date|user_datetime:request }}</time></strong>
-        {% if project.state != "CO" %}
+        <strong>{% deadline timing.closed_at|default:timing.late_until|default:project.peer_review_due_date %}</strong>
+        {% if project.state != "CO" and not timing.closed_at and not timing.late_until %}
           <span class="time-left" data-deadline="{{ project.peer_review_due_date|date:"c" }}" data-prefix="false"></span>
         {% endif %}
       </dd>

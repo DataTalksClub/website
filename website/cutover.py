@@ -1,5 +1,7 @@
 """Host-scoped indexing and shared-cache policy for the public apex."""
 
+import time
+
 from django.conf import settings
 from django.core.exceptions import DisallowedHost
 from django.http import (
@@ -39,7 +41,12 @@ from core.middleware import (
     has_sensitive_query_key,
     response_may_stay_shareable,
 )
-from core.page_cache import COUNT_FREE_VIEWS, QUIET_RESPONSE_ATTR, STORED_AT_ATTR
+from core.page_cache import (
+    COUNT_FREE_VIEWS,
+    PAGE_TRANSITION_AT_ATTR,
+    QUIET_RESPONSE_ATTR,
+    STORED_AT_ATTR,
+)
 from core.robots import COHORT_ROBOTS_VALUE, keeps_noindex
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
@@ -236,16 +243,23 @@ def _enable_public_edge_cache(request, response, view):
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
         s_maxage = _EDGE_TTL_BY_CLASS[cache_class]
+        stale_while_revalidate = (
+            _EDGE_RETENTION_SECONDS - s_maxage
+            if view in _QUIET_EDGE_VIEWS or getattr(response, QUIET_RESPONSE_ATTR, False)
+            else _STALE_WHILE_REVALIDATE_SECONDS
+        )
+        stale_if_error = _STALE_IF_ERROR_SECONDS
+        if (transition_at := getattr(response, PAGE_TRANSITION_AT_ATTR, None)) is not None:
+            remaining = max(0, int(transition_at - time.time()))
+            s_maxage = min(s_maxage, remaining)
+            stale_while_revalidate = min(stale_while_revalidate, remaining - s_maxage)
+            stale_if_error = min(stale_if_error, remaining - s_maxage)
         patch_cache_control(
             response,
             public=True,
             s_maxage=s_maxage,
-            stale_while_revalidate=(
-                _EDGE_RETENTION_SECONDS - s_maxage
-                if view in _QUIET_EDGE_VIEWS or getattr(response, QUIET_RESPONSE_ATTR, False)
-                else _STALE_WHILE_REVALIDATE_SECONDS
-            ),
-            stale_if_error=_STALE_IF_ERROR_SECONDS,
+            stale_while_revalidate=stale_while_revalidate,
+            stale_if_error=stale_if_error,
         )
         # Standard downstream caches also need to separate authenticated
         # viewers. CloudFront does so before lookup in its viewer policy.

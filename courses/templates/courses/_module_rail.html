@@ -104,16 +104,13 @@
       <span class="rail-unit-title">{{ module.terminal_homework.title|unit_display_title }}</span>
     </a>
     {% if module_rail_homework_state or module.terminal_homework.due_date %}
+      {% homework_submission_timing module.terminal_homework as timing %}
       <p class="rail-unit-status">
-        {% if module_rail_homework_state %}
+        {% if module_rail_homework_state and timing.state != "upcoming" %}
           {% include "courses/_homework_state_pill.html" with homework_state=module_rail_homework_state score=None %}
         {% endif %}
         {% if module.terminal_homework.due_date %}
-          {% if module.terminal_homework.state == "OP" %}
-            {% deadline module.terminal_homework.due_date "due" stamp_class="rail-unit-due" countdown=True past_tone="muted" done=module.terminal_homework.is_scored %}
-          {% else %}
-            {% deadline module.terminal_homework.due_date "closed" stamp_class="rail-unit-due" %}
-          {% endif %}
+          {% include "courses/_homework_deadline.html" with homework=module.terminal_homework stamp_class="rail-unit-due" past_tone="muted" %}
         {% endif %}
       </p>
     {% endif %}

@@ -2,22 +2,21 @@ import hashlib
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from community_base.coursework.deadlines import effective_deadline
 from django.contrib.auth.models import AnonymousUser
-from django.utils import timezone
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import SCHEDULE_DATETIME_FORMAT, format_user_datetime
 from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign, User
 from courses.models.project import (
     Project,
-    ProjectState,
     ProjectSubmission,
 )
 from courses.registration_wall import registration_wall_context
 from courses.services.attempt_flow import project_guide_url
-from courses.services.deadline_availability import project_accepting_submissions
+from courses.services.deadline_availability import (
+    project_accepting_submissions,
+    project_submission_timing,
+)
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_description import project_description_html
 from courses.services.project_form_adapter import build_project_submission_form
@@ -110,7 +109,7 @@ def project_build_context(
         "is_authenticated": is_authenticated,
         "disabled": not accepting_submissions or wall_blocked,
         "accepting_submissions": accepting_submissions,
-        **project_timing_context(project, request),
+        **project_submission_timing(project, request=request),
         "project_description_html": description_html,
         "project_guide_url": guide_url,
         **project_instructions_context(
@@ -127,31 +126,6 @@ def project_build_context(
             viewer_rows_loaded=True,
             submission=user_details.submission,
         ),
-    }
-
-
-def project_timing_context(project: Project, request) -> dict[str, bool | str]:
-    """Which side of the submission deadline the project page is on.
-
-    A project still in ``CLOSED`` before its deadline has not opened yet; one
-    past its deadline (or already in review/completed) has closed.  The page
-    says which, rather than offering a login to submit into a closed form.
-    """
-
-    closing_time = effective_deadline(project.submission_due_date)
-    now = timezone.now()
-    deadline_passed = project.submission_due_date <= now
-    not_open_yet = project.state == ProjectState.CLOSED.value and not deadline_passed
-    closed_title = (
-        "Submissions closed on "
-        + format_user_datetime(closing_time, request, fmt=SCHEDULE_DATETIME_FORMAT)
-        if closing_time <= now
-        else "Submissions are closed"
-    )
-    return {
-        "deadline_passed": deadline_passed,
-        "submissions_not_open_yet": not_open_yet,
-        "submissions_closed_title": closed_title,
     }
 
 

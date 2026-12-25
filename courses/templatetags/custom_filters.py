@@ -3,15 +3,21 @@ from urllib.parse import quote, urlsplit
 
 from django import template
 from django.template.defaultfilters import stringfilter
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import escape
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
 from accounts.services.timezones import (
-    SCHEDULE_DATETIME_FORMAT,
     format_user_datetime,
+    format_user_deadline,
     format_user_timezone,
+)
+from courses.services.deadline_availability import (
+    homework_submission_timing,
+    project_review_timing,
+    project_submission_timing,
 )
 
 register = template.Library()
@@ -75,15 +81,10 @@ def user_date_short(value, user):
 
 @register.filter
 def user_deadline(value, user):
-    """Render a deadline in the schedule voice the rest of the site uses.
-
-    "Mon 8 Nov 2021, 00:59": the cohort page's compact assignment rows put it
-    on a quiet line under the title, in the viewer's timezone.
-    """
-    return format_user_datetime(value, user, fmt=SCHEDULE_DATETIME_FORMAT)
+    return format_user_deadline(value, user)
 
 
-@register.inclusion_tag("courses/_deadline.html", takes_context=True)
+@register.simple_tag(takes_context=True)
 def deadline(
     context,
     due=None,
@@ -106,19 +107,37 @@ def deadline(
     write only the timezone note and take no date.
     """
 
-    return {
-        "request": context.get("request"),
-        "due": due,
-        "label": label,
-        "stamp_class": stamp_class,
-        "countdown": countdown,
-        "done": done,
-        "inline": inline,
-        "past_tone": past_tone,
-        "note": note,
-        "note_class": note_class,
-        "part": part,
-    }
+    return render_to_string(
+        "courses/_deadline.html",
+        {
+            "request": context.get("request"),
+            "due": due,
+            "label": label,
+            "stamp_class": stamp_class,
+            "countdown": countdown,
+            "done": done,
+            "inline": inline,
+            "past_tone": past_tone,
+            "note": note,
+            "note_class": note_class,
+            "part": part,
+        },
+    )
+
+
+@register.simple_tag(takes_context=True, name="homework_submission_timing")
+def homework_timing_tag(context, homework):
+    return homework_submission_timing(homework, request=context.get("request"))
+
+
+@register.simple_tag(takes_context=True, name="project_review_timing")
+def project_review_timing_tag(context, project):
+    return project_review_timing(project, request=context.get("request"))
+
+
+@register.simple_tag(takes_context=True, name="project_submission_timing")
+def project_submission_timing_tag(context, project):
+    return project_submission_timing(project, request=context.get("request"))
 
 
 @register.filter

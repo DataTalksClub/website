@@ -174,7 +174,7 @@
     };
   }
 
-  function formatOffsetLabel(date, parts, timezoneName) {
+  function formatOffsetLabel(date, parts) {
     var localAsUtcMs = Date.UTC(
       parts.year,
       parts.month - 1,
@@ -189,7 +189,7 @@
     var absMinutes = Math.abs(offsetMinutes);
     var hours = String(Math.floor(absMinutes / 60)).padStart(2, '0');
     var mins = String(absMinutes % 60).padStart(2, '0');
-    return 'GMT' + sign + hours + ':' + mins + ' ' + timezoneName;
+    return 'GMT' + sign + hours + ':' + mins;
   }
 
   function formatDeadlineInZone(date, timezoneName, mode) {
@@ -204,9 +204,10 @@
     } else {
       text = parts.weekday + ' ' + parts.day + ' ' + monthShort + ' ' + parts.year + ', ' + parts.hour + ':' + parts.minute;
     }
+    var offset = formatOffsetLabel(date, parts);
     return {
-      text: text,
-      timezoneLabel: formatOffsetLabel(date, parts, timezoneName)
+      text: text + ' ' + offset,
+      timezoneLabel: offset + ' ' + timezoneName
     };
   }
 
@@ -289,14 +290,7 @@
     }
     var mode = el.getAttribute('data-local-deadline') || 'schedule';
     var formatted = formatDeadlineInZone(deadline, timezoneName, mode);
-    var srOnly = el.querySelector('.sr-only');
-    if (srOnly) {
-      el.textContent = formatted.text;
-      srOnly.textContent = ' (' + formatted.timezoneLabel + ')';
-      el.appendChild(srOnly);
-    } else {
-      el.textContent = formatted.text;
-    }
+    el.textContent = formatted.text;
     el.setAttribute('title', formatted.timezoneLabel);
     el.setAttribute('data-resolved-timezone', timezoneName);
     syncStepPastState(el, deadline);
@@ -372,9 +366,6 @@
     document.querySelectorAll('[data-project-status] time[datetime]').forEach(function(el) {
       if (!el.hasAttribute('data-local-deadline')) {
         el.setAttribute('data-local-deadline', 'schedule');
-        var timezoneLabel = document.createElement('span');
-        timezoneLabel.className = 'sr-only';
-        el.appendChild(timezoneLabel);
       }
     });
     var localDeadlines = document.querySelectorAll('[data-local-deadline]');

@@ -1,0 +1,11 @@
+{% load custom_filters %}
+{% if not timing %}{% homework_submission_timing homework as timing %}{% endif %}
+{% if timing.state == "upcoming" %}
+  {% if timing.at %}{% deadline timing.at "Opens" stamp_class=stamp_class %}{% else %}<span class="{{ stamp_class|default:'deadline-stamp' }}">Not open yet</span>{% endif %}
+{% elif timing.state == "late" %}
+  {% deadline timing.at "Late submissions are accepted until" stamp_class=stamp_class %}
+{% elif timing.state == "closed" %}
+  {% if timing.at %}{% deadline timing.at "Closed" stamp_class=stamp_class %}{% else %}{% deadline homework.due_date "Closed · Due" stamp_class=stamp_class %}{% endif %}
+{% else %}
+  {% deadline timing.at "Due" stamp_class=stamp_class countdown=True inline=inline past_tone=past_tone %}
+{% endif %}

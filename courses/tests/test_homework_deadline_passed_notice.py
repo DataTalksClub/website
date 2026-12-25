@@ -1,3 +1,8 @@
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from django.conf import settings
+from django.test import override_settings
 from django.utils import timezone
 
 from courses.tests.homework_submission_validation_base import (
@@ -34,6 +39,32 @@ class HomeworkDeadlinePassedNoticeTests(HomeworkSubmissionValidationBase):
         self.assertNotContains(response, RETIRED_NOTICE)
         # The hero's live countdown already says the deadline passed.
         self.assertNotContains(response, "The deadline has passed")
+
+    def test_managed_homework_shows_the_grace_cutoff_and_the_closed_time(self):
+        due = datetime(2026, 12, 21, 23, 59, tzinfo=UTC)
+        closing = due + timedelta(hours=12)
+        self.homework.due_date = due
+        self.homework.save(update_fields=["due_date"])
+        page_path = f"{self.homework_url()}?homework_view=classic"
+        with override_settings(
+            COMMUNITY_BASE={
+                **settings.COMMUNITY_BASE,
+                "COURSEWORK_DEADLINE_START_AT": "2026-12-10T00:00:00Z",
+            }
+        ):
+            with patch("django.utils.timezone.now", return_value=closing - timedelta(minutes=1)):
+                anonymous = self.client.get(page_path)
+                self.assertContains(anonymous, "Late submissions are accepted until <time")
+                self.assertContains(anonymous, ">Tue 22 Dec 2026, 11:59 GMT+00:00</time>")
+                self.client.login(**self.credentials())
+                signed_in = self.client.get(page_path)
+                self.assertContains(signed_in, "Late submissions are accepted until <time")
+
+            with patch("django.utils.timezone.now", return_value=closing):
+                response = self.client.get(page_path)
+                self.assertContains(response, "Closed <time")
+                self.assertContains(response, ">Tue 22 Dec 2026, 11:59 GMT+00:00</time>")
+                self.assertNotContains(response, "Late submissions are accepted until")
 
     def test_open_homework_before_deadline_hides_notice(self):
         self.client.login(**self.credentials())

@@ -1370,6 +1370,10 @@ PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 #: stored entry lives no longer than that.  Zero or less stores nothing.
 PAGE_TTL_CAP_ATTR = "page_cache_ttl_cap"
 
+#: Absolute UTC epoch time of the next state transition in the rendered body.
+#: Retained on hits so an edge refill cannot extend the page past that instant.
+PAGE_TRANSITION_AT_ATTR = "page_cache_transition_at"
+
 #: Per-view TTL overrides, seconds.
 VIEW_TTL_SECONDS: dict[str, int] = {}
 
@@ -2085,6 +2089,8 @@ def store_response(
     }
     if dependencies:
         entry["dependencies"] = dict(dependencies)
+    if (transition_at := getattr(response, PAGE_TRANSITION_AT_ATTR, None)) is not None:
+        entry["transition_at"] = transition_at
     if ttl is None:
         ttl = PAGE_CACHE_TTL_SECONDS
     try:
@@ -2396,6 +2402,9 @@ def cached_response(
 def _response_from_entry(entry: dict[str, Any], cache_header: str) -> HttpResponse | None:
     """Rebuild a stored anonymous page labelled ``cache_header`` (``HIT`` or ``STALE``)."""
 
+    transition_at = entry.get("transition_at")
+    if transition_at is not None and transition_at <= _clock():
+        return None
     try:
         body = _entry_body(entry)
         status = entry["status"]
@@ -2405,6 +2414,8 @@ def _response_from_entry(entry: dict[str, Any], cache_header: str) -> HttpRespon
     if not isinstance(body, (bytes, bytearray)) or status != 200:
         return None
     response = HttpResponse(content=bytes(body), status=status, content_type=content_type)
+    if transition_at is not None:
+        setattr(response, PAGE_TRANSITION_AT_ATTR, transition_at)
     cache_control = entry.get("cache_control", "")
     if cache_control:
         response["Cache-Control"] = cache_control
@@ -2668,7 +2679,7 @@ class AnonymousPageCacheMiddleware:
                 unmatched = _anonymous_unmatched_404(request)
                 if unmatched is not None:
                     return unmatched
-            return self.get_response(request)
+            return self._render_with_transition(request)
         if any(view == SITE_PROJECT_GALLERY_VIEW for _, _, _, view in candidates):
             from courses.views.site_project_gallery import gallery_lookup_extras
 
@@ -2742,6 +2753,8 @@ class AnonymousPageCacheMiddleware:
         ttl_cap = getattr(request, PAGE_TTL_CAP_ATTR, None)
         if isinstance(ttl_cap, int):
             ttl = min(ttl, ttl_cap)
+        if (transition_at := getattr(response, PAGE_TRANSITION_AT_ATTR, None)) is not None:
+            ttl = min(ttl, int(transition_at - _clock()))
         if not request.META.get("CSRF_COOKIE_USED") and not session_written and ttl > 0:
             store_response(
                 store_key,
@@ -2751,6 +2764,12 @@ class AnonymousPageCacheMiddleware:
                 ttl=ttl,
                 recent_path=_recent_path_visit(request),
             )
+        return response
+
+    def _render_with_transition(self, request: HttpRequest) -> HttpResponse:
+        response = self.get_response(request)
+        if (transition_at := getattr(request, PAGE_TRANSITION_AT_ATTR, None)) is not None:
+            setattr(response, PAGE_TRANSITION_AT_ATTR, transition_at)
         return response
 
     def _render_canonical(self, request: HttpRequest) -> HttpResponse:
@@ -2764,12 +2783,12 @@ class AnonymousPageCacheMiddleware:
 
         canonical = getattr(request, _CANONICAL_QUERY_ATTR, None)
         if canonical is None:
-            return self.get_response(request)
+            return self._render_with_transition(request)
         original = request.META.get("QUERY_STRING", "")
         request.META["QUERY_STRING"] = canonical
         request.__dict__.pop("GET", None)
         try:
-            return self.get_response(request)
+            return self._render_with_transition(request)
         finally:
             request.META["QUERY_STRING"] = original
             request.__dict__.pop("GET", None)

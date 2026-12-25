@@ -71,9 +71,12 @@
       as the date the window closed, without a countdown.
     {% endcomment %}
     {% if project.state == "PR" %}
+      {% project_review_timing project as timing %}
       <p class="project-lede review-deadline" data-testid="review-deadline">
         {% if eval_closed %}
-          {% deadline project.peer_review_due_date "Peer review closed" note=True note_class="mono-note" %}
+          {% deadline timing.closed_at|default:project.peer_review_due_date "Peer review closed" note=True note_class="mono-note" %}
+        {% elif timing.late_until %}
+          {% deadline timing.late_until "Late reviews are accepted until" note=True note_class="mono-note" %}
         {% else %}
           {% deadline project.peer_review_due_date "Peer review due" countdown=True inline=True note=True note_class="mono-note" %}
         {% endif %}
@@ -100,7 +103,7 @@
   {% endif %}
   {% if eval_not_open %}
     <p class="notice info">
-      This form will open after the Project deadline has passed and Peer Reviewers have been assigned.
+      Peer review opens after submissions close and reviewers are assigned.
     </p>
   {% elif not is_authenticated %}
     <p class="notice info">

@@ -1,13 +1,11 @@
 from dataclasses import dataclass
 
-from community_base.coursework.deadlines import effective_deadline
 from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
-from django.utils import timezone
 
 from core import db_router
 from course_management.observability import record_event
@@ -479,18 +477,6 @@ def legacy_homework_destination(
     return f"{destination}?{query}" if query else destination
 
 
-def _cap_page_cache_at_deadline(request: HttpRequest, homework: Homework) -> None:
-    """A stored anonymous copy must not outlive the deadline its notice reads."""
-
-    from core.page_cache import PAGE_TTL_CAP_ATTR
-
-    if homework.due_date is None:
-        return
-    remaining = int((effective_deadline(homework.due_date) - timezone.now()).total_seconds())
-    if remaining > 0:
-        setattr(request, PAGE_TTL_CAP_ATTR, remaining)
-
-
 def homework_view(
     request: HttpRequest,
     course_slug: str,
@@ -678,7 +664,6 @@ def _homework_view_impl(
         require_registration_approval(course, user)
 
     if not user.is_authenticated:
-        _cap_page_cache_at_deadline(request, homework)
         context = homework_detail_build_context_not_authenticated(
             course=course,
             homework=homework,

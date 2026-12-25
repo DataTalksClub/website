@@ -138,16 +138,13 @@ always open and its summary is not drawn.
               self-paced page says neither: the homework is content.
             {% endcomment %}
             {% if not rail_self_paced and current_homework.pk != rail_hw.pk %}
+              {% homework_submission_timing rail_hw as timing %}
               <p class="rail-unit-status">
-                {% if rail_homework_state %}
+                {% if rail_homework_state and timing.state != "upcoming" %}
                   {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
                 {% endif %}
                 {% if rail_hw.due_date %}
-                  {% if rail_hw.state == "OP" %}
-                    {% deadline rail_hw.due_date "due" stamp_class="rail-unit-due" countdown=True past_tone="muted" done=rail_hw.is_scored %}
-                  {% else %}
-                    {% deadline rail_hw.due_date "closed" stamp_class="rail-unit-due" %}
-                  {% endif %}
+                  {% include "courses/_homework_deadline.html" with homework=rail_hw stamp_class="rail-unit-due" past_tone="muted" %}
                 {% endif %}
               </p>
             {% endif %}
