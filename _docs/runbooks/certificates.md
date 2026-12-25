@@ -32,6 +32,10 @@ most hourly. `dtc certificates list` shows the counts per cohort.
 | Date printed | `--certificate-date YYYY-MM-DD`, else the last project's submission deadline |
 | Year in the URL | `--year YYYY`; refused once the cohort has certificates |
 
+The signature file can be 45 KB at most, because a management request is limited
+to 64 KB. Alexey's and Ivan's are in the banner-generator repository under
+`examples/certificates/signatures/`.
+
 The signer has no default and is not copied to the next cohort. Without one
 nothing renders: not an issue, a preview or a name correction. Layouts with a
 signature drawn in are refused as a course's `banner_template`. On 24 December

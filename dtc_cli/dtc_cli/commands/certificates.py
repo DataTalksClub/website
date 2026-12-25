@@ -55,7 +55,7 @@ def preview_cmd(cohort_slug: str, name: str, fmt: str, out: Path | None) -> None
     "--signature",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     default=None,
-    help="Signature image, .png or .svg.",
+    help="Signature image, .png or .svg, at most 45 KB.",
 )
 def signer_cmd(
     cohort_slug: str, name: str | None, title: str | None, signature: Path | None
