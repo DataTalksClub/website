@@ -845,7 +845,13 @@ def test_playwright_installs_go_through_the_mirror_failover_installer() -> None:
                 if PLAYWRIGHT_INSTALLER not in script:
                     continue
                 installs += 1
-                assert script.strip().count("\n") == 0, (name, job_name)
+                if name == "scheduled-heavy.yml":
+                    # A manual target_sha can predate the installer: take it
+                    # from the workflow's own commit, never the checkout.
+                    assert "git show FETCH_HEAD:ci/install_playwright_chromium.sh" in script
+                    assert 'git fetch --no-tags --depth=1 origin "$GITHUB_SHA"' in script
+                else:
+                    assert script.strip().count("\n") == 0, (name, job_name)
                 assert script.strip().endswith(" playwright"), (name, job_name)
                 assert "scripts/ci.py" not in script, (name, job_name)
                 assert "pytest" not in script, (name, job_name)

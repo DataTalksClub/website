@@ -190,7 +190,12 @@ jobs:
         # A cache hit restores the browser; the OS packages are always needed.
         env:
           PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
-        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
+        # A manual target_sha can predate the installer, so it always comes
+        # from the commit this workflow file belongs to.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show FETCH_HEAD:ci/install_playwright_chromium.sh > "$RUNNER_TEMP/install_playwright_chromium.sh"
+          bash "$RUNNER_TEMP/install_playwright_chromium.sh" --browser "$PW_BROWSER" -- uv run playwright
       - name: Verify repository contract seals & adoption pins
         run: |
           uv run python scripts/reseal_contracts.py --check
@@ -282,7 +287,12 @@ jobs:
         # A cache hit restores the browser; the OS packages are always needed.
         env:
           PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
-        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
+        # A manual target_sha can predate the installer, so it always comes
+        # from the commit this workflow file belongs to.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show FETCH_HEAD:ci/install_playwright_chromium.sh > "$RUNNER_TEMP/install_playwright_chromium.sh"
+          bash "$RUNNER_TEMP/install_playwright_chromium.sh" --browser "$PW_BROWSER" -- uv run playwright
       - name: Run Playwright shard (${{ matrix.shard }}/4)
         run: |
           mapfile -t all_files < <(find playwright_tests -maxdepth 1 -name 'test_*.py' | sort)
@@ -324,7 +334,12 @@ jobs:
         # A cache hit restores the browser; the OS packages are always needed.
         env:
           PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
-        run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
+        # A manual target_sha can predate the installer, so it always comes
+        # from the commit this workflow file belongs to.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show FETCH_HEAD:ci/install_playwright_chromium.sh > "$RUNNER_TEMP/install_playwright_chromium.sh"
+          bash "$RUNNER_TEMP/install_playwright_chromium.sh" --browser "$PW_BROWSER" -- uv run playwright
       - name: Capture and verify screenshot runtime manifest
         env:
           PREV_GREEN_SHA: ${{ needs.change-gate.outputs.prev_sha }}
