@@ -163,10 +163,10 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
                 self.homework.state = closed_state
                 self.homework.save(update_fields=["state"])
                 header = self.header_html(self.get_homework_response())
+                self.assertIn('data-local-deadline="schedule"', header)
                 if closed_state == "CL":
-                    self.assertIn("Not open yet", header)
-                else:
-                    self.assertIn('data-local-deadline="schedule"', header)
+                    self.assertIn("Closed · Due <time", header)
+                    self.assertNotIn("Not open yet", header)
                 self.assertNotIn('class="time-left"', header)
 
 
