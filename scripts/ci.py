@@ -81,6 +81,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/certificate_unification.py",
     "courses/tests/test_certificate_reissue_unification.py",
     # Scheduled coursework closeout and certificate delivery (issue 704).
+    "courses/coursework_opening_jobs.py",
     "courses/services/deadline_automation.py",
     "courses/services/deadline_availability.py",
     "courses/services/deadline_notices.py",

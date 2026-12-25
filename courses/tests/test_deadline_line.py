@@ -319,6 +319,20 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         self.assertContains(response, "The submission form opens <time")
         self.assertContains(response, ">Sat 12 Dec 2026, 20:00 GMT+00:00</time>")
 
+    def test_project_scheduled_opening_takes_priority_over_announcement_start(self):
+        self.set_state(ProjectState.CLOSED)
+        self.project.starts_at = SUBMISSION_DUE - timedelta(days=2)
+        self.project.opens_at = SUBMISSION_DUE - timedelta(days=1)
+        self.project.save(update_fields=["starts_at", "opens_at"])
+        with patch(
+            "django.utils.timezone.now",
+            return_value=SUBMISSION_DUE - timedelta(days=3),
+        ):
+            response = self.client.get(self.project_url())
+        self.assertContains(response, "The submission form opens <time")
+        self.assertContains(response, ">Sun 13 Dec 2026, 20:00 GMT+00:00</time>")
+        self.assertNotContains(response, ">Sat 12 Dec 2026, 20:00 GMT+00:00</time>")
+
     def test_completed_project_links_a_submitter_to_their_results_first(self):
         self.set_state(ProjectState.COMPLETED)
         self.submit()

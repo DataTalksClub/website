@@ -30,10 +30,12 @@
             <span>{{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}</span>
             {% if embedded.cohort.delivery_mode == "live" %}
               {% homework_submission_timing homework as timing %}
-              {% if embedded_mode != "practice" or timing.state == "upcoming" and timing.at or timing.state == "closed" and timing.at %}
+              {% if show_homework_closed or embedded_mode != "practice" or timing.state == "upcoming" and timing.at or timing.state == "closed" and timing.at %}
                 <span>{{ embedded.cohort.identifier }} cohort</span>
-                <span class="eh-meta-due">{% include "courses/_homework_deadline.html" with inline=True %}</span>
-                {% deadline part="note" %}
+                {% if not show_homework_closed %}
+                  <span class="eh-meta-due">{% include "courses/_homework_deadline.html" with inline=True %}</span>
+                  {% deadline part="note" %}
+                {% endif %}
               {% endif %}
             {% endif %}
             {% if homework_github_url %}
@@ -62,6 +64,24 @@
               {% else %}
                 {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to practice" button_variant="primary" %}
               {% endif %}
+            {% elif show_homework_closed %}
+              <div class="callout callout-info" role="status" data-testid="homework-availability">
+                {% homework_submission_timing homework as timing %}
+                {% if timing.state == "upcoming" and timing.at %}
+                  <strong>This homework is not open yet.</strong>
+                  <p>{% deadline timing.at "Opens" inline=True %}</p>
+                  <p>Practice answers are saved separately from graded submissions.</p>
+                {% else %}
+                  <strong>This homework is closed.</strong>
+                  {% if timing.state == "closed" and timing.at %}
+                    <p>{% deadline timing.at "Closed" inline=True %}</p>
+                  {% elif homework_deadline_passed %}
+                    <p>{% deadline homework.due_date "Submission deadline" inline=True %}</p>
+                  {% else %}
+                    <p>Graded submissions are currently unavailable.</p>
+                  {% endif %}
+                {% endif %}
+              </div>
             {% elif show_practice_banner %}
               <div class="callout callout-info" role="status" data-testid="practice-banner">
                 <strong>Practice mode.</strong>

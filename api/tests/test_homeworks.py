@@ -86,6 +86,21 @@ class HomeworksAPITestCase(HomeworkAPITestBase):
         self.assertIsNone(data["created"][0]["instructions_url"])
         self.assertEqual(data["created"][0]["state"], "CL")
 
+    def test_create_homework_with_scheduled_opening(self):
+        response = self.client.post(
+            f"/api/courses/{self.course.slug}/homeworks/",
+            {
+                "name": "Scheduled",
+                "due_date": "2027-01-10T00:00:00Z",
+                "opens_at": "2027-01-03T00:00:00Z",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        row = response.json()["created"][0]
+        self.assertEqual(row["state"], "CL")
+        self.assertEqual(row["opens_at"], "2027-01-03T00:00:00+00:00")
+
     def test_create_homework_with_instructions_url(self):
         payload = {
             "name": "Homework with instructions",

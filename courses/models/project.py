@@ -92,6 +92,7 @@ class Project(TimingOwner, models.Model):
     )
 
     submission_due_date = models.DateTimeField()
+    opens_at = models.DateTimeField(null=True, blank=True)
 
     learning_in_public_cap_project = models.IntegerField(default=14)
     peer_review_due_date = models.DateTimeField()

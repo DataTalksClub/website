@@ -21,6 +21,7 @@ def course_to_dict(course):
         "registration_url": course.registration_url,
         "github_repo_url": course.github_repo_url,
         "finished": course.finished,
+        "delivery_mode": course.delivery_mode,
         "visible": course.visible,
         # ``shared`` cohorts use the cohort-free module/lesson pages and,
         # once finished, the legacy workspace; ``legacy``/``modules`` keep
@@ -92,6 +93,7 @@ def course_homework_to_dict(homework):
         "title": homework.title,
         "instructions_url": homework.instructions_url,
         "due_date": due_date,
+        "opens_at": date_to_iso(homework.opens_at),
         "state": homework.state,
     }
 
@@ -105,6 +107,7 @@ def course_project_to_dict(project):
         "title": project.title,
         "instructions_url": project.instructions_url,
         "submission_due_date": submission_due_date,
+        "opens_at": date_to_iso(project.opens_at),
         "peer_review_due_date": peer_review_due_date,
         "state": project.state,
     }

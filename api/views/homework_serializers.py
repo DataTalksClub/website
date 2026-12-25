@@ -28,6 +28,7 @@ def homework_to_dict(homework):
         "description": homework.description,
         "instructions_url": homework.instructions_url,
         "due_date": due_date,
+        "opens_at": homework.opens_at.isoformat() if homework.opens_at else None,
         "state": homework.state,
         "learning_in_public_cap": homework.learning_in_public_cap,
         "homework_url_field": homework.homework_url_field,

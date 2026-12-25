@@ -140,7 +140,7 @@ from courses.services.module_homework import (
     practice_assignment,
     public_questions,
     reader_enrollments,
-    seed_tiered_cache_local,
+    select_homework_placement,
     serialize_public_question,
     split_question_sections,
     store_tiered_cache_value,
@@ -491,6 +491,14 @@ def _module_homework_bundle(
     batch_homework_default_reads([(cache_obj, cache_key)], user=user)
 
     def compute() -> ModuleHomeworkPublicBundle:
+        # Capture the POST generation before fetching rows so an opening
+        # committed during this render cannot tag old rows as current.
+        shared_write_cache = _MODULE_HOMEWORK_WRITE_META_CACHE._shared
+        write_generation = None
+        with contextlib.suppress(Exception):
+            write_generation = (
+                shared_write_cache._backend().get(shared_write_cache._generation_key()) or ""
+            )
         published_lessons_q = Q(lessons__published=True, lessons__retired_at__isnull=True)
         modules = (
             SharedModule.objects.filter(
@@ -769,13 +777,7 @@ def _module_homework_bundle(
                 practice_assignments_by_hw=prac_by_hw_meta,
                 family_runs_self_paced=family_runs_self_paced,
             ),
-        )
-        _seed_draft_homework_meta_from_placements(
-            placements,
-            full_by_hw_meta=full_by_hw_meta,
-            pub_by_hw_meta=pub_by_hw_meta,
-            prac_by_hw_meta=prac_by_hw_meta,
-            family_runs_self_paced=family_runs_self_paced,
+            generation=write_generation,
         )
 
         return ModuleHomeworkPublicBundle(
@@ -1025,23 +1027,12 @@ def _select_bundle_placement(
 ) -> CohortSharedModule | None:
     if not bundle.placements:
         return None
-    if enrollments.by_cohort:
-        live_ids = {
-            cohort_id
-            for cohort_id, enrollment in enrollments.by_cohort.items()
-            if enrollment.course.delivery_mode == DeliveryMode.LIVE
-        }
-        if live_ids:
-            for placement in bundle.placements:
-                hw = placement.terminal_homework
-                if (
-                    placement.cohort_id in live_ids
-                    and placement.cohort.delivery_mode == DeliveryMode.LIVE
-                    and hw is not None
-                    and hw.state == HomeworkState.OPEN.value
-                ):
-                    return placement
-    return bundle.placements[0]
+    live_ids = {
+        cohort_id
+        for cohort_id, enrollment in enrollments.by_cohort.items()
+        if enrollment.course.delivery_mode == DeliveryMode.LIVE
+    }
+    return select_homework_placement(bundle.placements, live_ids)
 
 
 def _reader_is_self_paced_only_from_bundle(
@@ -1093,16 +1084,15 @@ def _answer_mode_from_bundle(
     submission: Any | None,
     wall_blocked: bool,
 ) -> str:
-    if not getattr(user, "is_authenticated", False):
-        return PUBLIC
-    is_open = homework_accepting_submissions(homework)
-    if not is_open:
-        return SUBMITTED if submission is not None else PRACTICE
-    if cohort.delivery_mode != DeliveryMode.LIVE:
-        return PRACTICE
-    if _reader_is_self_paced_only_from_bundle(user, cohort, bundle, enrollments):
-        return PRACTICE
-    return BLOCKED if wall_blocked else LIVE
+    accepting = homework_accepting_submissions(homework)
+    return answer_mode(
+        cohort,
+        accepting=accepting,
+        submitted=submission is not None,
+        self_paced_only=accepting
+        and _reader_is_self_paced_only_from_bundle(user, cohort, bundle, enrollments),
+        wall_blocked=wall_blocked,
+    )
 
 
 def _embedded_homework_from_bundle(
@@ -1287,13 +1277,20 @@ def _embedded_homework(
         submission = learner_submissions(user).get(homework.pk)
     else:
         submission = Submission.objects.filter(homework=homework, student=user).first()
+    from courses.services.self_paced import practice_notice
+
+    accepting = homework_accepting_submissions(homework)
     mode = answer_mode(
-        user,
-        placement.cohort,
-        homework,
-        enrollments,
-        submission=submission,
-        wall_blocked=registration_wall_blocks_user(placement.cohort, user),
+        cohort,
+        accepting=accepting,
+        submitted=submission is not None,
+        self_paced_only=(
+            accepting
+            and cohort.delivery_mode == DeliveryMode.LIVE
+            and cohort.pk not in enrollments.by_cohort
+            and bool(practice_notice(user, cohort))
+        ),
+        wall_blocked=registration_wall_blocks_user(cohort, user),
     )
     found = EmbeddedHomework(
         course=course,
@@ -1644,6 +1641,7 @@ def _render_module_homework_get(
         if active_step.kind == "review"
         else None
     )
+    running_practice = found.mode == PRACTICE and cohort_runs_today(found.cohort)
     return render(
         request,
         "courses/module_homework.html",
@@ -1671,7 +1669,10 @@ def _render_module_homework_get(
             "review_rows": _review_rows(found, step_urls) if active_step.kind == "review" else [],
             "rail_homework_state": None,
             "rail_self_paced": self_paced,
-            "show_practice_banner": found.mode == PRACTICE and not cohort_runs_today(found.cohort),
+            "show_practice_banner": found.mode == PRACTICE and not running_practice,
+            "show_homework_closed": running_practice
+            and not homework_accepting_submissions(homework),
+            "homework_deadline_passed": homework.due_date <= timezone.now(),
             "homework": homework,
             "homework_github_url": item.github_url,
             "submission_recorded_message": submission_recorded_message,
@@ -1731,25 +1732,21 @@ def _seed_module_homework_write_meta(
     course_slug: str,
     module_slug: str,
     value: _ModuleHomeworkWriteMeta,
+    *,
+    generation: str | None,
 ) -> None:
     """Warm the lightweight POST write-meta cache when GET builds the module bundle."""
 
-    from time import monotonic as _monotonic
     from time import time as _wall_clock
 
+    if generation is None:
+        return
     cache_key = (course_slug, module_slug, _savepoint_scope())
-    with _MODULE_HOMEWORK_WRITE_META_CACHE._lock:
-        _MODULE_HOMEWORK_WRITE_META_CACHE._entries[cache_key] = (
-            _monotonic() + _MODULE_HOMEWORK_WRITE_META_CACHE.ttl_seconds,
-            value,
-        )
     with contextlib.suppress(Exception):
         shared = _MODULE_HOMEWORK_WRITE_META_CACHE._shared
-        backend = shared._backend()
-        gen = backend.get(shared._generation_key()) or ""
-        backend.set(
+        shared._backend().set(
             shared._entry_key(cache_key),
-            (gen, repr(cache_key), (_wall_clock(), value)),
+            (generation, repr(cache_key), (_wall_clock(), value)),
             shared.ttl_seconds,
         )
 
@@ -2005,7 +2002,9 @@ def _module_homework_write_meta(
             family_runs_self_paced=family_runs_self_paced,
         )
 
-    return tiered_get_or_compute_deferred(_MODULE_HOMEWORK_WRITE_META_CACHE, cache_key, compute)
+    return tiered_get_or_compute_deferred(
+        _MODULE_HOMEWORK_WRITE_META_CACHE, cache_key, compute, require_current_generation=True
+    )
 
 
 def _pg_upsert_module_draft(
@@ -2289,20 +2288,7 @@ def _load_module_post_user_state(
     }
     has_self_paced_enr = any(e.get("delivery_mode") == DeliveryMode.SELF_PACED for e in enr_rows)
 
-    chosen = placements[0]
-    if live_enrolled_cohorts:
-        for p in placements:
-            hw_candidate = p.terminal_homework
-            if (
-                p.cohort_id in live_enrolled_cohorts
-                and p.cohort.delivery_mode == DeliveryMode.LIVE
-                and hw_candidate is not None
-                and hw_candidate.state == HomeworkState.OPEN.value
-            ):
-                chosen = p
-                break
-
-    chosen_copy = copy.copy(chosen)
+    chosen_copy = copy.copy(select_homework_placement(placements, live_enrolled_cohorts))
     homework = chosen_copy.terminal_homework
     assert homework is not None
     cohort = chosen_copy.cohort
@@ -2324,16 +2310,15 @@ def _load_module_post_user_state(
     wall_clear = not needs_approval or wall_approved
 
     accepting = homework_accepting_submissions(homework)
-    if not accepting:
-        mode = SUBMITTED if sub_dict is not None else PRACTICE
-    elif cohort.delivery_mode != DeliveryMode.LIVE:
-        mode = PRACTICE
-    elif not user.is_staff and enr_dict is None and has_self_paced_enr and not has_cohort_reg:
-        mode = PRACTICE
-    elif not wall_clear:
-        mode = BLOCKED
-    else:
-        mode = LIVE
+    mode = answer_mode(
+        cohort,
+        accepting=accepting,
+        submitted=sub_dict is not None,
+        self_paced_only=(
+            not user.is_staff and enr_dict is None and has_self_paced_enr and not has_cohort_reg
+        ),
+        wall_blocked=not wall_clear,
+    )
 
     enrollment = Enrollment(
         id=int(enr_dict["id"]) if enr_dict is not None else None,
@@ -2706,21 +2691,29 @@ def _write_answer_mode(
 ) -> str:
     if not user.is_authenticated:
         return PUBLIC
-    if not homework_accepting_submissions(homework):
-        return (
-            SUBMITTED
-            if Submission.objects.filter(homework=homework, student=user).exists()
-            else PRACTICE
-        )
     cohort = placement.cohort
-    if cohort.delivery_mode != DeliveryMode.LIVE:
-        return PRACTICE
-    if not user.is_staff and cohort.pk not in enrollments.by_cohort and enrollments.self_paced:
+    accepting = homework_accepting_submissions(homework)
+    self_paced_only = False
+    if (
+        accepting
+        and cohort.delivery_mode == DeliveryMode.LIVE
+        and not user.is_staff
+        and cohort.pk not in enrollments.by_cohort
+        and enrollments.self_paced
+    ):
         from courses.services.viewer_state import viewer_registrations
 
-        if not any(row.course_id == cohort.pk for row in viewer_registrations(user)):
-            return PRACTICE
-    return BLOCKED if registration_wall_blocks_user(cohort, user) else LIVE
+        self_paced_only = not any(row.course_id == cohort.pk for row in viewer_registrations(user))
+    return answer_mode(
+        cohort,
+        accepting=accepting,
+        submitted=not accepting
+        and Submission.objects.filter(homework=homework, student=user).exists(),
+        self_paced_only=self_paced_only,
+        wall_blocked=accepting
+        and not self_paced_only
+        and registration_wall_blocks_user(cohort, user),
+    )
 
 
 def _seed_live_draft(
@@ -2767,17 +2760,7 @@ def _module_homework_for_write(
             for cohort_id, enrollment in enrollments.by_cohort.items()
             if enrollment.course.delivery_mode == DeliveryMode.LIVE
         }
-        placement = next(
-            (
-                p
-                for p in write_meta.placements
-                if p.cohort_id in live_ids
-                and p.cohort.delivery_mode == DeliveryMode.LIVE
-                and p.terminal_homework is not None
-                and p.terminal_homework.state == HomeworkState.OPEN.value
-            ),
-            write_meta.placements[0],
-        )
+        placement = select_homework_placement(write_meta.placements, live_ids)
     else:
         placement = module_homework_write_placement(module, enrollments)
     if placement is None:
@@ -3283,33 +3266,6 @@ def _assemble_draft_homework_meta(
     )
 
 
-def _seed_draft_homework_meta_from_placements(
-    placements: tuple[CohortSharedModule, ...],
-    *,
-    full_by_hw_meta: dict[int, tuple[Question, ...]],
-    pub_by_hw_meta: dict[int, tuple[PublicQuestion, ...]],
-    prac_by_hw_meta: dict[int, Assignment],
-    family_runs_self_paced: bool,
-) -> None:
-    """Warm ``_DRAFT_HOMEWORK_CACHE`` L1 in-memory during module GET bundle build (0 Redis ops)."""
-
-    scope = _savepoint_scope()
-    seen_hw: set[int] = set()
-    for placement in sorted(placements, key=lambda p: (p.position, p.pk or 0)):
-        hw = placement.terminal_homework
-        if hw is None or hw.pk in seen_hw:
-            continue
-        seen_hw.add(hw.pk)
-        meta = _assemble_draft_homework_meta(
-            placement,
-            list(full_by_hw_meta.get(hw.pk, ())),
-            public=list(pub_by_hw_meta.get(hw.pk, ())),
-            prac_assign=prac_by_hw_meta.get(hw.pk),
-            family_runs_self_paced=family_runs_self_paced,
-        )
-        seed_tiered_cache_local(_DRAFT_HOMEWORK_CACHE, (hw.pk, scope), meta)
-
-
 def _compute_draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta:
     self_paced_qs = Cohort.objects.filter(
         course_id=OuterRef("shared_module__curriculum__course_id"),
@@ -3350,6 +3306,7 @@ def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
             _DRAFT_HOMEWORK_CACHE,
             cache_key,
             lambda: _compute_draft_homework_meta(homework_id),
+            require_current_generation=True,
         )
     except _DraftHomeworkNotFound:
         return None
@@ -3652,25 +3609,22 @@ def _load_draft_autosave_user_state(
             family_slug=course.slug,
         )
 
-    if not accepting:
-        mode = SUBMITTED if row.get("_has_submission") else PRACTICE
-    elif cohort.delivery_mode != DeliveryMode.LIVE:
-        mode = PRACTICE
-    elif (
-        not user.is_staff
-        and enrollment is None
-        and row.get("_has_self_paced")
-        and not row.get("_has_cohort_reg")
-    ):
-        mode = PRACTICE
-    elif (
-        cohort.requires_registration_approval
-        and not user.is_staff
-        and (not email or not row.get("_wall_approved"))
-    ):
-        mode = BLOCKED
-    else:
-        mode = LIVE
+    mode = answer_mode(
+        cohort,
+        accepting=accepting,
+        submitted=bool(row.get("_has_submission")),
+        self_paced_only=(
+            not user.is_staff
+            and enrollment is None
+            and bool(row.get("_has_self_paced"))
+            and not row.get("_has_cohort_reg")
+        ),
+        wall_blocked=bool(
+            cohort.requires_registration_approval
+            and not user.is_staff
+            and (not email or not row.get("_wall_approved"))
+        ),
+    )
 
     is_live_embedded = mode == LIVE and embedded_homework_enabled(course)
     selected_key = live_key if is_live_embedded else practice_key
@@ -4466,7 +4420,9 @@ def _save_embedded_answer_impl(
         parsed_revision = None
 
     cache_key = (homework_id, _savepoint_scope())
-    hit, cached_meta, generation, entry_key = peek_tiered_cache(_DRAFT_HOMEWORK_CACHE, cache_key)
+    hit, cached_meta, generation, entry_key = peek_tiered_cache(
+        _DRAFT_HOMEWORK_CACHE, cache_key, require_current_generation=True
+    )
     meta: _DraftHomeworkMeta | None = cached_meta
     tried_fast_pg = False
     if not hit:

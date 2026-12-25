@@ -17,6 +17,7 @@ def project_deadline_fields(project):
     peer_review_due_date = project.peer_review_due_date.isoformat()
     return {
         "submission_due_date": submission_due_date,
+        "opens_at": project.opens_at.isoformat() if project.opens_at else None,
         "peer_review_due_date": peer_review_due_date,
     }
 

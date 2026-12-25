@@ -149,6 +149,7 @@ module = [
     "courses.services.deadline_reminders",
     "courses.tests.test_deadline_reminder_automation",
     "courses.tests.test_deadline_automation",
+    "courses.coursework_opening_jobs",
     "courses.tests.test_zoomcamp_certificate_template_migration",
     "courses.catalog_capabilities",
     "courses.services.project_gallery_links",

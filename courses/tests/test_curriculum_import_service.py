@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -60,12 +60,17 @@ THIRD_COMMIT = "c" * 40
 SOURCE_UUID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 
 
-def fixture_source(*, commit_sha: str = FIRST_COMMIT) -> CourseRepositorySource:
+def fixture_source(
+    *, commit_sha: str = FIRST_COMMIT, homework_opening: bytes | None = None
+) -> CourseRepositorySource:
     snapshot = {
         path.relative_to(FIXTURE_ROOT).as_posix(): path.read_bytes()
         for path in FIXTURE_ROOT.rglob("*")
         if path.is_file()
     }
+    if homework_opening is not None:
+        manifest = "cohorts/2026/01-agentic-rag/homework.yaml"
+        snapshot[manifest] = snapshot[manifest].replace(b"initial_state: open", homework_opening)
     return parse_course_repository(snapshot, commit_sha=commit_sha)
 
 
@@ -114,6 +119,35 @@ def import_command(
 
 
 class CurriculumImportServiceTests(TestCase):
+    def test_import_schedules_a_homework_created_closed(self):
+        self.create_adoption_target()
+        manifest = "cohorts/2026/01-agentic-rag/homework.yaml"
+        opens_at = "2026-06-15T21:59:00Z"
+        source = fixture_source(
+            homework_opening=f"initial_state: closed\nopens_at: {opens_at}".encode()
+        )
+        import_course_repository_curriculum(import_command(source))
+
+        homework = Homework.objects.get(source_path=manifest)
+        self.assertEqual(homework.state, HomeworkState.CLOSED.value)
+        self.assertEqual(homework.opens_at, datetime.fromisoformat(opens_at))
+
+    def test_import_warns_about_closed_future_homework_without_an_opening_date(self):
+        from unittest.mock import patch
+
+        self.create_adoption_target()
+        source = fixture_source(homework_opening=b"initial_state: closed")
+        before_deadline = datetime.fromisoformat("2026-06-15T00:00:00Z")
+        with (
+            patch("django.utils.timezone.now", return_value=before_deadline),
+            self.assertLogs("courses.services.curriculum_import", level="WARNING") as logs,
+        ):
+            import_course_repository_curriculum(import_command(source))
+
+        self.assertIn(
+            "Closed homework has a future deadline and no opening date", "\n".join(logs.output)
+        )
+
     def create_adoption_target(self) -> tuple[Course, Cohort, Project]:
         course = Course.objects.create(
             slug="llm-zoomcamp",

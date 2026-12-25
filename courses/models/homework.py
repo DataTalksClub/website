@@ -63,6 +63,7 @@ class Homework(TimingOwner, SourceProvenanceModel):
         help_text="Optional link to the homework instructions.",
     )
     due_date = models.DateTimeField()
+    opens_at = models.DateTimeField(null=True, blank=True)
 
     learning_in_public_cap = models.IntegerField(default=7)
 

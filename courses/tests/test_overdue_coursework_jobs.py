@@ -29,7 +29,11 @@ class OverdueCourseworkCheckTests(TestCase):
         self.enterContext(patch(f"{MODULE}.timezone.now", return_value=NOW))
         course = Course.objects.create(slug="overdue-course", title="Overdue course")
         self.cohort = Cohort.objects.create(
-            course=course, slug="overdue-course-2026", title="Overdue course", year=2026
+            course=course,
+            slug="overdue-course-2026",
+            title="Overdue course",
+            year=2026,
+            project_passing_score=1,
         )
         practice_course = Course.objects.create(slug="practice-course", title="Practice")
         self.self_paced = Cohort.objects.create(
@@ -72,12 +76,30 @@ class OverdueCourseworkCheckTests(TestCase):
         self.project("collecting", later, later, ProjectState.COLLECTING_SUBMISSIONS.value)
         self.project("reviewing", OVERDUE, later, ProjectState.PEER_REVIEWING.value)
         self.project("done", OVERDUE, OVERDUE, ProjectState.COMPLETED.value)
-        self.project("planned", later, later, ProjectState.CLOSED.value)
+        self.project("planned", later + timedelta(seconds=1), later, ProjectState.CLOSED.value)
 
         count, queue = self.run_check()
 
         self.assertEqual(count, 0)
         queue.assert_not_called()
+
+    def test_daily_email_includes_closed_coursework_due_soon_and_zero_passing_score(self) -> None:
+        self.cohort.project_passing_score = 0
+        self.cohort.save(update_fields=["project_passing_score"])
+        due = NOW + timedelta(days=7)
+        self.homework("closed-hw", due, state=HomeworkState.CLOSED.value)
+        self.homework("far-hw", due + timedelta(seconds=1), state=HomeworkState.CLOSED.value)
+        self.project("closed-project", due, due, ProjectState.CLOSED.value)
+
+        count, queue = self.run_check()
+
+        self.assertEqual(count, 3)
+        summary = queue.call_args.args[1]["alert_summary"]
+        self.assertIn("homework closed-hw", summary)
+        self.assertIn("project closed-project", summary)
+        self.assertIn("closed with deadline within 7 days", summary)
+        self.assertIn("has projects but project passing score is 0", summary)
+        self.assertNotIn("far-hw", summary)
 
     def test_each_waiting_stage_is_listed_in_one_daily_notice(self) -> None:
         later = NOW + timedelta(days=7)

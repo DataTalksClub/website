@@ -58,6 +58,20 @@ class DraftMetadataCacheTests(SimpleTestCase):
         serializer.loads.assert_called_once_with(b"payload")
         self.backend.get_many.assert_called_once()
 
+    def test_strict_read_rejects_an_unexpired_copy_after_another_worker_invalidates(self):
+        with patch("courses.services.module_homework.enqueue_shared_cache_write"):
+            store_tiered_cache_value(
+                self.cache, self.key, self.original, generation="one", entry_key=self.entry_key
+            )
+        self.backend.get_many.return_value = {
+            self.gen_key: "two",
+            self.entry_key: ("one", repr(self.key), (time(), self.original)),
+        }
+        self.assertTrue(self.cache.holds(self.key))
+        self.assertFalse(
+            peek_tiered_cache(self.cache, self.key, require_current_generation=True)[0]
+        )
+
     def test_missing_entry_or_missing_generation_cannot_revalidate_old_copy(self):
         serializer = Mock()
         serializer.loads.return_value = ("one", repr(self.key), (time(), self.original))

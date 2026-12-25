@@ -1172,6 +1172,7 @@ class _Parser:
                     "title",
                     "instructions_path",
                     "due_at",
+                    "opens_at",
                     "initial_state",
                     "form",
                     "questions",
@@ -1393,6 +1394,14 @@ class _Parser:
         )
         if initial_state not in {"closed", "open", "scored"}:
             _fail("invalid_homework_state", path, "/initial_state")
+        due_at = _datetime(mapping["due_at"], path=path, pointer="/due_at")
+        opens_at = (
+            _datetime(mapping["opens_at"], path=path, pointer="/opens_at")
+            if "opens_at" in mapping
+            else None
+        )
+        if opens_at is not None and (initial_state != "closed" or opens_at >= due_at):
+            _fail("invalid_homework_opening", path, "/opens_at")
         return HomeworkSource(
             content_id=content_id,
             slug=slug,
@@ -1402,7 +1411,8 @@ class _Parser:
             instructions_markdown=_decode_utf8(
                 self.snapshot[instructions_path], path=instructions_path, limits=self.limits
             ),
-            due_at=_datetime(mapping["due_at"], path=path, pointer="/due_at"),
+            due_at=due_at,
+            opens_at=opens_at,
             initial_state=initial_state,  # type: ignore[arg-type]
             form=HomeworkFormSource(
                 homework_url=_boolean(

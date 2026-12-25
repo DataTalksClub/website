@@ -11,8 +11,8 @@ homework a reader sees and *what* they may do with it.
 
 Which homework (:func:`module_homework_placement`):
 
-1. a signed-in reader's own live cohort, while its homework for the module is
-   open -- their deadline, their submission;
+1. a signed-in reader's own live cohort, while its homework is open or the
+   cohort has started and the homework deadline is still ahead;
 2. otherwise the newest visible cohort that sets homework for the module
    (the course rail's rule), so a new cohort's import switches every
    cohort-free page over to it with no other step.
@@ -44,7 +44,7 @@ import logging
 import pickle
 import posixpath
 import re
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -284,10 +284,20 @@ def module_homework_placement(
                     cohort_id__in=live_ids,
                     cohort__visible=True,
                     cohort__delivery_mode=DeliveryMode.LIVE,
-                    terminal_homework__state=HomeworkState.OPEN.value,
+                )
+                .filter(
+                    Q(terminal_homework__state=HomeworkState.OPEN.value)
+                    | _started_homework_before_deadline()
                 )
                 .select_related("cohort", "terminal_homework")
-                .order_by("-cohort__year", "-cohort__identifier")
+                .order_by(
+                    Case(
+                        When(terminal_homework__state=HomeworkState.OPEN.value, then=Value(0)),
+                        default=Value(1),
+                    ),
+                    "-cohort__year",
+                    "-cohort__identifier",
+                )
                 .first()
             )
             if own is not None:
@@ -296,6 +306,43 @@ def module_homework_placement(
     if placement is None or placement.terminal_homework_id is None:
         return None
     return placement
+
+
+def _started_homework_before_deadline() -> Q:
+    return Q(
+        cohort__finished=False,
+        cohort__start_date__lte=timezone.localdate(),
+        terminal_homework__due_date__gt=timezone.now(),
+    )
+
+
+def select_homework_placement(
+    placements: Sequence[CohortSharedModule], live_ids: set[int]
+) -> CohortSharedModule:
+    """Prefer the learner's open homework, then their running cohort's homework."""
+    own = [
+        p
+        for p in placements
+        if p.cohort_id in live_ids and p.cohort.delivery_mode == DeliveryMode.LIVE
+    ]
+    now = timezone.now()
+    today = timezone.localdate(now)
+    for placement in own:
+        homework = placement.terminal_homework
+        if homework is not None and homework.state == HomeworkState.OPEN.value:
+            return placement
+    for placement in own:
+        homework = placement.terminal_homework
+        cohort = placement.cohort
+        if (
+            homework is not None
+            and homework.due_date > now
+            and not cohort.finished
+            and cohort.start_date is not None
+            and cohort.start_date <= today
+        ):
+            return placement
+    return placements[0]
 
 
 def module_homework_write_placement(
@@ -323,7 +370,13 @@ def module_homework_write_placement(
                     terminal_homework__state=HomeworkState.OPEN.value,
                     then=Value(0),
                 ),
-                default=Value(1),
+                When(
+                    _started_homework_before_deadline(),
+                    cohort_id__in=live_ids,
+                    cohort__delivery_mode=DeliveryMode.LIVE,
+                    then=Value(1),
+                ),
+                default=Value(2),
             ),
             "-cohort__year",
             "-cohort__identifier",
@@ -333,40 +386,19 @@ def module_homework_write_placement(
 
 
 def answer_mode(
-    user,
     cohort: Cohort,
-    homework: Homework,
-    enrollments: ReaderEnrollments,
     *,
-    submission: Any | None,
+    accepting: bool,
+    submitted: bool,
+    self_paced_only: bool,
     wall_blocked: bool,
 ) -> str:
-    """What this reader may do with ``homework`` (see the module docstring)."""
-
-    if not getattr(user, "is_authenticated", False):
-        return PUBLIC
-    from courses.services.deadline_availability import homework_accepting_submissions
-
-    is_open = homework_accepting_submissions(homework)
-    if not is_open and submission is not None:
-        return SUBMITTED
-    # The one self-paced rule the homework and project pages share
-    # (courses.services.self_paced.practice_notice): a reader whose place in
-    # the family is self-paced practises instead of submitting.
-    self_paced_only = False
-    enrolled_here = enrollments.by_cohort.get(cohort.pk) if enrollments is not None else None
-    if cohort.delivery_mode == DeliveryMode.LIVE and enrolled_here is not None:
-        # practice_notice returns "" for a reader enrolled in the live
-        # cohort, but only after reading every registration of the reader:
-        # the enrollment already in hand answers it with no query.
-        pass
-    else:
-        from courses.services.self_paced import practice_notice
-
-        self_paced_only = bool(practice_notice(user, cohort))
-    if is_open and cohort.delivery_mode == DeliveryMode.LIVE and not self_paced_only:
-        return BLOCKED if wall_blocked else LIVE
-    return PRACTICE
+    """Shared mode for signed-in homework readers and form writes."""
+    if not accepting:
+        return SUBMITTED if submitted else PRACTICE
+    if cohort.delivery_mode != DeliveryMode.LIVE or self_paced_only:
+        return PRACTICE
+    return BLOCKED if wall_blocked else LIVE
 
 
 def practice_assignment(module: SharedModule, questions: list[PublicQuestion]) -> Assignment:
@@ -1159,12 +1191,14 @@ def _remember_tiered_value[K: Hashable, V](
 def peek_tiered_cache[K: Hashable, V](
     cache: TieredTTLCache[K, V],
     key: K,
+    *,
+    require_current_generation: bool = False,
 ) -> tuple[bool, Any, str, str]:
     """Check local then shared tier without computing; returns ``(hit, val, gen, key)``."""
 
     with cache._lock:
         local_entry = cache._entries.get(key)
-    if local_entry is not None and _monotonic() < local_entry[0]:
+    if not require_current_generation and local_entry is not None and _monotonic() < local_entry[0]:
         return True, local_entry[1], "", ""
 
     shared = cache._shared
@@ -1211,12 +1245,16 @@ def tiered_get_or_compute_deferred[K: Hashable, V](
     cache: TieredTTLCache[K, V],
     key: K,
     compute: Callable[[], V],
+    *,
+    require_current_generation: bool = False,
 ) -> V:
     """Like ``TieredTTLCache.get_or_compute``, deferring cold shared writes inside a POST scope."""
 
     from typing import cast
 
-    hit, held, generation, entry_key = peek_tiered_cache(cache, key)
+    hit, held, generation, entry_key = peek_tiered_cache(
+        cache, key, require_current_generation=require_current_generation
+    )
     if hit:
         return cast(V, held)
     value = compute()

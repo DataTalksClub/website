@@ -169,6 +169,17 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
                     self.assertNotIn("Not open yet", header)
                 self.assertNotIn('class="time-left"', header)
 
+    def test_scheduled_classic_homework_shows_opening_without_countdown(self) -> None:
+        self.homework.state = "CL"
+        opening = self.homework.due_date.replace(microsecond=0) - timezone.timedelta(days=1)
+        self.homework.starts_at = opening
+        self.homework.save(update_fields=["state", "starts_at"])
+
+        header = self.header_html(self.get_homework_response())
+        self.assertIn(f'Opens <time datetime="{opening.isoformat()}"', header)
+        self.assertNotIn("Closed · Due", header)
+        self.assertNotIn('class="time-left"', header)
+
 
 class HomeworkModuleTrailTests(HomeworkDetailViewTestBase):
     def add_module(self):

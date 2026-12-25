@@ -698,6 +698,7 @@ def homeworks_list_cmd(cohort_slug: str) -> None:
 
 @courses.command("homework-create")
 @click.argument("cohort_slug")
+@click.option("--opens-at", help="Automatic opening date/time (ISO-8601).")
 @click.option("--name", required=True, help="Homework title/name.")
 @click.option(
     "--due-date",
@@ -721,9 +722,12 @@ def homework_create_cmd(
     description: str,
     instructions_url: str | None,
     questions_file: Path | None,
+    opens_at: str | None,
 ) -> None:
     """Create a homework in COHORT_SLUG (staff token)."""
     body: dict[str, Any] = {"name": name, "due_date": due_date}
+    if opens_at is not None:
+        body["opens_at"] = opens_at
     if slug:
         body["slug"] = slug
     if description:
@@ -775,6 +779,7 @@ def projects_list_cmd(cohort_slug: str) -> None:
 
 @courses.command("project-create")
 @click.argument("cohort_slug")
+@click.option("--opens-at", help="Automatic opening date/time (ISO-8601).")
 @click.option("--name", required=True, help="Project title/name.")
 @click.option(
     "--submission-due-date",
@@ -797,6 +802,7 @@ def project_create_cmd(
     slug: str | None,
     description: str,
     instructions_url: str | None,
+    opens_at: str | None,
 ) -> None:
     """Create a project in COHORT_SLUG (staff token)."""
     body: dict[str, Any] = {
@@ -804,6 +810,8 @@ def project_create_cmd(
         "submission_due_date": submission_due_date,
         "peer_review_due_date": peer_review_due_date,
     }
+    if opens_at is not None:
+        body["opens_at"] = opens_at
     if slug:
         body["slug"] = slug
     if description:

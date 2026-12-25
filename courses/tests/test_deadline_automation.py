@@ -1,13 +1,16 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from community_base.coursework.deadlines import DeadlineAction, DeadlineStage, close_due_deadlines
 from community_base.jobs.models import JobIntent
+from community_base.jobs.registry import JobContext
 from django.conf import settings
 from django.test import TestCase
 
 from accounts.models import User
+from core.models import AuditEvent
+from courses.coursework_opening_jobs import open_scheduled_coursework
 from courses.models.certificate import AutomatedCertificateIssue, CertificateTemplate
 from courses.models.cohort import Cohort, Course, DeliveryMode, Enrollment
 from courses.models.homework import Homework, HomeworkState
@@ -66,6 +69,71 @@ class DeadlineAutomationTests(TestCase):
             peer_review_due_date=review_due,
             **kwargs,
         )
+
+    def test_scheduled_opening_is_live_only_bounded_and_idempotent(self) -> None:
+        self.cohort.start_date = NOW.date() - timedelta(days=1)
+        self.cohort.save(update_fields=["start_date"])
+        soon = NOW + timedelta(days=1)
+        later = soon + timedelta(days=7)
+        homework = Homework.objects.create(
+            course=self.cohort,
+            slug="scheduled",
+            title="Scheduled",
+            due_date=soon,
+            opens_at=NOW,
+            state=HomeworkState.CLOSED.value,
+        )
+        project = self.project(
+            "scheduled", soon, later, opens_at=NOW, state=ProjectState.CLOSED.value
+        )
+        for slug, due, opens_at in (
+            ("manual", soon, None),
+            ("future", soon, NOW + timedelta(seconds=1)),
+            ("expired", NOW, NOW - timedelta(seconds=1)),
+        ):
+            Homework.objects.create(
+                course=self.cohort,
+                slug=slug,
+                title=slug,
+                due_date=due,
+                opens_at=opens_at,
+                state=HomeworkState.CLOSED.value,
+            )
+        archived = Cohort.objects.create(
+            course=self.course,
+            slug="archived",
+            title="Archived",
+            year=2025,
+            start_date=self.cohort.start_date,
+            finished=True,
+        )
+        Homework.objects.create(
+            course=archived,
+            slug="scheduled",
+            title="Archived homework",
+            due_date=soon,
+            opens_at=NOW,
+            state=HomeworkState.CLOSED.value,
+        )
+
+        with patch("courses.coursework_opening_jobs.get_automation_policy") as policy:
+            policy.return_value.enabled = False
+            self.assertEqual(open_scheduled_coursework(cast(JobContext, None), {}), 0)
+            policy.return_value.enabled = True
+            self.assertEqual(open_scheduled_coursework(cast(JobContext, None), {}), 2)
+            self.assertEqual(open_scheduled_coursework(cast(JobContext, None), {}), 0)
+
+        homework.refresh_from_db()
+        project.refresh_from_db()
+        self.assertTrue(homework_accepting_submissions(homework))
+        self.assertTrue(project_accepting_submissions(project))
+        self.assertIsNone(homework.opens_at)
+        self.assertIsNone(project.opens_at)
+        self.assertEqual(Homework.objects.filter(state=HomeworkState.CLOSED.value).count(), 4)
+        self.assertEqual(
+            AuditEvent.objects.filter(action__endswith=".opened_on_schedule").count(), 2
+        )
+        self.assertFalse(JobIntent.objects.exists())
 
     def test_sweep_uses_elapsed_grace_and_skips_historical_and_self_paced_work(self) -> None:
         past = self.homework("past", ACTIVATED - timedelta(seconds=1))

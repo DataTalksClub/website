@@ -238,6 +238,7 @@ class HomeworkSource:
     initial_state: Literal["closed", "open", "scored"]
     form: HomeworkFormSource
     questions: tuple[HomeworkQuestionSource, ...]
+    opens_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

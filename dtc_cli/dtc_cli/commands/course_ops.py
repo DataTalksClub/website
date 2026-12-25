@@ -12,7 +12,7 @@ nothing until ``--yes`` is passed, like ``dtc certificates issue``.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import click
@@ -508,6 +508,12 @@ def project_delete_cmd(cohort_slug: str, project: str, yes: bool) -> None:
 # --- overdue report -------------------------------------------------------
 
 OVERDUE_COLUMNS = ["cohort", "kind", "slug", "state", "due", "days", "submissions", "next"]
+UPCOMING_WINDOW = timedelta(days=7)
+
+
+def _due_soon(due: object, now: datetime) -> bool:
+    deadline = _parse_time(due)
+    return deadline is not None and now <= deadline <= now + UPCOMING_WINDOW
 
 
 def _overdue_row(
@@ -538,21 +544,25 @@ def _overdue_row(
 
 def _cohort_overdue(cohort: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
     slug = str(cohort.get("slug"))
+    active = not cohort.get("finished") and cohort.get("delivery_mode", "live") == "live"
     rows = []
     for homework in cohort.get("homeworks", []):
-        if homework.get("state") == "OP" and _is_past(homework.get("due_date"), now):
-            rows.append(
-                _overdue_row(
-                    slug,
-                    "homework",
-                    homework,
-                    reason="open_past_due",
-                    due=homework.get("due_date"),
-                    command="homework-score",
-                    now=now,
-                )
-            )
-    for project in cohort.get("projects", []):
+        state = homework.get("state")
+        due = homework.get("due_date")
+        if state == "OP" and _is_past(due, now):
+            reason, command = "open_past_due", "homework-score"
+        elif state == "CL" and active and _due_soon(due, now):
+            reason, command = "closed_due_within_7_days", "homework-state"
+        else:
+            continue
+        row = _overdue_row(
+            slug, "homework", homework, reason=reason, due=due, command=command, now=now
+        )
+        if state == "CL":
+            row["next"] = _opening_action(homework, due, row["next"], now)
+        rows.append(row)
+    projects = cohort.get("projects", [])
+    for project in projects:
         state = project.get("state")
         review_due = project.get("peer_review_due_date")
         submission_due = project.get("submission_due_date")
@@ -561,16 +571,44 @@ def _cohort_overdue(cohort: dict[str, Any], now: datetime) -> list[dict[str, Any
         elif state == "CS" and _is_past(submission_due, now):
             reason, due, command = "submissions_past_due", submission_due, "project-assign-reviews"
         elif state == "CL" and not cohort.get("finished"):
-            reason, due, command = "closed_in_unfinished_cohort", submission_due, "project-state"
+            reason = (
+                "closed_due_within_7_days"
+                if active and _due_soon(submission_due, now)
+                else "closed_in_unfinished_cohort"
+            )
+            due, command = submission_due, "project-state"
         else:
             continue
         row = _overdue_row(
             slug, "project", project, reason=reason, due=due, command=command, now=now
         )
         if command == "project-state":
-            row["next"] += " open"
+            row["next"] = _opening_action(project, due, row["next"], now)
         rows.append(row)
+    if active and projects and cohort.get("project_passing_score") == 0:
+        rows.append(
+            {
+                "cohort": slug,
+                "kind": "cohort",
+                "slug": slug,
+                "title": cohort.get("title"),
+                "state": "0",
+                "reason": "project_passing_score_zero",
+                "due_date": None,
+                "days_overdue": None,
+                "submissions_count": None,
+                "next": "Set the project passing score",
+            }
+        )
     return rows
+
+
+def _opening_action(item: dict[str, Any], due: object, command: str, now: datetime) -> str:
+    opens_at = _parse_time(item.get("opens_at"))
+    deadline = _parse_time(due)
+    if opens_at is not None and deadline is not None and now < opens_at < deadline:
+        return f"Scheduled to open {_short_time(opens_at.isoformat())} UTC"
+    return f"{command} open"
 
 
 def _add_submission_counts(rows: list[dict[str, Any]]) -> None:
@@ -591,13 +629,14 @@ def _add_submission_counts(rows: list[dict[str, Any]]) -> None:
 @click.option("--cohort", default="", help="Only this cohort slug (default: every cohort).")
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON.")
 def overdue_cmd(cohort: str, as_json: bool) -> None:
-    """List homeworks and projects past their deadline that are not scored. Read-only.
+    """List coursework that needs operator attention. Read-only.
 
     Reports a homework still OPEN after its due date, a project still PEER
     REVIEWING after its review due date, a project still COLLECTING
     SUBMISSIONS after its submission due date, and a project still CLOSED in
-    a cohort that is not finished.  `next` is the command that moves the item
-    on (it prints a plan first).  Times are UTC.
+    a cohort that is not finished. Flags closed coursework due within seven
+    days and live, unfinished cohorts with projects and a zero passing score.
+    Times are UTC.
     """
     client = get_client()
     if cohort:

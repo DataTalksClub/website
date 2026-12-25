@@ -45,7 +45,8 @@ def homework_open(request, course_slug, homework_slug):
         return redirect_after_action(request, "studio_courses_course", course_slug=course_slug)
 
     homework.state = HomeworkState.OPEN.value
-    homework.save(update_fields=["state"])
+    homework.opens_at = None
+    homework.save(update_fields=["state", "opens_at"])
     messages.success(
         request,
         f"{homework.title} is now open.",

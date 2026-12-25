@@ -45,6 +45,8 @@ cohort (or one) and lists:
 | `peer_review_past_due` | project still `PR` after its review due date | `dtc courses project-score` |
 | `submissions_past_due` | project still `CS` after its submission due date | `dtc courses project-assign-reviews` |
 | `closed_in_unfinished_cohort` | project still `CL` in a cohort that is not finished | `dtc courses project-state ... open` |
+| `closed_due_within_7_days` | closed homework or project due within seven days in an unfinished live cohort | check the schedule or use `dtc courses homework-state ... open` / `project-state ... open` |
+| `project_passing_score_zero` | unfinished live cohort with projects and a passing score of zero | set the cohort's project passing score |
 
 It changes nothing. A cohort that is over but not marked finished keeps
 reporting its closed projects; mark it with

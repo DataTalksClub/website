@@ -319,6 +319,87 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         self.client.force_login(self.learner)
 
+    def test_closed_review_explains_availability_and_studio_open_updates_get_and_post(self) -> None:
+        from django.test import Client
+
+        from accounts.studio_test_support import grant_studio_role
+        from courses.views.module_homework import _MODULE_HOMEWORK_WRITE_META_CACHE
+
+        self.enterContext(mock.patch("courses.services.module_homework._monotonic", return_value=1))
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save(update_fields=["start_date"])
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.starts_at = timezone.now().replace(microsecond=0) + timedelta(minutes=10)
+        self.homework.opens_at = self.homework.starts_at + timedelta(minutes=5)
+        self.homework.save(update_fields=["state", "starts_at", "opens_at"])
+        later = Homework.objects.create(
+            course=self.cohort_self_paced,
+            slug="later",
+            title="Self-paced homework",
+            due_date=timezone.now() + timedelta(days=14),
+        )
+        CohortSharedModule.objects.create(
+            cohort=self.cohort_self_paced,
+            shared_module=self.module,
+            terminal_homework=later,
+            position=0,
+        )
+        review_url = self.homework_step_page("review")
+        for _ in range(2):
+            page = self.client.get(review_url)
+            self.assertContains(page, "This homework is not open yet.")
+            self.assertContains(
+                page, f'Opens <time datetime="{self.homework.opens_at.isoformat()}"'
+            )
+            self.assertNotContains(page, f'datetime="{self.homework.starts_at.isoformat()}"')
+            self.assertNotContains(page, "Graded submissions open when the next cohort starts")
+            self.assertNotContains(page, "Submit homework")
+
+        # A request served by a learner worker warms the state-sensitive POST cache.
+        practice_token = str(page.context["embedded_draft"].token)
+        self.client.post(self.homework_page(), {"intent": "save", "draft_token": practice_token})
+
+        staff_user = get_user_model().objects.create_user(
+            username="opening-staff", email="opening-staff@example.invalid", is_staff=True
+        )
+        grant_studio_role(staff_user, "course_operator")
+        staff = Client()
+        staff.force_login(staff_user)
+        # The Studio and learner processes share Redis but not local memory.
+        with mock.patch.object(_MODULE_HOMEWORK_WRITE_META_CACHE, "clear"):
+            opened = staff.post(
+                reverse(
+                    "studio_courses_homework_open", args=[self.cohort_2026.slug, self.homework.slug]
+                )
+            )
+        self.assertEqual(opened.status_code, 302)
+        self.homework.refresh_from_db()
+        self.assertIsNone(self.homework.opens_at)
+        self.assertEqual(self.homework.state, HomeworkState.OPEN.value)
+
+        # Submit immediately using the GET's draft token. This reaches the
+        # same POST handler used by the review form.
+        with mock.patch("courses.views.module_homework._seed_module_homework_write_meta"):
+            review = self.client.get(review_url)
+        self.assertContains(review, "Submit homework")
+        self.assertNotContains(review, "homework-availability")
+        draft = review.context["embedded_draft"]
+        response = self.client.post(
+            self.homework_page(),
+            {
+                "draft_token": str(draft.token),
+                "intent": "submit",
+                f"present-{self.key(self.choice)}": "1",
+                f"answer-{self.key(self.choice)}": "2",
+                f"present-{self.key(self.free_form)}": "1",
+                f"answer-{self.key(self.free_form)}": "forty-two",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            Submission.objects.filter(student=self.learner, homework=self.homework).exists()
+        )
+
     def test_autosave_route_reads_the_standby_until_it_writes(self) -> None:
         self.assertIn("embedded_homework_answer", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 

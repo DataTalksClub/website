@@ -81,6 +81,8 @@ def save_project_upsert(project, data, created):
     if error:
         return error
 
+    if "state" in data:
+        project.opens_at = None
     project.save()
     project_data = project_to_dict(project)
     if created:

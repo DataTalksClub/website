@@ -56,6 +56,22 @@ class ProjectCreationAPITestCase(ProjectAPITestBase):
         )
         self.assertIsNone(data["created"][0]["instructions_url"])
 
+    def test_create_project_with_scheduled_opening(self):
+        response = self.client.post(
+            f"/api/courses/{self.course.slug}/projects/",
+            {
+                "name": "Scheduled",
+                "submission_due_date": "2027-01-10T00:00:00Z",
+                "peer_review_due_date": "2027-01-17T00:00:00Z",
+                "opens_at": "2027-01-03T00:00:00Z",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        row = response.json()["created"][0]
+        self.assertEqual(row["state"], "CL")
+        self.assertEqual(row["opens_at"], "2027-01-03T00:00:00+00:00")
+
 
 class ProjectBulkCreationAPITestCase(ProjectAPITestBase):
     def test_create_project_bulk(self):

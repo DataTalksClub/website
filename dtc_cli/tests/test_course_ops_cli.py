@@ -435,6 +435,32 @@ def test_overdue_table_and_single_cohort_filter() -> None:
     assert clean.output == "Nothing overdue in 1 cohort(s).\n"
 
 
+def test_overdue_flags_closed_coursework_due_soon_and_zero_passing_score() -> None:
+    due = "2026-12-25T12:00:00+00:00"
+    slug = "live-2026"
+    detail = cohort(
+        slug,
+        finished=False,
+        homeworks=[hw("hw", "CL", due)],
+        projects=[pr("project", "CL", due, FUTURE)],
+    )
+    detail["project_passing_score"] = 0
+    fake = routed(
+        {
+            f"/api/courses/{slug}/": detail,
+            f"/api/courses/{slug}/homeworks/": {"homeworks": []},
+            f"/api/courses/{slug}/projects/": {"projects": []},
+        }
+    )
+    data = plan_of(run(["overdue", "--cohort", slug, "--json"], fake))
+    assert {row["kind"]: row["reason"] for row in data["items"]} == {
+        "homework": "closed_due_within_7_days",
+        "project": "closed_due_within_7_days",
+        "cohort": "project_passing_score_zero",
+    }
+    no_writes(fake)
+
+
 def test_package_mail_preview_and_test_send() -> None:
     fake = MagicMock()
     fake.post.return_value = {"subject": "Welcome"}

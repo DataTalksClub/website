@@ -3,6 +3,7 @@ from datetime import datetime
 
 from django.db.models import Count
 from django.http import JsonResponse
+from django.utils import timezone
 from django.utils.text import slugify
 
 from courses.models.project import Project
@@ -148,6 +149,14 @@ def create_project(course, project_data):
         return None, error
 
     attrs = project_model_attrs(project_data, values)
+    if "opens_at" in project_data:
+        opens_at = parse_date(project_data["opens_at"])
+        deadline = values.dates.submission_due_date
+        if timezone.is_naive(deadline):
+            deadline = timezone.make_aware(deadline)
+        if opens_at is None or timezone.is_naive(opens_at) or opens_at >= deadline:
+            return None, "opens_at must be a date and time before submission_due_date"
+        attrs["opens_at"] = opens_at
     project = Project.objects.create(
         course=course,
         **attrs,

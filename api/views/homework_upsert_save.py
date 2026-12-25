@@ -119,4 +119,5 @@ def apply_homework_state(homework, data):
         return invalid_homework_state_response()
 
     homework.state = data["state"]
+    homework.opens_at = None
     return None

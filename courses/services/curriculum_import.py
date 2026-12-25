@@ -1655,7 +1655,22 @@ class _CurriculumImporter:
                 raise CurriculumImportError(
                     "homework_slug_collision", source_path=source.source_path, pointer="/slug"
                 )
-            homework = Homework(course=cohort, state=_HOMEWORK_STATES[source.initial_state])
+            if (
+                source.initial_state == "closed"
+                and source.opens_at is None
+                and source.due_at > timezone.now()
+                and cohort.delivery_mode == DeliveryMode.LIVE
+                and not cohort.finished
+            ):
+                logger.warning(
+                    "Closed homework has a future deadline and no opening date",
+                    extra={"cohort_slug": cohort.slug, "source_path": source.source_path},
+                )
+            homework = Homework(
+                course=cohort,
+                state=_HOMEWORK_STATES[source.initial_state],
+                opens_at=source.opens_at,
+            )
         elif slug_match is not None and slug_match.pk != homework.pk:
             raise CurriculumImportError(
                 "homework_slug_collision", source_path=source.source_path, pointer="/slug"

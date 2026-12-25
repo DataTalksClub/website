@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from django.db.models import Count
 from django.http import JsonResponse
+from django.utils import timezone
 from django.utils.text import slugify
 
 from api.crud import bulk_create_response
@@ -79,6 +80,12 @@ def homework_create_attrs(course, homework_data):
     due_date, error = homework_create_due_date(input_data)
     if error:
         return None, error
+    opens_at = None
+    if "opens_at" in homework_data:
+        opens_at = parse_date(homework_data["opens_at"])
+        deadline = timezone.make_aware(due_date) if timezone.is_naive(due_date) else due_date
+        if opens_at is None or timezone.is_naive(opens_at) or opens_at >= deadline:
+            return None, "opens_at must be a date and time before due_date"
 
     slug, error = homework_create_slug(course, homework_data, input_data)
     if error:
@@ -90,6 +97,7 @@ def homework_create_attrs(course, homework_data):
         "description": description,
         "instructions_url": instructions_url,
         "due_date": due_date,
+        "opens_at": opens_at,
         "state": HomeworkState.CLOSED.value,
         "slug": slug,
     }

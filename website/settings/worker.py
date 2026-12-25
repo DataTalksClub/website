@@ -84,6 +84,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # deliveries without a release (intake 3aed1d2b).
             "core.mail-template-versions,"
             "coursework.close_due_deadlines,"
+            "courses.open_scheduled_coursework,"
             "coursework.queue_deadline_reminders,"
             "slack_access.rate-limit-purge,"
             # Unconfirmed onboarding intents past their resend window
