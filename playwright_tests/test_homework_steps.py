@@ -188,15 +188,25 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
     review_link = page.get_by_test_id("homework-rail-steps").get_by_role(
         "link", name="Review & submit"
     )
-    review_link.click()
-    page.get_by_role("button", name="Submit homework").click()
+    # A visible form can still be loading deferred scripts. Let each document
+    # finish loading before the next navigation can cancel its requests.
+    with page.expect_navigation(wait_until="load"):
+        review_link.click()
+    with page.expect_navigation(wait_until="load"):
+        page.get_by_role("button", name="Submit homework").click()
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
-    review_link.click()
+    with page.expect_navigation(wait_until="load"):
+        review_link.click()
     review_url = page.url
     links = page.get_by_role("textbox", name="Learning in public links")
     draft_text = "https://example.com/post\n\nHere is what I learned today."
     submission = Submission.objects.get(student=member, homework=homework)
     submitted_at = submission.submitted_at
+
+    links.fill(draft_text)
+    links.blur()
+    # Finish the blur save before submitting so both writes use the latest revision.
+    expect(page.locator("[data-autosave-status]")).to_have_text("all answers saved")
 
     screenshot_dir = Path(settings.BASE_DIR) / ".tmp" / "screenshots"
     screenshot_dir.mkdir(parents=True, exist_ok=True)
@@ -205,8 +215,9 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
         expect(links).to_have_accessible_description(
             "Paste one HTTP or HTTPS URL per line, up to 2. Paste only the links to your posts."
         )
-        links.fill(draft_text)
-        page.get_by_role("button", name="Update submission").click()
+        # A rejected POST reloads the same review URL.
+        with page.expect_navigation(wait_until="load"):
+            page.get_by_role("button", name="Update submission").click()
         expect(page).to_have_url(review_url)
         error = page.get_by_role("alert").filter(has_text="Check line 3.")
         expect(error).to_be_visible()
