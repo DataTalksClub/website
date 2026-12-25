@@ -15,12 +15,13 @@ from accounts.session_store import combined_cycle_write
 from core.ttl_cache import SharedTTLCache
 from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode, RegistrationCampaign
-from courses.models.project import Project, ProjectState, project_has_review_criteria
+from courses.models.project import Project, ProjectState, project_yaml_criteria
 from courses.models.shared_curriculum import SharedLesson, SharedModule
 from courses.services.attempt_flow import (
     criteria_url,
     has_project_guide,
     is_mediagen_research_project,
+    public_review_criteria,
 )
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
@@ -249,7 +250,7 @@ class ProjectPageObjects:
 _PROJECT_OBJECTS_CACHE: SharedTTLCache[
     tuple[str, str, str, tuple[str, ...]], ProjectPageObjects
 ] = SharedTTLCache(
-    "courses.project_page_objects.v3",
+    "courses.project_page_objects.v4",
     ttl_seconds=300.0,
     invalidated_by_labels=frozenset(
         {
@@ -347,6 +348,10 @@ def project_page_objects(
                 .select_related("course__course", "criteria_set")
                 .order_by("submission_due_date", "pk")
             )
+        has_criteria = bool(project_yaml_criteria(project))
+        if not has_criteria:
+            review_criteria, _ = public_review_criteria(project)
+            has_criteria = review_criteria.exists()
         return ProjectPageObjects(
             course=course,
             project=project,
@@ -358,7 +363,7 @@ def project_page_objects(
             module_projects=module_projects,
             family_runs_self_paced=family_runs_self_paced,
             registration_campaign=registration_campaign,
-            criteria_url=criteria_url(project) if project_has_review_criteria(project) else "",
+            criteria_url=criteria_url(project) if has_criteria else "",
         )
 
     # A 404 raises out of ``compute`` and is never cached.

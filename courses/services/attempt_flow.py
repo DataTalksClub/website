@@ -18,16 +18,20 @@ from community_base.coursework.attempt_flow import (
     phase_row,
 )
 from django.db import connection
+from django.db.models import QuerySet
 from django.urls import reverse
 from django.utils import timezone
 
 from core.ttl_cache import SharedTTLCache
+from courses.models.cohort import CurriculumFormat
 from courses.models.project import (
     PeerReview,
     PeerReviewState,
     Project,
     ProjectState,
     ProjectSubmission,
+    ReviewCriteria,
+    criteria_for_project,
     project_yaml_criteria,
 )
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
@@ -86,6 +90,15 @@ def feedback_url(project: Project) -> str:
 
 def criteria_url(project: Project) -> str:
     return _url("cohort_project_criteria", project)
+
+
+def public_review_criteria(project: Project) -> tuple[QuerySet[ReviewCriteria], bool]:
+    """Return display rows and whether they are a cohort preview."""
+    criteria = criteria_for_project(project)
+    if criteria.exists() or project.course.curriculum_format == CurriculumFormat.LEGACY:
+        return criteria, False
+    # A cohort preview does not bind criteria to this attempt for peer review.
+    return ReviewCriteria.objects.filter(course_id=project.course_id).order_by("id"), True
 
 
 @dataclass(frozen=True)

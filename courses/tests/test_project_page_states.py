@@ -7,7 +7,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import ProjectState, ReviewCriteria, ReviewCriteriaTypes
-from courses.models.project import ProjectCriteriaAssignment
+from courses.models.cohort import CurriculumFormat
+from courses.models.project import ProjectCriteriaAssignment, project_has_review_criteria
 from courses.services.project_description import resolve_relative_links
 from courses.tests.project_view_base import ProjectViewTestBase
 
@@ -247,6 +248,25 @@ class ProjectCriteriaLinkTests(ProjectViewTestBase):
         response = self.client.get(self.criteria_url())
         self.assertContains(response, "Assigned criterion")
         self.assertNotContains(response, "Cohort criterion")
+
+    def test_project_shows_cohort_preview_without_enabling_peer_review(self):
+        self.create_criterion("Problem description")
+        self.create_criterion("Model deployment")
+
+        for curriculum_format in (CurriculumFormat.MODULES, CurriculumFormat.SHARED):
+            with self.subTest(curriculum_format=curriculum_format):
+                self.course.curriculum_format = curriculum_format
+                self.course.save(update_fields=["curriculum_format"])
+
+                page = self.client.get(self.project_url())
+                self.assertContains(page, f'href="{self.criteria_url()}">Evaluation criteria</a>')
+                response = self.client.get(self.criteria_url())
+                self.assertContains(response, "the cohort's evaluation criteria as a reference")
+                self.assertContains(response, "Problem description")
+                self.assertContains(response, "Model deployment")
+                self.assertNotContains(response, "Your peers score each project attempt")
+                self.project.refresh_from_db()
+                self.assertFalse(project_has_review_criteria(self.project))
 
 
 class ProjectDeadlineStateTests(ProjectViewTestBase):

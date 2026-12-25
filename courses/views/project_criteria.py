@@ -8,7 +8,6 @@ from django.views.decorators.http import require_safe
 from courses.models.project import (
     Project,
     ReviewCriteriaTypes,
-    criteria_for_project,
     project_yaml_criteria,
 )
 from courses.services.attempt_flow import (
@@ -17,6 +16,7 @@ from courses.services.attempt_flow import (
     has_project_guide,
     is_mediagen_research_project,
     open_project_for_criteria,
+    public_review_criteria,
     read_cohort_projects,
     submit_url,
 )
@@ -61,7 +61,7 @@ def project_guide(request, course_slug, cohort_identifier, criteria_only=False):
     )
 
 
-def _review_criteria_summary(project):
+def _review_criteria_summary(criteria):
     rows = [
         {
             "id": str(criterion.pk),
@@ -76,7 +76,7 @@ def _review_criteria_summary(project):
                 for option in criterion.options
             ],
         }
-        for criterion in criteria_for_project(project)
+        for criterion in criteria
     ]
     if not rows:
         return None
@@ -118,7 +118,12 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
     if has_project_guide(project):
         return redirect(cohort_url(course, "cohort_project_section_criteria"))
     own_criteria = project_yaml_criteria(project)
-    summary = criteria_summary(own_criteria) if own_criteria else _review_criteria_summary(project)
+    cohort_preview = False
+    if own_criteria:
+        summary = criteria_summary(own_criteria)
+    else:
+        criteria, cohort_preview = public_review_criteria(project)
+        summary = _review_criteria_summary(criteria)
     open_project = open_project_for_criteria(request.user, course) if summary else None
     return render(
         request,
@@ -130,6 +135,7 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
             "project_url": submit_url(project),
             "project_criteria": summary,
             "uses_review_criteria": not own_criteria,
+            "cohort_preview": cohort_preview,
             "open_project": open_project,
             "open_project_url": submit_url(open_project) if open_project else "",
         },

@@ -79,7 +79,11 @@
         </p>
       {% elif project_criteria %}
         <p class="project-lede">
-          Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
+          {% if cohort_preview %}
+            This project has no published rubric. Use the cohort's evaluation criteria as a reference.
+          {% else %}
+            Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
+          {% endif %}
         </p>
       {% else %}
         <p class="project-lede">
