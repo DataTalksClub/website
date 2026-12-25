@@ -26,6 +26,7 @@ core/middleware.py	legacy URL adapter	courses	Remove the private-route classific
 core/tests/test_course_platform_adoption.py	adoption provenance test	courses	Retain while the exact source-to-destination and reviewed-reference inventories are enforced.
 core/tests/test_development_seo.py	legacy contract test	seo	Remove the noindex/private assertions only when the legacy route adapter is deleted.
 course_management/urls.py	legacy URL adapter	courses	Remove the source-project compatibility mount when no characterization uses the wrapper and the traffic gate passes.
+courses/services/courses_host_routing.py	legacy host redirect	courses	Retain the old cadmin landing redirect to Studio until the retired courses hostname reaches the owner-approved no-traffic and rollback-window gate.
 playwright_tests/test_accessibility.py	legacy contract test	accessibility	Remove the redirect accessibility scenario only when the legacy route adapter is deleted.
 review_import/tests/test_workflow.py	legacy contract test	courses	Remove the offline legacy browsing probes only when the legacy route adapter is deleted.
 scripts/measure_retirement_surfaces.py	retirement measurement	courses	Remove when the measured compatibility surfaces are retired and no surface remains to count.
