@@ -36,9 +36,10 @@ from django.utils import timezone
 
 from courses.models.cohort import Enrollment
 from courses.models.learner_profile import LearnerProfile
-from courses.models.project import ProjectSubmission
+from courses.models.project import ProjectState, ProjectSubmission
 from courses.random_names import generate_random_name
 from courses.registration_wall import require_registration_approval
+from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.enrollment import enroll_learner
 from courses.validators.url_status_transport import clean_faq_contribution_url
 
@@ -56,13 +57,21 @@ class ProjectSubmissionTarget:
 
     @property
     def submission_due_date(self):
-        """``None``: the state machine owns closure on this site.
+        """The deadline once it has closed the project, otherwise ``None``.
 
-        Save, update, and removal stay available for as long as the project
-        state permits (issue #456), so the dated project presents as undated
-        to the package deadline lock; the page still shows the countdown.
+        Save, update, and removal stay available for as long as the site's
+        own gate accepts submissions (issue #456), so an open dated project
+        presents as undated to the package deadline lock. When the managed
+        deadline has closed a project that staff have not moved on yet, the
+        form locks with the write gate: it must not offer an edit the save
+        refuses (issue #794).
         """
-        return None
+        project = self.project
+        if project.state != ProjectState.COLLECTING_SUBMISSIONS.value:
+            return None
+        if project_accepting_submissions(project):
+            return None
+        return project.submission_due_date
 
     def __getattr__(self, name):
         # The remaining toggles and the state lock are the model's own

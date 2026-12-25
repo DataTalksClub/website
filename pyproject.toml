@@ -149,6 +149,8 @@ module = [
     "courses.services.deadline_availability",
     "courses.services.deadline_notices",
     "courses.services.deadline_reminders",
+    "courses.services.project_timeline",
+    "courses.tests.test_project_timeline",
     "courses.tests.test_deadline_reminder_automation",
     "courses.tests.test_deadline_automation",
     "courses.coursework_opening_jobs",

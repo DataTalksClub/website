@@ -235,24 +235,23 @@
     The homework page's facts line, word for word: the deadline in the site's
     schedule voice, the live countdown, the learner's status pill and the
     timezone note on one line; the instructions and criteria as small links
-    below it.  The date is the one the learner can still act on: the
+    below it.  One date, the one the learner can still act on: the
     submission deadline, and the peer-review deadline once the project is in
-    peer review (the closed notice below keeps the submission date).
+    peer review.  The other date and the next step are in the state notice
+    below (projects/_phase_notice.html); the phase is the timeline's
+    (courses.services.project_timeline), never worked out here.
   {% endcomment %}
   <p class="submission-meta" data-testid="project-meta">
-    {% if project.state == "PR" %}
-      {% project_review_timing project as review_timing %}
-      {% if review_timing.closed_at %}
-        {% deadline review_timing.closed_at "Peer review closed" stamp_class="submission-meta-due" %}
-      {% elif review_timing.late_until %}
-        {% deadline review_timing.late_until "Late reviews are accepted until" stamp_class="submission-meta-due" %}
-      {% else %}
-        {% deadline project.peer_review_due_date "Peer review due" stamp_class="submission-meta-due" countdown=True %}
-      {% endif %}
-    {% elif accepting_submissions and not late_submissions_until %}
-      {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" countdown=True %}
+    {% if project_phase == "awaiting_results" %}
+      {% deadline project_timeline.reviews_close|default:project_timeline.review_due "Peer review closed" stamp_class="submission-meta-due" %}
+    {% elif project_phase == "reviewing" and project_timeline.late_reviews_until %}
+      {% deadline project_timeline.late_reviews_until "Late reviews are accepted until" stamp_class="submission-meta-due" %}
+    {% elif project_phase == "reviewing" %}
+      {% deadline project_timeline.review_due "Peer review due" stamp_class="submission-meta-due" countdown=True %}
+    {% elif project_phase == "open" or project_phase == "late" and not project_timeline.submissions_close %}
+      {% deadline project_timeline.submission_due "Due" stamp_class="submission-meta-due" countdown=True %}
     {% else %}
-      {% deadline project.submission_due_date "Due" stamp_class="submission-meta-due" %}
+      {% deadline project_timeline.submission_due "Due" stamp_class="submission-meta-due" %}
     {% endif %}
     {% if is_authenticated %}
       {% if has_submission %}
@@ -310,9 +309,10 @@
   {% include "courses/_registration_approval.html" %}
   {% comment %}
     State notices sit on the content ground above what they gate (the shell's
-    rule), one per state: open, not open yet, closed.  A signed-out visitor is
-    never offered a login to submit into a form that is closed; the login
-    links carry ?next= so signing in lands back on this project.
+    rule).  There is one per phase of the project's timeline, and it says
+    what comes next and when (issue #794).  A signed-out visitor is never
+    offered a login to submit into a form that is closed; the login links
+    carry ?next= so signing in lands back on this project.
   {% endcomment %}
   {% login_next_url as login_url %}
   <div class="submission-notices">
@@ -331,45 +331,15 @@
     {% endif %}
     {% if practice_notice %}
       {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
-    {% elif accepting_submissions %}
-      {% if late_submissions_until %}
-        {% deadline late_submissions_until "Late submissions are accepted until" as submission_notice %}
-      {% elif deadline_passed %}
-        {% firstof "The deadline has passed, but this form still accepts late submissions." as submission_notice %}
-      {% endif %}
-      {% if not is_authenticated %}
-        {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message=submission_notice|default:"Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
-      {% elif submission_notice %}
-        {% include "core/_callout.html" with tone="info" message=submission_notice %}
-      {% endif %}
-    {% elif submissions_not_open_yet %}
-      {% if not project_description_html %}
-        {% include "projects/_submission_opening_notice.html" %}
-      {% endif %}
-    {% else %}
-      {% if submissions_closed_at %}
-        {% deadline submissions_closed_at "Submissions closed on" as submissions_closed_title %}
-      {% else %}
-        {% firstof "Submissions are closed" as submissions_closed_title %}
-      {% endif %}
-      {% if has_submission %}
-        {% if project.state == 'PR' %}
-          {% if course.course %}
-            {% url 'cohort_projects_eval' course.course.slug course.identifier project.slug as project_eval_url %}
-          {% else %}
-            {% url 'cohort_projects_eval' course.slug project.slug as project_eval_url %}
-          {% endif %}
-          {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="The project is in peer review, so you can no longer change your submission." link_url=project_eval_url link_label="Evaluate your peers here." %}
-        {% else %}
-          {% include "core/_callout.html" with tone="info" title=submissions_closed_title message="Your submission is shown below and can no longer be changed." %}
-        {% endif %}
-      {% elif is_authenticated %}
-        {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="You didn't submit this project." %}
-      {% elif project.state == 'PR' %}
-        {% include "core/_callout.html" with tone="info" title=submissions_closed_title before_link="Peer review is in progress. " link_url=login_url link_label="Log in" after_link=" to see your submission and the projects you need to evaluate." %}
-      {% else %}
-        {% include "core/_callout.html" with tone="info" title=submissions_closed_title link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
-      {% endif %}
+    {% elif registration_wall_blocked and is_authenticated and project_timeline.submitting %}
+      {% comment %}
+        A signed-in reader without approval is told about that above, not
+        invited to submit.  A signed-out one may well be approved: the wall
+        cannot know, so they keep the dates and the login action.
+      {% endcomment %}
+    {% elif project_phase != "not_open" or project_timeline.submission_due_passed or registration_wall_blocked or not project_description_html %}
+      {% comment %}A project with a brief that is not open yet says so under the brief, where the form will be.{% endcomment %}
+      {% include "projects/_phase_notice.html" %}
     {% endif %}
   </div>
 {% endblock %}
@@ -388,9 +358,10 @@
       {# The shared community-base form (issue #456): one field contract with AI Shipping Labs; the site shell stays local. #}
       {% include "coursework/_project_submission_form.html" with project_form=project_form %}
     </div>
-  {% elif submissions_not_open_yet and project_description_html %}
+  {% elif project_phase == "not_open" and not project_timeline.submission_due_passed and project_description_html and not practice_notice %}
+    {% login_next_url as login_url %}
     <div class="submission-target">
-      {% include "projects/_submission_opening_notice.html" %}
+      {% include "projects/_phase_notice.html" %}
     </div>
   {% endif %}
   {% endif %}

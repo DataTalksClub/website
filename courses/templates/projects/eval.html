@@ -102,9 +102,12 @@
     </div>
   {% endif %}
   {% if eval_not_open %}
-    <p class="notice info">
-      Peer review opens after submissions close and reviewers are assigned.
-    </p>
+    {% comment %}
+      Before reviews are assigned: the project's own state notice, with the
+      dates, instead of an undated "this form will open" (issue #794).
+    {% endcomment %}
+    {% login_next_url as login_url %}
+    {% include "projects/_phase_notice.html" with on_reviews_page=True %}
   {% elif not is_authenticated %}
     <p class="notice info">
       Please <a href="{% login_next_url %}">log in</a> to see the projects you need to evaluate.
@@ -116,6 +119,8 @@
   {% elif eval_closed %}
     <p class="notice warning">
       Peer review form is closed.
+      {% comment %}Reviews closed, not scored yet: where and when results appear (issue #794).{% endcomment %}
+      {% if project_phase == "awaiting_results" %}{% include "projects/_phase_results_step.html" %}{% endif %}
     </p>
   {% elif not has_submission %}
     <p class="notice info">

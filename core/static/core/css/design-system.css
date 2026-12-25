@@ -5046,6 +5046,18 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
   color: var(--muted);
 }
 
+/* A row with two dates (a project: submission, then peer review): the second
+   date takes its own line, each is named by a quiet caption, and a date that
+   has passed is muted on its own while the other stays readable. */
+.steps-when-also {
+  display: block;
+}
+
+.steps-when-caption,
+.steps-when-date.is-past {
+  color: var(--muted);
+}
+
 /* Shared live deadline countdown (`courses/static/time_left.js`) and trailing
    inline separator so a wrapped line never begins with "·". */
 .time-left {
@@ -5771,6 +5783,13 @@ body.dark-mode .form-check-input {
 
 .callout p {
   margin: 0;
+}
+
+/* A date inside a notice's sentence (the deadline tag): ink and bold, so the
+   dates are what the eye finds first. */
+.callout p .deadline-stamp {
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .callout-score {

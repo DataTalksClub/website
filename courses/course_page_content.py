@@ -23,6 +23,11 @@ from accounts.services.timezones import format_user_deadline, format_user_timezo
 from courses.models import SharedModule
 from courses.registration_questions import campaign_asks_application
 from courses.services.module_numbering import module_display_title, module_number
+from courses.services.project_timeline import (
+    ProjectPhase,
+    automation_enabled,
+    project_timeline,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -847,6 +852,11 @@ class ProgramScheduleRow:
     secondary_url: str = ""
     when_label: str = ""
     when: ScheduleDate | None = None
+    # A project row names its dates, submission then peer review (once that
+    # is published): ``when_caption`` is the visible word before ``when``, and
+    # ``when_also`` is the second date, captioned by its own ``label``.
+    when_caption: str = ""
+    when_also: ScheduleDate | None = None
     attempts: tuple[ScheduleAttempt, ...] = ()
     brief_url: str = ""
     is_next: bool = False
@@ -1333,6 +1343,29 @@ def _is_past_moment(value: Any, now: datetime) -> bool:
     return moment is not None and now_moment is not None and moment < now_moment
 
 
+def schedule_deadline(
+    value: datetime,
+    viewer: Any,
+    now: datetime,
+    *,
+    countdown: bool,
+    label: str = "",
+    note: str = "",
+) -> ScheduleDate:
+    """One deadline of a schedule row, in the viewer's timezone."""
+
+    ts_iso, tz_label = _timestamp_fields(value, viewer)
+    return ScheduleDate(
+        label=label,
+        text=_cohort_deadline_text(value, viewer),
+        past=_is_past_moment(value, now),
+        deadline_iso=value.isoformat() if countdown else "",
+        note=note,
+        timestamp_iso=ts_iso,
+        timezone_label=tz_label,
+    )
+
+
 def _cohort_project_row(
     course,
     project,
@@ -1340,7 +1373,18 @@ def _cohort_project_row(
     is_authenticated: bool,
     viewer: Any,
     now: datetime,
+    automation: bool,
 ) -> ProgramScheduleRow:
+    """One project of the cohort page, with its submission and peer-review dates.
+
+    Both dates come from the project's timeline (issue #794); the peer-review
+    date only when the site can stand behind it (``review_due_published``).
+    The one countdown sits on the date the learner can still act on: the
+    submission deadline while the form is open, the peer-review deadline for
+    a submitter while peer review is open.  Before, the row said one date at
+    a time, so nobody saw the review deadline until reviews were assigned.
+    """
+
     base_project_path = f"/courses/{course.course.slug}/{course.identifier}/project/{project.slug}"
     if project.state == "CS":
         url = base_project_path
@@ -1354,40 +1398,41 @@ def _cohort_project_row(
         url = ""
 
     submitted = bool(getattr(project, "submitted", False))
-    if (project.state == "PR" and submitted) or project.state == "CO":
-        due = project.peer_review_due_date
-    else:
-        due = project.submission_due_date
-
-    if project.state == "PR" and submitted and project.peer_review_due_date:
-        deadline_iso = project.peer_review_due_date.isoformat()
-    elif project.state != "CO" and project.submission_due_date:
-        deadline_iso = project.submission_due_date.isoformat()
-    else:
-        deadline_iso = ""
-
-    note = "Completed" if project.state == "CO" and is_authenticated else ""
-    past = _is_past_moment(due, now) if due is not None else False
-    ts_iso, tz_label = _timestamp_fields(due, viewer) if due is not None else ("", "")
-    when = (
-        ScheduleDate(
-            label="",
-            text=_cohort_deadline_text(due, viewer),
-            past=past,
-            deadline_iso=deadline_iso,
-            note=note,
-            timestamp_iso=ts_iso,
-            timezone_label=tz_label,
+    # The rows come from a shared cache without their cohort; the page already
+    # holds it, so the timeline must not read it back once per project.
+    project.course = course
+    timeline = project_timeline(project, now=now, automation=automation)
+    completed = timeline.phase == ProjectPhase.COMPLETED
+    review_due = timeline.published_review_due
+    completed_note = "Completed" if completed and is_authenticated else ""
+    when = None
+    when_also = None
+    if timeline.submission_due is not None:
+        when = schedule_deadline(
+            timeline.submission_due,
+            viewer,
+            now,
+            countdown=timeline.submitting or timeline.phase == ProjectPhase.NOT_OPEN,
+            note="" if review_due is not None else completed_note,
         )
-        if due is not None
-        else None
-    )
+    if when is not None and review_due is not None:
+        when_also = schedule_deadline(
+            review_due,
+            viewer,
+            now,
+            countdown=timeline.phase == ProjectPhase.REVIEWING and submitted,
+            label="Peer review by",
+            note=completed_note,
+        )
+    last_date = when_also or when
     return ProgramScheduleRow(
         kind="project",
         title=project.title,
         url=url,
         when=when,
-        done=past,
+        when_caption="Submit by" if when is not None else "",
+        when_also=when_also,
+        done=bool(last_date and last_date.past),
         status_pill=getattr(project, "badge_pill", "") if is_authenticated else "",
         status_label=getattr(project, "badge_state_name", "") if is_authenticated else "",
     )
@@ -1405,6 +1450,8 @@ def cohort_module_schedule_rows(
     """Cohort curriculum flow (modules + inline projects) as shared timeline rows."""
 
     now = now or timezone.now()
+    has_projects = any(item.kind == "project" for item in curriculum_flow)
+    automation = automation_enabled() if assignments_visible and has_projects else False
     rows: list[ProgramScheduleRow] = []
     for index, flow_item in enumerate(curriculum_flow, start=1):
         if flow_item.kind == "module":
@@ -1478,6 +1525,7 @@ def cohort_module_schedule_rows(
                     is_authenticated=is_authenticated,
                     viewer=viewer,
                     now=now,
+                    automation=automation,
                 )
             )
     return tuple(rows)
@@ -1494,6 +1542,7 @@ def cohort_project_schedule_rows(
     """Cohort projects section as shared timeline rows."""
 
     now = now or timezone.now()
+    automation = automation_enabled() if projects else False
     return tuple(
         _cohort_project_row(
             course,
@@ -1501,6 +1550,7 @@ def cohort_project_schedule_rows(
             is_authenticated=is_authenticated,
             viewer=viewer,
             now=now,
+            automation=automation,
         )
         for project in projects
     )

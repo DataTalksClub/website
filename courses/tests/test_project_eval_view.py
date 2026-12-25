@@ -175,7 +175,9 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
 
     def test_eval_view_shows_not_open_message_before_peer_review(self):
         # CMP 3256766.
-        not_open_text = "Peer review opens after submissions close and reviewers are assigned."
+        # The dated state notice replaced the undated "This form will open
+        # after ..." sentence (issue #794).
+        not_open_text = "Peer review has not started"
         for state in (
             ProjectState.CLOSED.value,
             ProjectState.COLLECTING_SUBMISSIONS.value,
@@ -204,7 +206,8 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
 
         response = self.client.get(self.eval_view_url())
 
-        self.assertContains(response, "Peer review opens after submissions close")
+        self.assertContains(response, "Peer review has not started")
+        self.assertNotContains(response, "This form will open after")
         self.assertNotContains(response, "Peer review form is closed")
 
     def test_eval_view_open_state_shows_neither_message(self):
@@ -215,7 +218,7 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
 
         self.assertContains(response, "Review progress")
         self.assertNotContains(response, "Peer review form is closed")
-        self.assertNotContains(response, "Peer review opens after submissions close")
+        self.assertNotContains(response, "Peer review has not started")
 
     def test_eval_view_closed_state_does_not_show_not_open_message(self):
         self.project.state = ProjectState.COMPLETED.value
@@ -224,7 +227,7 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
         response = self.get_authenticated_eval_view()
 
         self.assertContains(response, "Peer review form is closed.")
-        self.assertNotContains(response, "Peer review opens after submissions close")
+        self.assertNotContains(response, "Peer review has not started")
 
     def test_eval_view_shows_no_submission_closed_message_when_completed(self):
         self.project.state = ProjectState.COMPLETED.value

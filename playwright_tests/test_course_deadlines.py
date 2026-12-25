@@ -226,6 +226,46 @@ def _seed_mediagen_course() -> dict[str, object]:
     }
 
 
+def test_late_project_row_mutes_only_the_passed_date(
+    browser: Browser, live_server, settings
+) -> None:
+    settings.COMMUNITY_BASE = {
+        **settings.COMMUNITY_BASE,
+        "COURSEWORK_DEADLINE_START_AT": "2020-01-01T00:00:00Z",
+    }
+    now = timezone.now().replace(microsecond=0)
+    course = Course.objects.create(slug="late-row-course", title="Late row course")
+    cohort = Cohort.objects.create(
+        course=course, slug="late-row-course-2026", title="2026", year=2026, identifier="2026"
+    )
+    Project.objects.create(
+        course=cohort,
+        slug="late",
+        title="Late project",
+        state="CS",
+        submission_due_date=now - timedelta(hours=1),
+        peer_review_due_date=now + timedelta(days=7),
+    )
+
+    # A context of its own: the shared page fixture freezes the browser clock.
+    with browser.new_context(timezone_id="Europe/Berlin", reduced_motion="reduce") as context:
+        page = context.new_page()
+        page.goto(f"{live_server.url}/courses/late-row-course/2026", wait_until="networkidle")
+
+        row = page.locator(".steps-project")
+        dates = row.locator(".steps-when-date")
+        expect(dates).to_have_count(2)
+        expect(dates.first).to_contain_text("Submit by")
+        expect(dates.last).to_contain_text("Peer review by")
+        expect(dates.last.locator("time")).to_have_attribute(
+            "data-resolved-timezone", re.compile(".")
+        )
+        muted = re.compile(r"\bis-past\b")
+        expect(dates.first).to_have_class(muted)
+        expect(dates.last).not_to_have_class(muted)
+        expect(row.locator(".steps-when")).not_to_have_class(muted)
+
+
 def test_course_deadlines_localize_across_timezones_and_states(
     browser: Browser, live_server
 ) -> None:
@@ -501,6 +541,11 @@ def test_hard_close_is_visible_on_homework_rail_and_project(
                 if name == "lesson-rail" and rail.get_attribute("open") is None:
                     rail.locator("summary").click()
                 stamp = page.locator(selector).locator(f'time[datetime="{close.isoformat()}"]')
+                if name == "project":
+                    # The project's state notice names the close twice: until when the
+                    # form saves, and after when peer review starts (issue #794).
+                    expect(stamp).to_have_count(2)
+                    stamp = stamp.first
                 expect(stamp).to_be_visible(timeout=15_000)
                 expect(stamp).to_have_text(expected, timeout=15_000)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

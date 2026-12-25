@@ -18,20 +18,22 @@ def homework_accepting_submissions(homework: Homework) -> bool:
     )
 
 
-def project_accepting_submissions(project: Project) -> bool:
+def project_accepting_submissions(project: Project, *, now: datetime | None = None) -> bool:
     return project.state == ProjectState.COLLECTING_SUBMISSIONS.value and _deadline_open(
-        project, project.submission_due_date
+        project, project.submission_due_date, now
     )
 
 
-def project_accepting_reviews(project: Project) -> bool:
+def project_accepting_reviews(project: Project, *, now: datetime | None = None) -> bool:
     return project.state == ProjectState.PEER_REVIEWING.value and _deadline_open(
-        project, project.peer_review_due_date
+        project, project.peer_review_due_date, now
     )
 
 
-def _deadline_open(assignment: Homework | Project, deadline: datetime) -> bool:
-    if not deadline_is_due(deadline, timezone.now()):
+def _deadline_open(
+    assignment: Homework | Project, deadline: datetime, now: datetime | None = None
+) -> bool:
+    if not deadline_is_due(deadline, now or timezone.now()):
         return True
     return assignment.course.delivery_mode != DeliveryMode.LIVE
 

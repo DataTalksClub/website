@@ -218,7 +218,20 @@
     var isPast = deadline.getTime() <= Date.now();
     var stepsWhen = el.closest('.steps-when');
     if (stepsWhen) {
-      stepsWhen.classList.toggle('is-past', isPast);
+      // A project row holds two dates: each is muted on its own, and the whole
+      // block only once both have passed.
+      var stamps = stepsWhen.querySelectorAll('[data-local-deadline]');
+      var allPast = isPast;
+      if (stamps.length > 1) {
+        var ownDate = el.closest('.steps-when-date');
+        if (ownDate) {
+          ownDate.classList.toggle('is-past', isPast);
+        }
+        allPast = Array.prototype.every.call(stamps, function(stamp) {
+          return new Date(stamp.getAttribute('datetime')).getTime() <= Date.now();
+        });
+      }
+      stepsWhen.classList.toggle('is-past', allPast);
     }
     var stepsItem = el.closest('.steps-item');
     if (stepsItem && isPast && !stepsItem.classList.contains('steps-project')) {

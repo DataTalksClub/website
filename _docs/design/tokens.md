@@ -136,12 +136,12 @@ Every margin, padding and gap. Reach for a role first.
 
 | Token | Value | Purpose | Uses |
 | --- | --- | --- | --- |
-| `--space-1` | `0.25rem` | spacing step 1 | 203 |
-| `--space-2` | `0.5rem` | spacing step 2 | 514 |
-| `--space-3` | `0.75rem` | spacing step 3 | 474 |
-| `--space-4` | `1rem` | spacing step 4 | 350 |
-| `--space-5` | `1.5rem` | spacing step 5 | 285 |
-| `--space-6` | `2rem` | spacing step 6 | 116 |
+| `--space-1` | `0.25rem` | spacing step 1 | 207 |
+| `--space-2` | `0.5rem` | spacing step 2 | 526 |
+| `--space-3` | `0.75rem` | spacing step 3 | 489 |
+| `--space-4` | `1rem` | spacing step 4 | 354 |
+| `--space-5` | `1.5rem` | spacing step 5 | 293 |
+| `--space-6` | `2rem` | spacing step 6 | 118 |
 | `--space-7` | `3rem` | spacing step 7 | 24 |
 | `--space-8` | `4rem` | spacing step 8 | 2 |
 
@@ -215,12 +215,12 @@ Content sits in soft frames; only what you press is drawn in ink.
 | --- | --- | --- | --- |
 | `--edge-thin` | `1px` | a state-coloured hairline edge (the --border-* tokens carry theirs) | 0 |
 | `--edge-thick` | `2px` | a state-coloured drawn edge | 0 |
-| `--border-soft` | `1px solid var(--line-soft)` | every card, panel, popover, media frame, chip and portrait | 144 |
-| `--border-strong` | `2px solid var(--line)` | things you press or that are drawn: buttons, pill controls, discs | 30 |
-| `--border-field` | `1px solid var(--field-edge)` | text inputs, selects and textareas | 11 |
+| `--border-soft` | `1px solid var(--line-soft)` | every card, panel, popover, media frame, chip and portrait | 147 |
+| `--border-strong` | `2px solid var(--line)` | things you press or that are drawn: buttons, pill controls, discs | 32 |
+| `--border-field` | `1px solid var(--field-edge)` | text inputs, selects and textareas | 15 |
 | `--border-quiet` | `1.5px dashed var(--line-soft)` | a placeholder or the quietest notice (dashed box) | 10 |
 | `--rule` | `1px solid var(--line-soft)` | a divider between rows or parts inside one block | 78 |
-| `--seam` | `2px dashed var(--line-soft)` | the dashed seam between bands and page sections | 46 |
+| `--seam` | `2px dashed var(--line-soft)` | the dashed seam between bands and page sections | 48 |
 
 One value in both themes.
 
@@ -234,8 +234,8 @@ The corner of every box; drawn discs use the drawn circle.
 | `--drawn-circle-b` | `46% 55% 44% 50%` | the drawn circle, second rotation | 9 |
 | `--drawn-circle-c` | `55% 46% 50% 44%` | the drawn circle, third rotation | 9 |
 | `--radius-sm` | `0.4rem` | status pills, small marks, the focus ring | 30 |
-| `--radius-control` | `0.6rem` | CTAs, inputs, square buttons, nav links | 61 |
-| `--radius-media` | `0.75rem` | images, tables, charts, code, quotes, callouts | 42 |
+| `--radius-control` | `0.6rem` | CTAs, inputs, square buttons, nav links | 65 |
+| `--radius-media` | `0.75rem` | images, tables, charts, code, quotes, callouts | 44 |
 | `--radius-card` | `1rem` | cards, panels, popovers | 60 |
 | `--radius-pill` | `999px` | pills, chips, round buttons, portraits | 47 |
 
@@ -309,13 +309,13 @@ What things sit on.
 | `--cream` | `#fdfaf3` | `#222530` | page and band background, the paper ground | 27 |
 | `--lavender` | `#eff1fc` | `#1b1f2d` | content band, tinted panels | 85 |
 | `--mint` | `#eff5ea` | `#1c2d26` | events band, build panels | 25 |
-| `--card` | `#ffffff` | `#2a2f40` | card and control surfaces | 130 |
+| `--card` | `#ffffff` | `#2a2f40` | card and control surfaces | 134 |
 | `--band-ink-bg` | `var(--ink)` | `#131620` | the ground of the ink closing band | 5 |
 | `--backdrop` | `rgba(15, 23, 42, 0.48)` | `rgba(15, 23, 42, 0.48)` | the dim behind a modal dialog | 2 |
 | `--page-dark` | `#222530` | `#222530` | the dark theme's page ground, named so the root can paint it before boot | 2 |
 | `--page` | `var(--cream)` | `var(--page-dark)` | the body background | 2 |
 | `--lavender-deep` | `#dfe2f7` | `#333a54` | status pills, player stripes | 31 |
-| `--sand` | `#f3f0e8` | `#33302b` | waitlist and past pills, readonly fields | 39 |
+| `--sand` | `#f3f0e8` | `#33302b` | waitlist and past pills, readonly fields | 43 |
 
 ## Colour: text
 
@@ -323,15 +323,15 @@ Text and the colours named for the surface they sit on.
 
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
-| `--ink` | `#1e2136` | `#f4f1ea` | headings, strong text, the dark band | 312 |
-| `--body-text` | `#4c5066` | `#cbd0de` | body copy | 194 |
-| `--muted` | `#5c6076` | `#aab0c4` | secondary copy, metadata | 206 |
+| `--ink` | `#1e2136` | `#f4f1ea` | headings, strong text, the dark band | 325 |
+| `--body-text` | `#4c5066` | `#cbd0de` | body copy | 206 |
+| `--muted` | `#5c6076` | `#aab0c4` | secondary copy, metadata | 213 |
 | `--green-deep` | `#41704e` | `#96d9a2` | quiet green notes | 10 |
-| `--on-green` | `#ffffff` | `#ffffff` | text on a green fill | 20 |
+| `--on-green` | `#ffffff` | `#ffffff` | text on a green fill | 22 |
 | `--on-ink` | `#ffffff` | `#ffffff` | heading text on the ink closing band | 14 |
 | `--on-ink-muted` | `#d7d9e6` | `#d7d9e6` | the quieter subline on the ink closing band | 5 |
 | `--green-text` | `var(--green)` | `#96d9a2` | green in its text role | 13 |
-| `--olive` | `#6b6034` | `#e2d3a6` | text on `--sand` | 37 |
+| `--olive` | `#6b6034` | `#e2d3a6` | text on `--sand` | 39 |
 | `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text; validation only | 17 |
 | `--green-ship` | `#1f6b2c` | `#96d9a2` | "you'll ship" lines, text on mint pills | 13 |
 | `--on-bubble` | `#1e2136` | `#f4f1ea` | glyphs and digits on `--bubble` | 9 |
@@ -343,10 +343,10 @@ Actions, links, edges and the fixed marks.
 | Token | Light | Dark | Purpose | Uses |
 | --- | --- | --- | --- | --- |
 | `--line` | `#1e2136` | `#767f9c` | the ink edge of `--border-strong` (buttons, drawn marks) | 29 |
-| `--line-soft` | `#d6d9e8` | `rgba(203, 208, 222, 0.24)` | soft frames, rules and seams | 19 |
-| `--green` | `#2b7a35` | `#2d7d38` | primary action fill, hub accents | 41 |
+| `--line-soft` | `#d6d9e8` | `rgba(203, 208, 222, 0.24)` | soft frames, rules and seams | 21 |
+| `--green` | `#2b7a35` | `#2d7d38` | primary action fill, hub accents | 43 |
 | `--green-bright` | `#3ea94b` | `#42b350` | live markers, progress fill | 6 |
-| `--indigo` | `#5a62c4` | `#b5bdf8` | links, time marks | 121 |
+| `--indigo` | `#5a62c4` | `#b5bdf8` | links, time marks | 125 |
 | `--indigo-soft` | `#c9cdf2` | `#38405c` | soft indigo fills, avatars | 35 |
 | `--shadow-soft` | `rgba(30, 33, 54, 0.16)` | `rgba(10, 12, 20, 0.42)` | the colour of the popover blur (`--shadow-popover`) | 1 |
 | `--focus` | `#1e2136` | `#f4f1ea` | the focus outline's colour | 2 |

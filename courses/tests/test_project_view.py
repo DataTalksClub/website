@@ -165,7 +165,7 @@ class ProjectViewTestCase(ProjectViewTestBase):
         self.assertIn("project", response.context)
         # Check if the context has 'disabled' as True
         self.assertTrue(response.context["disabled"])
-        self.assertContains(response, "Submissions closed on", status_code=200)
+        self.assertContains(response, "Results are published", status_code=200)
         self.assertContains(response, "submit this project.", status_code=200)
         self.assertNotContains(
             response,

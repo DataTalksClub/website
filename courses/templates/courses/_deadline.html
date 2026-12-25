@@ -28,6 +28,7 @@
                    "note_line": the sentence "Deadlines are shown in your
                    account timezone." under a list of deadlines
 
-  Nothing is written before the first tag or between the pieces, so the line
-  can sit inside a sentence.
+  Nothing is written before the first tag, between the pieces or after the
+  last one (this file ends without a newline on purpose), so the line can sit
+  inside a sentence and take a full stop right after the date.
 {% endcomment %}{% if part == "note_line" %}<p class="schedule-timezone-note" data-deadline-timezone-note>{% if request.user.is_authenticated %}Deadlines are shown in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.{% else %}Deadlines are shown in your timezone.{% endif %}</p>{% else %}{% if part != "note" and due %}<span class="{{ stamp_class|default:'deadline-stamp' }}">{% if label %}{{ label }} {% endif %}<time datetime="{{ due|date:'c' }}" data-local-deadline="schedule" title="{{ due|user_timezone:request }}">{{ due|user_deadline:request }}</time></span>{% if countdown and not done %} <span class="time-left{% if inline %} time-left--inline{% endif %}" data-deadline="{{ due|date:'c' }}"{% if past_tone %} data-past-tone="{{ past_tone }}"{% endif %}></span>{% endif %}{% endif %}{% if note or part == "note" %}{% if part != "note" %} {% endif %}{% if request.user.is_authenticated %}<span{% if note_class %} class="{{ note_class }}"{% endif %} title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>{% else %}<span{% if note_class %} class="{{ note_class }}"{% endif %} title="Deadlines are shown in your timezone.">in your timezone</span>{% endif %}{% endif %}{% endif %}

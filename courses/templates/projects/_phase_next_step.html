@@ -1,0 +1,12 @@
+{% load custom_filters %}{% comment %}
+  What comes after the submission, for a project whose reviews are not
+  assigned yet (issue #794): when peer review starts, how many projects to
+  review, where they appear and by when.  Every instant is one the system
+  keeps (courses.services.project_timeline): on a project the deadline sweep
+  does not move, the sequence and the place are said and no date; on a
+  self-paced edition, which takes no graded work, nothing is said at all.
+
+  Sentences only, no block elements, so the caller's paragraph keeps flowing.
+{% endcomment %}{% if project_timeline.live %}{% if project_timeline.review_start %}Peer review starts after {% deadline project_timeline.review_start %}.{% else %}Peer review starts after course staff close submissions.{% endif %}
+{% if has_submission %}Your {{ project_reviews_label }} to review then appear {% include "projects/_phase_reviews_page.html" %}{% if project_email_promised %} and arrive by email{% endif %}.{% if project_timeline.published_review_due %}
+Review them by {% deadline project_timeline.published_review_due %}.{% endif %}{% else %}You then review {{ project_reviews_label }} {% include "projects/_phase_reviews_page.html" %}{% if project_timeline.published_review_due %} by {% deadline project_timeline.published_review_due %}{% endif %}.{% endif %}{% endif %}

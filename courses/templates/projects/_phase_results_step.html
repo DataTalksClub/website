@@ -1,0 +1,5 @@
+{% load custom_filters %}{% comment %}
+  Where and when results appear, once peer review has started (issue #794).
+  The time is said only where the deadline sweep scores the project.
+{% endcomment %}{% if project_timeline.scoring_start %}Scoring runs after {% deadline project_timeline.scoring_start %}.
+{% if has_submission %}Your results then appear on the results page{% if project_email_promised %} and arrive by email{% endif %}.{% else %}Results are then published on the results page.{% endif %}{% elif has_submission %}Your results appear on the results page after scoring{% if project_email_promised %} and arrive by email{% endif %}.{% else %}Results are published on the results page after scoring.{% endif %}

@@ -1,7 +1,0 @@
-{% load custom_filters %}
-{% if submissions_open_at %}
-  {% deadline submissions_open_at "The submission form opens" as opening_notice %}
-{% else %}
-  {% firstof "The submission form opens here before the deadline." as opening_notice %}
-{% endif %}
-{% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message=opening_notice %}

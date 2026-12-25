@@ -1,0 +1,115 @@
+{% load custom_filters %}{% comment %}
+  The one state notice of a project (issue #794): where the project is for
+  this reader, what comes next, and when.  The project page and the
+  peer-reviews page (before reviews are assigned) draw the same notice, so
+  the two cannot disagree.
+
+  Everything is read from the project's timeline
+  (courses.services.project_timeline, context of
+  courses.views.project_page_context.project_timeline_context).  A date is
+  written only when the system keeps it, always through the deadline tag, and
+  the sentences stay inline so the paragraph flows on a phone.
+
+  on_reviews_page  True on the peer-reviews page: "on this page" instead of a
+                   link to it, and no submit/review action of its own
+  login_url        where "Log in" goes (the caller's ?next= URL)
+{% endcomment %}{% with phase=project_timeline.phase %}
+<div class="callout callout-{{ project_notice_tone }}" data-testid="project-phase-notice" data-phase="{{ phase }}">
+  <strong>
+    {% if phase == "awaiting_assignment" %}
+      Submissions closed on {% deadline project_timeline.submissions_close %}
+    {% elif phase == "reviewing" %}
+      {% if has_submission and project_reviews_complete %}Your reviews are complete{% elif is_authenticated %}Peer review is open{% else %}Peer review is in progress{% endif %}
+    {% elif phase == "awaiting_results" %}
+      Peer review is closed
+    {% elif phase == "completed" %}
+      Results are published
+    {% elif on_reviews_page %}
+      Peer review has not started
+    {% elif phase == "not_open" and project_timeline.submission_due_passed %}
+      Submissions are closed
+    {% elif phase == "not_open" %}
+      Submissions are not open yet
+    {% elif has_submission %}
+      Your submission is saved
+    {% elif not is_authenticated %}
+      Log in to submit this project
+    {% elif phase == "late" %}
+      You can still submit
+    {% else %}
+      Submissions are open
+    {% endif %}
+  </strong>
+  <p>
+    {% if phase == "not_open" and project_timeline.submission_due_passed %}
+      {% comment %}Closed by hand, or never opened: the site cannot tell which, so it claims neither.{% endcomment %}
+      The deadline was {% deadline project_timeline.submission_due %}.
+      {% if has_submission %}Your submission{% if not on_reviews_page %} is shown below and{% endif %} can no longer be changed.{% elif is_authenticated %}You did not submit this project.{% elif not on_reviews_page %}<a class="band-link" href="{{ login_url }}">Log in</a> to see the status of your submission.{% endif %}
+    {% elif phase == "not_open" %}
+      {% if project_timeline.submissions_open_at %}The submission form opens{% if on_reviews_page %} on the project page{% endif %} {% deadline project_timeline.submissions_open_at %}. Submit by {% deadline project_timeline.submission_due %}.{% else %}The submission form opens {% if on_reviews_page %}on the project page{% else %}here{% endif %} before the deadline, {% deadline project_timeline.submission_due %}.{% endif %}
+      {% if project_timeline.published_review_due %}Peer reviews are due by {% deadline project_timeline.published_review_due %}.{% endif %}
+    {% elif phase == "open" %}
+      {% if has_submission %}You can change your submission until the deadline, {% deadline project_timeline.submission_due %}.{% else %}Submit by {% deadline project_timeline.submission_due %}.{% endif %}
+      {% include "projects/_phase_next_step.html" %}
+    {% elif phase == "late" %}
+      {% if has_submission %}{% if project_timeline.submissions_close %}Changes are accepted until {% deadline project_timeline.submissions_close %}.{% else %}You can still change it while the form is open.{% endif %}{% elif project_timeline.submissions_close %}The deadline has passed, but the form still accepts submissions until {% deadline project_timeline.submissions_close %}.{% else %}The deadline has passed, but the form still accepts submissions.{% endif %}
+      {% include "projects/_phase_next_step.html" %}
+    {% elif phase == "awaiting_assignment" %}
+      {% if has_submission %}
+        Your submission can no longer be changed. Reviews are not assigned yet.
+        When they are, your {{ project_reviews_label }} to review appear {% include "projects/_phase_reviews_page.html" %}{% if project_email_promised %} and arrive by email{% endif %}.
+        {% if project_timeline.published_review_due %}Review them by {% deadline project_timeline.published_review_due %}.{% endif %}
+      {% elif is_authenticated %}
+        You did not submit this project. Peer review has not started yet.
+        Once it starts, you can volunteer to review projects {% include "projects/_phase_reviews_page.html" %}.
+      {% else %}
+        Peer review has not started yet.
+        <a class="band-link" href="{{ login_url }}">Log in</a> to see the status of your submission.
+      {% endif %}
+    {% elif phase == "reviewing" %}
+      {% if has_submission and project_reviews_complete %}
+        {{ project_reviews_progress }} Your submission can no longer be changed.
+        {% include "projects/_phase_results_step.html" %}
+        <a class="band-link" href="{{ project_eval_url }}">See your peer reviews</a>.
+      {% elif has_submission %}
+        {{ project_reviews_progress }}
+        {% if project_timeline.late_reviews_until %}Late reviews are accepted until {% deadline project_timeline.late_reviews_until %}{% else %}Finish your reviews by {% deadline project_timeline.review_due %}{% endif %}: you pass the project only when all of them are submitted.
+        Your submission can no longer be changed.
+      {% elif is_authenticated %}
+        You did not submit this project, and submissions are closed.
+        You can still volunteer to review projects {% include "projects/_phase_reviews_page.html" %}.
+        {% if project_timeline.late_reviews_until %}Late reviews are accepted until {% deadline project_timeline.late_reviews_until %}{% else %}Reviews are due by {% deadline project_timeline.review_due %}{% endif %}.
+      {% else %}
+        <a class="band-link" href="{{ login_url }}">Log in</a> to see your submission and the projects you need to evaluate.
+        {% if project_timeline.late_reviews_until %}Late reviews are accepted until {% deadline project_timeline.late_reviews_until %}{% else %}Reviews are due by {% deadline project_timeline.review_due %}{% endif %}.
+      {% endif %}
+    {% elif phase == "awaiting_results" %}
+      {% if has_submission %}
+        {{ project_reviews_progress }}
+      {% elif is_authenticated %}
+        You did not submit this project.
+      {% endif %}
+      {% include "projects/_phase_results_step.html" %}
+      {% if not is_authenticated %}<a class="band-link" href="{{ login_url }}">Log in</a> to see the status of your submission.{% endif %}
+    {% else %}
+      {% if has_submission %}
+        Your submission is shown below and can no longer be changed.
+        Your score is on the <a class="band-link" href="{{ project_results_url }}">results page</a>.
+      {% elif is_authenticated %}
+        You did not submit this project.
+      {% else %}
+        <a class="band-link" href="{{ login_url }}">Log in</a> to see the status of your submission.
+      {% endif %}
+    {% endif %}
+  </p>
+  {% if not on_reviews_page %}
+    {% if phase == "reviewing" and has_submission and not project_reviews_complete %}
+      {% include "core/_button.html" with href=project_eval_url label="Review your peers" variant="primary" compact=True classes="" %}
+    {% elif project_timeline.submitting and not is_authenticated %}
+      {% include "core/_button.html" with href=login_url label="Log in to submit" variant="primary" compact=True classes="" %}
+    {% endif %}
+  {% elif not is_authenticated and phase != "awaiting_assignment" %}
+    <p><a class="band-link" href="{{ login_url }}">Log in</a> to see the projects you need to evaluate once peer review starts.</p>
+  {% endif %}
+</div>
+{% endwith %}

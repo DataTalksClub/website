@@ -1938,6 +1938,32 @@ hand-writes the `<time data-local-deadline>` markup. A project in peer review
 shows the peer-review deadline (project hero and review list), not the passed
 submission deadline.
 
+**A project's phase and dates come from one place.** The project page, the
+peer-reviews page, the cohort page's project rows and the submission
+confirmation email all read `courses.services.project_timeline` (issue #794):
+the phase (`not_open`, `open`, `late`, `awaiting_assignment`, `reviewing`,
+`awaiting_results`, `completed`) and the instants (submission deadline, close of
+submissions, peer-review deadline, close of reviews). No template or view works
+a phase out from `project.state` and a date. A surface states an instant only
+when the system keeps it (`automated`, `review_due_published`): where staff move
+the project by hand, the copy says the sequence and the place and no date.
+
+- **The hero facts line shows one date and at most one countdown:** the one the
+  learner can still act on (the submission deadline until reviews are assigned,
+  the peer-review deadline after).
+- **One state notice per phase** (`projects/_phase_notice.html`, a `.callout`)
+  holds the other date and the next step, as inline sentences with each date
+  written by `{% deadline %}`. The project page and the peer-reviews page (before
+  reviews are assigned) draw the same notice. It carries the page's one primary
+  action when that action is not the form: `Log in to submit`, `Review your
+  peers`.
+- **A cohort project row shows both dates, each named** ("Submit by", "Peer
+  review by"): `ProgramScheduleRow.when_caption` and `when_also` in the schedule
+  variant of `core/_steps.html`. The peer-review date appears only when it is
+  published; one of the two carries the countdown; a passed date is muted on its
+  own. A project row with only a submission date still
+  says "Submit by"; homework and module rows stay unlabelled.
+
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
 application pills as plain `.chip`, the registered count, the one state line and the

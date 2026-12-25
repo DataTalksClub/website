@@ -234,6 +234,4 @@ class PublicCourseAuditTests(RegistrationCampaignBase):
         self.assertNotContains(response, "Submissions are closed")
         project.state = ProjectState.PEER_REVIEWING.value
         project.save()
-        self.assertRegex(
-            self.client.get(url).content.decode(), r"Submissions (closed on|are closed)"
-        )
+        self.assertIn("submissions are closed", self.client.get(url).content.decode())

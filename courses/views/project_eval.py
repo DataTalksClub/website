@@ -6,10 +6,13 @@ from courses.models.project import (
     PeerReview,
     PeerReviewState,
     Project,
-    ProjectState,
     ProjectSubmission,
 )
-from courses.services.deadline_availability import project_accepting_reviews
+from courses.services.project_timeline import ProjectPhase, project_timeline
+from courses.views.project_page_context import (
+    project_context_submission,
+    project_timeline_context,
+)
 from courses.views.url_utils import get_cohort_or_404
 
 
@@ -40,17 +43,7 @@ def split_project_eval_reviews(reviews):
     )
 
 
-# Before peer review starts the form is not closed, it has not opened yet
-# (CMP 3256766).
-EVAL_NOT_OPEN_STATES = (
-    ProjectState.CLOSED.value,
-    ProjectState.COLLECTING_SUBMISSIONS.value,
-)
-
-
-def student_project_eval_context(
-    course, project, user, eval_closed, eval_not_open=False
-):
+def student_project_eval_context(course, project, user, eval_closed, eval_not_open=False):
     student_submissions = ProjectSubmission.objects.filter(
         project=project,
         student=user,
@@ -58,12 +51,16 @@ def student_project_eval_context(
     project_submissions = student_submissions.filter(
         volunteer_review_only=False,
     )
-    reviews = PeerReview.objects.filter(
-        reviewer__in=student_submissions,
-        submission_under_evaluation__project=project,
-    ).select_related(
-        "submission_under_evaluation__enrollment",
-    ).order_by("optional")
+    reviews = (
+        PeerReview.objects.filter(
+            reviewer__in=student_submissions,
+            submission_under_evaluation__project=project,
+        )
+        .select_related(
+            "submission_under_evaluation__enrollment",
+        )
+        .order_by("optional")
+    )
     review_groups = split_project_eval_reviews(reviews)
     has_submission = project_submissions.exists()
 
@@ -84,15 +81,16 @@ def student_project_eval_context(
 
 def projects_eval_view(request, course_slug, project_slug, cohort_identifier=None):
     course = get_cohort_or_404(course_slug, cohort_identifier)
-    project = get_object_or_404(
-        Project, course=course, slug=project_slug
-    )
+    project = get_object_or_404(Project, course=course, slug=project_slug)
     request._resolved_cohort = course  # type: ignore[attr-defined]
 
     user = request.user
     is_authenticated = user.is_authenticated
-    eval_not_open = project.state in EVAL_NOT_OPEN_STATES
-    eval_closed = not eval_not_open and not project_accepting_reviews(project)
+    # The page's three states are the timeline's phases (issue #794): before
+    # reviews are assigned, reviewing, and after reviews close.
+    timeline = project_timeline(project)
+    eval_not_open = timeline.before_review
+    eval_closed = not eval_not_open and timeline.phase != ProjectPhase.REVIEWING
 
     if not is_authenticated:
         context = {
@@ -103,6 +101,8 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             "eval_closed": eval_closed,
             "eval_not_open": eval_not_open,
         }
+        submission = None
+        reviews_done = 0
     else:
         context = student_project_eval_context(
             course,
@@ -111,6 +111,24 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             eval_closed,
             eval_not_open,
         )
+        # The learner's own (non-volunteer) submission is needed only to word
+        # the timeline; the review counts above already cover the rest.
+        submission = (
+            project_context_submission(user, project) if context["has_submission"] else None
+        )
+        reviews_done = context["number_of_completed_evaluation"]
+    # The same timeline the project page draws (issue #794): before peer
+    # review opens this page says when it will, instead of an undated notice.
+    context.update(
+        project_timeline_context(
+            request,
+            course,
+            project,
+            submission=submission,
+            reviews_done=reviews_done,
+            timeline=timeline,
+        )
+    )
 
     response = render(request, "projects/eval.html", context)
     return response

@@ -1,0 +1,5 @@
+{% comment %}
+  Where the reviews are (issue #794): "on this page" on the peer-reviews page
+  itself, a link to it everywhere else.  The file ends without a newline on
+  purpose, so a full stop can follow it inside a sentence.
+{% endcomment %}{% if on_reviews_page %}on this page{% else %}on the <a class="band-link" href="{{ project_eval_url }}">peer-reviews page</a>{% endif %}

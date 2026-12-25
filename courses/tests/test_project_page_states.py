@@ -276,7 +276,7 @@ class ProjectDeadlineStateTests(ProjectViewTestBase):
 
         response = self.client.get(self.project_url())
 
-        self.assertContains(response, "Submissions closed on")
+        self.assertContains(response, "Peer review is in progress")
         self.assertNotContains(response, "Log in to submit")
         self.assertNotContains(response, "preview the requirements")
 
@@ -289,6 +289,7 @@ class ProjectDeadlineStateTests(ProjectViewTestBase):
 
         self.assertContains(response, "Submissions are not open yet")
         self.assertNotContains(response, "Submissions closed on")
+        self.assertNotContains(response, "Submissions are closed")
         self.assertNotContains(response, "Log in to submit")
 
     def test_open_project_offers_login_that_returns_to_the_page(self):

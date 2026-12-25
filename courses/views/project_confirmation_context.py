@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 
+from accounts.services.timezones import format_deadline_for_user
 from courses.models.cohort import Cohort
 from courses.models.project import Project, ProjectSubmission
+from courses.services.project_timeline import ProjectPhase, project_timeline
 from courses.views.project_confirmation_fields import project_submission_fields
 from courses.views.submission_formatting import (
     format_submission_lines,
@@ -39,6 +41,59 @@ def project_confirmation_metadata(
     }
 
 
+def _deadline_text(value, user) -> str:
+    """An instant in the recipient's timezone, with the zone name."""
+
+    return format_deadline_for_user(value, user)["deadline_summary"]
+
+
+def project_confirmation_timeline_context(data: ProjectConfirmationData) -> dict:
+    """Until when the submission can change, and the peer review that follows (issue #794).
+
+    Read from the project's timeline, like the pages, so the email never
+    states a date the system does not keep: a project the deadline sweep does
+    not move gets the sequence and the link, and no automatic instant.
+    """
+
+    timeline = project_timeline(data.project)
+    user = data.submission.student
+    if timeline.phase == ProjectPhase.OPEN:
+        update_text = (
+            "You can change your submission until the deadline, "
+            f"{_deadline_text(timeline.submission_due, user)}: {data.update_url}"
+        )
+    elif timeline.phase == ProjectPhase.LATE and timeline.submissions_close is not None:
+        update_text = (
+            "Changes are accepted until "
+            f"{_deadline_text(timeline.submissions_close, user)}: {data.update_url}"
+        )
+    else:
+        update_text = f"You can update your submission while the project is open: {data.update_url}"
+
+    required = timeline.reviews_required
+    projects = "1 project" if required == 1 else f"{required} projects"
+    review_due = timeline.published_review_due
+    if not timeline.live:
+        # A self-paced edition takes no graded work: no peer review follows.
+        next_steps_text = ""
+    elif timeline.review_start is not None:
+        by = f" by {_deadline_text(review_due, user)}" if review_due is not None else ""
+        next_steps_text = (
+            f"Peer review starts after {_deadline_text(timeline.review_start, user)}. "
+            f"You then review {projects} on the peer-reviews page{by}."
+        )
+    else:
+        next_steps_text = (
+            f"After course staff close submissions, you review {projects} on the peer-reviews page."
+        )
+    return {
+        "update_text": update_text,
+        "next_steps_text": next_steps_text,
+        "reviews_url": f"{data.update_url.rstrip('/')}/eval",
+        "reviews_link_text": "Open the peer-reviews page",
+    }
+
+
 def project_confirmation_message_context(
     data: ProjectConfirmationData,
 ) -> dict:
@@ -51,9 +106,7 @@ def project_confirmation_message_context(
         "intro_text": (
             f"Your project submission for {data.project.title} in {data.course.title} was saved."
         ),
-        "update_text": (
-            f"You can update your submission while the project is open: {data.update_url}"
-        ),
+        **project_confirmation_timeline_context(data),
     }
 
 

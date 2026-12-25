@@ -17,8 +17,9 @@
   own number, while projects, milestones and unnumbered homeworks wear the same
   lavender with one ink dot in place of the digit; each row may carry a
   secondary homework link, a learner status pill, and its date (under the
-  title on a phone, right-aligned in a date column from 36rem).  It never goes
-  abreast.
+  title on a phone, right-aligned in a date column from 36rem).  A
+  project row names its dates: when_caption before the submission date, and
+  when_also for the peer-review date once it is published.  It never goes abreast.
 {% endcomment %}
 {% if variant == "schedule" %}
 <div class="steps-frame">
@@ -39,8 +40,8 @@
           <p class="steps-status"><span class="status-pill {{ step.status_pill }}">{{ step.status_label }}</span></p>
         {% endif %}
         {% if step.when %}
-          <p class="steps-when{% if step.when.past %} is-past{% endif %}">
-            <span class="steps-when-date"><span class="sr-only">{% if step.when.is_range %}Dates:{% elif step.is_next %}Next deadline:{% else %}Deadline:{% endif %}</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{% if step.when.timestamp_iso %}<time datetime="{{ step.when.timestamp_iso }}" data-local-deadline="schedule"{% if step.when.timezone_label %} title="{{ step.when.timezone_label }}"{% endif %}>{{ step.when.text }}</time>{% else %}{{ step.when.text }}{% endif %}</span>
+          <p class="steps-when{% if step.when.past and not step.when_also or step.when.past and step.when_also.past %} is-past{% endif %}">
+            <span class="steps-when-date{% if step.when_also and step.when.past %} is-past{% endif %}">{% if step.when_caption %}<span class="steps-when-caption">{{ step.when_caption }}</span> {% endif %}<span class="sr-only">{% if step.when.is_range %}Dates:{% elif step.is_next %}Next deadline:{% else %}Deadline:{% endif %}</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{% if step.when.timestamp_iso %}<time datetime="{{ step.when.timestamp_iso }}" data-local-deadline="schedule"{% if step.when.timezone_label %} title="{{ step.when.timezone_label }}"{% endif %}>{{ step.when.text }}</time>{% else %}{{ step.when.text }}{% endif %}</span>
             {% if step.when.note %}
               <span class="steps-when-note">· {{ step.when.note }}</span>
             {% endif %}
@@ -50,6 +51,17 @@
                 data-deadline="{{ step.when.deadline_iso }}"
                 data-past-tone="muted"
               ></span>
+            {% endif %}
+            {% if step.when_also %}
+              {% comment %}A second date on the same row (a project's peer-review deadline), named by its label.{% endcomment %}
+              <span class="steps-when-date steps-when-also{% if step.when_also.past %} is-past{% endif %}"><span class="steps-when-caption">{{ step.when_also.label }}</span> <span class="sr-only">deadline:</span> {% if step.when_also.past %}<span class="sr-only">passed </span>{% endif %}<time datetime="{{ step.when_also.timestamp_iso }}" data-local-deadline="schedule"{% if step.when_also.timezone_label %} title="{{ step.when_also.timezone_label }}"{% endif %}>{{ step.when_also.text }}</time></span>{% if step.when_also.note %}<span class="steps-when-note steps-when-also">{{ step.when_also.note }}</span>{% endif %}
+              {% if step.when_also.deadline_iso %}
+                <span
+                  class="time-left"
+                  data-deadline="{{ step.when_also.deadline_iso }}"
+                  data-past-tone="muted"
+                ></span>
+              {% endif %}
             {% endif %}
           </p>
         {% endif %}

@@ -53,10 +53,9 @@ logger = logging.getLogger(__name__)
 PROJECT_SUBMISSION_DELETED_MESSAGE = (
     "Your project submission is deleted. You can still make a new submission if you want."
 )
-PROJECT_SUBMISSION_SAVED_MESSAGE = (
-    "Thank you for submitting your project, it is now saved. "
-    "You can update your submission at any point before the due date."
-)
+# What comes next (until when it can be changed, peer review) is the page's
+# state notice, right under this message.
+PROJECT_SUBMISSION_SAVED_MESSAGE = "Thank you for submitting your project."
 
 
 def project_login_required_response(request: HttpRequest, course: Cohort, project: Project):

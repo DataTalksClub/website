@@ -86,6 +86,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/deadline_availability.py",
     "courses/services/deadline_notices.py",
     "courses/services/deadline_reminders.py",
+    # The learner-visible project timeline (issue 794).
+    "courses/services/project_timeline.py",
+    "courses/tests/test_project_timeline.py",
     "courses/tests/test_deadline_reminder_automation.py",
     "courses/tests/test_deadline_automation.py",
     "courses/certificate_jobs.py",
