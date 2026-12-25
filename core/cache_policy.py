@@ -170,6 +170,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.join_studio_views.outcome": PRIVATE_DYNAMIC,
     "slack_access.join_admin_api.member_join_report": PRIVATE_DYNAMIC,
     "slack_access.join_admin_api.member_join_outcome": PRIVATE_DYNAMIC,
+    "slack_access.join_views.direct_addition": PRIVATE_DYNAMIC,
     "slack_access.join_views.member_joined": PRIVATE_DYNAMIC,
     "slack_access.join_admin_api.appeal_list": PRIVATE_DYNAMIC,
     "slack_access.join_admin_api.appeal_decide": PRIVATE_DYNAMIC,
