@@ -36,18 +36,24 @@
       Learning in public links (optional)
     </p>
     <p class="field-hint" id="learning-in-public-hint">
-      Links to social media posts where you share your progress (LinkedIn, Twitter, etc).
+      {% if homework_links %}
+        {% include "homework/_field_help.html" with field_key="learning_in_public" only %}
+      {% else %}
+        Links to social media posts where you share your progress (LinkedIn, Twitter, etc).
+      {% endif %}
       {% if course.social_media_hashtag %}
         Use {{ course.social_media_hashtag }} tag.
       {% endif %}
       The scores are capped at {{ learning_in_public_cap }} point{{ learning_in_public_cap|pluralize }}.
       Add up to {{ learning_in_public_cap }} public progress link{{ learning_in_public_cap|pluralize }}.
-      <a
-        class="band-link"
-        href="/docs/courses/course-management-platform/learning-in-public"
-        target="_blank"
-        rel="noopener noreferrer"
-      >Learning in public docs</a>
+      {% if not homework_links %}
+        <a
+          class="band-link"
+          href="/docs/courses/course-management-platform/learning-in-public"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Learning in public docs</a>
+      {% endif %}
     </p>
     <template id="learning-in-public-row-template">
       <div class="link-row">

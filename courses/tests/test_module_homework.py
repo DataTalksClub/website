@@ -340,6 +340,61 @@ class AnonymousHomeworkAssertionRegressionTests(EmbeddedHomeworkTestCase):
         self.assertEqual(found.mode, PUBLIC)
 
 
+class HomeworkFieldHelpTests(EmbeddedHomeworkTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.homework.homework_url_field = True
+        self.homework.faq_contribution_field = True
+        self.homework.learning_in_public_cap = 2
+        self.homework.save()
+        self.client.force_login(self.learner)
+
+    def assert_field_help(self, response, *, prefix, public_input):
+        html = response.content.decode()
+        for field_id, hint_id, copy in (
+            (
+                f"{prefix}homework_url",
+                f"{prefix}homework_url-hint",
+                "Link to your public GitHub repository or folder with your solution.",
+            ),
+            (
+                f"{prefix}faq_contribution_url",
+                f"{prefix}faq_contribution_url-hint",
+                "Optional. Link to a pull request or issue where you added to the course FAQ.",
+            ),
+            (
+                public_input,
+                "learning-in-public-hint",
+                "Optional. Links to your public posts about this homework earn bonus points.",
+            ),
+        ):
+            with self.subTest(field=field_id):
+                self.assertContains(response, copy)
+                self.assertRegex(
+                    html,
+                    rf'<(?:input|textarea)\b[^>]*id="{field_id}"[^>]*aria-describedby="{hint_id}"',
+                )
+        self.assertContains(response, "FAQ contribution PR or issue URL (optional)")
+        self.assertContains(response, "Learning in public links (optional)")
+        self.assertContains(
+            response, 'href="/docs/courses/course-management-platform/learning-in-public"'
+        )
+
+    def test_embedded_review_explains_submission_fields(self):
+        response = self.client.get(self.homework_step_page("review"))
+
+        self.assertTemplateUsed(response, "courses/module_homework.html")
+        self.assert_field_help(response, prefix="final-", public_input="learning-in-public")
+        self.assertContains(response, "Homework URL (required)")
+        self.assertContains(response, "Paste one HTTP or HTTPS URL per line, up to 2.")
+
+    def test_classic_form_explains_submission_fields(self):
+        response = self.client.get(f"{self.cohort_homework_page()}?homework_view=classic")
+
+        self.assertTemplateUsed(response, "homework/_submission_form.html")
+        self.assert_field_help(response, prefix="", public_input="learning-in-public-link-1")
+
+
 class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def setUp(self) -> None:
         super().setUp()

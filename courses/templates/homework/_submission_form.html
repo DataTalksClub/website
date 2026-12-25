@@ -160,7 +160,9 @@
               <label class="field-label" for="homework_url">
                 Homework URL {% include "forms/_required_mark.html" %}
               </label>
-              <p class="field-hint">Link to GitHub or other public code-hosting website.</p>
+              <p class="field-hint" id="homework_url-hint">
+                {% include "homework/_field_help.html" with field_key="homework_url" only %}
+              </p>
               <input
                 type="url"
                 class="field-input form-control{% if 'homework_url' in error_field_messages %} is-invalid{% endif %}"
@@ -168,13 +170,14 @@
                 name="homework_url"
                 value="{{ submission.homework_link|default:'' }}"
                 required
+                aria-describedby="homework_url-hint"
                 {% if 'homework_url' in error_field_messages %}aria-invalid="true" aria-errormessage="homework_url-error"{% endif %}
               />
               <div class="invalid-feedback a11y-error" id="homework_url-error">{% if 'homework_url' in error_field_messages %}{{ error_field_messages.homework_url.0 }}{% endif %}</div>
             </div>
           {% endif %}
         {% endif %}
-        {% include 'include/learning_in_public_links.html' with course=course learning_in_public_cap=homework.learning_in_public_cap learning_in_public_links=submission.learning_in_public_links disabled=disabled accepting_submissions=accepting_submissions disable_learning_in_public=disable_learning_in_public %}
+        {% include 'include/learning_in_public_links.html' with course=course learning_in_public_cap=homework.learning_in_public_cap learning_in_public_links=submission.learning_in_public_links disabled=disabled accepting_submissions=accepting_submissions disable_learning_in_public=disable_learning_in_public homework_links=True %}
         {% if homework.time_spent_lectures_field or homework.time_spent_homework_field %}
           {% if homework.is_scored %}
             {% if homework.time_spent_lectures_field %}

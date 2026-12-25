@@ -228,16 +228,24 @@
                     <input type="hidden" name="next" value="{{ active_step.url }}">
                     {% if learning_in_public %}
                       <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
-                        <label class="field-label" for="learning-in-public">Learning in public links</label>
-                        <p class="field-hint" id="learning-in-public-hint">Paste one HTTP or HTTPS URL per line, up to {{ learning_in_public.cap }}. Paste only the links to your posts.</p>
+                        <label class="field-label" for="learning-in-public">Learning in public links (optional)</label>
+                        <p class="field-hint" id="learning-in-public-hint">
+                          {% include "homework/_field_help.html" with field_key="learning_in_public" only %}
+                          Paste one HTTP or HTTPS URL per line, up to {{ learning_in_public.cap }}.
+                        </p>
                         <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="3" aria-describedby="learning-in-public-hint" data-answer-input>{{ learning_in_public.value }}</textarea>
                       </div>
                     {% endif %}
                     {% for item in final_fields %}
                       <div class="eh-field">
-                        <label class="field-label" for="final-{{ item.field.key }}">{{ item.field.label }}{% if item.field.required %} (required){% endif %}</label>
+                        <label class="field-label" for="final-{{ item.field.key }}">{{ item.field.label }}{% if item.field.required %} (required){% else %} (optional){% endif %}</label>
                         {% if item.field.type == "textarea" %}
                           <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="3" data-answer-input>{{ item.value }}</textarea>
+                        {% elif item.field.key == "homework_url" or item.field.key == "faq_contribution_url" %}
+                          <p class="field-hint" id="final-{{ item.field.key }}-hint">
+                            {% include "homework/_field_help.html" with field_key=item.field.key only %}
+                          </p>
+                          <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %} aria-describedby="final-{{ item.field.key }}-hint" data-answer-input>
                         {% else %}
                           <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %} data-answer-input>
                         {% endif %}

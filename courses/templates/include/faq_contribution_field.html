@@ -16,14 +16,8 @@
   <label class="field-label" for="faq_contribution_url">
     FAQ contribution PR or issue URL (optional)
   </label>
-  <p class="field-hint">
-    Create a GitHub issue or pull request in the FAQ repo for your contribution, then paste that issue or PR URL here.
-    <a
-      class="band-link"
-      href="/docs/courses/faq"
-      target="_blank"
-      rel="noopener noreferrer"
-    >FAQ docs</a>
+  <p class="field-hint" id="faq_contribution_url-hint">
+    {% include "homework/_field_help.html" with field_key="faq_contribution_url" only %}
   </p>
   {# Mirrors clean_faq_contribution_url, which is the enforced check. #}
   <input
@@ -31,6 +25,7 @@
     class="form-control{% if error_fields and 'faq_contribution_url' in error_fields %} is-invalid{% endif %}"
     name="faq_contribution_url"
     id="faq_contribution_url"
+    aria-describedby="faq_contribution_url-hint"
     pattern="https://github\.com/[Dd]ata[Tt]alks[Cc]lub/faq/(issues|pull)/[0-9]+/?([?#].*)?"
     placeholder="https://github.com/DataTalksClub/faq/issues/281"
     title="Paste a DataTalksClub/faq issue or pull request URL."

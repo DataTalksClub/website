@@ -197,7 +197,7 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
     review_link.click()
     review_url = page.url
-    links = page.get_by_role("textbox", name="Learning in public links")
+    links = page.get_by_role("textbox", name="Learning in public links (optional)", exact=True)
     # This scenario exercises validation on the native update POST.
     page.route(
         "**/api/homework-drafts/*/questions/learning-in-public",
@@ -212,7 +212,8 @@ def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page,
     for width in (390, 1440, 1920):
         page.set_viewport_size({"width": width, "height": 900})
         expect(links).to_have_accessible_description(
-            "Paste one HTTP or HTTPS URL per line, up to 2. Paste only the links to your posts."
+            "Optional. Links to your public posts about this homework earn bonus points. "
+            "Learning in public docs Paste one HTTP or HTTPS URL per line, up to 2."
         )
         links.fill(draft_text)
         page.get_by_label("Update with these questions unanswered").check()
