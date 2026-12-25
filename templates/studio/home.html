@@ -1,68 +1,66 @@
 {% extends "studio/base.html" %}
 
 {% comment %}
-  Design system (issue #179).  The h1 moved into the base's page_head block, the old
-  page slab became .admin-section, the capability-filtered section links became
-  the design system's .filter-pills, and the status list became .admin-facts.
-  The sign-out POST, its CSRF token and every navigation URL are unchanged.
+  The Studio home is one thing: the list of pages this person can open, grouped
+  by what they work on.  Each row is one full-width link that names the page
+  behind it (studio.views._NAVIGATION_GROUPS).  Sign-out and the release
+  version belong to the shared masthead and footer.
 {% endcomment %}
 
 {% block title %}
   Studio · {{ brand_name }}
 {% endblock %}
 
+{% block extra_styles %}
+  .studio-home-groups {
+    align-items: start;
+    display: grid;
+    gap: var(--space-grid);
+    grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  }
+
+  .studio-home-group {
+    gap: var(--space-2);
+  }
+
+  /* The row's own padding is what the hover tint fills; pulling the list out by
+     the same step keeps the words on the heading's left edge and the last row
+     as far from the card's edge as the heading is. */
+  .studio-home-links {
+    margin-block-end: calc(-1 * var(--space-3));
+    margin-inline: calc(-1 * var(--space-3));
+  }
+{% endblock %}
+
 {% block page_head %}
   <div class="admin-head">
-    <p class="mono-label mono-label-indigo">
-      Staff workspace
-    </p>
     <h1>
       Studio
     </h1>
-    <p class="admin-lede">
-      Choose an available workspace. Sections appear only when your assigned capabilities allow
-      them.
-    </p>
   </div>
 {% endblock %}
 
 {% block content %}
-  <section class="admin-section" aria-labelledby="studio-sections-heading">
-    <div class="admin-section-head">
-      <h2 id="studio-sections-heading">
-        Workspaces
-      </h2>
-    </div>
-    {% if studio_navigation %}
-      {% include "studio/_section_nav.html" %}
-    {% else %}
-      <p class="admin-empty">
-        You do not have any Studio sections assigned.
-      </p>
-    {% endif %}
-  </section>
-
-  <section class="admin-section" aria-labelledby="studio-status-heading">
-    <div class="admin-section-head">
-      <h2 id="studio-status-heading">
-        Status
-      </h2>
-    </div>
-    <dl class="admin-facts">
-      <div>
-        <dt>Application</dt>
-        <dd>Ready</dd>
-      </div>
-      <div>
-        <dt>Version</dt>
-        <dd>{{ VERSION }}</dd>
-      </div>
-    </dl>
-    <div class="admin-toolbar">
-      <form method="post" action="{% url 'logout' %}">
-        {% csrf_token %}
-        {% include "core/_button.html" with tag="button" type="submit" label="Sign out" variant="secondary" compact=True %}
-      </form>
-    </div>
-  </section>
+  {% if studio_navigation_groups %}
+    <nav class="studio-home-groups" aria-label="Studio sections">
+      {% for title, entries in studio_navigation_groups %}
+        <section class="admin-section studio-home-group" aria-labelledby="studio-group-{{ forloop.counter }}">
+          <div class="admin-section-head">
+            <h2 id="studio-group-{{ forloop.counter }}">{{ title }}</h2>
+          </div>
+          <ul class="studio-home-links">
+            {% for item in entries %}
+              <li>
+                <a class="admin-menu-item" href="{% url item.route %}">{{ item.label }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endfor %}
+    </nav>
+  {% else %}
+    <p class="admin-empty">
+      Your account has no Studio sections. Ask a site admin for access.
+    </p>
+  {% endif %}
 {% endblock %}

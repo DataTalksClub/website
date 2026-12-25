@@ -44,9 +44,12 @@ class StudioHomeFirstOpenTests(TestCase):
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "studio/home.html")
-        self.assertContains(response, "Workspaces")
         navigation = response.context["studio_navigation"]
         self.assertGreater(len(navigation), 0)
+        groups = response.context["studio_navigation_groups"]
+        self.assertEqual([title for title, _ in groups], ["Courses", "Events", "Slack", "Site"])
+        # Every entry sits in exactly one group, in navigation order.
+        self.assertEqual([entry for _, entries in groups for entry in entries], list(navigation))
         for entry in navigation:
             with self.subTest(entry=entry.get("key")):
                 self.assertEqual(set(entry), {"key", "label", "route"})

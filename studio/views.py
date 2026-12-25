@@ -100,15 +100,19 @@ from .auth import (
     staff_required,
 )
 
-# Capabilities whose Studio route needs URL arguments (one record) or is not a
-# destination of its own. Navigation reverses routes without arguments, so every
-# other GET capability must reverse with no arguments;
-# studio.tests.test_studio_navigation guards this for the whole registry.
+# Capabilities whose Studio route needs arguments (one record) or is not a page
+# of its own: the event, speaker and series lists answer JSON, and Slack invite
+# recovery is a 400 until an application is chosen on the applications page.
+# Navigation reverses routes without arguments, so every other GET capability
+# must reverse with no arguments; studio.tests.test_studio_navigation guards
+# this for the whole registry.
 _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
     {
         "studio.home.read",
         "studio.audit.detail",
         "events.identity.detail",
+        "events.manage.list",
+        "events.manage.speakers.list",
         "events.manage.detail",
         "events.manage.registrants.export",
         "events.qna.read",
@@ -117,7 +121,9 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "events.livestream.rehearsals.read",
         "events.livestream.rehearsals.finish",
         "events.livestream.rehearsals.cleanup",
+        "events.series.list",
         "events.series.detail",
+        "slack.invite_recovery.preview",
         "site.sponsors.detail",
         "courses.certificate_template.read",
         "courses.peer_reviews.read",
@@ -134,6 +140,51 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "courses.project_facets.queue",
     }
 )
+
+
+_COURSES_KEY = "studio.courses"
+
+# The Studio home's groups. Each label names the page it opens;
+# a capability's own description is API documentation, never a link label.
+# studio.tests.test_studio_navigation fails on a navigable capability that
+# has no entry here.
+_NAVIGATION_GROUPS: tuple[tuple[str, dict[str, str]], ...] = (
+    (
+        "Courses",
+        {
+            _COURSES_KEY: "All courses",
+            "courses.launch.read": "Course announcements",
+            "courses.registrations.totals": "Course registration totals",
+            "courses.certificate.list": "Certificates",
+        },
+    ),
+    ("Events", {"events.identity.read": "Event identities"}),
+    (
+        "Slack",
+        {
+            "slack.applications.list": "Slack applications",
+            "slack.joins.report": "Slack join report",
+            "slack.member_joins.report": "Slack join checks",
+            "slack.appeals.list": "Slack suspension appeals",
+            "slack.branches.preview": "Suspend a Slack invitation branch",
+            "slack.reconciliation.preview": "Existing Slack members",
+            "slack.destination.status": "Slack invite link",
+        },
+    ),
+    (
+        "Site",
+        {
+            "site.settings.read": "Site settings",
+            "site.navigation.read": "Site navigation",
+            "site.sponsors.read": "Sponsors",
+            "management.credentials.list": "API credentials",
+            "studio.audit.browse": "Audit events",
+        },
+    ),
+)
+_NAVIGATION_LABELS: dict[str, str] = {
+    key: label for _, labels in _NAVIGATION_GROUPS for key, label in labels.items()
+}
 
 
 def _is_navigation_capability(capability: Capability) -> bool:
@@ -174,34 +225,32 @@ def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
 
 def _build_navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
     navigation: list[dict[str, str]] = []
-    if can_access_course_studio(request.user):
-        navigation.append(
-            {
-                "key": "studio.courses",
-                "label": "Courses",
-                "route": "studio_courses_course_list",
-            }
-        )
-    for capability in CAPABILITY_REGISTRY:
-        if not _is_navigation_capability(capability):
+    for key, label in _NAVIGATION_LABELS.items():
+        if key == _COURSES_KEY:
+            if can_access_course_studio(request.user):
+                navigation.append(
+                    {"key": key, "label": label, "route": "studio_courses_course_list"}
+                )
             continue
-        if not has_studio_capability(request, capability.key):
+        capability = CAPABILITY_REGISTRY.get(key)
+        if capability is None or not _is_navigation_capability(capability):
             continue
-        navigation.append(
-            {
-                "key": capability.key,
-                "label": {
-                    "studio.audit.browse": "Audit",
-                    "management.credentials.list": "API credentials",
-                    "site.settings.read": "Site settings",
-                    "site.navigation.read": "Site navigation",
-                    "events.identity.read": "Event identities",
-                    "site.sponsors.read": "Sponsors",
-                }.get(capability.key, capability.description),
-                "route": capability.studio.route,
-            }
-        )
+        if has_studio_capability(request, key):
+            navigation.append({"key": key, "label": label, "route": capability.studio.route})
     return tuple(navigation)
+
+
+def _navigation_groups(
+    navigation: tuple[dict[str, str], ...],
+) -> list[tuple[str, list[dict[str, str]]]]:
+    """The entries this person can open, under the home's group titles."""
+
+    groups = []
+    for title, labels in _NAVIGATION_GROUPS:
+        entries = [entry for entry in navigation if entry["key"] in labels]
+        if entries:
+            groups.append((title, entries))
+    return groups
 
 
 def _service_context(request: HttpRequest) -> ServiceContext:
@@ -444,10 +493,14 @@ def _render_credentials(
 def home(request: HttpRequest) -> HttpResponse:
     principal = request.studio_principal  # type: ignore[attr-defined]
     principal.capability.service(None, context=_service_context(request))
+    navigation = _navigation(request)
     return render(
         request,
         "studio/home.html",
-        {"studio_navigation": _navigation(request)},
+        {
+            "studio_navigation": navigation,
+            "studio_navigation_groups": _navigation_groups(navigation),
+        },
     )
 
 

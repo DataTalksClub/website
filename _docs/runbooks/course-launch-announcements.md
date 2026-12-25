@@ -1,6 +1,6 @@
 # Course launch announcements
 
-Studio → **Read course launch announcements** opens `/studio/course-launch/`.
+Studio → **Course announcements** opens `/studio/course-launch/`.
 The website owns launch schedules. CMP supplies optional explicit starts at the import
 boundary; it never sends website announcements. Shared curriculum definitions have no starts.
 

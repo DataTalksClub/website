@@ -14,8 +14,14 @@ from django.urls import NoReverseMatch, reverse
 from accounts.studio_roles import ROLE_PERMISSIONS
 from accounts.studio_test_support import authenticated_studio_client, make_studio_user
 from core.models import AuditEvent
+from management_auth.models import APIPrincipal
 from management_registry import CAPABILITY_REGISTRY
-from studio.views import _NAVIGATION_EXCLUDED_CAPABILITIES, _is_navigation_capability
+from studio.views import (
+    _COURSES_KEY,
+    _NAVIGATION_EXCLUDED_CAPABILITIES,
+    _NAVIGATION_LABELS,
+    _is_navigation_capability,
+)
 
 
 class StudioNavigationRoutesTests(SimpleTestCase):
@@ -38,10 +44,14 @@ class StudioNavigationRoutesTests(SimpleTestCase):
 
     def test_event_series_detail_is_not_navigation(self) -> None:
         capability = CAPABILITY_REGISTRY.get("events.series.detail")
-        series_list = CAPABILITY_REGISTRY.get("events.series.list")
-        assert capability is not None and series_list is not None
+        assert capability is not None
         self.assertFalse(_is_navigation_capability(capability))
-        self.assertTrue(_is_navigation_capability(series_list))
+
+    def test_every_navigation_capability_has_a_written_label(self) -> None:
+        # A capability without a label used to show its API description
+        # ("Compare Dapier-reported Slack joins, ...") as the link text.
+        navigable = {c.key for c in CAPABILITY_REGISTRY if _is_navigation_capability(c)}
+        self.assertEqual(navigable, set(_NAVIGATION_LABELS) - {_COURSES_KEY})
 
     def test_exclusions_name_registered_capabilities(self) -> None:
         registered = {capability.key for capability in CAPABILITY_REGISTRY}
@@ -73,4 +83,20 @@ class StudioPagesRenderWithFullNavigationTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, reverse("studio:event-series-list"))
+                self.assertContains(response, reverse("studio:event-identity-list"))
+
+    def test_every_home_link_opens_a_page(self) -> None:
+        # The home listed JSON endpoints and a route that answers 400 without
+        # an application id. The credentials page also needs an API principal.
+        APIPrincipal.objects.create(
+            kind=APIPrincipal.Kind.HUMAN,
+            name="Studio all roles",
+            identity_snapshot=f"user:{self.user.pk}",
+            user=self.user,
+        )
+        home = self.client.get(reverse("studio:home"))
+        for entry in home.context["studio_navigation"]:
+            with self.subTest(entry=entry["key"]):
+                response = self.client.get(reverse(entry["route"]))
+                self.assertLess(response.status_code, 400)
+                self.assertIn("text/html", response.headers["Content-Type"])
