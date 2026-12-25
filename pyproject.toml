@@ -642,6 +642,11 @@ module = [
     # Email as the course-registration verification identity.
     "courses.models.email_verification",
     "courses.services.email_verification",
+    "courses.management.commands.registration_claim_report",
+    "courses.models.registration_claim",
+    "courses.services.registration_claim",
+    "courses.tests.test_registration_claim",
+    "courses.views.registration_claim",
     "courses.tests.test_registration_email_identity",
     "courses.tests.test_cohort_path_only",
     # CMP registration referrals onto referred_by.

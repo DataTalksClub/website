@@ -700,6 +700,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Email as the course-registration verification identity (intake 196ce58e).
     "courses/models/email_verification.py",
     "courses/services/email_verification.py",
+    # Claiming a registration made with another email (2026-12-25).
+    "courses/management/commands/registration_claim_report.py",
+    "courses/models/registration_claim.py",
+    "courses/services/registration_claim.py",
+    "courses/tests/test_registration_claim.py",
+    "courses/views/registration_claim.py",
     "courses/tests/test_registration_email_identity.py",
     "courses/tests/test_cohort_path_only.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
