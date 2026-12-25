@@ -502,10 +502,10 @@ class MemberJoinEvent(models.Model):
     #: ``join-<sha256>``: the one Moderator item for this (workspace, member).
     moderator_id = models.CharField(max_length=80, blank=True)
     moderator_recorded_at = models.DateTimeField(null=True, blank=True)
-    #: A fixed code when Moderator refused or was unreachable; never provider text.
+    #: A fixed code for a failed enqueue or confirmation check.
     moderator_error = models.CharField(max_length=32, blank=True)
     suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True, default="")
-    #: Moderator's last confirmed Slack status (``deactivated`` or ``active``).
+    #: Last confirmed Slack status (``deactivated`` or ``active``).
     slack_status = models.CharField(max_length=16, blank=True)
     slack_checked_at = models.DateTimeField(null=True, blank=True)
     last_polled_at = models.DateTimeField(null=True, blank=True)

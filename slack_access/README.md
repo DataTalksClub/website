@@ -259,20 +259,23 @@ The policy requires banning anyone without approval in the Dapier DB right away.
    schedule retry. A protected member refusal is recorded on the join.
 2. A Slack admin checks for any newer approval before deactivating the account.
    The `slack_access.join-enforcement-sync`
-   schedule (every 10 minutes in the worker's `WORKER_LOCAL_SCHEDULES`) reads
-   open items back when Moderator is configured. Once `slack_status` is
+   schedule (every two minutes in the worker's `WORKER_LOCAL_SCHEDULES`) reads
+   open items from Moderator. For pending bans without a deactivation result,
+   the worker checks the exact account with read-only Slack `users.info` using
+   `SLACK_MONITOR_TOKEN`. Once `slack_status` is
    `deactivated`, one transaction records the result on the join, suspends the
    website membership and Slack request with `suspension="join_flow"`, records the
    roster state `deactivated` (source `moderator`), opens a `JoinFlowAppeal`, and
    only then records one `slack-join-suspended` email to the matched account's
    verified address. No DTC identity, no verified address, or an existing abuse
    ban sends nothing; `notice` records why.
-   After polling, the worker checks for ban requests older than 15 minutes
+   After polling, the worker checks for ban requests older than five minutes
    with no Slack deactivation confirmation, including when Moderator is
    unavailable. Each overdue request queues one ops alert to the configured
    ops mailbox (`dev@dtcdev.click`) and one to `alexey@datatalks.club`.
-   Repeated checks reuse those deliveries. The request clears from the
-   overdue check once deactivation is confirmed.
+   The alert includes the last recorded error, Slack status, or missing
+   acknowledgement. Repeated polls reuse those deliveries. Confirmation or a
+   Moderator dismissal clears the request from the overdue check.
 3. The signed-in person appeals at `/community/slack/appeal/` with the same two
    routes as a request: a member vouch (suspended or deactivated members cannot
    vouch) or LinkedIn ownership evidence with the request's code. Without a

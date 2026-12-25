@@ -42,7 +42,12 @@ WORKSPACE = "TSYNTH01"
 CALLBACK = "/api/slack/member-joined"
 MOD_URL = "https://mod.example.test"
 MOD_TOKEN = "synthetic-moderator-token-0123456789"
-CONFIGURED = {"MOD_API_URL": MOD_URL, "MOD_API_TOKEN": MOD_TOKEN, "SLACK_WORKSPACE_ID": WORKSPACE}
+CONFIGURED = {
+    "MOD_API_URL": MOD_URL,
+    "MOD_API_TOKEN": MOD_TOKEN,
+    "SLACK_WORKSPACE_ID": WORKSPACE,
+    "SLACK_MONITOR_TOKEN": "",
+}
 POST_URL = "https://www.linkedin.com/posts/synthetic-person_dtc-activity-7100000000000000000-abcd"
 ITEM_PATH = re.compile(r"/api/v1/join-flow-bans/(join-[0-9a-f]{64})(/reinstate)?\Z")
 
@@ -337,10 +342,13 @@ class EnqueueTests(EnforcementBase):
         MemberJoinEvent.objects.filter(pk=join.pk).update(
             enforcement_requested_at=timezone.now() - timedelta(hours=1)
         )
-        self.assertEqual(self.sync()["enqueued"], 1)
+        with mock.patch("slack_access.enforcement.client_from_settings") as slack_client:
+            slack_client.return_value.member_status.return_value = "active"
+            self.assertEqual(self.sync()["enqueued"], 1)
         join.refresh_from_db()
         self.assertTrue(join.moderator_id)
         self.assertEqual(join.moderator_error, "")
+        self.assertEqual(join.slack_status, "active")
 
     def test_protected_member_is_recorded_and_never_retried(self):
         user = self.person("w4b-protected")
@@ -394,18 +402,93 @@ class EnqueueTests(EnforcementBase):
 
 
 class ConfirmationTests(EnforcementBase):
+    @override_settings(SLACK_MONITOR_TOKEN="synthetic-monitor-token")
+    @mock.patch("slack_access.slack_api.requests.post")
+    def test_sent_queue_item_is_checked_in_slack_and_confirmed_on_a_later_poll(self, slack_post):
+        _, join = self.join(email="unapproved@example.invalid")
+        item = self.fake.items[self.fake.only()]
+        item["state"] = "sent"
+        member = {"id": join.slack_user_id, "team_id": join.workspace_id, "deleted": False}
+        slack_post.return_value = FakeResponse(200, {"ok": True, "user": member})
+
+        self.sync()
+        join.refresh_from_db()
+        self.assertEqual(join.slack_status, "active")
+        self.assertIsNotNone(join.slack_checked_at)
+        self.assertIsNone(join.deactivation_confirmed_at)
+        slack_post.assert_called_once_with(
+            "https://slack.com/api/users.info",
+            headers={"Authorization": "Bearer synthetic-monitor-token"},
+            data={"user": join.slack_user_id},
+            timeout=(3, 5),
+            allow_redirects=False,
+        )
+
+        member["deleted"] = True  # Simulate the operator's separate Slack admin action.
+        for _ in range(2):
+            self.sync()
+        join.refresh_from_db()
+        self.assertEqual(join.slack_status, "deactivated")
+        self.assertEqual(join.suspension, MemberJoinEvent.Suspension.SUSPENDED)
+        self.assertIsNotNone(join.deactivation_confirmed_at)
+        self.assertEqual(slack_post.call_count, 2)
+        self.assertIsNone(item["slack_checked_at"])
+
+    def test_moderator_unix_slack_check_timestamp_is_persisted(self):
+        _, join = self.join(email="unapproved@example.invalid")
+        self.fake.deactivate()
+        checked_at = timezone.now()
+        self.fake.items[self.fake.only()]["slack_checked_at"] = checked_at.timestamp()
+
+        self.sync()
+        join.refresh_from_db()
+        self.assertEqual(join.slack_checked_at, checked_at)
+        self.assertIsNotNone(join.deactivation_confirmed_at)
+
+    @override_settings(SLACK_MONITOR_TOKEN="synthetic-monitor-token")
+    @mock.patch("slack_access.slack_api.requests.post")
+    def test_failed_slack_check_alerts_and_retries_without_faking_confirmation(self, slack_post):
+        _, join = self.join(email="unapproved@example.invalid")
+        MemberJoinEvent.objects.filter(pk=join.pk).update(
+            enforcement_requested_at=timezone.now()
+            - enforcement.BAN_ALERT_AFTER
+            - timedelta(seconds=1)
+        )
+        slack_post.return_value = FakeResponse(200, {"ok": False, "error": "missing_scope"})
+        with mock.patch("slack_access.enforcement.queue_ops_alert") as queue:
+            enforcement.run_sync(mock.Mock(), {})
+        join.refresh_from_db()
+        self.assertEqual(join.moderator_error, "slack_check_failed")
+        self.assertIsNotNone(join.last_polled_at)
+        self.assertIsNone(join.slack_checked_at)
+        self.assertIsNone(join.deactivation_confirmed_at)
+        self.assertEqual(queue.call_count, 2)
+        self.assertIn("slack_check_failed", queue.call_args.args[1]["alert_summary"])
+
+        slack_post.return_value = FakeResponse(
+            200,
+            {
+                "ok": True,
+                "user": {"id": join.slack_user_id, "team_id": join.workspace_id, "deleted": True},
+            },
+        )
+        self.sync()
+        join.refresh_from_db()
+        self.assertEqual(join.moderator_error, "")
+        self.assertIsNotNone(join.deactivation_confirmed_at)
+
     @override_settings(OPS_ALERT_EMAIL="dev@dtcdev.click")
     def test_overdue_ban_alerts_once_per_recipient_then_clears(self):
         from community_base.jobs.registry import JobContext
 
         _, join = self.join(email="unapproved@example.invalid")
-        queued_at = timezone.now() - timedelta(minutes=15)
+        queued_at = timezone.now() - enforcement.BAN_ALERT_AFTER
         MemberJoinEvent.objects.filter(pk=join.pk).update(enforcement_requested_at=queued_at)
         alerts = EmailDelivery.objects.filter(purpose="ops-alert")
-        enforcement.alert_overdue_bans(now=queued_at + timedelta(minutes=15))
+        enforcement.alert_overdue_bans(now=queued_at + enforcement.BAN_ALERT_AFTER)
         self.assertFalse(alerts.exists())
 
-        past_threshold = queued_at + timedelta(minutes=15, seconds=1)
+        past_threshold = queued_at + enforcement.BAN_ALERT_AFTER + timedelta(seconds=1)
         context = mock.Mock(spec=JobContext)
         delivered: list[MemoryMessage] = []
         with (
@@ -835,7 +918,7 @@ class ScheduleTests(TestCase):
         from core.tests import test_bootstrap_context
 
         names = {definition.name: definition for definition in registered_schedules()}
-        self.assertEqual(names[enforcement.SYNC_SCHEDULE].cron, "*/10 * * * *")
+        self.assertEqual(names[enforcement.SYNC_SCHEDULE].cron, "*/2 * * * *")
         self.assertEqual(names[enforcement.SYNC_SCHEDULE].handler, enforcement.SYNC_HANDLER)
         result = test_bootstrap_context.BootstrapParserTests().import_deployed_settings(
             "production",

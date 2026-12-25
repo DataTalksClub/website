@@ -64,7 +64,7 @@ class SlackReadClient:
         self._team_id = team_id
 
     def _call(self, method: str, **parameters: str | int) -> dict:
-        if method not in {"auth.test", "users.list"}:
+        if method not in {"auth.test", "users.list", "users.info"}:
             raise SlackReadError("method_not_allowed")
         try:
             for attempt in range(3):
@@ -72,10 +72,10 @@ class SlackReadClient:
                     f"https://slack.com/api/{method}",
                     headers={"Authorization": f"Bearer {self._token}"},
                     data=parameters,
-                    timeout=30,
+                    timeout=(3, 5) if method == "users.info" else 30,
                     allow_redirects=False,
                 )
-                if response.status_code != 429:
+                if response.status_code != 429 or method == "users.info":
                     break
                 delay = response.headers.get("Retry-After", "")
                 if not delay.isdecimal() or not 1 <= int(delay) <= 60 or attempt == 2:
@@ -98,6 +98,22 @@ class SlackReadClient:
                 code if isinstance(code, str) and code in ERROR_CODES else "provider_rejected"
             )
         return result
+
+    def member_status(self, workspace_id: str, user_id: str) -> str:
+        """Read the exact member's Slack state with the roster credential."""
+        if workspace_id != self._team_id:
+            raise SlackReadError("unexpected_workspace")
+        if not SLACK_ID.fullmatch(user_id):
+            raise SlackReadError("invalid_member")
+        user = self._call("users.info", user=user_id).get("user")
+        if (
+            not isinstance(user, dict)
+            or user.get("id") != user_id
+            or user.get("team_id") != workspace_id
+            or not isinstance(user.get("deleted"), bool)
+        ):
+            raise SlackReadError("invalid_response")
+        return DEACTIVATED if user["deleted"] else ACTIVE
 
     def _rows(self):
         """Yield every ``users.list`` row of this workspace, or raise.

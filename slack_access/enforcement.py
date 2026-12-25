@@ -8,10 +8,10 @@ outside-flow join. From there:
    commits. The job creates the one Moderator join-flow item (Moderator itself
    is idempotent on the same key) and records its ID on the join row.
 2. The website immediately notifies Orin of that Moderator request. Orin
-   verifies the request and uses Slack admin to deactivate the account.
-   Moderator confirms it with ``users.info``. The worker reads open items every
-   ten minutes on the ``slack_access.join-enforcement-sync`` schedule. Once ``slack_status``
-   is ``deactivated``, one transaction records the confirmed result on the join,
+   verifies the request and uses Slack admin to deactivate the account. The
+   worker reads open items and checks Slack itself when Moderator has no
+   deactivation result. Once ``slack_status`` is ``deactivated``, one transaction
+   records the confirmed result on the join,
    suspends the website membership and Slack request with the ``join_flow``
    label (not the abuse cascade), opens the appeal, and only then records the
    single suspension email to the matched account's verified address. A join
@@ -36,7 +36,7 @@ from community_base.jobs.registry import JobContext, JobPayload, register_handle
 from community_base.jobs.runner import RetryableJobError
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -55,6 +55,8 @@ from .models import (
     RosterMember,
     Suspension,
 )
+from .roster import client_from_settings
+from .slack_api import SlackReadError
 
 if TYPE_CHECKING:
     from .moderator import ModeratorClient
@@ -69,7 +71,7 @@ SYNC_SCHEDULE = "slack_access.join-enforcement-sync"
 SYNC_BATCH = 50
 #: The durable job owns the first attempt; the sync retries only after this.
 RETRY_AFTER = timedelta(minutes=10)
-BAN_ALERT_AFTER = timedelta(minutes=15)
+BAN_ALERT_AFTER = timedelta(minutes=5)
 #: Moderator refusals that a retry cannot fix.
 PERMANENT_ERRORS = frozenset(
     {
@@ -236,9 +238,18 @@ def run_enqueue(context: JobContext, payload: JobPayload) -> None:
 
 
 def _moment(value: Any) -> datetime | None:
+    # Moderator stores Unix seconds. Some responses use ISO timestamps.
+    if type(value) in (float, int):
+        try:
+            return datetime.fromtimestamp(value, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
     if not isinstance(value, str):
         return None
-    parsed = parse_datetime(value)
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
+        return None
     if parsed is None:
         return None
     return parsed if timezone.is_aware(parsed) else parsed.replace(tzinfo=UTC)
@@ -398,24 +409,31 @@ def notify_appeal_outcome(appeal: JoinFlowAppeal, now) -> None:
     appeal.save(update_fields=["outcome_notified_at"])
 
 
-def _apply(join: MemberJoinEvent, item: dict) -> None:
+def _apply(join: MemberJoinEvent, item: dict, *, poll_error: str = "") -> None:
     """Apply one Moderator read-back to a locked join row."""
 
     now = timezone.now()
     status = item.get("slack_status")
-    join.slack_status = status if status in ("active", "deactivated") else ""
-    join.slack_checked_at = _moment(item.get("slack_checked_at"))
+    checked_at = _moment(item.get("slack_checked_at"))
+    if status in ("active", "deactivated") and (
+        join.slack_checked_at is None or (checked_at and checked_at >= join.slack_checked_at)
+    ):
+        join.slack_status = status
+        join.slack_checked_at = checked_at
     join.last_polled_at = now
-    join.save(update_fields=["slack_status", "slack_checked_at", "last_polled_at"])
+    join.moderator_error = poll_error
+    join.save(
+        update_fields=["slack_status", "slack_checked_at", "last_polled_at", "moderator_error"]
+    )
     reinstatement = item.get("reinstatement") or {}
     if join.suspension == JoinSuspension.REQUESTED:
-        if join.slack_status == "deactivated":
-            _suspend(join, now)
-        elif item.get("resolution") == "dismissed":
+        if item.get("resolution") == "dismissed":
             # A moderator withdrew the item: nothing was deactivated, nothing to send.
             join.suspension = JoinSuspension.NONE
             join.moderator_error = "dismissed"
             join.save(update_fields=["suspension", "moderator_error"])
+        elif join.slack_status == "deactivated":
+            _suspend(join, now)
     elif join.suspension == JoinSuspension.REINSTATING and (
         (isinstance(reinstatement, dict) and reinstatement.get("state") == "reactivated")
         or join.slack_status == "active"
@@ -424,13 +442,43 @@ def _apply(join: MemberJoinEvent, item: dict) -> None:
 
 
 def refresh(join_id: int, *, client: ModeratorClient) -> None:
-    join = MemberJoinEvent.objects.filter(pk=join_id).first()
+    join = MemberJoinEvent.objects.using("default").filter(pk=join_id).first()
     if join is None or not join.moderator_id:
         return
-    item = client.item(join.moderator_id)
+    try:
+        item = client.item(join.moderator_id)
+    except moderator.ModeratorError as error:
+        MemberJoinEvent.objects.filter(pk=join_id, suspension=join.suspension).update(
+            moderator_error=error.code, last_polled_at=timezone.now()
+        )
+        raise
+    poll_error = ""
+    if (
+        join.suspension == JoinSuspension.REQUESTED
+        and item.get("resolution") != "dismissed"
+        and item.get("slack_status") != "deactivated"
+    ):
+        # The Moderator GET reads its queue; it never queries Slack. Check
+        # directly while waiting for an operator to record the result there.
+        try:
+            status = client_from_settings().member_status(join.workspace_id, join.slack_user_id)
+        except SlackReadError as error:
+            logger.warning(
+                "slack_join_flow_status_check_failed",
+                extra={"join_id": join_id, "code": str(error)},
+            )
+            poll_error = "slack_check_failed"
+        else:
+            item = {
+                **item,
+                "slack_status": status,
+                "slack_checked_at": timezone.now().isoformat(),
+            }
     with transaction.atomic():
         services._lock()
-        _apply(MemberJoinEvent.objects.get(pk=join_id), item)
+        current = MemberJoinEvent.objects.get(pk=join_id)
+        if current.suspension == join.suspension and current.last_polled_at == join.last_polled_at:
+            _apply(current, item, poll_error=poll_error)
 
 
 # --- 3. Reinstatement after an approved appeal -------------------------------------
@@ -536,7 +584,7 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
         MemberJoinEvent.objects.using(precheck_db)
         .filter(suspension__in=[JoinSuspension.REQUESTED, JoinSuspension.REINSTATING])
         .exclude(moderator_id="")
-        .order_by("last_polled_at", "pk")
+        .order_by(F("last_polled_at").asc(nulls_first=True), "pk")
         .values_list("pk", flat=True)[:SYNC_BATCH]
     )
     try:
@@ -564,17 +612,23 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
 @register_handler(SYNC_HANDLER)
 def run_sync(context: JobContext, payload: JobPayload) -> None:
     del context, payload
-    sync()
-    alert_overdue_bans()
+    try:
+        sync()
+    finally:
+        alert_overdue_bans()
     alert_if_invites_not_joining()
 
 
 def alert_overdue_bans(*, now: datetime | None = None) -> None:
     """Queue one notice per destination for each still-unconfirmed ban."""
 
-    overdue = MemberJoinEvent.objects.using("default").filter(
-        enforcement_requested_at__lt=(now or timezone.now()) - BAN_ALERT_AFTER,
-        deactivation_confirmed_at__isnull=True,
+    overdue = (
+        MemberJoinEvent.objects.using("default")
+        .filter(
+            enforcement_requested_at__lt=(now or timezone.now()) - BAN_ALERT_AFTER,
+            deactivation_confirmed_at__isnull=True,
+        )
+        .exclude(moderator_error="dismissed")
     )
     for join_id in overdue.values_list("pk", flat=True):
         try:
@@ -584,11 +638,22 @@ def alert_overdue_bans(*, now: datetime | None = None) -> None:
                 if join is None or join.enforcement_requested_at is None:
                     continue
                 queued_at = join.enforcement_requested_at.isoformat()
+                if join.moderator_error:
+                    progress = f"Last error: {join.moderator_error}."
+                elif not join.moderator_id:
+                    progress = "Moderator has not acknowledged the request."
+                elif join.slack_checked_at is None:
+                    progress = "No Slack status check has succeeded."
+                else:
+                    progress = (
+                        f"Last Slack check: {join.slack_status} at "
+                        f"{join.slack_checked_at.isoformat()}."
+                    )
                 context = {
                     "alert_kind": "Slack join ban overdue",
                     "alert_summary": (
                         f"Slack has yet to confirm deactivation for website join {join_id}. "
-                        f"The website queued its ban at {queued_at}. "
+                        f"The website queued its ban at {queued_at}. {progress} "
                         "The policy requires banning anyone without approval in the Dapier DB "
                         "right away. Check the join and the Moderator queue."
                     ),
@@ -602,6 +667,6 @@ def alert_overdue_bans(*, now: datetime | None = None) -> None:
             )
 
 
-# Every ten minutes on the worker (``WORKER_LOCAL_SCHEDULES``), including alerts
+# Every two minutes on the worker (``WORKER_LOCAL_SCHEDULES``), including alerts
 # when the Moderator connection is unavailable.
-schedule(SYNC_HANDLER, cron="*/10 * * * *", payload={}, name=SYNC_SCHEDULE)
+schedule(SYNC_HANDLER, cron="*/2 * * * *", payload={}, name=SYNC_SCHEDULE)
