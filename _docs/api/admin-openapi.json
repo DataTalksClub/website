@@ -192,6 +192,11 @@
               "type": "integer"
             },
             "type": "array"
+          },
+          "reissue_date": {
+            "description": "Original date. Keeps the selected certificate URLs.",
+            "format": "date",
+            "type": "string"
           }
         },
         "type": "object"

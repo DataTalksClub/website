@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 
+from core.models import AuditEvent
 from courses.models.certificate import CertificateTemplate
 from courses.models.cohort import Cohort, Course, Enrollment, User
 from courses.models.project import Project, ProjectSubmission
@@ -158,6 +159,88 @@ class CertificateServiceTests(CertificateFixture):
             self.graduate.certificate_url,
             f"https://certificate.datatalks.club/ai-dev-tools/2026/{cert_id}.pdf",
         )
+
+    @RENDER
+    def test_targeted_reissue_preserves_published_path_and_date(self):
+        stored = "https://certificate.datatalks.club/earlier-course-slug/2026/original.pdf"
+        Enrollment.objects.filter(pk=self.graduate.pk).update(certificate_url=stored)
+        payload = {"enrollment_ids": [self.graduate.pk], "reissue_date": "2026-11-30"}
+        s3 = MagicMock()
+        with (
+            patch.object(svc.requests, "post", return_value=_response()) as render,
+            patch.object(svc, "_s3_client", return_value=s3),
+        ):
+            plan = svc.issue_service(payload, cohort_slug=self.cohort.slug)
+            self.assertFalse(plan["executed"])
+            self.assertEqual(plan["graduates"][0]["url"], stored)
+            self.assertEqual(plan["date"], "30 November 2026")
+            render.assert_not_called()
+            self.assertFalse(
+                AuditEvent.objects.filter(action="courses.certificate.reissued").exists()
+            )
+            result = svc.issue_service(
+                {**payload, "confirm": self.cohort.slug}, cohort_slug=self.cohort.slug
+            )
+        self.assertTrue(result["executed"])
+        self.assertEqual(
+            [call.kwargs["Key"] for call in s3.put_object.call_args_list],
+            ["earlier-course-slug/2026/original.pdf", "earlier-course-slug/2026/original.png"],
+        )
+        for call in render.call_args_list:
+            spec = call.kwargs["json"]["data"]
+            self.assertEqual(spec["certificate_url"], stored)
+            self.assertEqual(spec["qr"], svc.qr_data_uri(stored))
+            self.assertEqual(spec["dates"], "30 November 2026")
+        self.graduate.refresh_from_db()
+        self.assertEqual(self.graduate.certificate_url, stored)
+        event = AuditEvent.objects.get(pk=result["issued"][0]["audit_event_id"])
+        self.assertEqual(event.action, "courses.certificate.reissued")
+        self.assertEqual(event.target_label, str(self.graduate.pk))
+
+    def test_targeted_reissue_rejects_missing_ids_and_foreign_origin(self):
+        payload = {"reissue_date": "2026-11-30", "confirm": self.cohort.slug}
+        with patch.object(svc, "_s3_client") as s3:
+            with self.assertRaises(svc.CertificateError) as caught:
+                svc.issue_service(payload, cohort_slug=self.cohort.slug)
+            self.assertEqual(caught.exception.code, "bad_enrollment_ids")
+            Enrollment.objects.filter(pk=self.graduate.pk).update(
+                certificate_url="https://elsewhere.test/ai-dev-tools/2026/original.pdf"
+            )
+            with self.assertRaises(svc.CertificateError) as caught:
+                svc.issue_service(
+                    {**payload, "enrollment_ids": [self.graduate.pk]},
+                    cohort_slug=self.cohort.slug,
+                )
+            self.assertEqual(caught.exception.code, "invalid_existing_certificate")
+            s3.assert_not_called()
+
+    @RENDER
+    def test_targeted_reissue_audits_and_invalidates_partial_publication(self):
+        stored = "https://certificate.datatalks.club/earlier-course-slug/2026/original.pdf"
+        Enrollment.objects.filter(pk=self.graduate.pk).update(certificate_url=stored)
+        s3 = MagicMock()
+        s3.put_object.side_effect = [{}, RuntimeError("upload failed")]
+        payload = {
+            "enrollment_ids": [self.graduate.pk],
+            "reissue_date": "2026-11-30",
+            "confirm": self.cohort.slug,
+        }
+        with (
+            patch.object(svc.requests, "post", return_value=_response()),
+            patch.object(svc, "_s3_client", return_value=s3),
+            patch.object(svc, "invalidate_cdn") as invalidate,
+            self.assertRaisesMessage(RuntimeError, "upload failed"),
+        ):
+            svc.issue_service(payload, cohort_slug=self.cohort.slug)
+        self.assertEqual(
+            invalidate.call_args.args[1],
+            ["earlier-course-slug/2026/original.pdf", "earlier-course-slug/2026/original.png"],
+        )
+        attempt = AuditEvent.objects.get(action="courses.certificate.reissue_started")
+        failure = AuditEvent.objects.get(action="courses.certificate.reissued")
+        self.assertEqual(failure.metadata["attempt_id"], str(attempt.pk))
+        self.assertEqual(failure.outcome, AuditEvent.Outcome.FAILED)
+        self.assertEqual(failure.changes["published_objects"], 1)
 
     @RENDER
     def test_issue_sets_cache_control_and_skips_cdn_without_distribution(self):

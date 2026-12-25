@@ -14,17 +14,22 @@ import base64
 import hashlib
 import io
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from datetime import date
+from typing import Any, TypedDict
 from zoneinfo import ZoneInfo
 
 import requests
+from community_base.kernel.services import ServiceContext
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 
+from core.audit import AuditWriteContext, record_audit_event
+from core.models import AuditEvent
 from courses.models.certificate import AutomatedCertificateIssue, CertificateTemplate
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project
@@ -122,6 +127,22 @@ def certificate_url(template: CertificateTemplate, cohort: Cohort, cert_id: str)
     return f"{template.url_base}/{object_key(template, cohort, cert_id, 'pdf')}"
 
 
+def existing_certificate_key(template: CertificateTemplate, url: str | None) -> str:
+    """Resolve the stored PDF to an object in this template's certificate bucket."""
+    origin = f"{template.url_base}/"
+    key = (url or "").removeprefix(origin)
+    if (
+        not url
+        or not url.startswith(origin)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]+/[0-9]{4}/[a-zA-Z0-9_-]+\.pdf", key)
+    ):
+        raise CertificateError(
+            "invalid_existing_certificate",
+            "Each selected enrollment must have a certificate on the configured origin.",
+        )
+    return key
+
+
 def graduates(cohort: Cohort) -> list[Graduate]:
     """Enrollments with at least ``min_projects_to_pass`` passed project submissions."""
     rows = (
@@ -202,12 +223,20 @@ def render(template: CertificateTemplate, fmt: str, spec: dict[str, Any]) -> byt
     return response.content
 
 
-def _spec(template, cohort, name: str, cert_id: str) -> dict:
-    url = certificate_url(template, cohort, cert_id)
+def _spec(
+    template,
+    cohort,
+    name: str,
+    cert_id: str,
+    *,
+    url: str | None = None,
+    printed_date: str | None = None,
+) -> dict:
+    url = url or certificate_url(template, cohort, cert_id)
     return {
         "name": name,
         "course_name": certificate_course_name(cohort),
-        "dates": certificate_date(cohort, template),
+        "dates": printed_date or certificate_date(cohort, template),
         "certificate_id": cert_id[:6],
         "certificate_url": url,
         "qr": qr_data_uri(url),
@@ -356,12 +385,8 @@ def _issue_one(
         spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
         for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
             key = object_key(template, cohort, graduate.certificate_id, fmt)
-            s3.put_object(
-                Bucket=template.s3_bucket,
-                Key=key,
-                Body=render(template, fmt, spec),
-                ContentType=content_type,
-                CacheControl=CERT_CACHE_CONTROL,
+            _publish_certificate_object(
+                s3, template, key, content_type, render(template, fmt, spec)
             )
             published.append(key)
         url = spec["certificate_url"]
@@ -387,6 +412,95 @@ def _issue_one(
                 defaults={"project": automatic_project, "certificate_url": url},
             )
     return url
+
+
+def _publish_certificate_object(s3, template, key, content_type, body):
+    s3.put_object(
+        Bucket=template.s3_bucket,
+        Key=key,
+        Body=body,
+        ContentType=content_type,
+        CacheControl=CERT_CACHE_CONTROL,
+    )
+
+
+class ReissueAuditTarget(TypedDict):
+    target_type: str
+    target_label: str
+    context: AuditWriteContext
+
+
+def reissue_certificate(
+    cohort: Cohort,
+    template: CertificateTemplate,
+    graduate: Graduate,
+    *,
+    printed_date: str,
+    audit_context: AuditWriteContext,
+) -> dict:
+    """Replace the files at a graduate's already-issued URL and audit the publication."""
+    metadata: dict[str, Any] = {"cohort_id": cohort.pk, "printed_date": printed_date}
+    target: ReissueAuditTarget = {
+        "target_type": "courses.enrollment",
+        "target_label": str(graduate.enrollment_id),
+        "context": audit_context,
+    }
+    attempt = record_audit_event(
+        action="courses.certificate.reissue_started",
+        outcome=AuditEvent.Outcome.SUCCEEDED,
+        metadata=metadata,
+        **target,
+    )
+    metadata["attempt_id"] = str(attempt.pk)
+    attempted_keys: list[str] = []
+    uploaded = 0
+    try:
+        with transaction.atomic():
+            rows = Enrollment.objects.filter(pk=graduate.enrollment_id)
+            serialize_rows(rows)
+            current_url = rows.get().certificate_url
+            if current_url != graduate.existing_url:
+                raise CertificateError("certificate_changed", "Reload the plan and retry.", 409)
+            pdf_key = existing_certificate_key(template, current_url)
+            cert_id = pdf_key.rsplit("/", 1)[-1].removesuffix(".pdf")
+            url = f"{template.url_base}/{pdf_key}"
+            spec = _spec(
+                template, cohort, graduate.name, cert_id, url=url, printed_date=printed_date
+            )
+            assets = [
+                (fmt, content_type, render(template, fmt, spec))
+                for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png"))
+            ]
+            s3 = _s3_client(template)
+            for fmt, content_type, body in assets:
+                key = f"{pdf_key.removesuffix('.pdf')}.{fmt}"
+                attempted_keys.append(key)
+                _publish_certificate_object(s3, template, key, content_type, body)
+                uploaded += 1
+            event = record_audit_event(
+                action="courses.certificate.reissued",
+                outcome=AuditEvent.Outcome.SUCCEEDED,
+                changes={"published_objects": uploaded},
+                metadata=metadata,
+                **target,
+            )
+    except Exception:
+        record_audit_event(
+            action="courses.certificate.reissued",
+            outcome=AuditEvent.Outcome.FAILED,
+            changes={"published_objects": uploaded},
+            metadata=metadata,
+            **target,
+        )
+        raise
+    finally:
+        invalidate_cdn(template, attempted_keys)
+    return {
+        "enrollment_id": graduate.enrollment_id,
+        "name": graduate.name,
+        "url": url,
+        "audit_event_id": str(event.pk),
+    }
 
 
 def write_urls_to_cmp(cohort: Cohort, issued: list[dict], *, session=None) -> int:
@@ -443,27 +557,48 @@ def preview_service(payload: dict, *, cohort_slug: str, context=None) -> dict:
     }
 
 
-def issue_service(payload: dict, *, cohort_slug: str, context=None) -> dict:
+def issue_service(
+    payload: dict, *, cohort_slug: str, context: ServiceContext | None = None
+) -> dict:
     """Without ``confirm`` equal to the cohort slug this only reports the plan."""
-    del context
     cohort = _cohort(cohort_slug)
     template = get_template(cohort)
-    date = certificate_date(cohort, template)
     people = graduates(cohort)
     ids = payload.get("enrollment_ids")
     if ids is not None:
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise CertificateError("bad_enrollment_ids", "enrollment_ids must be a list of ints.")
         people = [p for p in people if p.enrollment_id in ids]
+    reissue_date = None
+    if "reissue_date" in payload:
+        if not ids or set(ids) != {p.enrollment_id for p in people}:
+            raise CertificateError(
+                "bad_enrollment_ids", "Reissue requires explicit IDs of eligible graduates."
+            )
+        try:
+            day = date.fromisoformat(payload["reissue_date"])
+        except (TypeError, ValueError):
+            raise CertificateError(
+                "bad_reissue_date", "Use YYYY-MM-DD for the reissue date."
+            ) from None
+        reissue_date = f"{day.day} {day:%B %Y}"
+    urls = {
+        p.enrollment_id: (
+            f"{template.url_base}/{existing_certificate_key(template, p.existing_url)}"
+            if reissue_date is not None
+            else certificate_url(template, cohort, p.certificate_id)
+        )
+        for p in people
+    }
     result = {
         "cohort": cohort.slug,
-        "date": date,
+        "date": reissue_date or certificate_date(cohort, template),
         "graduate_count": len(people),
         "graduates": [
             {
                 "enrollment_id": p.enrollment_id,
                 "name": p.name,
-                "url": certificate_url(template, cohort, p.certificate_id),
+                "url": urls[p.enrollment_id],
             }
             for p in people
         ],
@@ -472,9 +607,18 @@ def issue_service(payload: dict, *, cohort_slug: str, context=None) -> dict:
     }
     if payload.get("confirm") != cohort.slug:
         return result
-    issued = issue_certificates(
-        cohort, enrollment_ids=[p.enrollment_id for p in people] if ids is not None else None
-    )
+    if reissue_date is None:
+        issued = issue_certificates(
+            cohort, enrollment_ids=[p.enrollment_id for p in people] if ids is not None else None
+        )
+    else:
+        audit_context = AuditWriteContext.for_actor_ref(context) if context else AuditWriteContext()
+        issued = [
+            reissue_certificate(
+                cohort, template, p, printed_date=reissue_date, audit_context=audit_context
+            )
+            for p in people
+        ]
     return {**result, "executed": True, "issued": issued}
 
 

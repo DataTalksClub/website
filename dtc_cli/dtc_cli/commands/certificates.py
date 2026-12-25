@@ -49,12 +49,22 @@ def preview_cmd(cohort_slug: str, name: str, fmt: str, out: Path | None) -> None
 @click.argument("cohort_slug")
 @click.option("--yes", is_flag=True, help="Actually render, publish and record the certificates.")
 @click.option("--enrollment-id", "enrollment_ids", type=int, multiple=True, help="Limit to these.")
-def issue_cmd(cohort_slug: str, yes: bool, enrollment_ids: tuple[int, ...]) -> None:
+@click.option(
+    "--reissue-date",
+    help="Keep existing certificate URLs and print this original date (YYYY-MM-DD).",
+)
+def issue_cmd(
+    cohort_slug: str, yes: bool, enrollment_ids: tuple[int, ...], reissue_date: str | None
+) -> None:
     """Plan (default) or issue certificates for a cohort's graduates."""
     body: dict = {}
     if yes:
         body["confirm"] = cohort_slug
     if enrollment_ids:
         body["enrollment_ids"] = list(enrollment_ids)
+    if reissue_date is not None:
+        if not enrollment_ids:
+            raise click.UsageError("--reissue-date requires at least one --enrollment-id")
+        body["reissue_date"] = reissue_date
     data = get_client().post(f"{API}/cohorts/{cohort_slug}/certificates/issue", json_body=body)
     emit(data, "json")

@@ -1410,6 +1410,11 @@ def generate_document() -> dict[str, Any]:
                             "description": "Cohort slug to issue; else a plan only.",
                         },
                         "enrollment_ids": {"type": "array", "items": {"type": "integer"}},
+                        "reissue_date": {
+                            "type": "string",
+                            "format": "date",
+                            "description": "Original date. Keeps the selected certificate URLs.",
+                        },
                     },
                 },
                 "CohortCertificateIssueResponse": {
