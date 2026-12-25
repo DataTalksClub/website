@@ -45,6 +45,7 @@ from accounts.services.email_verification import is_account_email_verified
 from core.operator_alerts import OperatorAlertError, queue_ops_alert
 
 from . import moderator, services
+from .invite_join_alert import alert_if_invites_not_joining
 from .models import (
     Application,
     Decision,
@@ -565,6 +566,7 @@ def run_sync(context: JobContext, payload: JobPayload) -> None:
     del context, payload
     sync()
     alert_overdue_bans()
+    alert_if_invites_not_joining()
 
 
 def alert_overdue_bans(*, now: datetime | None = None) -> None:
