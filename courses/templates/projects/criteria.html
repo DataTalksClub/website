@@ -2,7 +2,7 @@
 {% load breadcrumbs %}
 {% comment %}
   The Evaluation criteria page: the rubric peers score a project attempt with,
-  rendered from the cohort's criteria set (community-base criteria_summary).
+  rendered from the rubric used in peer review.
   One action at most -- submitting the attempt that is still open -- because
   the page exists so a learner knows how they will be scored before they submit.
 {% endcomment %}
@@ -120,7 +120,7 @@
         {% for criterion in project_criteria.criteria %}
           <article class="list-row criteria-row" data-criterion="{{ criterion.id }}">
             <div>
-              <h3>{{ forloop.counter }}. {{ criterion.title }}{% if criterion.type == 'checklist' %} <span class="mono-note">(bonus)</span>{% endif %}</h3>
+              <h3>{{ forloop.counter }}. {{ criterion.title }}{% if criterion.type == 'checklist' and not uses_review_criteria %} <span class="mono-note">(bonus)</span>{% endif %}</h3>
               {% if criterion.description %}<p class="field-hint">{{ criterion.description }}</p>{% endif %}
               <p class="mono-note">{{ criterion.list_intro }}</p>
               <ul class="criteria-options">

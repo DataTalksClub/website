@@ -150,6 +150,17 @@ class SiteProjectGalleryTestBase(TestCase):
 
 
 class SiteProjectGallerySubmissionListTests(SiteProjectGalleryTestBase):
+    def test_project_gallery_explains_optional_voting(self):
+        response = self.client.get(
+            reverse("cohort_project_list", args=["ml-zoomcamp", "2025", self.ml_project_2025.slug])
+        )
+
+        self.assertContains(response, "vote for up to 3 favorites.")
+        self.assertContains(
+            response, "Voting is optional and does not affect scores or whether you pass."
+        )
+        self.assertNotContains(response, 'data-label="Actions"')
+
     def test_route_renders_the_gallery_template(self):
         response = self.client.get(self.gallery_url())
 

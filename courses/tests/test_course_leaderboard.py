@@ -1,11 +1,17 @@
 from courses.models import Enrollment
 from courses.tests.course_leaderboard_base import (
-    credentials,
     CourseLeaderboardViewTestBase,
+    credentials,
 )
 
 
 class CourseLeaderboardViewTests(CourseLeaderboardViewTestBase):
+    def test_public_leaderboard_explains_when_project_points_appear(self):
+        self.create_standard_leaderboard()
+
+        response = self.client.get(self.leaderboard_url())
+
+        self.assertContains(response, "Project points appear after the project is scored.")
 
     def test_leaderboard_order(self):
         e1 = self.create_leaderboard_enrollment("e1", 100, 1)

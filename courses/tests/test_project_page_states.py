@@ -6,7 +6,8 @@ from urllib.parse import quote
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import ProjectState
+from courses.models import ProjectState, ReviewCriteria, ReviewCriteriaTypes
+from courses.models.project import ProjectCriteriaAssignment
 from courses.services.project_description import resolve_relative_links
 from courses.tests.project_view_base import ProjectViewTestBase
 
@@ -155,6 +156,18 @@ class ProjectBriefSectionLinkTests(ProjectViewTestBase):
 
 
 class ProjectCriteriaLinkTests(ProjectViewTestBase):
+    def create_criterion(self, title, *, checkbox=False):
+        return ReviewCriteria.objects.create(
+            course=self.course,
+            description=title,
+            review_criteria_type=(
+                ReviewCriteriaTypes.CHECKBOXES.value
+                if checkbox
+                else ReviewCriteriaTypes.RADIO_BUTTONS.value
+            ),
+            options=[{"criteria": "Documented", "score": 1}, {"criteria": "Tested", "score": 2}],
+        )
+
     def criteria_url(self):
         return reverse(
             "cohort_project_criteria",
@@ -180,6 +193,7 @@ class ProjectCriteriaLinkTests(ProjectViewTestBase):
         self.assertContains(response, f'href="{self.project_url()}"')
 
     def test_criteria_page_of_a_not_yet_open_project_shows_its_rubric(self):
+        cohort_criterion = self.create_criterion("Cohort criterion")
         self.project.state = ProjectState.CLOSED.value
         self.project.submission_due_date = timezone.now() + timedelta(days=30)
         self.project.evaluation_criteria = [
@@ -198,6 +212,41 @@ class ProjectCriteriaLinkTests(ProjectViewTestBase):
         response = self.client.get(self.criteria_url())
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-criterion="problem"')
+        self.assertNotContains(response, cohort_criterion.description)
+
+    def test_future_project_links_to_its_cohort_review_criteria(self):
+        self.project.state = ProjectState.CLOSED.value
+        self.project.submission_due_date = timezone.now() + timedelta(days=30)
+        self.project.save()
+        self.assertNotContains(self.client.get(self.project_url()), self.criteria_url())
+        first = self.create_criterion("Reproducibility")
+        second = self.create_criterion("Automation", checkbox=True)
+        second.options.append({"criteria": "Manual setup required", "score": -1})
+        second.save(update_fields=["options"])
+
+        page = self.client.get(self.project_url())
+        self.assertContains(page, f'href="{self.criteria_url()}">Evaluation criteria</a>')
+        response = self.client.get(self.criteria_url())
+        self.assertEqual(
+            [row["id"] for row in response.context["project_criteria"]["criteria"]],
+            [str(first.pk), str(second.pk)],
+        )
+        self.assertContains(response, "up to 5 points")
+        self.assertContains(response, "Select all that apply")
+        self.assertContains(response, "Documented")
+        self.assertNotContains(response, 'content="noindex"')
+        self.assertNotContains(response, "(bonus)")
+
+    def test_assigned_review_criteria_take_precedence_over_cohort_rows(self):
+        self.create_criterion("Cohort criterion")
+        assigned = self.create_criterion("Assigned criterion")
+        ProjectCriteriaAssignment.objects.create(
+            project=self.project, criteria=assigned, position=0
+        )
+
+        response = self.client.get(self.criteria_url())
+        self.assertContains(response, "Assigned criterion")
+        self.assertNotContains(response, "Cohort criterion")
 
 
 class ProjectDeadlineStateTests(ProjectViewTestBase):

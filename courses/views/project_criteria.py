@@ -1,17 +1,22 @@
 """The Evaluation criteria page of a cohort's project attempts."""
 
-from community_base.coursework.project_criteria import criteria_summary
+from community_base.coursework.project_criteria import criteria_summary, totals_label
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_safe
 
-from courses.models.project import Project, project_yaml_criteria
+from courses.models.project import (
+    Project,
+    ReviewCriteriaTypes,
+    criteria_for_project,
+    project_yaml_criteria,
+)
 from courses.services.attempt_flow import (
     PROJECT_GUIDE_COHORT,
-    criteria_page,
     criteria_url,
     has_project_guide,
     is_mediagen_research_project,
+    open_project_for_criteria,
     read_cohort_projects,
     submit_url,
 )
@@ -56,14 +61,38 @@ def project_guide(request, course_slug, cohort_identifier, criteria_only=False):
     )
 
 
-def project_criteria(request, course_slug, project_slug, cohort_identifier=None):
-    """The rubric peers score with, plus a pointer to the attempt still open.
+def _review_criteria_summary(project):
+    rows = [
+        {
+            "id": str(criterion.pk),
+            "title": criterion.description,
+            "type": (
+                "checklist"
+                if criterion.review_criteria_type == ReviewCriteriaTypes.CHECKBOXES.value
+                else "scale"
+            ),
+            "options": [
+                {"text": option["criteria"], "points": option["score"]}
+                for option in criterion.options
+            ],
+        }
+        for criterion in criteria_for_project(project)
+    ]
+    if not rows:
+        return None
 
-    The rubric is the project's own criteria set; only a project without one
-    borrows the cohort's.  The cohort lookup skips attempts that are not open
-    yet, so reading it alone 404'd a future attempt whose project page links
-    here.  A project with no criteria anywhere gets an empty state, not a 404.
-    """
+    summary = criteria_summary(rows)
+    # In the database rubric, checkboxes are not necessarily bonus points.
+    for row in summary["criteria"]:
+        if row["type"] == "checklist":
+            row["list_intro"] = "Select all that apply"
+            row["max_points"] = sum(max(0, option["points"]) for option in row["options"])
+    summary["totals_label"] = totals_label(sum(row["max_points"] for row in summary["criteria"]), 0)
+    return summary
+
+
+def project_criteria(request, course_slug, project_slug, cohort_identifier=None):
+    """Show the requested attempt's rubric and link to the attempt still open."""
     course = get_cohort_or_404(course_slug, cohort_identifier)
     project = get_object_or_404(
         Project.objects.select_related("course__course", "criteria_set"),
@@ -88,13 +117,9 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
         )
     if has_project_guide(project):
         return redirect(cohort_url(course, "cohort_project_section_criteria"))
-    page = criteria_page(request.user, course)
     own_criteria = project_yaml_criteria(project)
-    if own_criteria:
-        summary = criteria_summary(own_criteria)
-    else:
-        summary = page["project_criteria"] if page else None
-    open_project = page["open_project"] if page else None
+    summary = criteria_summary(own_criteria) if own_criteria else _review_criteria_summary(project)
+    open_project = open_project_for_criteria(request.user, course) if summary else None
     return render(
         request,
         "projects/criteria.html",
@@ -104,6 +129,7 @@ def project_criteria(request, course_slug, project_slug, cohort_identifier=None)
             "project": project,
             "project_url": submit_url(project),
             "project_criteria": summary,
+            "uses_review_criteria": not own_criteria,
             "open_project": open_project,
             "open_project_url": submit_url(open_project) if open_project else "",
         },

@@ -15,7 +15,7 @@ from accounts.session_store import combined_cycle_write
 from core.ttl_cache import SharedTTLCache
 from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode, RegistrationCampaign
-from courses.models.project import Project, ProjectState, project_yaml_criteria
+from courses.models.project import Project, ProjectState, project_has_review_criteria
 from courses.models.shared_curriculum import SharedLesson, SharedModule
 from courses.services.attempt_flow import (
     criteria_url,
@@ -257,6 +257,8 @@ _PROJECT_OBJECTS_CACHE: SharedTTLCache[
             "courses.cohort",
             "courses.project",
             "courses.registrationcampaign",
+            "courses.reviewcriteria",
+            "courses.projectcriteriaassignment",
             "courses.sharedcurriculum",
             "courses.sharedmodule",
             "courses.sharedlesson",
@@ -356,7 +358,7 @@ def project_page_objects(
             module_projects=module_projects,
             family_runs_self_paced=family_runs_self_paced,
             registration_campaign=registration_campaign,
-            criteria_url=criteria_url(project) if project_yaml_criteria(project) else "",
+            criteria_url=criteria_url(project) if project_has_review_criteria(project) else "",
         )
 
     # A 404 raises out of ``compute`` and is never cached.

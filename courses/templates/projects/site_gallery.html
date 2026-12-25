@@ -534,7 +534,7 @@
   <div class="gallery-heading">
     {% if project %}
       <h1>Projects for {{ project.title }}</h1>
-      <p class="gallery-intro">Review peer submissions, open repositories, and vote for up to {{ project_votes_per_project }} favorites.</p>
+      <p class="gallery-intro">Review peer submissions, open repositories, and vote for up to {{ project_votes_per_project }} favorites. Voting is optional and does not affect scores or whether you pass.</p>
       {% if is_authenticated %}
         <p class="mono-note">
           <span id="project-votes-left">{{ project_votes_left }}</span>
@@ -625,7 +625,7 @@
                 <th scope="col">Project</th>
                 <th class="gallery-col-author" scope="col">Author</th>
                 <th class="gallery-col-result" scope="col">Result</th>
-                {% if project %}
+                {% if project and is_authenticated %}
                   <th class="gallery-col-actions" scope="col">Actions</th>
                 {% endif %}
               </tr>
@@ -706,7 +706,7 @@
                       {% endif %}
                     </div>
                   </td>
-                  {% if project %}
+                  {% if project and is_authenticated %}
                     <td class="gallery-cell-actions" data-label="Actions">
                       <div class="gallery-card-actions">
                         {% if is_authenticated %}

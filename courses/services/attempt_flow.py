@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from community_base.coursework.attempt_flow import (
+    OPEN_BADGE,
     attempt_nav_items,
-    criteria_page_context,
     learner_attempt_phases,
     phase_row,
 )
@@ -211,14 +211,16 @@ def attempt_steps(attempts: LearnerAttempts, project, *, page="", current_review
     )
 
 
-def criteria_page(user, cohort) -> dict | None:
+def open_project_for_criteria(user, cohort) -> Project | None:
     attempts = learner_attempts(user, cohort)
-    page = criteria_page_context(
-        attempts.projects, criteria_for=project_yaml_criteria, phases=attempts.phases
+    return next(
+        (
+            project
+            for project in attempts.projects
+            if attempts.phases[project.pk].badge_key == OPEN_BADGE
+        ),
+        None,
     )
-    if page is None:
-        return None
-    return {**page, "attempts": attempts}
 
 
 def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
