@@ -1117,9 +1117,21 @@ def request_invite_review(user):
 
 
 def _consume(application, user, *, digest=None):
+    """Hand the bound account on to Slack; only the Slack join ends the invite.
+
+    Opening the invite proves nothing about a join: the browser can refuse the
+    redirect, the upstream link can be dead, the person can stop at Slack's
+    sign-in. Recording that as "used" stranded approved applicants with no
+    way back in (intake 62522b65). The invite therefore stays valid for the
+    same signed-in account until it expires or ``observe_join`` /
+    reconciliation records the join and clears the digest; that single join
+    is what uses it up. ``redirect_consumed_at`` keeps the time it was first
+    opened, so a manual-addition request made after a failed attempt stays
+    open when the applicant tries again.
+    """
+
     if (
-        application.redirect_consumed_at
-        or not application.redirect_digest
+        not application.redirect_digest
         or (digest is not None and not secrets.compare_digest(digest, application.redirect_digest))
         or application.invite_status() != "active"
     ):
@@ -1127,22 +1139,24 @@ def _consume(application, user, *, digest=None):
     if hasattr(application, "_destination_ciphertext"):
         target = _resolve_destination(application._destination_ciphertext)
     else:
-        target = destination()  # Fail closed, without consuming, when unconfigured.
-    application.redirect_consumed_at = timezone.now()
-    application.redirect_digest = ""
-    _save_with_decision(
-        application,
-        ["redirect_consumed_at", "redirect_digest"],
-        application=application,
-        actor=user,
-        action="redeem",
-    )
+        target = destination()  # Fail closed, without recording, when unconfigured.
+    if application.redirect_consumed_at is None:
+        application.redirect_consumed_at = timezone.now()
+        _save_with_decision(
+            application,
+            ["redirect_consumed_at"],
+            application=application,
+            actor=user,
+            action="redeem",
+        )
+    else:
+        Decision.objects.create(application=application, actor=user, action="redeem")
     return target
 
 
 @transaction.atomic
 def redeem(user, token):
-    """Consume the emailed invite: approval, ban, identity and expiry rechecked."""
+    """Open the emailed invite: approval, ban, identity and expiry rechecked."""
 
     _lock()
     application = _approved_application(user, include_destination=True)
@@ -1151,7 +1165,7 @@ def redeem(user, token):
 
 @transaction.atomic
 def redeem_current(user):
-    """Consume the same invite from the signed-in request page."""
+    """Open the same invite from the signed-in request page."""
 
     _lock()
     return _consume(_approved_application(user, include_destination=True), user)

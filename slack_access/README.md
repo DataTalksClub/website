@@ -80,9 +80,19 @@ edge. The audit row and replay record carry no URLs or code.
 On approval the site mints one **DTC invite** (account-bound, single-use, valid
 24 hours from issue) and records one `slack-access` approval email carrying it.
 The same invite is on the request page, where the signed-in applicant can use
-it without the token. Only its digest is stored. GET/HEAD never consume it: the
-emailed link lands on a confirm page and POST redeems, after rechecking
-approval, bans, identity (bound, verified, active account) and expiry. After an
+it without the token. Only its digest is stored. GET/HEAD never change it: the
+emailed link lands on a confirm page and a signed-in POST opens it, after
+rechecking approval, bans, identity (bound, verified, active account) and
+expiry, and redirects to the upstream Slack destination. Opening is not
+joining (intake 62522b65): the invite stays valid for the same account until it
+expires or the Slack join is recorded (`observe_join`, reconciliation), which
+clears the digest. That one join is what uses it up. `redirect_consumed_at` is
+the first opening; `invite_status()` is `active` while the invite can still be
+opened, `used` once an opened invite ran out without a join, `expired`
+otherwise. The redirect leaves a form POST, so the site's
+`Content-Security-Policy` `form-action` must list `https://*.slack.com`
+(`core/middleware.py`): Chromium and WebKit refuse the redirect otherwise,
+silently, after the server has recorded the opening. After an
 automatic vouch invitation expires unused, the applicant can request manual
 addition once from the request page. Studio reviews the same application with
 its original vouch. An approval issues and emails the next invite. Other
@@ -357,10 +367,11 @@ Engineering never runs `apply` against production. After deployment:
 
 ## Manual invite follow-up requests
 
-An approved applicant whose invite was consumed can choose **Request manual
-addition** from the application page (`POST action=request_invite_review` to
+An approved applicant who opened their invite and did not join can open it
+again while it is valid, and can choose **Request manual addition** from the
+application page (`POST action=request_invite_review` to
 `slack-access:application`). `services.request_invite_review(user)` records at
-most one `Decision` with `action="request_invite_review"` per consumption
+most one `Decision` with `action="request_invite_review"` per first opening
 (`created_at >= redirect_consumed_at`) and returns the application. The
 application stays `APPROVED`: its digest, `redirect_consumed_at`, sponsor and
 code reservation are unchanged, and nothing is minted or reopened. The request
@@ -375,11 +386,22 @@ promise a reissue, and does not bypass any operator recovery guard.
 
 ## Operator invite recovery (intake f21bf1fc)
 
-When the upstream Slack destination fails, approved applicants redeem their DTC
-invite and land on a dead Slack link: the invite is then `used`, and neither
-`reissue` nor the vouch manual renewal (both applicant-initiated, and both
-refuse a consumed invite) can help. `slack_access/invite_recovery.py` lets an
-operator send one fresh invite to one such applicant. In Studio, open
+When the upstream Slack destination fails, approved applicants open their DTC
+invite and land on a dead Slack link ("This link is no longer active"). After
+the destination is rotated in Studio, an invite that is still inside its 24
+hours works again as it is (`invite_active`; nothing to recover). Once it has
+run out it is `used`, and neither `reissue` nor the vouch manual renewal (both
+applicant-initiated, and both refuse an opened invite) can help.
+`slack_access/invite_recovery.py` lets an operator send one fresh invite to one
+such applicant.
+
+The website cannot see Slack's page, only its effect. Every ten minutes the
+worker (`invite_join_alert.alert_if_invites_not_joining`, run with the
+join-enforcement sync) looks at the latest opened invites since the last
+rotation: when three in a row, each opened at least 30 minutes ago, have no
+join within two hours of the opening, it queues one ops alert per destination
+and UTC day to the ops mailbox and `alexey@datatalks.club`, asking to check the
+link and rotate it at `/studio/slack/destination/`. In Studio, open
 **Slack applications** and choose **Preview invite recovery** on the applicant
 in the follow-up queue or **Approved applications**. The bearer API
 (`/api/v1/admin/slack/recovery/invites`) and `dtc slack recover` use the same

@@ -152,13 +152,16 @@ class DtcInviteTests(Base):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response["Cache-Control"])
         page = self.client.get(url)
-        self.assertContains(page, "Use invitation and continue to Slack")
+        self.assertContains(page, "Continue to Slack")
         self.assertNotContains(page, "join.slack.com")
         self.assertIsNone(Application.objects.get(user=self.applicant).redirect_consumed_at)
         response = self.client.post(url)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], ENV_URL)
         self.assertIn("no-store", response["Cache-Control"])
+        # Opening is not joining: until the join is recorded the link still works.
+        self.assertEqual(self.client.post(url)["Location"], ENV_URL)
+        services.observe_join("UINVJOINED", email=self.applicant.email, joined_at=timezone.now())
         replay = self.client.post(url)
         self.assertEqual(replay.status_code, 403)
         self.assertContains(replay, "unavailable, expired or already used", status_code=403)
@@ -231,10 +234,12 @@ class DtcInviteTests(Base):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], ENV_URL)
         self.assertIn("no-store", response["Cache-Control"])
-        # One invite: the emailed link is now used too.
+        # One invite: once the join is recorded the emailed link is used up too.
+        self.assertContains(self.client.get(url), "Your invitation still works")
+        services.observe_join("UINVJOINED", email=self.applicant.email, joined_at=timezone.now())
         with self.assertRaises(PermissionDenied):
             services.redeem(self.applicant, token)
-        self.assertContains(self.client.get(url), "Your invitation was used")
+        self.assertContains(self.client.get(url), "You have joined Slack")
         self.assertEqual(self.client.post(url, {"action": "redeem"}).status_code, 403)
         with self.assertRaises(PermissionDenied):
             services.reissue(self.applicant)
@@ -465,5 +470,5 @@ class ApplicationPageStateTests(Base):
             state=Application.State.APPROVED, redirect_consumed_at=timezone.now()
         )
         page = self.page()
-        self.assertContains(page, "Your invitation was used")
+        self.assertContains(page, "Your invitation was opened and no longer works.")
         self.assertContains(page, 'href="mailto:dev+contact@dtcdev.click"')

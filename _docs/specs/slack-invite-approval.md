@@ -144,9 +144,20 @@ from the request page without another email. GET/HEAD previews and mail scanners
 the emailed link opens a page with a confirm button, and an explicit
 authenticated POST redeems. Before redirecting, the server rechecks the approval
 state, bans, identity (the signed-in account is the bound account, with a
-verified email, active) and expiry. Replays, wrong-account access, rejection,
+verified email, active) and expiry. Wrong-account access, rejection,
 and bans fail closed; responses are `no-store`. Disable outstanding links as
 soon as a matching Slack join is detected.
+
+Single-use means one Slack join, not one click. Opening the invite proves
+nothing about a join: a browser can refuse the redirect, the upstream Slack
+link can be dead, or the person can stop at Slack's sign-in. An opened invite
+therefore stays valid for the same signed-in account until it expires or the
+matching Slack join is detected; only that join uses it up. The redirect
+follows a form POST, so the site's `Content-Security-Policy` `form-action`
+must allow `https://*.slack.com`. When the latest opened invites stop ending
+in joins, the worker alerts operations to check and rotate the upstream link
+(decided after production intake 62522b65, 25 December 2026: 76 of 87 opened invites
+since 9 December had recorded no join within an hour).
 
 This 24-hour DTC invite is distinct from the upstream Slack destination it
 redirects to. That shared Slack invite has its own lifecycle in Slack; rotating
@@ -213,7 +224,7 @@ and confirmed outcomes in Studio, the authenticated API and the management CLI.
 Focused tests cover approval and permission denial, that course enrollment and
 registration never approve,
 the exact vouch warning and acknowledgement, banned/self sponsors, cascade bans,
-atomic single-use redemption, join-triggered invalidation, idempotent monitoring,
+repeatable redemption until the join, join-triggered invalidation, idempotent monitoring,
 and approved/outside/unresolved classification without automatic action.
 Inspect application, vouch, and review/report pages at desktop and mobile sizes.
 Verify private responses and redirect responses are no-store.

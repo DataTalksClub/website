@@ -37,6 +37,9 @@ def test_reviewers_can_recover_a_consumed_invite(page, live_server, settings, wi
     services.rotate_destination(staff, "https://join.slack.com/t/example/shared_invite/first")
     application = services.review(staff, application.pk, approve=True)
     Application.objects.filter(pk=application.pk).update(
+        # Opened and run out without a join; an opened invite that is still
+        # valid can simply be opened again and needs no recovery.
+        redirect_issued_at=timezone.now() - timedelta(hours=25),
         redirect_consumed_at=timezone.now() - timedelta(hours=1),
     )
     services.rotate_destination(staff, "https://join.slack.com/t/example/shared_invite/second")

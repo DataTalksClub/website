@@ -1,0 +1,16 @@
+{% comment %}
+  An opened invitation that did not end in a Slack join: one manual-addition
+  request per opening, then the standing confirmation.
+{% endcomment %}
+{% if application.invite_review_requested %}
+  <h2>Manual addition requested</h2>
+  <p>The community team has your request and will review your invitation.</p>
+{% else %}
+  <p>If you couldn’t join Slack, request manual addition. The community team will review your invitation.</p>
+  <form method="post" class="cmp-form" action="{% url 'slack-access:application' %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="request_invite_review">
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Request manual addition" variant=review_variant %}</div>
+  </form>
+{% endif %}
+<p><a href="mailto:{{ contact_email }}">Contact the community team</a> if you could not join.</p>

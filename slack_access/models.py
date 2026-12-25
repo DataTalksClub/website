@@ -142,18 +142,21 @@ class Application(models.Model):
         return self.redirect_issued_at + DTC_INVITE_LIFETIME
 
     def invite_status(self, now=None):
-        """``used``, ``active`` or ``expired`` for the current DTC invite.
+        """``active``, ``used`` or ``expired`` for the current DTC invite.
 
-        ``expired`` also covers an approval with no invite yet (or one cleared
-        by a join, ban or rejection); only an approved, unconsumed application
-        can act on it.
+        ``active``: the invite can still take its account to Slack, whether or
+        not it was opened before (``redirect_consumed_at`` is the first
+        opening; only a recorded join clears the digest). ``used``: it was
+        opened and can no longer be, without a join. ``expired`` also covers
+        an approval with no invite yet (or one cleared by a join, ban or
+        rejection).
         """
 
-        if self.redirect_consumed_at:
-            return "used"
         expires_at = self.invite_expires_at
         if expires_at is not None and expires_at > (now or timezone.now()):
             return "active"
+        if self.redirect_consumed_at:
+            return "used"
         return "expired"
 
 

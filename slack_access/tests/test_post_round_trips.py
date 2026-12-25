@@ -461,7 +461,8 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
         self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
         application = Application.objects.get(pk=self.application.pk)
         self.assertIsNotNone(application.redirect_consumed_at)
-        self.assertEqual(application.redirect_digest, "")
+        # Only a recorded join clears the digest (intake 62522b65).
+        self.assertNotEqual(application.redirect_digest, "")
         self.assertEqual(self._decisions()[-1], ("redeem", self.applicant.pk))
         self.assertEqual(self.saved, [("Application", False), ("Decision", True)])
 

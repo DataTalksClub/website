@@ -52,6 +52,7 @@ class VouchInvitationTests(Base):
         self.client.force_login(self.applicant)
         self.assertEqual(self.client.get(redeem).status_code, 200)
         self.assertRedirects(self.client.post(redeem), ENV_URL, fetch_redirect_response=False)
+        services.observe_join("UVOUCHJOIN", email=self.applicant.email, joined_at=timezone.now())
         self.assertEqual(self.client.post(redeem).status_code, 403)
         self.assertEqual(self.deliveries().count(), 1)
 
@@ -118,7 +119,11 @@ class VouchInvitationTests(Base):
             1,
         )
         self.assertEqual(self.deliveries().count(), 1)
-        self.assertEqual(self.client.post(redeem).status_code, 403)
+        # Another attempt is allowed and leaves the one request open.
+        self.assertRedirects(self.client.post(redeem), ENV_URL, fetch_redirect_response=False)
+        application.refresh_from_db()
+        self.assertEqual(application.redirect_consumed_at, consumed_at)
+        self.assertTrue(application.invite_review_requested)
         studio = authenticated_studio_client(self.staff)
         queue = studio.get(reverse("studio:slack-review"))
         self.assertContains(queue, str(application.public_id))

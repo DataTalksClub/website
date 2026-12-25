@@ -569,7 +569,7 @@ def member_invite(request):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def redeem(request, token):
-    """The emailed link: GET/HEAD only show a confirm button, POST consumes."""
+    """The emailed link: GET/HEAD only show a confirm button, POST goes on to Slack."""
 
     error = ""
     status = 200

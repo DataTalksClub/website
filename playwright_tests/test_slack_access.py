@@ -14,6 +14,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from slack_access.models import Application, Membership
+from slack_access.tests.test_invite_redirect_csp import form_action_allows
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
@@ -141,17 +142,28 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
         assert result.status == 302
         assert result.headers["location"] == settings.SLACK_INVITE_URL
         assert result.headers["referrer-policy"] == "same-origin"
+        # Chromium and WebKit apply ``form-action`` to the redirect of a form
+        # POST. Playwright cannot route a redirect hop, so the policy on this
+        # very response is checked instead: it must let the browser go on to
+        # Slack, or the click does nothing after the server recorded it.
+        assert form_action_allows(
+            result.headers["content-security-policy"], settings.SLACK_INVITE_URL
+        )
         observed.append(result.status)
         route.fulfill(status=200, content_type="text/plain", body="Controlled redirect intercepted")
 
     path = urlsplit(page.url).path
     page.route(live_server.url + path, redeem_without_provider_request)
-    page.get_by_role("button", name="Use invitation and continue to Slack", exact=True).click()
-    expect(page.get_by_text("Controlled redirect intercepted", exact=True)).to_be_visible()
+    confirm_url = page.url
+    for _ in range(2):
+        # Opening is not joining: the same link works again until the join.
+        page.goto(confirm_url)
+        page.get_by_role("button", name="Continue to Slack", exact=True).click()
+        expect(page.get_by_text("Controlled redirect intercepted", exact=True)).to_be_visible()
     application.refresh_from_db()
-    assert observed == [302]
+    assert observed == [302, 302]
     assert application.redirect_consumed_at is not None
-    assert not application.redirect_digest
+    assert application.redirect_digest
 
     consumed_at = application.redirect_consumed_at
     screenshots = Path(".tmp/screenshots/slack-manual-addition")

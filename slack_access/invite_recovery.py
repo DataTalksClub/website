@@ -11,8 +11,10 @@ Eligible means all of: an ``approved`` request with no joined date; a verified,
 active, eligible and unbanned account; no present linked membership and no
 current active roster membership (``existing_member.current_member``; Slack
 accounts that are only invited are never stored as active members); no active
-DTC invite; and the original approval still stands (a vouch sponsor that can
-still vouch, or verified LinkedIn evidence). A ``used`` invite is recoverable
+DTC invite (an opened invite that is still inside its 24 hours is active: its
+owner can open it again, so there is nothing to recover); and the original
+approval still stands (a vouch sponsor that can still vouch, or verified
+LinkedIn evidence). A ``used`` invite (opened, run out, never joined) is recoverable
 either because the upstream destination was rotated in Studio after the invite
 was consumed (the applicant was redirected to the failed destination), or, with
 the destination unchanged, because the click-through spent the invite without a

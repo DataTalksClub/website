@@ -18,6 +18,7 @@ from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from slack_access import services
 from slack_access.models import (
+    DTC_INVITE_LIFETIME,
     Application,
     Decision,
     InviteDestination,
@@ -95,11 +96,16 @@ class InviteRecoveryTests(TestCase):
         return delivery.context_data["invite_url"].rstrip("/").rsplit("/", 1)[1]
 
     def consumed(self, name, **kwargs):
-        """Redeemed against the old destination, which then failed and was rotated."""
+        """Opened against the old destination, which then failed and was rotated.
+
+        The invite then ran out without a join: an opened invite that is still
+        inside its 24 hours can simply be opened again and needs no recovery.
+        """
         application = self.approved(name, **kwargs)
         services.redeem(application.user, self.token_of(application))
         Application.objects.filter(pk=application.pk).update(
-            redirect_consumed_at=timezone.now() - timedelta(hours=1)
+            redirect_issued_at=timezone.now() - DTC_INVITE_LIFETIME - timedelta(hours=1),
+            redirect_consumed_at=timezone.now() - timedelta(hours=1),
         )
         return application
 
@@ -337,6 +343,9 @@ class InviteRecoveryTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.redeem(self.staff, new_token)
         self.assertEqual(services.redeem(application.user, new_token), NEW_URL)
+        # Still valid for another try; the recorded join is what uses it up.
+        self.assertEqual(services.redeem(application.user, new_token), NEW_URL)
+        services.observe_join("URECOVTARGET", email=application.user.email)
         with self.assertRaises(PermissionDenied):
             services.redeem(application.user, new_token)
 
@@ -427,7 +436,9 @@ class InviteRecoveryTests(TestCase):
         new_token = self.token_of(application, result["delivery_key"])
         self.assertEqual(services.redeem(application.user, new_token), OLD_URL)
         application.refresh_from_db()
-        self.assertEqual(application.invite_status(), "used")
+        # Opened, and still good for another try until the join is recorded.
+        self.assertEqual(application.invite_status(), "active")
+        self.assertEqual(self.preview(application)["excluded"]["invite_active"], 1)
         # A later Slack join records joined_at exactly as a first-time join does.
         services.observe_join("URECOVGOOGLE", email=application.user.email)
         application.refresh_from_db()
@@ -472,7 +483,9 @@ class InviteRecoveryTests(TestCase):
             token = self.token_of(application, sent.json()["delivery_key"])
             services.redeem(application.user, token)
             Application.objects.filter(pk=application.pk).update(
-                redirect_issued_at=timezone.now() - timedelta(minutes=10 * (attempt + 1)),
+                redirect_issued_at=timezone.now()
+                - DTC_INVITE_LIFETIME
+                - timedelta(minutes=10 * (attempt + 1)),
                 redirect_consumed_at=timezone.now(),
             )
         capped = self.preview(application)
