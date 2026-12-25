@@ -450,21 +450,40 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
             .values_list("action", "actor_id")
         )
 
-    def test_redeem_is_three_primary_statements(self):
+    def test_redeem_is_the_button_budget_plus_the_invitation_request(self):
         self._approved()
         response, primary, routed = self._post({"action": "redeem"})
-        self.assertRedirects(
-            response,
-            "https://join.slack.com/t/synthetic/shared_invite/test",
-            fetch_redirect_response=False,
-        )
-        self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
+        # The confirmation stays on the site: it never redirects to Slack.
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+        # Two statements over the button budget, both the invitation request the
+        # confirmation now opens (``services._consume``): the EXISTS read behind
+        # ``Application.invite_review_requested`` and the INSERT of its
+        # ``request_invite_review`` Decision. Measured on SQLite: lock, locked
+        # read, UPDATE, redeem INSERT, EXISTS, request INSERT = 6.
+        self.assertLessEqual(len(primary), _button_budget(1) + 2, routed.describe())
         application = Application.objects.get(pk=self.application.pk)
         self.assertIsNotNone(application.redirect_consumed_at)
         # Only a recorded join clears the digest (intake 62522b65).
         self.assertNotEqual(application.redirect_digest, "")
-        self.assertEqual(self._decisions()[-1], ("redeem", self.applicant.pk))
-        self.assertEqual(self.saved, [("Application", False), ("Decision", True)])
+        self.assertEqual(
+            self._decisions()[-2:],
+            [("redeem", self.applicant.pk), ("request_invite_review", self.applicant.pk)],
+        )
+        self.assertEqual(
+            self.saved, [("Application", False), ("Decision", True), ("Decision", True)]
+        )
+
+    def test_a_repeat_redeem_writes_nothing_and_stays_inside_the_button_budget(self):
+        self._approved()
+        self._post({"action": "redeem"})
+        decisions = self._decisions()
+        response, primary, routed = self._post({"action": "redeem"})
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+        # Lock, locked read and the EXISTS read that finds the open request.
+        self.assertLessEqual(len(primary), BUTTON_PRIMARY_BUDGET, routed.describe())
+        self.assertFalse([sql for sql in primary if sql.startswith(("INSERT", "UPDATE"))])
+        self.assertEqual(self._decisions(), decisions)
+        self.assertEqual(self.saved, [])
 
     def test_linkedin_submit_is_three_primary_statements(self):
         post_url = "https://www.linkedin.com/posts/ada_activity-1234567890"

@@ -32,27 +32,18 @@
       <p>Your request is in. Pick how it gets approved below.</p>
     {% endif %}
   {% elif application.state == 'approved' %}
-    {% if invite_status == 'active' %}
-      {% if application.redirect_consumed_at %}
-        <h2>Your invitation still works</h2>
-        <p>You opened this invitation, but we have not seen you join Slack yet. You can open it again until {{ application.invite_expires_at|date:"j F Y, H:i e" }}; it stops working only once you have joined.</p>
-      {% else %}
-        <h2>Your invitation is ready</h2>
-        <p>We also emailed you this invitation. It lets you join once, only while you are signed in to this account, and expires on {{ application.invite_expires_at|date:"j F Y, H:i e" }}.</p>
-      {% endif %}
-      <p>Open this page in an up-to-date browser, outside your email app. Use the same email address when you join Slack.</p>
+    {% if invite_status == 'active' and not application.redirect_consumed_at %}
+      <h2>Your request is approved</h2>
+      <p>Slack will email your invitation to <strong>{{ application.user.email }}</strong>. Ask for it here before {{ application.invite_expires_at|date:"j F Y, H:i e" }}.</p>
+      <p>A community team member sends each Slack invitation by hand, so allow a day for it to arrive.</p>
       <form method="post" class="cmp-form" action="{% url 'slack-access:application' %}">
         {% csrf_token %}
         <input type="hidden" name="action" value="redeem">
-        <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Join DataTalks.Club Slack" variant="primary" %}</div>
+        <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Send my Slack invitation" variant="primary" %}</div>
       </form>
-      {% if application.redirect_consumed_at %}
-        {% include "slack_access/_invite_review.html" with review_variant="secondary" %}
-      {% endif %}
-    {% elif invite_status == 'used' %}
-      <p>Your invitation was opened and no longer works.</p>
+    {% elif invite_status == 'active' or invite_status == 'used' %}
       {% if not application.joined_at %}
-        {% include "slack_access/_invite_review.html" with review_variant="primary" %}
+        {% include "slack_access/_invite_review.html" %}
       {% endif %}
     {% elif application.can_request_manual_renewal %}
       <h2>Your invitation expired</h2>

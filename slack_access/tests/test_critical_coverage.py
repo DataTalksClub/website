@@ -10,7 +10,7 @@ import json
 import unittest
 from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
@@ -26,8 +26,8 @@ from core.models import AuditEvent
 from core.operator_alerts import OperatorAlertError
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
-from slack_access import join_codes, services
-from slack_access.invite_join_alert import alert_if_invites_not_joining
+from slack_access import enforcement, join_codes, services
+from slack_access.invite_join_alert import alert_if_invites_not_joining, waiting_requests
 from slack_access.invite_recovery import MAX_SAME_DESTINATION_REISSUES
 from slack_access.join_code_approval import join_with_code
 from slack_access.models import (
@@ -44,6 +44,7 @@ from slack_access.moderator_decisions import (
 )
 
 from .test_invite import ENV_URL, Base
+from .test_invite_join_alert import ALERT_SETTINGS, WaitingRequestsMixin
 
 RECOVERY_API = "/api/v1/admin/slack/recovery/invites"
 RECOVERY_SCOPES = ["slack.invite_recovery.preview", "slack.invite_recovery.apply"]
@@ -91,21 +92,25 @@ class InviteLifecycleHoleTests(CoverageBase):
         application = self.fresh(application)
         self.assertIsNone(application.redirect_consumed_at)
         self.assertEqual(self.trail(application), before)
+        self.assertFalse(application.invite_review_requested)
         # The real invite is untouched by the failed attempts.
-        self.assertEqual(services.redeem(self.applicant, self.token()), ENV_URL)
+        self.assertEqual(services.redeem(self.applicant, self.token()), application)
+        self.assertTrue(self.fresh(application).invite_review_requested)
 
-    def test_only_successful_openings_are_recorded_and_always_as_the_applicant(self):
+    def test_only_successful_confirmations_are_recorded_and_always_as_the_applicant(self):
         application = self.approve()
         token = self.token()
         services.redeem(self.applicant, token)
+        # A repeat while the request is open writes nothing: no second ``redeem``.
         services.redeem_current(self.applicant)
+        services.redeem(self.applicant, token)
         self.assertEqual(
             self.trail(application),
             [
                 ("apply", self.applicant.pk),
                 ("approve_staff", self.staff.pk),
                 ("redeem", self.applicant.pk),
-                ("redeem", self.applicant.pk),
+                ("request_invite_review", self.applicant.pk),
             ],
         )
         services.observe_join("UCRITJOIN01", email=self.applicant.email, joined_at=timezone.now())
@@ -135,9 +140,13 @@ class InviteLifecycleHoleTests(CoverageBase):
         self.assertEqual(application.redirect_digest, digest)
         self.assertFalse(Decision.objects.filter(action="reissue").exists())
         self.assertEqual(self.deliveries().count(), 1)
-        # The one route left to the applicant is the manual-addition request.
+        # What the applicant has is the request the confirmation opened; asking
+        # again adds nothing.
         services.request_invite_review(self.applicant)
-        self.assertEqual(self.trail(application)[-1], ("request_invite_review", self.applicant.pk))
+        self.assertEqual(
+            self.trail(application)[-2:],
+            [("redeem", self.applicant.pk), ("request_invite_review", self.applicant.pk)],
+        )
 
     def test_reissue_writes_a_decision_only_when_it_replaces_the_invite(self):
         application = self.approve()
@@ -152,7 +161,7 @@ class InviteLifecycleHoleTests(CoverageBase):
         )
 
     def test_an_opened_vouch_invite_that_ran_out_cannot_enter_manual_renewal(self):
-        """Manual renewal is for an unused vouch invite; an opened one asks for a review."""
+        """Manual renewal is for an unused vouch invite; a confirmed one has its request."""
 
         application = self.vouched()
         services.redeem(self.applicant, self.token())
@@ -166,8 +175,9 @@ class InviteLifecycleHoleTests(CoverageBase):
         self.assertEqual(application.state, Application.State.APPROVED)
         self.assertTrue(application.redirect_digest)
         self.assertFalse(Decision.objects.filter(action="request_vouch_renewal").exists())
-        services.request_invite_review(self.applicant)
         self.assertTrue(self.fresh(application).invite_review_requested)
+        services.request_invite_review(self.applicant)
+        self.assertEqual(Decision.objects.filter(action="request_invite_review").count(), 1)
 
     def test_a_declined_manual_renewal_ends_the_request_and_its_invite(self):
         application = self.vouched()
@@ -195,73 +205,67 @@ class InviteLifecycleHoleTests(CoverageBase):
         self.assertEqual(self.deliveries().count(), 1)
 
 
-@override_settings(
-    SLACK_INVITE_URL=ENV_URL,
-    COMMUNITY_BASE={
-        "JOBS_BACKEND": "sync",
-        "MAIL_BACKEND": "memory",
-        "SITE_KEY": "dtc",
-        "SITE_URL": "https://datatalks.club",
-        "MAIL_PREFERENCE_RESOLVER": "course_management.mail_preferences.resolve_mail_preference",
-    },
-)
-class InviteJoinAlertHoleTests(CoverageBase):
+@override_settings(SLACK_INVITE_URL=ENV_URL, COMMUNITY_BASE=ALERT_SETTINGS)
+class InviteJoinAlertHoleTests(WaitingRequestsMixin, CoverageBase):
     def setUp(self):
         super().setUp()
-        self.now = timezone.now()
         self.alerts = EmailDelivery.objects.filter(purpose="ops-alert")
 
-    def opened(self, name, *, ago, joined_after=None):
-        application = services.apply(self.person(name), sponsor=self.sponsor)
-        opened_at = self.now - ago
-        Application.objects.filter(pk=application.pk).update(
-            state=Application.State.JOINED if joined_after else Application.State.APPROVED,
-            redirect_consumed_at=opened_at,
-            joined_at=opened_at + joined_after if joined_after else None,
-        )
-        return application
+    def test_requests_older_than_two_weeks_are_not_todays_queue(self):
+        """Replaces the 48-hour destination window: the lookback is now 14 days."""
 
-    def test_openings_older_than_two_days_say_nothing_about_the_destination(self):
-        for name, hours in (("stale-a", 72), ("stale-b", 60), ("stale-c", 49)):
-            self.opened(name, ago=timedelta(hours=hours))
+        for name, days in (("stale-a", 30), ("stale-b", 21), ("stale-c", 15)):
+            self.asked(name, ago=timedelta(days=days))
+        self.assertEqual(waiting_requests(now=self.now), 0)
         self.assertFalse(alert_if_invites_not_joining(now=self.now))
         self.assertFalse(self.alerts.exists())
-        # The same three inside the window are the signal.
-        self.assertTrue(alert_if_invites_not_joining(now=self.now - timedelta(hours=25)))
+        # The same three inside the window are the queue.
+        self.assertEqual(waiting_requests(now=self.now - timedelta(days=2)), 1)
+        self.assertTrue(alert_if_invites_not_joining(now=self.now - timedelta(days=2)))
 
     def test_a_failing_alert_channel_never_breaks_the_enforcement_job(self):
-        for name, hours in (("mute-a", 5), ("mute-b", 4), ("mute-c", 3)):
-            self.opened(name, ago=timedelta(hours=hours))
+        for name, hours in (("mute-a", 50), ("mute-b", 40), ("mute-c", 30)):
+            self.asked(name, ago=timedelta(hours=hours))
         with patch(
             "slack_access.invite_join_alert.queue_ops_alert",
             side_effect=OperatorAlertError("mail_unavailable"),
-        ):
+        ) as queue:
             self.assertTrue(alert_if_invites_not_joining(now=self.now))
+            queue.assert_called()
+            # The job itself: the sync and the overdue-ban notice still finish.
+            with (
+                patch.object(enforcement, "sync") as sync,
+                patch.object(enforcement, "alert_overdue_bans") as overdue,
+                patch("slack_access.invite_join_alert.timezone.now", return_value=self.now),
+            ):
+                enforcement.run_sync(Mock(), {})
+            sync.assert_called_once_with()
+            overdue.assert_called_once_with()
+            self.assertGreaterEqual(queue.call_count, 2)
         self.assertFalse(self.alerts.exists())
 
-    # Probable bug (invite_join_alert.py:48-53, with services._consume): the
-    # signal measures the join against ``redirect_consumed_at``, which since
-    # "Keep a Slack invite valid until the join is recorded" is the FIRST
-    # opening and is never moved by a retry. An applicant who opens the invite,
-    # fails, opens the still-valid invite again three hours later and joins a
-    # minute after that is counted as "did not join", exactly like a manual
-    # addition. The spec asks for an alert "when the latest opened invites stop
-    # ending in joins"; this one did end in a join, through the invite.
-    @unittest.expectedFailure
-    def test_a_join_after_a_late_retry_of_the_same_invite_counts_as_the_invite_working(self):
-        self.opened("retry-a", ago=timedelta(hours=6))
-        retried = self.opened(
-            "retry-b", ago=timedelta(hours=5), joined_after=timedelta(hours=3, minutes=1)
-        )
-        # The second opening, recorded as ``_consume`` records it: one more
-        # ``redeem`` decision, ``redirect_consumed_at`` left on the first.
-        for opened_ago in (timedelta(hours=5), timedelta(hours=2)):
-            decision = Decision.objects.create(
-                application=retried, actor=retried.user, action="redeem"
-            )
-            Decision.objects.filter(pk=decision.pk).update(created_at=self.now - opened_ago)
-        self.opened("retry-c", ago=timedelta(hours=4))
-        self.assertFalse(alert_if_invites_not_joining(now=self.now))
+    def test_a_repeat_confirmation_cannot_push_the_alert_back(self):
+        """Replaces the late-retry test, whose defect went with the redirect.
+
+        The old signal measured a join against the first opening and so
+        miscounted a join after a retry. Now a repeat confirmation writes
+        nothing while the request is open, so it neither hides nor restarts
+        the wait, and the join is what removes the request.
+        """
+
+        application = self.approve()
+        token = self.token()
+        services.redeem(self.applicant, token)
+        confirmed_at = self.fresh(application).redirect_consumed_at
+        later = confirmed_at + timedelta(hours=24, minutes=1)
+        with patch("django.utils.timezone.now", return_value=confirmed_at + timedelta(hours=23)):
+            services.redeem(self.applicant, token)
+            services.redeem_current(self.applicant)
+        self.assertEqual(len(self.trail(application)), 4)
+        self.assertEqual(waiting_requests(now=later), 1)
+        services.observe_join("UCRITWAIT01", email=self.applicant.email, joined_at=later)
+        self.assertEqual(waiting_requests(now=later), 0)
+        self.assertFalse(alert_if_invites_not_joining(now=later))
 
 
 # --- 2. Recovery and reissue caps --------------------------------------------------
@@ -722,7 +726,8 @@ class EligibilityExclusionHoleTests(CoverageBase):
         self.assertEqual(self.deliveries().count(), 1)
         # The state is the only thing in the way: restored, the invite works.
         set_identity_state(self.applicant, IdentityState.States.ACTIVE)
-        self.assertEqual(services.redeem(self.applicant, token), ENV_URL)
+        self.assertEqual(services.redeem(self.applicant, token), application)
+        self.assertTrue(self.fresh(application).invite_review_requested)
 
     def test_a_banned_membership_blocks_an_approved_request_that_was_never_revoked(self):
         """The ban is read from the membership too, not only from the request's state."""

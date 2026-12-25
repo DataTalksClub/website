@@ -8,11 +8,11 @@
   </section>
   <p><a href="{% url 'slack-access:application' %}">Open your Slack request</a> to check its status and see what to do next.</p>
 {% else %}
-  <p>This invitation lets you join once, only for the account it was sent to, and expires 24 hours after it was issued. If Slack does not open, come back and continue again: it stops working only once you have joined.</p>
-  <p>Open this page in an up-to-date browser, outside your email app. Use the same email address when you join Slack.</p>
+  <p>Slack will email your invitation to <strong>{{ request.user.email }}</strong>. A community team member sends each Slack invitation by hand, so allow a day for it to arrive.</p>
+  <p>Accept it with that email address. A Slack account that joins with a different address is removed.</p>
   <form method="post" class="cmp-form">
     {% csrf_token %}
-    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Continue to Slack" variant="primary" %}</div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Send my Slack invitation" variant="primary" %}</div>
   </form>
 {% endif %}
 {% endblock %}

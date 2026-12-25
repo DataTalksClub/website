@@ -1,71 +1,73 @@
-"""Alert when opened invites stop ending in Slack joins.
+"""Alert when requested Slack invitations wait too long.
 
-The DTC invite hands the applicant to one shared upstream Slack link. When
-that link is deactivated, exhausted or expired in Slack, every applicant lands
-on "This link is no longer active": the website cannot see that page, only its
-effect, which is a run of opened invites with no ``team_join`` (intake
-62522b65: the link was dead for a day before anyone looked). Three in a row is
-the signal; one notice per destination and UTC day asks an operator to check
-the link and rotate it in Studio.
+An approved applicant who confirms their invitation is queued for a Slack
+invitation that an operator sends by hand to the account's email address (the
+Free plan has no API for it; ``services._consume``). Nothing else moves that
+queue, so a request older than ``WAIT`` means approved people are locked out
+until someone works it: one notice per UTC day says how many are waiting.
 """
 
 import logging
 from datetime import datetime, timedelta
 
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from core.operator_alerts import OperatorAlertError, queue_ops_alert
 
-from .models import Application, InviteDestination
+from .models import Application, Decision, Membership
 
 logger = logging.getLogger(__name__)
 
-#: Opened invites in a row, without a join, that raise the notice.
-STREAK = 3
-#: A join normally follows the opening within minutes; wait this long first.
-SETTLE = timedelta(minutes=30)
-#: A join later than this was not the invite working (e.g. a manual addition).
-JOIN_WINDOW = timedelta(hours=2)
-#: Older openings say nothing about the destination as it is now.
-LOOKBACK = timedelta(hours=48)
+#: How long a request may wait for its Slack invitation and the join.
+WAIT = timedelta(hours=24)
+#: Older requests were answered or abandoned; they are not today's queue.
+LOOKBACK = timedelta(days=14)
+
+
+def waiting_requests(*, now: datetime | None = None) -> int:
+    """Open invitation requests older than ``WAIT`` (approved, asked, not joined)."""
+
+    now = now or timezone.now()
+    asked = Decision.objects.using("default").filter(
+        application_id=OuterRef("pk"),
+        action="request_invite_review",
+        created_at__gte=OuterRef("redirect_consumed_at"),
+        created_at__gt=now - LOOKBACK,
+    )
+    still_fresh = asked.filter(created_at__gt=now - WAIT)
+    return (
+        Application.objects.using("default")
+        .filter(
+            state=Application.State.APPROVED,
+            joined_at__isnull=True,
+            redirect_consumed_at__isnull=False,
+        )
+        .filter(Exists(asked))
+        .exclude(Exists(still_fresh))
+        .exclude(Exists(Membership.objects.filter(user_id=OuterRef("user_id"), present=True)))
+        .count()
+    )
 
 
 def alert_if_invites_not_joining(*, now: datetime | None = None) -> bool:
-    """Queue the notice when the latest settled openings all failed to join."""
+    """Queue the notice when requests have waited longer than ``WAIT``."""
 
     now = now or timezone.now()
-    rotated_at = (
-        InviteDestination.objects.using("default")
-        .filter(key="slack-invite")
-        .values_list("rotated_at", flat=True)
-        .first()
-    )
-    since = now - LOOKBACK
-    if rotated_at is not None and rotated_at > since:
-        since = rotated_at
-    latest = list(
-        Application.objects.using("default")
-        .filter(redirect_consumed_at__gt=since, redirect_consumed_at__lte=now - SETTLE)
-        .order_by("-redirect_consumed_at")
-        .values_list("redirect_consumed_at", "joined_at")[:STREAK]
-    )
-    if len(latest) < STREAK or any(
-        opened_at is not None and joined_at is not None and joined_at <= opened_at + JOIN_WINDOW
-        for opened_at, joined_at in latest
-    ):
+    waiting = waiting_requests(now=now)
+    if not waiting:
         return False
     context = {
-        "alert_kind": "Slack invites are not ending in joins",
+        "alert_kind": "Slack invitations are waiting to be sent",
         "alert_summary": (
-            f"The last {STREAK} approved applicants who opened their Slack invitation "
-            "did not join the workspace. The shared Slack invite link is probably no "
-            "longer active. Open it from Slack in a private window; if Slack says the "
-            "link is no longer active, create a new invite link in Slack and save it at "
-            "/studio/slack/destination/. Applicants can then open their invitation again."
+            f"{waiting} approved applicants asked for their Slack invitation more than "
+            f"{int(WAIT.total_seconds() // 3600)} hours ago and have not joined. Slack "
+            "invitations are sent by hand: list the open requests with "
+            "`dtc slack recover preview` and invite each listed email address in Slack "
+            "(Invite people, by email; never a shared invite link)."
         ),
     }
-    destination = int(rotated_at.timestamp()) if rotated_at else "environment"
-    key = f"slack-invite-join-gap:{destination}:{now:%Y%m%d}"
+    key = f"slack-invite-waiting:{now:%Y%m%d}"
     try:
         queue_ops_alert(f"{key}:ops", context)
         queue_ops_alert(f"{key}:owner", context, recipient="alexey@datatalks.club")

@@ -142,49 +142,46 @@ queue. Approval emails one new invitation. For
 other approvals, the approved applicant can reissue an expired, unused link
 from the request page without another email. GET/HEAD previews and mail scanners must not consume it:
 the emailed link opens a page with a confirm button, and an explicit
-authenticated POST redeems. Before redirecting, the server rechecks the approval
+authenticated POST confirms. Before recording it, the server rechecks the approval
 state, bans, identity (the signed-in account is the bound account, with a
 verified email, active) and expiry. Wrong-account access, rejection,
 and bans fail closed; responses are `no-store`. Disable outstanding links as
 soon as a matching Slack join is detected.
 
-Single-use means one Slack join, not one click. Opening the invite proves
-nothing about a join: a browser can refuse the redirect, the upstream Slack
-link can be dead, or the person can stop at Slack's sign-in. An opened invite
-therefore stays valid for the same signed-in account until it expires or the
-matching Slack join is detected; only that join uses it up. The redirect
-follows a form POST, so the site's `Content-Security-Policy` `form-action`
-must allow `https://*.slack.com`. When the latest opened invites stop ending
-in joins, the worker alerts operations to check and rotate the upstream link
-(decided after production intake 62522b65, 25 December 2026: 76 of 87 opened invites
-since 9 December had recorded no join within an hour).
+The DTC invite never leads to Slack (owner decision, 25 December 2026: nobody
+enters the workspace without an effective platform approval, and a join may
+complete only for the approved application the invite was issued to). A shared
+Slack invite link admits anyone who holds it, and a redirect shows it to the
+browser, so it can be copied and passed on; it cannot bind a join to one
+application and is not a join path. The workspace is on Slack's Free plan,
+where no API invites a person by email (`admin.users.invite` needs an
+Enterprise organisation, SCIM needs Business+, and `users.admin.invite*`
+accept only a signed-in admin browser session). The one Slack invitation tied
+to a person is the one Slack emails to a single address, sent by a workspace
+admin by hand.
 
-This 24-hour DTC invite is distinct from the upstream Slack destination it
-redirects to. That shared Slack invite has its own lifecycle in Slack; rotating
-it on the site does not deactivate earlier copies, which must be invalidated in
-Slack (at cutover, and on every rotation). Match through verified identity evidence; never infer an account from
-an unverified email claim. Provider outages preserve approval and show a safe
-unavailable state rather than leaking a link or pretending a join was detected.
+So the confirmed click of the signed-in, approved account opens one request
+for that invitation (`request_invite_review`, at most one per confirmation)
+and returns to the request page, which names the address Slack will write to.
+An operator invites exactly the listed address in Slack (`dtc slack recover
+preview`, `open_review_requests`). The join report closes the request when a
+verified address of the approved account joins; a join under any other
+address is `outside_flow` and is banned. When a request has waited more than
+24 hours the worker alerts operations, once per UTC day.
 
-Resolve the Slack destination only at the server boundary from the approved
-secret channel. It must never appear in HTML, email, JSON, database snapshots,
-logs, screenshots, or reports. The source of truth is a protected Studio
-setting (`/studio/slack/destination/`, admin API `/api/v1/admin/slack/destination`):
-write-only, stored encrypted at rest (Fernet, key derived from `SECRET_KEY`),
-settable and rotatable without a deploy by an active staff operator with Studio
-access and the explicit `slack_access.manage_invite_destination` permission.
-It is validated like the runtime check (`https://join.slack.com/t/...`, no
-credentials or fragment), never rendered back (Studio shows only whether it is
-configured and when and by whom it was last rotated), and each rotation is
-audited by actor and time without the value. The `SLACK_INVITE_URL`
-environment value is a fallback used only while no Studio value exists; a Studio
-value that cannot be decrypted fails closed rather than falling back. A normal HTTP redirect necessarily exposes its
-destination to the redeeming browser in the `Location` header; it cannot make a
-shared Slack URL unknowable after redemption. Document that limitation. If
-strict destination secrecy or individual invitation revocation is required,
-the implementation needs an appropriate Slack invitation API rather than a
-shared invite URL. Do not claim that consuming a site link revokes a copied
-Slack invite URL.
+Residual risk, stated plainly: Slack's emailed invitation is itself a link, so
+whoever controls the approved mailbox can accept it; an operator can invite
+the wrong address; and any member whom the workspace lets invite people or
+create invite links can still let someone in outside this flow. Join
+monitoring and the ban are the net for those, after entry. The workspace
+setting that requires admin approval for invitations should be on, and no
+shared invite link should exist in Slack.
+
+The Studio destination setting (`/studio/slack/destination/`, admin API
+`/api/v1/admin/slack/destination`, `SLACK_INVITE_URL`) is no longer read by
+the join flow. Operator invite recovery still requires it to resolve before
+it mints anything, so with no usable value recovery fails closed. Do not save
+a new shared link there.
 
 ## Read-only join monitoring
 

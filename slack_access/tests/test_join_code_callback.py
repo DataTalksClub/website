@@ -215,12 +215,15 @@ class JoinCodeCallbackTests(TestCase):
 
     def test_invite_review_request_is_recorded_once_and_never_after_join(self):
         application, code = self.code_approved("reviewer", max_joins=1)
+        self.assertFalse(application.invite_review_requested)
         services.redeem_current(application.user)
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.APPROVED)
         self.assertIsNotNone(application.redirect_consumed_at)
-        self.assertFalse(application.invite_review_requested)
+        # The confirmation itself opens the one request; asking again adds none.
+        self.assertTrue(application.invite_review_requested)
 
+        services.redeem_current(application.user)
         services.request_invite_review(application.user)
         services.request_invite_review(application.user)
 

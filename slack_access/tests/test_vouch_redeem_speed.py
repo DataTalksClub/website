@@ -190,10 +190,19 @@ class VouchRedeemSpeedTests(TestCase):
         self.client.get(url)  # Warms the page chrome, like production workers.
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.post(url)
-        self.assertRedirects(response, ENV_URL, fetch_redirect_response=False)
-        # session, user, rate counter, graph lock, applicant standing, locked
-        # request, upstream destination, consume and decision, savepoints.
+        self.assertRedirects(
+            response, reverse("slack-access:application"), fetch_redirect_response=False
+        )
+        # Measured 11, the budget this route already had: session, user, rate
+        # counter, savepoint pair, graph lock, locked request with standing,
+        # consume and its decision, then the invitation request the
+        # confirmation opens (its EXISTS read and its Decision INSERT). The
+        # upstream destination is no longer read at all.
         self.assertLessEqual(len(ctx), 11, self._describe(ctx))
+        self.assertFalse(
+            [q["sql"] for q in ctx.captured_queries if "invitedestination" in q["sql"]],
+            self._describe(ctx),
+        )
 
     def test_redeem_post_bad_token_403_within_budget(self):
         self._apply(sponsor=False)
@@ -272,10 +281,17 @@ class VouchRedeemSpeedTests(TestCase):
         self.assertLessEqual(len(ctx), 5, self._describe(ctx))
 
     def test_application_post_actions_within_primary_round_trip_budget(self):
-        """With Redis rate limiting + standby pre-reads, each POST action runs <=5 primary SQL."""
+        """With Redis rate limiting + standby pre-reads, each POST action keeps its primary budget.
+
+        ``linkedin`` runs 4 primary statements; ``redeem`` runs 6, two of them
+        the invitation request it opens.
+        """
         url = reverse("slack-access:application")
 
-        # 1. action=redeem (4 primary statements: lock, locked app+standing+dest, update, decision)
+        # 1. action=redeem (6 primary statements: lock, locked app+standing, update,
+        # decision, and the invitation request the confirmation opens -- the
+        # EXISTS read for an open request and its Decision INSERT; those two are
+        # the whole increase over the former 4, and the destination is not read)
         application = self._apply(sponsor=False)
         services.vouch(self.sponsor_user, application.vouch_key)
         self.client.force_login(self.applicant)
@@ -285,7 +301,7 @@ class VouchRedeemSpeedTests(TestCase):
             CaptureQueriesContext(connection) as ctx,
         ):
             response = self.client.post(url, {"action": "redeem"})
-        self.assertRedirects(response, ENV_URL, fetch_redirect_response=False)
+        self.assertRedirects(response, url, fetch_redirect_response=False)
         non_auth_sql = [
             q["sql"]
             for q in ctx.captured_queries
@@ -293,7 +309,8 @@ class VouchRedeemSpeedTests(TestCase):
             and '"django_session"' not in q["sql"]
             and not q["sql"].startswith('SELECT "accounts_user".')
         ]
-        self.assertLessEqual(len(non_auth_sql), 4, self._describe(ctx))
+        self.assertLessEqual(len(non_auth_sql), 6, self._describe(ctx))
+        self.assertFalse([sql for sql in non_auth_sql if "invitedestination" in sql])
 
         # 2. action=linkedin (4 primary SQL: lock, locked app+standing+evidence, update, decision)
         li_user = _person("vr-li-budget")

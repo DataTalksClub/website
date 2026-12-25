@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -94,15 +94,14 @@ def application(request):
             return outcome
         return _application_page(request, linkedin_form=outcome)
     if action == "redeem":
-        # The same single-use invite the approval email carries; the signed-in
-        # session is the account binding, so no token is needed.
+        # The signed-in session is the account binding, so no token is needed.
+        # Nothing here leads to Slack: the click asks for an invitation that
+        # Slack emails to this account's address.
         try:
-            return HttpResponseRedirect(services.redeem_current(request.user))
+            services.redeem_current(request.user)
         except PermissionDenied as exc:
-            error, status = str(exc), 403
-        except ValueError as exc:
-            error, status = str(exc), 503
-        return _application_page(request, error=error, status=status)
+            return _application_page(request, error=str(exc), status=403)
+        return redirect("slack-access:application")
     if action == "reissue":
         services.reissue(request.user)
         return redirect("slack-access:application")
@@ -569,19 +568,18 @@ def member_invite(request):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def redeem(request, token):
-    """The emailed link: GET/HEAD only show a confirm button, POST goes on to Slack."""
+    """The emailed link: GET/HEAD only show a confirm button, POST asks for the invitation."""
 
     error = ""
     status = 200
     if request.method == "POST":
         try:
-            return HttpResponseRedirect(services.redeem(request.user, token))
+            services.redeem(request.user, token)
         except PermissionDenied:
             error = "This invitation is unavailable, expired or already used."
             status = 403
-        except ValueError:
-            error = "Slack invitation is temporarily unavailable. Please try again later."
-            status = 503
+        else:
+            return redirect("slack-access:application")
     # A refused POST already wrote the rate-counter row, which pins the rest of
     # the request to the primary; the confirm page re-reads from the standby
     # once it has replayed it. A plain GET never wrote, so this is inert.

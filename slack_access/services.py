@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, Value
 from django.db.models.signals import post_save, pre_save
 from django.db.models.sql import UpdateQuery
 from django.utils import timezone
@@ -417,7 +417,6 @@ def _locked_application_with_standing(
     user,
     *,
     select_evidence=False,
-    include_destination=False,
     include_present_member=False,
     include_has_shared_links=False,
 ):
@@ -451,10 +450,6 @@ def _locked_application_with_standing(
             )
         ),
     }
-    if include_destination:
-        annotations["_destination_ciphertext"] = Subquery(
-            InviteDestination.objects.filter(key="slack-invite").values("ciphertext")[:1]
-        )
     if include_present_member:
         annotations["_present_member"] = Exists(
             Membership.objects.filter(user=OuterRef("user_id"), present=True)
@@ -1017,10 +1012,9 @@ def _review_linkedin_locked(user, application, evidence, *, outcome, issue, conf
 # whose lifecycle is managed in Slack and whose value lives in ``InviteDestination``.
 
 
-def _own_application_for_update(user, *, include_destination=False, include_present_member=False):
+def _own_application_for_update(user, *, include_present_member=False):
     application = _locked_application_with_standing(
         user,
-        include_destination=include_destination,
         include_present_member=include_present_member,
     )
     _check_annotated_standing(user, application, allow_banned=False)
@@ -1029,8 +1023,8 @@ def _own_application_for_update(user, *, include_destination=False, include_pres
     return application
 
 
-def _approved_application(user, *, include_destination=False):
-    application = _own_application_for_update(user, include_destination=include_destination)
+def _approved_application(user):
+    application = _own_application_for_update(user)
     if application.state != Application.State.APPROVED:
         raise PermissionDenied("This invitation is unavailable or already used.")
     return application
@@ -1124,17 +1118,20 @@ def request_invite_review(user):
 
 
 def _consume(application, user, *, digest=None):
-    """Hand the bound account on to Slack; only the Slack join ends the invite.
+    """Record that the bound account asked for its Slack invitation.
 
-    Opening the invite proves nothing about a join: the browser can refuse the
-    redirect, the upstream link can be dead, the person can stop at Slack's
-    sign-in. Recording that as "used" stranded approved applicants with no
-    way back in (intake 62522b65). The invite therefore stays valid for the
-    same signed-in account until it expires or ``observe_join`` /
-    reconciliation records the join and clears the digest; that single join
-    is what uses it up. ``redirect_consumed_at`` keeps the time it was first
-    opened, so a manual-addition request made after a failed attempt stays
-    open when the applicant tries again.
+    Nothing here leads to Slack. A shared Slack invite link admits anyone who
+    holds it, and a redirect shows it to the browser, so it can be copied and
+    passed on: it cannot bind a join to the approved application (owner rule,
+    25 December 2026). The only Slack invitation tied to one person is the one
+    Slack emails to one address, and on the Free plan only a workspace admin
+    can send it, by hand. So the confirmed click of the signed-in, approved
+    account opens one request for exactly that: an operator invites the
+    account's email address in Slack (``invite_recovery`` lists the open
+    requests), and the join report closes it when that address joins.
+
+    ``redirect_consumed_at`` is the time of the first confirmation. A repeat
+    click writes nothing while the request is open.
     """
 
     if (
@@ -1143,11 +1140,9 @@ def _consume(application, user, *, digest=None):
         or application.invite_status() != "active"
     ):
         raise PermissionDenied("This invitation is unavailable, expired or already used.")
-    if hasattr(application, "_destination_ciphertext"):
-        target = _resolve_destination(application._destination_ciphertext)
-    else:
-        target = destination()  # Fail closed, without recording, when unconfigured.
-    if application.redirect_consumed_at is None:
+    # A first confirmation cannot have a request yet, so it skips that read.
+    first = application.redirect_consumed_at is None
+    if first:
         application.redirect_consumed_at = timezone.now()
         _save_with_decision(
             application,
@@ -1156,26 +1151,25 @@ def _consume(application, user, *, digest=None):
             actor=user,
             action="redeem",
         )
-    else:
-        Decision.objects.create(application=application, actor=user, action="redeem")
-    return target
+    if first or not application.invite_review_requested:
+        Decision.objects.create(application=application, actor=user, action="request_invite_review")
+    return application
 
 
 @transaction.atomic
 def redeem(user, token):
-    """Open the emailed invite: approval, ban, identity and expiry rechecked."""
+    """Confirm the emailed invite: approval, ban, identity and expiry rechecked."""
 
     _lock()
-    application = _approved_application(user, include_destination=True)
-    return _consume(application, user, digest=invite_digest(token))
+    return _consume(_approved_application(user), user, digest=invite_digest(token))
 
 
 @transaction.atomic
 def redeem_current(user):
-    """Open the same invite from the signed-in request page."""
+    """Confirm the same invite from the signed-in request page."""
 
     _lock()
-    return _consume(_approved_application(user, include_destination=True), user)
+    return _consume(_approved_application(user), user)
 
 
 # --- The upstream Slack destination -------------------------------------------

@@ -30,6 +30,9 @@ from slack_access.models import (
 
 ENV_URL = "https://join.slack.com/t/synthetic-env/shared_invite/env-canary"
 STUDIO_URL = "https://join.slack.com/t/synthetic-studio/shared_invite/studio-canary"
+REQUEST_PAGE = "/community/slack"
+#: What one confirmed click records: the confirmation and the invitation request.
+REQUEST_ACTIONS = ("redeem", "request_invite_review")
 
 
 class Base(TestCase):
@@ -67,6 +70,37 @@ class Base(TestCase):
     def token(self):
         url = self.deliveries().get().context_data["invite_url"]
         return url.rstrip("/").rsplit("/", 1)[1]
+
+    def assertNoSlackLink(self, response, *secrets):
+        """No Slack host and no trace of the shared invite link, anywhere in a response.
+
+        The shared Slack invite link is a bearer URL: whoever sees it can join
+        and pass it on. The one Slack host a response may name is the sign-in
+        provider in the CSP ``form-action`` list, which is checked on its own.
+        """
+
+        policy = response.headers.get("Content-Security-Policy", "")
+        exposed = "\n".join(
+            [
+                *(
+                    f"{name}: {value}"
+                    for name, value in response.items()
+                    if name != "Content-Security-Policy"
+                ),
+                response.content.decode(),
+            ]
+        )
+        for secret in ("slack.com", "shared_invite", *secrets):
+            self.assertNotIn(secret, exposed)
+        for secret in ("join.slack.com", ".slack.com", "shared_invite", *secrets):
+            self.assertNotIn(secret, policy)
+
+    def assertStaysOnSite(self, response, *secrets):
+        """A confirmed click: back to the request page, never towards Slack."""
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], REQUEST_PAGE)
+        self.assertNoSlackLink(response, *secrets)
 
 
 class StaffOnlyApprovalTests(Base):
@@ -173,7 +207,24 @@ class DtcInviteTests(Base):
             services.review(self.staff, application.pk, approve=True)
         self.assertEqual(self.deliveries().count(), 1)
 
-    def test_email_link_get_and_head_never_consume_and_post_redirects_no_store(self):
+    def test_the_approval_email_asks_for_the_invitation_and_names_no_slack_link(self):
+        from community_base.mail.backends.ses_local import render_delivery
+
+        self.approve()
+        delivery = self.deliveries().get()
+        rendered = render_delivery(delivery, delivery.context_data)
+        invite_url = delivery.context_data["invite_url"]
+        self.assertIn(f'href="{invite_url}"', rendered.html)
+        for text in (rendered.html, rendered.plain_text):
+            self.assertIn("Send my Slack invitation", text)
+            self.assertIn(
+                "Slack then emails the invitation to this address", " ".join(text.split())
+            )
+            self.assertNotIn("Join DataTalks.Club Slack", text)
+            self.assertNotIn("slack.com", text)
+            self.assertNotIn("shared_invite", text)
+
+    def test_email_link_get_and_head_never_consume_and_post_stays_on_site_no_store(self):
         self.approve()
         url = reverse("slack-access:redeem", args=[self.token()])
         anonymous = self.client.get(url)
@@ -185,15 +236,21 @@ class DtcInviteTests(Base):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response["Cache-Control"])
         page = self.client.get(url)
-        self.assertContains(page, "Continue to Slack")
-        self.assertNotContains(page, "join.slack.com")
-        self.assertIsNone(Application.objects.get(user=self.applicant).redirect_consumed_at)
+        self.assertContains(page, "Send my Slack invitation")
+        self.assertContains(page, self.applicant.email)
+        self.assertNotContains(page, "Continue to Slack")
+        self.assertNotContains(page, "slack.com")
+        application = Application.objects.get(user=self.applicant)
+        self.assertIsNone(application.redirect_consumed_at)
+        self.assertFalse(Decision.objects.filter(action__in=REQUEST_ACTIONS).exists())
         response = self.client.post(url)
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], ENV_URL)
+        self.assertStaysOnSite(response, "env-canary")
         self.assertIn("no-store", response["Cache-Control"])
-        # Opening is not joining: until the join is recorded the link still works.
-        self.assertEqual(self.client.post(url)["Location"], ENV_URL)
+        application.refresh_from_db()
+        self.assertIsNotNone(application.redirect_consumed_at)
+        self.assertTrue(application.invite_review_requested)
+        # Confirming is not joining: until the join is recorded the link still answers.
+        self.assertStaysOnSite(self.client.post(url), "env-canary")
         services.observe_join("UINVJOINED", email=self.applicant.email, joined_at=timezone.now())
         replay = self.client.post(url)
         self.assertEqual(replay.status_code, 403)
@@ -207,6 +264,9 @@ class DtcInviteTests(Base):
         # Another signed-in account cannot use it, and the attempt consumes nothing.
         self.client.force_login(self.sponsor_user)
         self.assertEqual(self.client.post(url).status_code, 403)
+        application.refresh_from_db()
+        self.assertIsNone(application.redirect_consumed_at)
+        self.assertFalse(Decision.objects.filter(action__in=REQUEST_ACTIONS).exists())
         # Unverified email at redemption time.
         addresses = EmailAddress.objects.filter(user=self.applicant)
         addresses.update(verified=False)
@@ -229,7 +289,13 @@ class DtcInviteTests(Base):
             "django.utils.timezone.now",
             return_value=issued + DTC_INVITE_LIFETIME - timedelta(seconds=1),
         ):
-            self.assertEqual(services.redeem(self.applicant, token), ENV_URL)
+            self.assertEqual(services.redeem(self.applicant, token), application)
+        self.assertEqual(
+            list(
+                Decision.objects.filter(action__in=REQUEST_ACTIONS).values_list("action", "actor")
+            ),
+            [("redeem", self.applicant.pk), ("request_invite_review", self.applicant.pk)],
+        )
 
     def test_ban_after_approval_fails_closed(self):
         self.approve()
@@ -240,35 +306,58 @@ class DtcInviteTests(Base):
         with self.assertRaises(PermissionDenied):
             services.redeem_current(self.applicant)
 
-    def test_unconfigured_destination_does_not_consume(self):
-        self.approve()
-        token = self.token()
-        with override_settings(SLACK_INVITE_URL="https://evil.invalid/t/x"):
-            with self.assertRaises(ValueError):
-                services.redeem(self.applicant, token)
-            self.client.force_login(self.applicant)
-            response = self.client.post(reverse("slack-access:redeem", args=[token]))
-            self.assertEqual(response.status_code, 503)
-            self.assertNotContains(response, "evil.invalid", status_code=503)
-        self.assertIsNone(Application.objects.get(user=self.applicant).redirect_consumed_at)
-        self.assertEqual(services.redeem(self.applicant, token), ENV_URL)
+    def test_confirmation_never_reads_the_upstream_destination(self):
+        """The shared Slack link plays no part: missing, invalid or unreadable, the click works.
 
-    def test_request_page_shows_the_same_invite_and_consumes_it(self):
+        Replaces "an unconfigured destination does not consume": there is no
+        503 and no destination lookup left to fail.
+        """
+
+        application = self.approve()
+        token = self.token()
+        self.client.force_login(self.applicant)
+        with (
+            override_settings(SLACK_INVITE_URL="https://evil.invalid/t/x"),
+            patch.object(services, "destination", side_effect=AssertionError("destination read")),
+            patch.object(
+                services, "_resolve_destination", side_effect=AssertionError("destination read")
+            ),
+        ):
+            response = self.client.post(reverse("slack-access:redeem", args=[token]))
+            self.assertStaysOnSite(response, "evil.invalid")
+            self.assertEqual(services.redeem(self.applicant, token), application)
+            self.assertEqual(services.redeem_current(self.applicant), application)
+        application.refresh_from_db()
+        self.assertIsNotNone(application.redirect_consumed_at)
+        self.assertEqual(Decision.objects.filter(action="redeem").count(), 1)
+        self.assertEqual(Decision.objects.filter(action="request_invite_review").count(), 1)
+
+    def test_request_page_confirms_the_same_invite_and_asks_for_the_invitation(self):
         self.approve()
         token = self.token()
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         page = self.client.get(url)
-        self.assertContains(page, "Your invitation is ready")
-        self.assertContains(page, "Join DataTalks.Club Slack")
+        self.assertContains(page, "Your request is approved")
+        self.assertContains(page, "Send my Slack invitation")
+        self.assertContains(page, f"<strong>{self.applicant.email}</strong>", html=True)
+        self.assertContains(page, 'value="redeem"')
+        self.assertNotContains(page, "Request manual addition")
         self.assertNotContains(page, token)
-        self.assertNotContains(page, "join.slack.com")
+        self.assertNotContains(page, "slack.com")
         response = self.client.post(url, {"action": "redeem"})
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], ENV_URL)
+        self.assertStaysOnSite(response, "env-canary")
         self.assertIn("no-store", response["Cache-Control"])
+        # The request is open: the page confirms it and offers nothing to press.
+        page = self.client.get(url)
+        self.assertContains(page, "Your Slack invitation is on its way")
+        self.assertContains(page, f"<strong>{self.applicant.email}</strong>", html=True)
+        self.assertNotContains(page, "Send my Slack invitation")
+        self.assertNotContains(page, "Request manual addition")
+        self.assertNotContains(page, 'value="redeem"')
+        self.assertNotContains(page, 'value="request_invite_review"')
+        self.assertNotContains(page, "slack.com")
         # One invite: once the join is recorded the emailed link is used up too.
-        self.assertContains(self.client.get(url), "Your invitation still works")
         services.observe_join("UINVJOINED", email=self.applicant.email, joined_at=timezone.now())
         with self.assertRaises(PermissionDenied):
             services.redeem(self.applicant, token)
@@ -303,7 +392,8 @@ class DtcInviteTests(Base):
             services.redeem(self.applicant, old)
         self.assertEqual(self.deliveries().count(), 1)
         self.assertTrue(Decision.objects.filter(application=application, action="reissue").exists())
-        self.assertEqual(self.client.post(url, {"action": "redeem"})["Location"], ENV_URL)
+        self.assertStaysOnSite(self.client.post(url, {"action": "redeem"}), "env-canary")
+        self.assertTrue(Application.objects.get(pk=application.pk).invite_review_requested)
 
     def test_reissue_requires_a_standing_approval(self):
         application = self.apply()
@@ -323,7 +413,8 @@ class DtcInviteTests(Base):
         url = reverse("slack-access:application")
         self.assertContains(self.client.get(url), "Get my invitation")
         self.client.post(url, {"action": "reissue"})
-        self.assertEqual(self.client.post(url, {"action": "redeem"})["Location"], ENV_URL)
+        self.assertStaysOnSite(self.client.post(url, {"action": "redeem"}), "env-canary")
+        self.assertTrue(Application.objects.get(pk=application.pk).invite_review_requested)
 
 
 @override_settings(SLACK_INVITE_URL=ENV_URL)
@@ -503,5 +594,30 @@ class ApplicationPageStateTests(Base):
             state=Application.State.APPROVED, redirect_consumed_at=timezone.now()
         )
         page = self.page()
-        self.assertContains(page, "Your invitation was opened and no longer works.")
+        self.assertContains(page, "We have not seen you join Slack.")
         self.assertContains(page, 'href="mailto:dev+contact@dtcdev.click"')
+
+    def test_an_invite_opened_before_this_flow_can_ask_for_the_invitation(self):
+        """Legacy: opened under the old redirect, so consumed with no request yet."""
+
+        application = self.apply()
+        Application.objects.filter(pk=application.pk).update(
+            state=Application.State.APPROVED, redirect_consumed_at=timezone.now()
+        )
+        page = self.page()
+        self.assertContains(page, "Send my Slack invitation")
+        self.assertContains(page, f"<strong>{self.applicant.email}</strong>", html=True)
+        self.assertContains(page, 'value="request_invite_review"')
+        self.assertNotContains(page, 'value="redeem"')
+        self.assertNotContains(page, "Request manual addition")
+        self.assertNotContains(page, "Your Slack invitation is on its way")
+        url = reverse("slack-access:application")
+        self.assertEqual(
+            self.client.post(url, {"action": "request_invite_review"}).status_code, 302
+        )
+        page = self.client.get(url)
+        self.assertContains(page, "Your Slack invitation is on its way")
+        self.assertNotContains(page, "Send my Slack invitation")
+        self.assertNotContains(page, 'value="request_invite_review"')
+        self.assertEqual(Decision.objects.filter(action="request_invite_review").count(), 1)
+        self.assertFalse(Decision.objects.filter(action="redeem").exists())

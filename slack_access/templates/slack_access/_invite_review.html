@@ -1,16 +1,19 @@
 {% comment %}
-  An opened invitation that did not end in a Slack join: one manual-addition
-  request per opening, then the standing confirmation.
+  The approved applicant confirmed their invitation: an operator invites the
+  account's email address in Slack by hand (one open request per
+  confirmation). An invitation opened before this flow has no request yet and
+  gets the button.
 {% endcomment %}
 {% if application.invite_review_requested %}
-  <h2>Manual addition requested</h2>
-  <p>The community team has your request and will review your invitation.</p>
+  <h2>Your Slack invitation is on its way</h2>
+  <p>A community team member will invite <strong>{{ application.user.email }}</strong> to Slack by hand, so allow a day for it to arrive. The invitation comes from Slack, not from this website.</p>
+  <p>Accept it with that email address. A Slack account that joins with a different address is removed.</p>
 {% else %}
-  <p>If you couldn’t join Slack, request manual addition. The community team will review your invitation.</p>
+  <p>We have not seen you join Slack. Ask for an invitation that Slack emails to <strong>{{ application.user.email }}</strong>; a community team member sends it by hand.</p>
   <form method="post" class="cmp-form" action="{% url 'slack-access:application' %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="request_invite_review">
-    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Request manual addition" variant=review_variant %}</div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Send my Slack invitation" variant="primary" %}</div>
   </form>
 {% endif %}
-<p><a href="mailto:{{ contact_email }}">Contact the community team</a> if you could not join.</p>
+<p><a href="mailto:{{ contact_email }}">Contact the community team</a> if the invitation does not arrive.</p>

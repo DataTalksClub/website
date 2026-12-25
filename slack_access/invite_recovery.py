@@ -1,11 +1,12 @@
 """Operator recovery of an approved applicant's DTC Slack invite (intake f21bf1fc).
 
-When the upstream Slack destination fails, an approved applicant can redeem
-their account-bound DTC invite and land on a dead Slack link. Their invite is
-then ``used`` and the applicant-initiated paths (``services.reissue`` and the
-vouch manual renewal) refuse it, and an expired one may sit unused. This
-module lets an authorized operator send exactly one fresh invite to exactly
-one such applicant, after a read-only preview of that applicant.
+An approved applicant's DTC invite can run out (opened or not) before they
+join. The applicant-initiated paths (``services.reissue`` and the vouch manual
+renewal) refuse an opened one. This module lets an authorized operator send
+exactly one fresh invite to exactly one such applicant, after a read-only
+preview of that applicant. Since the join flow stopped redirecting to the
+shared Slack link (``services._consume``), the preview's open requests are the
+queue of approved people an operator invites in Slack by email address.
 
 Eligible means all of: an ``approved`` request with no joined date; a verified,
 active, eligible and unbanned account; no present linked membership and no

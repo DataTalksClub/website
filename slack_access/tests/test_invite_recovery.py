@@ -99,11 +99,14 @@ class InviteRecoveryTests(TestCase):
     def consumed(self, name, **kwargs):
         """Opened against the old destination, which then failed and was rotated.
 
-        The invite then ran out without a join: an opened invite that is still
-        inside its 24 hours can simply be opened again and needs no recovery.
+        The invite then ran out without a join. This is the state the old
+        redirect left behind: opened, with no invitation request, because
+        ``services.redeem`` did not open one then. It is written directly; the
+        tests that re-issue an invite confirm the new one through
+        ``services.redeem`` as it works today.
         """
         application = self.approved(name, **kwargs)
-        services.redeem(application.user, self.token_of(application))
+        Decision.objects.create(application=application, actor=application.user, action="redeem")
         Application.objects.filter(pk=application.pk).update(
             redirect_issued_at=timezone.now() - DTC_INVITE_LIFETIME - timedelta(hours=1),
             redirect_consumed_at=timezone.now() - timedelta(hours=1),
@@ -118,6 +121,9 @@ class InviteRecoveryTests(TestCase):
 
     def rotate(self):
         services.rotate_destination(self.staff, NEW_URL)
+
+    def requests(self, application):
+        return Decision.objects.filter(application=application, action="request_invite_review")
 
     def api(self, method, payload=None, *, key="recover-key", token=None):
         extra: dict[str, Any] = {"HTTP_AUTHORIZATION": f"Bearer {token or self.token}"}
@@ -343,10 +349,16 @@ class InviteRecoveryTests(TestCase):
         new_token = self.token_of(application, result["delivery_key"])
         with self.assertRaises(PermissionDenied):
             services.redeem(self.staff, new_token)
-        self.assertEqual(services.redeem(application.user, new_token), NEW_URL)
-        # Still valid for another try; the recorded join is what uses it up.
-        self.assertEqual(services.redeem(application.user, new_token), NEW_URL)
+        # Confirming it asks for the invitation by email; it returns no Slack link.
+        self.assertEqual(services.redeem(application.user, new_token), application)
+        self.assertEqual(self.requests(application).count(), 1)
+        self.assertEqual(self.preview(application)["open_review_request_count"], 1)
+        # Still valid for another confirmation, which writes nothing; the
+        # recorded join is what uses it up.
+        self.assertEqual(services.redeem(application.user, new_token), application)
+        self.assertEqual(self.requests(application).count(), 1)
         services.observe_join("URECOVTARGET", email=application.user.email)
+        self.assertEqual(self.preview(application)["open_review_request_count"], 0)
         with self.assertRaises(PermissionDenied):
             services.redeem(application.user, new_token)
 
@@ -435,9 +447,10 @@ class InviteRecoveryTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.redeem(application.user, old_token)
         new_token = self.token_of(application, result["delivery_key"])
-        self.assertEqual(services.redeem(application.user, new_token), OLD_URL)
+        self.assertEqual(services.redeem(application.user, new_token), application)
         application.refresh_from_db()
-        # Opened, and still good for another try until the join is recorded.
+        # Confirmed, with its request open, and still valid until the join is recorded.
+        self.assertTrue(application.invite_review_requested)
         self.assertEqual(application.invite_status(), "active")
         self.assertEqual(self.preview(application)["excluded"]["invite_active"], 1)
         # A later Slack join records joined_at exactly as a first-time join does.
@@ -538,13 +551,20 @@ class InviteRecoveryTests(TestCase):
         audit = AuditEvent.objects.filter(action="slack.invite_recovery.preview").last()
         self.assertNotIn(requested.user.email, json.dumps(audit.metadata))
 
-        # The recovery re-issue answers the request; a fresh one must follow a new consumption.
+        # The recovery re-issue answers the request; a fresh one follows the next
+        # confirmation, which opens it by itself.
         sent = self.api("post", self.confirm(requested))
         self.assertEqual(sent.status_code, 200, sent.content)
         self.assertEqual(self.preview()["open_review_request_count"], 0)
         services.redeem(requested.user, self.token_of(requested, sent.json()["delivery_key"]))
-        self.assertEqual(self.preview()["open_review_request_count"], 0)
-        services.request_invite_review(requested.user)
         self.assertEqual(self.preview()["open_review_request_count"], 1)
+        self.assertEqual(self.requests(requested).count(), 2)
+        # Asking again, or confirming again, adds nothing to the open request.
+        services.request_invite_review(requested.user)
+        services.redeem_current(requested.user)
+        self.assertEqual(self.preview()["open_review_request_count"], 1)
+        self.assertEqual(self.requests(requested).count(), 2)
+        [row] = self.preview()["open_review_requests"]
+        self.assertEqual(row["email"], requested.user.email)
         services.observe_join("URECOVREVIEWOPEN", email=requested.user.email)
         self.assertEqual(self.preview()["open_review_request_count"], 0)

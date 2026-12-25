@@ -522,7 +522,11 @@ class FlowTests(TestCase):
         self.assertEqual(observation.classification, "unknown")
         self.assertIsNone(observation.application_id)
         self.assertIsNone(Membership.objects.get(slack_user_id="U000006").user_id)
-        self.assertEqual(services.redeem(self.applicant, token), services.destination())
+        # The other application's invite still answers: its confirmation is recorded.
+        application = services.redeem(self.applicant, token)
+        self.assertEqual(application.user, self.applicant)
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertIsNotNone(application.redirect_consumed_at)
 
     def test_pending_vouch_never_pulls_an_existing_member_without_an_edge_into_a_ban(self):
         existing = self.person("existing-member")

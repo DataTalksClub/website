@@ -201,7 +201,7 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
 
     _sign_in(page, live_server, applicant)
     _goto(page, live_server, live_server.url + reverse("slack-access:join-linkedin"))
-    expect(page.get_by_role("button", name="Join DataTalks.Club Slack", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Send my Slack invitation", exact=True)).to_be_visible()
 
 
 @pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])

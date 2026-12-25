@@ -58,7 +58,7 @@ class ModeratorMailTests(Base):
         self.assertEqual(delivery.template_key, "slack-access")
         self.assertEqual(delivery.recipient_email, self.applicant.email)
         self.assertContains(
-            self.client.get(reverse("slack-access:application")), "Your invitation is ready"
+            self.client.get(reverse("slack-access:application")), "Your request is approved"
         )
 
     def test_correction_is_once_per_review_of_a_submission(self):
