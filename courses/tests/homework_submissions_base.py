@@ -207,8 +207,10 @@ class HomeworkSubmissionsViewTestBase(TestCase):
         return self.client.get(url, follow=True)
 
     def assert_compact_submission_content(self, content):
-        self.assertIn(self.user.email, content)
         self.assertIn("Score", content)
-        self.assertIn("Open", content)
         edit_url = self.studio_courses_submission_edit_url()
-        self.assertIn(edit_url, content)
+        self.assertInHTML(
+            f'<a class="admin-row-link" href="{edit_url}">{self.user.email}</a>',
+            content,
+            count=1,
+        )
