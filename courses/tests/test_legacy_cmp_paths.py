@@ -320,6 +320,26 @@ class LegacyCmpAliasParityTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.redirect_chain, [("/courses/de-zoomcamp", 301)])
 
+    def test_machine_learning_zoomcamp_redirects_to_ml_zoomcamp_in_one_hop(self) -> None:
+        family = Course.objects.create(
+            slug="ml-zoomcamp",
+            title="Machine Learning Zoomcamp",
+            visible=True,
+        )
+        Cohort.objects.create(
+            course=family,
+            identifier="2026",
+            year=2026,
+            slug="ml-zoomcamp-2026",
+            title="ML Zoomcamp 2026",
+            visible=True,
+        )
+
+        response = self.client.get("/courses/machine-learning-zoomcamp", follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain, [("/courses/ml-zoomcamp", 301)])
+
     def test_de_zoomcamp_homework_leaderboard_projects_and_project_list_arrive_200(self) -> None:
         r_hw_lb = self.client.get("/de-zoomcamp-2024/homework/leaderboard", follow=True)
         self.assertEqual(r_hw_lb.status_code, 200)
