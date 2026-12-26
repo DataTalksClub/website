@@ -15,8 +15,9 @@ from __future__ import annotations
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
 
@@ -77,6 +78,24 @@ def _inline_concurrency() -> Any:
     return patch.object(github_oauth, "ThreadPoolExecutor", _InlineExecutor)
 
 
+@contextmanager
+def _record_inline_requests() -> Iterator[list[str]]:
+    """Record this callback's requests without counting other callbacks' workers."""
+    callback_thread = threading.current_thread()
+    urls_called: list[str] = []
+    plain_get = _FakeProviderSession.get
+
+    def recording_get(
+        self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+    ) -> _FakeResponse:
+        if threading.current_thread() is callback_thread:
+            urls_called.append(url)
+        return plain_get(self, url, headers=headers, **kwargs)
+
+    with patch.object(_FakeProviderSession, "get", recording_get), _inline_concurrency():
+        yield urls_called
+
+
 class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
     def test_callback_route_resolves_to_the_concurrent_adapter(self) -> None:
         path = reverse("github_callback")
@@ -97,19 +116,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         assert isinstance(profile_payload, dict)
         profile_payload["email_verified"] = True
 
-        urls_called: list[str] = []
-        plain_get = _FakeProviderSession.get
-
-        def recording_get(
-            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
-        ) -> _FakeResponse:
-            urls_called.append(url)
-            return plain_get(self, url, headers=headers, **kwargs)
-
-        with (
-            patch.object(_FakeProviderSession, "get", recording_get),
-            _inline_concurrency(),
-        ):
+        with _record_inline_requests() as urls_called:
             client, response = self.sign_in(provider="github", routes=routes, follow=False)
 
         self.assertEqual(response.status_code, 302)
@@ -124,16 +131,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             profile_email="public-only@example.com",
             emails=(("verified-primary@example.com", True, True),),
         )
-        urls_called: list[str] = []
-        plain_get = _FakeProviderSession.get
-
-        def recording_get(
-            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
-        ) -> _FakeResponse:
-            urls_called.append(url)
-            return plain_get(self, url, headers=headers, **kwargs)
-
-        with patch.object(_FakeProviderSession, "get", recording_get):
+        with _record_inline_requests() as urls_called:
             client, response = self.sign_in(provider="github", routes=routes, follow=False)
 
         self.assertEqual(response.status_code, 302)
@@ -157,19 +155,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             profile_email=None,
             emails=(("returning-skip@example.com", True, True),),
         )
-        urls_called: list[str] = []
-        plain_get = _FakeProviderSession.get
-
-        def recording_get(
-            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
-        ) -> _FakeResponse:
-            urls_called.append(url)
-            return plain_get(self, url, headers=headers, **kwargs)
-
-        with (
-            patch.object(_FakeProviderSession, "get", recording_get),
-            _inline_concurrency(),
-        ):
+        with _record_inline_requests() as urls_called:
             client, _ = self.sign_in(provider="github", routes=routes)
             self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
 
@@ -227,7 +213,9 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
 
     def test_profile_error_still_fails_the_sign_in(self) -> None:
         routes = self.github_routes(uid="44", profile_email=None, emails=())
-        with self.assertRaises(requests.HTTPError):
+        # The error path leaves the emails fetch running. Keep it inside the
+        # mocked session for this test, which only checks error propagation.
+        with _inline_concurrency(), self.assertRaises(requests.HTTPError):
             self._complete(_StatusSession(routes, {GITHUB_PROFILE_URL: 401}))
 
     def test_addresses_error_still_fails_the_sign_in(self) -> None:
@@ -343,19 +331,9 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             profile_email="q@example.com",
             emails=(("q@example.com", True, True),),
         )
-        urls_called: list[str] = []
-        plain_get = _FakeProviderSession.get
-
-        def recording_get(
-            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
-        ) -> _FakeResponse:
-            urls_called.append(url)
-            return plain_get(self, url, headers=headers, **kwargs)
-
         with (
-            patch.object(_FakeProviderSession, "get", recording_get),
+            _record_inline_requests() as urls_called,
             patch.object(social_app_settings, "QUERY_EMAIL", False, create=True),
-            _inline_concurrency(),
         ):
             data = self._complete(_FakeProviderSession(routes))
 
