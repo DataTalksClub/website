@@ -160,6 +160,18 @@ all states by default and prints the identifiers and review details for the
 exact UUID. Use `--state approved` to search just the approved queue.
 Verify the target and evidence before acting.
 
+For the daily review, read the pending queue with the same detail as `show`
+for every application, including LinkedIn post and profile URLs, evidence
+status and the sponsor membership UUID.
+
+```sh
+dtc slack applications list --state pending --with-evidence --limit 100
+dtc slack applications list --state pending --with-evidence --limit 100 --after <next_after>
+```
+
+Pass each response's `next_after` into the next call. Stop when it is null.
+Each page uses one request and one read unit from the management API budget.
+
 For submitted LinkedIn evidence, [follow the same daily review checklist as
 Studio](../../slack_access/README.md#linkedin-ownership-route-670). Set each flag only after
 checking that item yourself.

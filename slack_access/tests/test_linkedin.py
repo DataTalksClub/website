@@ -584,6 +584,48 @@ class StudioAndApiTests(Base):
         self.assertEqual(row["email"], self.applicant.email)
         self.assertIsNone(row["application_code"])
 
+    @patch("management_auth.rate_limits.READ_RATE_LIMIT", 2)
+    def test_api_pages_review_evidence_with_one_read_unit_per_page(self):
+        submitted = self.submitted()
+        sponsor = Membership.objects.create(slack_user_id="ULIBATCH01")
+        for index in range(50):
+            user = self.person(f"li-batch-{index}")
+            vouched = Application.objects.create(user=user, sponsor=sponsor)
+        _, token = self.api_token()
+        path = "/api/v1/admin/slack/applications"
+        headers = {"Authorization": f"Bearer {token}"}
+
+        first = self.client.get(
+            path, headers=headers, query_params={"state": "pending", "limit": 50}
+        )
+        self.assertEqual(first.status_code, 200)
+        page = first.json()
+        self.assertEqual(len(page["applications"]), 50)
+        row = page["applications"][0]
+        self.assertEqual(row["id"], str(submitted.public_id))
+        self.assertEqual(row["user_id"], submitted.user_id)
+        self.assertEqual(row["email"], self.applicant.email)
+        self.assertEqual(row["state"], "pending")
+        self.assertEqual(row["application_code"], submitted.linkedin_evidence.code)
+        self.assertEqual(row["linkedin"]["status"], "submitted")
+        self.assertEqual(row["linkedin"]["profile_url"], PROFILE)
+        self.assertEqual(row["linkedin"]["post_url"], POST)
+
+        second = self.client.get(
+            path,
+            headers=headers,
+            query_params={"state": "pending", "limit": 50, "after": str(page["next_after"])},
+        )
+        self.assertEqual(second.status_code, 200)
+        last_page = second.json()
+        self.assertIsNone(last_page["next_after"])
+        self.assertEqual(len(last_page["applications"]), 1)
+        row = last_page["applications"][0]
+        self.assertEqual(row["id"], str(vouched.public_id))
+        self.assertEqual(row["sponsor_id"], str(sponsor.public_id))
+        self.assertEqual(row["state"], "pending")
+        self.assertIsNone(row["linkedin"])
+
     def test_api_lists_evidence_and_reviews_with_audit_replay_and_stale_state(self):
         application = self.submitted()
         principal, token = self.api_token()

@@ -38,11 +38,15 @@ def applications() -> None:
 @click.option("--state", type=STATES, default="pending", show_default=True)
 @click.option("--after", type=click.IntRange(min=0), default=0, show_default=True)
 @click.option("--limit", type=click.IntRange(1, 100), default=25, show_default=True)
-def list_applications(state: str, after: int, limit: int) -> None:
-    """List application summaries. Pass next_after to --after for the next page."""
+@click.option("--with-evidence", is_flag=True, help="Include the review details for each row.")
+def list_applications(state: str, after: int, limit: int, with_evidence: bool) -> None:
+    """List a page of applications. Pass next_after to --after for the next page."""
     profile = slack_profile()
     with refusal("slack.applications.list", profile.credential):
         page = profile.client.get(API, params={"state": state, "after": after, "limit": limit})
+    if with_evidence:
+        emit(page)
+        return
     emit(
         {
             "applications": [

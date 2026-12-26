@@ -88,6 +88,32 @@ def test_list_returns_summaries_and_cursor(invoke):
     ]
 
 
+def test_list_with_evidence_returns_full_rows_in_one_request(invoke):
+    with_linkedin = {
+        **_application(TARGET),
+        "linkedin": {
+            "status": "submitted",
+            "profile_url": "https://www.linkedin.com/in/synthetic-person/",
+            "post_url": "https://www.linkedin.com/posts/synthetic-person_dtc",
+        },
+    }
+    without_linkedin = {**_application(OTHER), "application_code": None}
+    page = {"applications": [with_linkedin, without_linkedin], "next_after": 150}
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.method == "GET"
+        assert request.url.path == API
+        assert dict(request.url.params) == {"state": "pending", "after": "50", "limit": "100"}
+        return httpx.Response(200, json=page)
+
+    result = invoke(handler, "list", "--with-evidence", "--after", "50", "--limit", "100")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == page
+    assert len(requests) == 1
+
+
 def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
     state = "pending"
 
