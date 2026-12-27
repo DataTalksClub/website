@@ -257,9 +257,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # no dependency change). The seal also covers what reached main after
 # 02b7e517f without one: the zerosearch runtime dependency and the strict-mypy
 # opt-ins of 5c1e97768, 0a0691e51, 50a39843a and 0f4c56d7c.
-# Issue #801 adds pypdf 7.4.x–7.x for separate PDF background-image replacement
-# and declares the existing Pillow dependency directly for preview encoding.
-STUDIO_COURSES_PYPROJECT_SHA256 = "0adb555bda67c016f950a0e74f64c16a0bc945ead4b5e89c616ba47b5b28a009"
+STUDIO_COURSES_PYPROJECT_SHA256 = "fafd1dd1ef4d2aabcec52334f82e29bf1e35b2049f7d91300e1c40b27bcfe11f"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -299,9 +297,8 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "0adb555bda67c016f950a0e74f64c16a0bc945ead4b5e
 # Commit 50a39843a adds zerosearch 0.5.0 (FAQ search) to the lock; nothing else
 # in it moves. It reached main without a seal and is sealed with intake
 # 5e31c40e's pyproject opt-in.
-# Issue #801 locks pypdf 7.4.2 and leaves the Pillow version unchanged.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "8ca84f81eac9930979eb857fb010e940825e1ad3d3de36ad0000741891ae8303"
+    "3c7d66e36331f8e3ce2168bf33d4dbdd53926f86c1e1850d65f1c3eb37023c26"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

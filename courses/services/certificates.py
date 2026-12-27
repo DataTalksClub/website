@@ -35,7 +35,6 @@ from courses.certificate_pages import certificate_page_url, recipient_name
 from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project
-from courses.services.certificate_assets import compact_render
 from courses.services.launch_validation import serialize_rows
 
 CERT_WIDTH = 1920
@@ -239,7 +238,7 @@ def render(
         raise CertificateError(
             "renderer_error", f"Renderer returned HTTP {response.status_code}.", 502
         )
-    return compact_render(template.banner_template, fmt, response.content)
+    return response.content
 
 
 def _spec(
