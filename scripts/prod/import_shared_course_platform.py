@@ -454,6 +454,7 @@ def _mapping() -> dict[
             "weekly_commitment": _STAYS,
             "instructors": _STAYS,
             "progression": _STAYS,
+            "syllabus": _STAYS,
             "outcome": _STAYS,
             "hero_summary": _STAYS,
             "project_summary": _STAYS,
