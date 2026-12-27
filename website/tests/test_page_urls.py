@@ -7,6 +7,16 @@ from slack_access.views import vouch
 
 
 class PageUrlTests(SimpleTestCase):
+    def test_slack_announcement_redirect_uses_the_exact_campaign_url(self):
+        response = self.client.get("/go/slack-announcement-test-1")
+
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(
+            response.headers["Location"],
+            "https://aishippinglabs.com/courses/aihero?utm_source=slack"
+            "&utm_medium=announcement&utm_campaign=slack_slot_test_2027_01",
+        )
+
     def test_slack_vouch_reverses_without_slash_and_redirects_safe_requests(self):
         key = UUID(int=1)
         path = reverse("slack-access:vouch", args=[key])

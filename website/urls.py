@@ -93,6 +93,18 @@ urlpatterns = [
         name="embedded_homework_answer",
     ),
     *public_catalog.urlpatterns,
+    path(
+        "go/slack-announcement-test-1",
+        public_views.permanent_public_redirect,
+        {
+            "target": (
+                "https://aishippinglabs.com/courses/aihero?utm_source=slack"
+                "&utm_medium=announcement&utm_campaign=slack_slot_test_2027_01"
+            ),
+            "preserve_query": False,
+        },
+        name="slack-announcement-test-1",
+    ),
     # Anyone without a Slack request starts on the onboarding questionnaire;
     # the request page itself stays slack_access's (issue #670).
     *page_routes("community/slack", onboarding_views.slack_entry, name="community-slack-entry"),
