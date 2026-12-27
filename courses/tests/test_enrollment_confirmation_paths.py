@@ -49,6 +49,7 @@ class ProjectSubmissionEnrollmentConfirmationTest(ProjectViewTestBase):
             "github_link": "https://github.com/learner/project",
             "commit_id": "abc1234",
             "certificate_name": "Learner Name",
+            "certificate_name_confirmed": "on",
         }
         form = build_project_submission_form(self.project, user=self.user, data=data)
         self.assertTrue(form.is_valid(), form.errors)

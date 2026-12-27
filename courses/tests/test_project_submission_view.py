@@ -1,7 +1,9 @@
 from unittest import mock
 
 from courses.models import Enrollment
+from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.learner_profile import LearnerProfile
+from courses.services import certificates
 from courses.tests.project_submission_view_base import (
     ProjectSubmissionViewTestBase,
 )
@@ -26,9 +28,7 @@ class ProjectSubmissionCreateViewTestCase(ProjectSubmissionViewTestBase):
 
     @mock.patch("requests.head")
     @mock.patch("requests.get")
-    def test_project_submission_post_no_submissions(
-        self, mock_get, mock_head
-    ):
+    def test_project_submission_post_no_submissions(self, mock_get, mock_head):
         self.mock_url_check_status(mock_get, mock_head, 200)
         data = self.project_confirmation_data()
         data["github_link"] = "https://github.com/test/httpbin-200"
@@ -46,9 +46,7 @@ class ProjectSubmissionCreateViewTestCase(ProjectSubmissionViewTestBase):
 
     @mock.patch("requests.head")
     @mock.patch("requests.get")
-    def test_project_submission_post_creates_enrollment(
-        self, mock_get, mock_head
-    ):
+    def test_project_submission_post_creates_enrollment(self, mock_get, mock_head):
         self.mock_url_check_status(mock_get, mock_head, 200)
         self.enrollment.delete()
         enrollments = Enrollment.objects.filter(
@@ -58,13 +56,7 @@ class ProjectSubmissionCreateViewTestCase(ProjectSubmissionViewTestBase):
         initial_enrollment_count = enrollments.count()
         self.assertEqual(initial_enrollment_count, 0)
 
-        data = {
-            "github_link": "https://github.com/existing/repo",
-            "commit_id": "1234567",
-            "time_spent": "2",
-            "problems_comments": "Encountered an issue with...",
-            "faq_contribution_url": "https://github.com/DataTalksClub/faq/pull/266",
-        }
+        data = self.project_confirmation_data()
         response = self.post_project(data)
 
         self.assertEqual(response.status_code, 302)
@@ -75,9 +67,7 @@ class ProjectSubmissionCreateViewTestCase(ProjectSubmissionViewTestBase):
 class ProjectSubmissionUpdateViewTestCase(ProjectSubmissionViewTestBase):
     @mock.patch("requests.head")
     @mock.patch("requests.get")
-    def test_project_submission_post_with_submissions(
-        self, mock_get, mock_head
-    ):
+    def test_project_submission_post_with_submissions(self, mock_get, mock_head):
         self.mock_url_check_status(mock_get, mock_head, 200)
         submission = self.create_existing_project_submission()
 
@@ -85,9 +75,7 @@ class ProjectSubmissionUpdateViewTestCase(ProjectSubmissionViewTestBase):
             github_link="https://github.com/existing/repo",
             commit_id="123456e",
             time_spent="3",
-            faq_contribution_url=(
-                "https://github.com/DataTalksClub/faq/issues/266"
-            ),
+            faq_contribution_url=("https://github.com/DataTalksClub/faq/issues/266"),
         )
 
         response = self.post_project(data)
@@ -111,25 +99,15 @@ class ProjectSubmissionUpdateViewTestCase(ProjectSubmissionViewTestBase):
         self.assertEqual(final_submission_count, 0)
 
 
-class ProjectSubmissionCertificateNameTestCase(
-    ProjectSubmissionViewTestBase
-):
+class ProjectSubmissionCertificateNameTestCase(ProjectSubmissionViewTestBase):
     @mock.patch("requests.head")
     @mock.patch("requests.get")
-    def test_project_submission_with_certificate_name(
-        self, mock_get, mock_head
-    ):
+    def test_project_submission_with_certificate_name(self, mock_get, mock_head):
         self.mock_url_check_status(mock_get, mock_head, 200)
-        LearnerProfile.objects.update_or_create(
-            user=self.user, defaults={"certificate_name": None}
-        )
+        LearnerProfile.objects.update_or_create(user=self.user, defaults={"certificate_name": None})
         self.user.save()
 
-        data = {
-            "github_link": "https://github.com/test/repo",
-            "commit_id": "abcd123",
-            "certificate_name": "John Doe",
-        }
+        data = self.project_submission_data(certificate_name="John Doe")
         response = self.post_project(data)
 
         self.assertEqual(response.status_code, 302)
@@ -138,6 +116,48 @@ class ProjectSubmissionCertificateNameTestCase(
             LearnerProfile.objects.get(user=self.user).certificate_name,
             "John Doe",
         )
+        submission = self.get_project_submission()
+        submission.passed = True
+        submission.save(update_fields=["passed"])
+        CertificateTemplate.objects.create(course=self.course.course)
+        CertificateSigner.objects.create(
+            cohort=self.course,
+            instructor_name="Ada Teacher",
+            instructor_title="Instructor",
+            signature_image="data:image/png;base64,iVBORw0KGgo=",
+        )
+        self.course.min_projects_to_pass = 1
+        self.course.save(update_fields=["min_projects_to_pass"])
+        with mock.patch.object(certificates, "render", return_value=b"certificate") as render:
+            certificates.issue_certificates(self.course, s3_client=mock.Mock())
+
+        self.assertEqual(render.call_count, 2)
+        for call in render.call_args_list:
+            self.assertEqual(call.args[2]["name"], "John Doe")
+
+    def test_leaderboard_name_requires_separate_confirmation(self):
+        codename = "Competent Curie"
+        self.enrollment.display_name = codename
+        self.enrollment.save(update_fields=["display_name"])
+        data = self.project_submission_data(certificate_name=codename)
+
+        rejected = self.post_project(data)
+        self.assertContains(rejected, "confirmation pop-up")
+        self.assertEqual(self.project_submission_count(), 0)
+
+        accepted = self.post_project({**data, "confirmed_leaderboard_name": codename})
+        self.assertEqual(accepted.status_code, 302)
+        self.assertEqual(LearnerProfile.objects.get(user=self.user).certificate_name, codename)
+
+    def test_custom_leaderboard_name_does_not_require_a_second_confirmation(self):
+        name = "John Doe"
+        self.enrollment.display_name = name
+        self.enrollment.save(update_fields=["display_name"])
+        LearnerProfile.objects.update_or_create(user=self.user, defaults={"certificate_name": name})
+
+        response = self.post_project(self.project_submission_data(certificate_name=name))
+
+        self.assertEqual(response.status_code, 302)
 
 
 class ProjectSubmissionNonGithubLinkTestCase(ProjectSubmissionViewTestBase):
@@ -169,9 +189,7 @@ class ProjectSubmissionClearsRepositoryFlagTestCase(ProjectSubmissionViewTestBas
             github_link="https://github.com/existing/repo",
             commit_id="123456e",
             time_spent="3",
-            faq_contribution_url=(
-                "https://github.com/DataTalksClub/faq/issues/266"
-            ),
+            faq_contribution_url=("https://github.com/DataTalksClub/faq/issues/266"),
         )
 
         response = self.post_project(data)

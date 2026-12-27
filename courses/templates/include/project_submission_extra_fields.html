@@ -1,8 +1,6 @@
 {% comment %}
   The project form's site extra fields: the project description peers see on
-  the review page, and the FAQ contribution field (issue #456) with this
-  site's hint and enforced URL pattern. `clean_faq_contribution_url` stays the
-  server-side check behind it.
+  the review page, the FAQ contribution URL, and certificate name confirmation.
 {% endcomment %}
 <div class="cb-field" data-project-field="description">
   <label class="cb-label" for="{{ project_form.description.id_for_label }}">
@@ -47,3 +45,27 @@
   {% for error in project_form.faq_contribution_url.errors %}<p class="cb-form-error" data-field-error="faq_contribution_url">{{ error }}</p>{% endfor %}
 </div>
 {% endif %}
+{% load accessibility %}
+<section class="cb-field" aria-labelledby="project-certificate-heading"
+         data-project-certificate data-leaderboard-name="{{ project_form.generated_leaderboard_name }}">
+  <h3 id="project-certificate-heading" class="cb-section-title">Certificate name</h3>
+  {% with name=project_form.certificate_recipient %}
+    <label class="cb-label" for="{{ name.id_for_label }}">{{ name.label }}</label>
+    {% accessible_widget name %}
+    {% for error in name.errors %}
+      <p class="cb-form-error" id="{{ name.id_for_label }}-error">{{ error }}</p>
+    {% endfor %}
+  {% endwith %}
+  {% if project_form.editable %}
+    {% with confirmation=project_form.certificate_name_confirmed %}
+      <div class="form-check">
+        {% accessible_widget confirmation %}
+        <label class="form-check-label" for="{{ confirmation.id_for_label }}">{{ confirmation.label }}</label>
+      </div>
+      {% for error in confirmation.errors %}
+        <p class="cb-form-error" id="{{ confirmation.id_for_label }}-error">{{ error }}</p>
+      {% endfor %}
+    {% endwith %}
+    <input type="hidden" name="confirmed_leaderboard_name" value="">
+  {% endif %}
+</section>

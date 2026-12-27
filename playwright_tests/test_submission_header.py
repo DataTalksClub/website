@@ -5,6 +5,8 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.conf import settings
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
@@ -13,11 +15,13 @@ from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
+    Enrollment,
     Homework,
     Project,
     SharedCurriculum,
     SharedLesson,
     SharedModule,
+    User,
 )
 from courses.tests.test_shared_course_routes import provenance
 from playwright_tests.test_unit_page_design import (
@@ -99,6 +103,66 @@ def test_project_form_has_one_border_per_input(page: Page, project_url: str, wid
     expect(field).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     expect(field.locator("input")).to_have_css("border-top-style", "solid")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.mark.parametrize("use_generated_name", [False, True])
+def test_project_certificate_name_confirmation(
+    page: Page, project_url: str, live_server, use_generated_name: bool
+) -> None:
+    learner = User.objects.create_user(username="project-certificate-learner")
+    Enrollment.objects.create(
+        student=learner,
+        course=Cohort.objects.get(slug="header-2025"),
+        display_name="Competent Curie",
+    )
+    client = Client()
+    client.force_login(learner)
+    page.context.add_cookies(
+        [
+            {
+                "name": settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+    page.goto(project_url)
+    page.get_by_role("button", name="Keep analytics off").click()
+    page.get_by_label("GitHub link to the project").fill("https://github.com/example/project")
+    page.get_by_label("Commit ID", exact=True).fill("abcdef1")
+    name = page.get_by_label("Name on your certificate")
+    expect(name).to_have_value("Competent Curie")
+    checkbox = page.get_by_role("checkbox", name="I confirm this is the name")
+    expect(checkbox).not_to_be_checked()
+    checkbox.check()
+    save = page.get_by_role("button", name="Save submission")
+    # The browser harness rejects native dialogs. Record the question and
+    # supply the learner's response while exercising the live form handler.
+    page.evaluate("""() => {
+        window.certificateNamePrompts = [];
+        window.confirm = (question) => {
+            window.certificateNamePrompts.push(question);
+            return window.acceptCertificateName === true;
+        };
+    }""")
+    save.click()
+    assert page.evaluate("window.certificateNamePrompts") == [
+        "Are you absolutely sure you want the generated name on your certificate? "
+        "You will not be able to change it later."
+    ]
+    expect(save).to_be_visible()
+    expect(page.get_by_text("Status: Not saved yet")).to_be_visible()
+
+    if use_generated_name:
+        page.evaluate("window.acceptCertificateName = true")
+    else:
+        name.fill("Ada Example")
+        expect(checkbox).not_to_be_checked()
+        checkbox.check()
+    with page.expect_navigation():
+        save.click()
+    expect(page.get_by_role("button", name="Update submission")).to_be_visible()
+    expect(name).to_have_value("Competent Curie" if use_generated_name else "Ada Example")
 
 
 #: Each action of a navigation row, measured: how many lines its text takes, and

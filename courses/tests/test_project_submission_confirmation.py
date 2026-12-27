@@ -100,6 +100,7 @@ class ProjectSubmissionPostBudgetTests(TransactionTestCase):
             "github_link": "https://github.com/example/project",
             "commit_id": "abc1234",
             "certificate_name": "Learner Example",
+            "certificate_name_confirmed": "on",
         }
 
     def post_with_pin(self, **fields):

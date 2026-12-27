@@ -33,6 +33,12 @@ def generate_random_name():
     return f"{adjective} {famous_person}"
 
 
+def is_generated_name(name: str) -> bool:
+    """Recognize the adjective and surname used for leaderboard pseudonyms."""
+    adjective, _, surname = name.partition(" ")
+    return adjective in ADJECTIVES and surname in FAMOUS_PEOPLE
+
+
 def stable_random_name(seed: str) -> str:
     """A leaderboard-style name fixed for ``seed`` and not reversible to it.
 

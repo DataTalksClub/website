@@ -98,6 +98,11 @@
     font-weight: 700;
   }
 
+  .cb-project-submission [data-project-certificate] {
+    border-top: var(--border-soft);
+    padding-top: var(--space-4);
+  }
+
   .cb-project-submission .cb-input {
     background: var(--card);
     border: var(--border-field);
@@ -402,4 +407,7 @@
 
 {% block extra_js %}
   <script src="{% static 'time_left.js' %}"></script>
+  {% if project_form.editable %}
+    <script defer src="{% static 'project_certificate_name.js' %}"></script>
+  {% endif %}
 {% endblock %}

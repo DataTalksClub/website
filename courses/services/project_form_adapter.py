@@ -15,9 +15,8 @@ adapter (AI-Shipping-Labs/website#1777).
   coursework models and must not be used for persistence on this site. The
   FAQ contribution field is the documented subclass extra field and keeps the
   site's enforced ``clean_faq_contribution_url`` check.
-- Certificate name keeps the pre-adoption behavior: the write goes to the
-  learner profile, and the prefill prefers the profile value with the
-  enrollment display name as fallback.
+- The site renders its own certificate-name block and saves the confirmed
+  name to the learner profile.
 """
 
 from copy import copy
@@ -34,10 +33,11 @@ from django.db.models.expressions import RawSQL
 from django.db.models.sql import InsertQuery, UpdateQuery
 from django.utils import timezone
 
+from courses.certificate_pages import recipient_name
 from courses.models.cohort import Enrollment
 from courses.models.learner_profile import LearnerProfile
 from courses.models.project import ProjectState, ProjectSubmission
-from courses.random_names import generate_random_name
+from courses.random_names import generate_random_name, is_generated_name
 from courses.registration_wall import require_registration_approval
 from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.enrollment import enroll_learner
@@ -83,7 +83,17 @@ class ProjectSubmissionTarget:
 class ProjectSubmissionForm(BaseProjectSubmissionForm):
     """The shared form persisting to the site's ``ProjectSubmission``."""
 
-    extra_fields_template = "include/project_faq_extra_field.html"
+    extra_fields_template = "include/project_submission_extra_fields.html"
+
+    certificate_recipient = forms.CharField(
+        label="Name on your certificate",
+        max_length=255,
+        widget=forms.TextInput(attrs={"class": "cb-input", "autocomplete": "name"}),
+    )
+    certificate_name_confirmed = forms.BooleanField(
+        label="I confirm this is the name I want on my certificate.",
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
 
     # The shared base attribute's type does not resolve under this site's
     # django-stubs run; this form persists the site's ProjectSubmission rows.
@@ -118,9 +128,8 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
             submission=submission,
             enrollment=enrollment,
             user=user,
-            # Certificates are issued on this site, so the shared certificate
-            # name field always renders; the site setting stays unset.
-            certificate_name_field=True,
+            # The site renders the name and its confirmation together.
+            certificate_name_field=False,
             resolve_commit=resolve_commit,
             auth_headers=auth_headers,
             **kwargs,
@@ -132,19 +141,41 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
         if not project.faq_contribution_field:
             self.fields.pop("faq_contribution_url", None)
 
+    def add_prefix(self, field_name: str) -> str:
+        # Preserve the POST parameter while using the shared extra-fields slot.
+        return super().add_prefix(
+            "certificate_name" if field_name == "certificate_recipient" else field_name
+        )
+
+    @property
+    def generated_leaderboard_name(self) -> str:
+        name = self.enrollment.display_name.strip() if self.enrollment else ""
+        return name if is_generated_name(name) else ""
+
     def _initial_from(self, submission, enrollment) -> dict:
         initial = super()._initial_from(submission, enrollment)
+        name = initial.pop("certificate_name", "")
         if submission is not None:
             initial["description"] = submission.description
         if enrollment is not None:
-            initial["certificate_name"] = learner_profile_certificate_name(enrollment)
+            name = recipient_name(enrollment) or enrollment.display_name.strip()
         elif getattr(self.user, "is_authenticated", False):
-            # Not enrolled yet (the page view no longer enrolls): the profile's
-            # certificate name still wins over the account name set above.
-            profile_name = _profile_certificate_name(self.user)
-            if profile_name:
-                initial["certificate_name"] = profile_name
+            name = _profile_certificate_name(self.user).strip() or name
+        initial["certificate_recipient"] = name
         return initial
+
+    def clean_certificate_recipient(self) -> str:
+        name = self.cleaned_data["certificate_recipient"]
+        if (
+            name == self.generated_leaderboard_name
+            and self.data.get("confirmed_leaderboard_name") != name
+        ):
+            raise ValidationError(
+                "Enter the name you want on your certificate or confirm the generated name "
+                "in the confirmation pop-up.",
+                code="leaderboard_name_unconfirmed",
+            )
+        return name
 
     def clean_faq_contribution_url(self):
         url = self.cleaned_data.get("faq_contribution_url") or ""
@@ -208,19 +239,11 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
         return enrollment
 
     def _save_certificate_name(self) -> None:
-        """Persist the posted certificate name to the learner profile.
-
-        A blank value keeps the current name, matching the pre-adoption
-        submit path.
-        """
+        """Persist the confirmed certificate name to the learner profile."""
         from courses.models.learner_profile import ensure_learner_profile
 
-        certificate_name = (self.cleaned_data.get("certificate_name") or "").strip()
-        if not certificate_name:
-            return
-
         profile = ensure_learner_profile(self.user)
-        profile.certificate_name = certificate_name
+        profile.certificate_name = self.cleaned_data["certificate_recipient"]
         profile.save(update_fields=["certificate_name"])
 
 
@@ -236,14 +259,6 @@ def _profile_certificate_name(user) -> str:
         if profile is not None
         else profile_field_default("certificate_name")
     ) or ""
-
-
-def learner_profile_certificate_name(enrollment: Enrollment) -> str:
-    """The site's certificate-name prefill: profile value, else display name."""
-    certificate_name = _profile_certificate_name(enrollment.student)
-    if certificate_name:
-        return certificate_name
-    return enrollment.display_name
 
 
 def build_project_submission_form(
@@ -347,19 +362,19 @@ def _write_submission(
         row = copy(submission)
         row.enrollment_id = RawSQL('new_enrollment."id"', ())
 
-    certificate_name = (form.cleaned_data.get("certificate_name") or "").strip()
-    if certificate_name:
-        profile = LearnerProfile(user=form.user, certificate_name=certificate_name)
-        profile_sql, profile_params = insert_sql(profile)
-        if enrollment is not None:
-            profile_sql = insert_from(profile_sql, "new_enrollment")
-        ctes.append(
-            f'profile AS ({profile_sql} ON CONFLICT ("user_id") DO UPDATE '
-            'SET "certificate_name" = EXCLUDED."certificate_name" '
-            'WHERE "courses_learnerprofile"."certificate_name" IS DISTINCT FROM '
-            'EXCLUDED."certificate_name")'
-        )
-        params.extend(profile_params)
+    profile = LearnerProfile(
+        user=form.user, certificate_name=form.cleaned_data["certificate_recipient"]
+    )
+    profile_sql, profile_params = insert_sql(profile)
+    if enrollment is not None:
+        profile_sql = insert_from(profile_sql, "new_enrollment")
+    ctes.append(
+        f'profile AS ({profile_sql} ON CONFLICT ("user_id") DO UPDATE '
+        'SET "certificate_name" = EXCLUDED."certificate_name" '
+        'WHERE "courses_learnerprofile"."certificate_name" IS DISTINCT FROM '
+        'EXCLUDED."certificate_name")'
+    )
+    params.extend(profile_params)
 
     sql, submission_params = _submission_sql(row, form)
     if enrollment is not None:

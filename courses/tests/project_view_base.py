@@ -71,6 +71,8 @@ class ProjectViewTestBase(TestCase):
         data = {
             "github_link": "https://github.com/test/project",
             "commit_id": "1234567",
+            "certificate_name": "Learner Example",
+            "certificate_name_confirmed": "on",
         }
         data.update(extra_fields)
         return data

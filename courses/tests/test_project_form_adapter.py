@@ -60,6 +60,7 @@ class ProjectSubmissionFormContractTest(ProjectViewTestBase):
             "github_link": "https://github.com/learner/project",
             "commit_id": "abc1234",
             "certificate_name": "Learner Name",
+            "certificate_name_confirmed": "on",
         }
         data.update(overrides)
         return data
@@ -74,7 +75,8 @@ class ProjectSubmissionFormContractTest(ProjectViewTestBase):
         self.assertIn("commit_id", form.fields)
         self.assertIn("learning_in_public_links", form.fields)
         self.assertIn("time_spent", form.fields)
-        self.assertIn("certificate_name", form.fields)
+        self.assertTrue(form.fields["certificate_recipient"].required)
+        self.assertTrue(form.fields["certificate_name_confirmed"].required)
         self.assertIn("faq_contribution_url", form.fields)
         self.assertTrue(form.fields["commit_id"].required)
         self.assertFalse(form.fields["faq_contribution_url"].required)
@@ -114,7 +116,7 @@ class ProjectSubmissionFormContractTest(ProjectViewTestBase):
 
         form = self.build()
 
-        self.assertEqual(form.initial["certificate_name"], "Profile Name")
+        self.assertEqual(form.initial["certificate_recipient"], "Profile Name")
 
     def test_certificate_name_falls_back_to_the_display_name(self):
         self.enrollment.display_name = "Random Name"
@@ -122,7 +124,17 @@ class ProjectSubmissionFormContractTest(ProjectViewTestBase):
 
         form = self.build()
 
-        self.assertEqual(form.initial["certificate_name"], "Random Name")
+        self.assertEqual(form.initial["certificate_recipient"], "Random Name")
+
+    def test_prefill_uses_account_and_enrollment_names_before_the_display_name(self):
+        self.enrollment.certificate_name = "Enrollment Name"
+        self.enrollment.save(update_fields=["certificate_name"])
+        self.assertEqual(self.build().initial["certificate_recipient"], "Enrollment Name")
+
+        self.user.first_name = "Account"
+        self.user.last_name = "Name"
+        self.user.save(update_fields=["first_name", "last_name"])
+        self.assertEqual(self.build().initial["certificate_recipient"], "Account Name")
 
 
 class ProjectSubmissionFormSaveTest(ProjectViewTestBase):
@@ -134,6 +146,7 @@ class ProjectSubmissionFormSaveTest(ProjectViewTestBase):
             "learning_in_public_links": ["https://example.com/one"],
             "faq_contribution_url": "https://github.com/DataTalksClub/faq/issues/281",
             "certificate_name": "Learner Name",
+            "certificate_name_confirmed": "on",
         }
         data.update(overrides)
         return data
@@ -205,16 +218,15 @@ class ProjectSubmissionFormSaveTest(ProjectViewTestBase):
         )
         self.assertFalse(ProjectSubmission.objects.filter(project=self.project).exists())
 
-    def test_blank_certificate_name_keeps_the_profile_value(self):
-        LearnerProfile.objects.update_or_create(
+    def test_certificate_name_and_confirmation_are_required(self):
+        form = build_project_submission_form(
+            self.project,
             user=self.user,
-            defaults={"certificate_name": "Before"},
+            data=self.valid_data(certificate_name="", certificate_name_confirmed=""),
         )
-
-        self.save_valid(certificate_name="")
-
-        profile = LearnerProfile.objects.get(user=self.user)
-        self.assertEqual(profile.certificate_name, "Before")
+        self.assertFalse(form.is_valid())
+        self.assertIn("certificate_recipient", form.errors)
+        self.assertIn("certificate_name_confirmed", form.errors)
 
     def test_time_spent_blank_on_update_clears_the_stored_value(self):
         self.save_valid()

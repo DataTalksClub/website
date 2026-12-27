@@ -552,7 +552,7 @@ class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
         response = self.client.get(self.project_url())
 
         self.assertEqual(
-            response.context["project_form"].initial["certificate_name"],
+            response.context["project_form"].initial["certificate_recipient"],
             "Profile Certificate Name",
         )
 

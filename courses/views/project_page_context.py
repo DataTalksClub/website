@@ -329,7 +329,7 @@ def project_context_user_details(
             enrollment = Enrollment.objects.filter(student=user, course=course).first()
     if enrollment is not None:
         # Attach the already-loaded request.user so form initial construction
-        # (``learner_profile_certificate_name(enrollment)``) reuses ``user`` and
+        # reuses ``user`` and
         # its cached ``learner_profile`` instead of re-querying both tables.
         enrollment.student = user
     certificate_name = project_context_certificate_name(user, enrollment)
