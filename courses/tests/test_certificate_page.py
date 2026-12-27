@@ -105,7 +105,8 @@ class CertificatePageTests(CourseDetailViewTestBase):
 
         response = self.client.get(self.page)
 
-        self.assertContains(response, "<h2>What the course covered</h2>", html=True)
+        self.assertContains(response, "<h2>Course syllabus</h2>", html=True)
+        self.assertNotContains(response, "What the course covered")
         self.assertContains(response, "<p>2 modules</p>", html=True)
         self.assertContains(
             response,
@@ -151,7 +152,7 @@ class CertificatePageTests(CourseDetailViewTestBase):
     def test_certificate_without_syllabus_has_no_empty_section(self):
         self.course.homework_set.all().delete()
         response = self.client.get(self.page)
-        self.assertNotContains(response, "What the course covered")
+        self.assertNotContains(response, "Course syllabus")
         self.assertNotContains(response, "0 modules")
         self.assertContains(response, f'href="{self.course_family_url}"')
 

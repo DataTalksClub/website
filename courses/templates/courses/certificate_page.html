@@ -31,7 +31,7 @@
   {% if is_owner and name_correction_url %} · <a href="{{ name_correction_url }}">Edit profile name &amp; reissue</a>{% endif %}
 </p>
 {% if syllabus %}
-  <h2>What the course covered</h2>
+  <h2>Course syllabus</h2>
   <p>{{ syllabus|length }} module{{ syllabus|length|pluralize }}</p>
   <ul>
     {% for module in syllabus %}
