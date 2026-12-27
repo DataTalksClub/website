@@ -31,6 +31,7 @@ from django.db.models import Count, Q
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent
+from courses.certificate_pages import recipient_name
 from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project
@@ -47,6 +48,7 @@ INVALIDATION_BATCH = 3000  # CloudFront's limit of paths in one invalidation req
 # A web request ends after about 76 seconds and one certificate takes about 16 (two renders), so
 # only a few named certificates are rendered inside a request.  Everything else is queued.
 MAX_IN_REQUEST = 3
+NO_NAME_REASON = "no name on record"
 
 RENDER_ATTEMPTS = 4
 RENDER_RETRY_SECONDS = 3
@@ -177,18 +179,10 @@ def graduates(cohort: Cohort) -> list[Graduate]:
     )
     result = []
     for enrollment in rows:
-        profile = getattr(enrollment.student, "learner_profile", None)
-        profile_name = (getattr(profile, "certificate_name", "") or "").strip()
-        name = (
-            profile_name
-            or enrollment.student.get_full_name().strip()
-            or (enrollment.certificate_name or "").strip()
-            or enrollment.display_name
-        )
         result.append(
             Graduate(
                 enrollment_id=enrollment.pk,
-                name=name,
+                name=recipient_name(enrollment),
                 certificate_id=certificate_hash(enrollment.student.email),
                 existing_url=enrollment.certificate_url,
             )
@@ -255,6 +249,8 @@ def _spec(
     url: str | None = None,
     printed_date: str | None = None,
 ) -> dict:
+    if not name.strip():
+        raise CertificateError("no_name_on_record", NO_NAME_REASON)
     url = url or certificate_url(template, cohort, cert_id)
     signer = get_signer(cohort)
     return {
@@ -356,13 +352,37 @@ def issue_certificates(
 
     A deliberate staff issue.  The automatic path is ``courses.services.certificate_queue``.
     """
-    template = get_template(cohort)
-    s3 = s3_client or _s3_client(template)
+    people = [
+        p for p in graduates(cohort) if enrollment_ids is None or p.enrollment_id in enrollment_ids
+    ]
+    return _issue_graduates(
+        cohort,
+        get_template(cohort),
+        people,
+        s3_client=s3_client,
+        cloudfront_client=cloudfront_client,
+    )
+
+
+def _issue_graduates(
+    cohort: Cohort,
+    template: CertificateTemplate,
+    people: list[Graduate],
+    *,
+    s3_client=None,
+    cloudfront_client=None,
+) -> list[dict]:
+    s3 = s3_client
     issued = []
     published: list[str] = []
-    for graduate in graduates(cohort):
-        if enrollment_ids is not None and graduate.enrollment_id not in enrollment_ids:
+    for graduate in people:
+        if not graduate.name:
+            logger.warning(
+                "Certificate skipped for enrollment %s: %s", graduate.enrollment_id, NO_NAME_REASON
+            )
             continue
+        if s3 is None:
+            s3 = _s3_client(template)
         with transaction.atomic():
             rows = Enrollment.objects.filter(pk=graduate.enrollment_id)
             serialize_rows(rows)
@@ -567,6 +587,12 @@ def issue_service(
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise CertificateError("bad_enrollment_ids", "enrollment_ids must be a list of ints.")
         people = [p for p in people if p.enrollment_id in ids]
+    named = [p for p in people if p.name]
+    skipped = [
+        {"enrollment_id": p.enrollment_id, "reason": NO_NAME_REASON}
+        for p in people
+        if not p.name and (ids is not None or not p.existing_url)
+    ]
     reissue_date = None
     if "reissue_date" in payload:
         if not ids or set(ids) != {p.enrollment_id for p in people}:
@@ -586,7 +612,7 @@ def issue_service(
             if reissue_date is not None
             else certificate_url(template, cohort, p.certificate_id)
         )
-        for p in people
+        for p in named
     }
     result = {
         "cohort": cohort.slug,
@@ -599,29 +625,39 @@ def issue_service(
                 "name": p.name,
                 "url": urls[p.enrollment_id],
             }
-            for p in people
+            for p in named
         ],
         "executed": False,
         "issued": [],
         "queued": 0,
+        "skipped": skipped,
     }
     if payload.get("confirm") != cohort.slug:
         return result
     if ids is None:
         return {**result, "executed": True, "queued": queue_cohort(cohort)}
-    if len(people) > MAX_IN_REQUEST:
+    if len(named) > MAX_IN_REQUEST:
         raise CertificateError(
             "too_many_for_request", f"Name at most {MAX_IN_REQUEST} enrollments per request."
         )
+    audit_context = AuditWriteContext.for_actor_ref(context) if context else AuditWriteContext()
+    for item in skipped:
+        record_audit_event(
+            action="courses.certificate.issue_skipped",
+            outcome=AuditEvent.Outcome.DENIED,
+            target_type="courses.enrollment",
+            target_label=str(item["enrollment_id"]),
+            metadata={"cohort_id": cohort.pk, "reason": NO_NAME_REASON},
+            context=audit_context,
+        )
     if reissue_date is None:
-        issued = issue_certificates(cohort, enrollment_ids=[p.enrollment_id for p in people])
+        issued = _issue_graduates(cohort, template, named)
     else:
-        audit_context = AuditWriteContext.for_actor_ref(context) if context else AuditWriteContext()
         issued = [
             reissue_certificate(
                 cohort, template, p, printed_date=reissue_date, audit_context=audit_context
             )
-            for p in people
+            for p in named
         ]
     return {**result, "executed": True, "issued": issued}
 

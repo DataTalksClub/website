@@ -1431,6 +1431,17 @@ def generate_document() -> dict[str, Any]:
                             "type": "integer",
                             "description": "Certificates left to the background queue.",
                         },
+                        "skipped": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["enrollment_id", "reason"],
+                                "properties": {
+                                    "enrollment_id": {"type": "integer"},
+                                    "reason": {"type": "string"},
+                                },
+                            },
+                        },
                     },
                 },
                 "CourseCertificateTemplateRequest": {

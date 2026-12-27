@@ -86,10 +86,13 @@ def cohort_certificate_issue(request, slug: str):
     if error:
         request.session["certificate_message"] = f"Issuing failed: {error}"
     elif result["executed"]:
-        request.session["certificate_message"] = (
+        message = (
             f"Queued {result['queued']} certificates for {slug} (date {result['date']}). "
-            "They are issued in the background and each graduate is emailed."
+            "Graduates are emailed when their certificates are issued."
         )
+        if result["skipped"]:
+            message += f" Skipped {len(result['skipped'])} with no name on record."
+        request.session["certificate_message"] = message
     else:
         request.session["certificate_message"] = (
             "Nothing issued: type the cohort slug in the confirmation box to issue "

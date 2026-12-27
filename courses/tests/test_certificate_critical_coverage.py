@@ -568,7 +568,7 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
             ("blank-profile", "   ", "Account", "Name", "Enrollment Name", "Account Name"),
             ("account", None, "Account", "Name", "Enrollment Name", "Account Name"),
             ("enrollment", None, "", "", "  Enrollment Name ", "Enrollment Name"),
-            ("display", None, "", "", "   ", "Leaderboard Alias"),
+            ("display", None, "", "", "   ", ""),
         )
         expected = {}
         for key, profile, first, last, enrollment_name, name in cases:

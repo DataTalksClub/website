@@ -233,7 +233,10 @@ class DeadlineAutomationTests(TestCase):
             for idx in range(2)
         ]
         existing, new = (
-            Enrollment.objects.create(student=student, course=self.cohort) for student in students
+            Enrollment.objects.create(
+                student=student, course=self.cohort, certificate_name="Ada Learner"
+            )
+            for student in students
         )
         existing.certificate_url = "https://example.test/legacy.pdf"
         existing.save(update_fields=["certificate_url"])

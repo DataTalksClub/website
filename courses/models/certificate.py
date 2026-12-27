@@ -29,6 +29,7 @@ class AutomatedCertificateIssue(models.Model):
     class State(models.TextChoices):
         PENDING = "pending", "Pending"
         FAILED = "failed", "Failed, will be retried"
+        SKIPPED = "skipped", "Skipped"
         ISSUED = "issued", "Issued"
 
     project = models.ForeignKey("courses.Project", on_delete=models.CASCADE)

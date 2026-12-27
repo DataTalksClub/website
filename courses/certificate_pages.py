@@ -145,7 +145,6 @@ def recipient_name(enrollment) -> str:
         profile_name
         or enrollment.student.get_full_name().strip()
         or (enrollment.certificate_name or "").strip()
-        or (enrollment.display_name or "").strip()
     )
 
 

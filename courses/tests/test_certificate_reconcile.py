@@ -8,6 +8,7 @@ from django.test import TestCase, override_settings
 
 from accounts.models import User
 from core.dead_work import build_report, render
+from core.models import AuditEvent
 from courses.certificate_jobs import reconcile_certificates
 from courses.models.certificate import (
     AutomatedCertificateIssue,
@@ -15,6 +16,7 @@ from courses.models.certificate import (
     CertificateTemplate,
 )
 from courses.models.cohort import Cohort, Course, Enrollment
+from courses.models.learner_profile import LearnerProfile
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.services import certificate_queue as queue
 from courses.services import certificates as svc
@@ -58,10 +60,16 @@ class CertificateReconcileTests(TestCase):
             state=ProjectState.COMPLETED.value,
         )
 
-    def graduate(self, idx: int, *, certificate_url: str = "") -> Enrollment:
+    def graduate(
+        self, idx: int, *, certificate_url: str = "", certificate_name: str | None = "Ada Learner"
+    ) -> Enrollment:
         user = User.objects.create_user(username=f"g{idx}", email=f"g{idx}@example.test")
         enrollment = Enrollment.objects.create(
-            student=user, course=self.cohort, certificate_url=certificate_url
+            student=user,
+            course=self.cohort,
+            certificate_url=certificate_url,
+            certificate_name=certificate_name,
+            display_name="Competent Herschel",
         )
         ProjectSubmission.objects.create(
             project=self.project, student=user, enrollment=enrollment, passed=True
@@ -94,6 +102,65 @@ class CertificateReconcileTests(TestCase):
 
     def states(self) -> dict[int, str]:
         return dict(AutomatedCertificateIssue.objects.values_list("enrollment_id", "state"))
+
+    def test_skips_codename_only_graduate_and_issues_profile_name(self) -> None:
+        nameless = self.graduate(1, certificate_name=None)
+        named = self.graduate(2, certificate_name=None)
+        LearnerProfile.objects.create(user=named.student, certificate_name="Profile Name")
+        render = MagicMock(return_value=b"certificate")
+
+        s3, _ = self.run_queue(render)
+
+        self.assertEqual(self.states(), {nameless.pk: State.SKIPPED, named.pk: State.ISSUED})
+        skip = AutomatedCertificateIssue.objects.get(enrollment=nameless)
+        self.assertEqual(skip.last_error, "no name on record")
+        nameless.refresh_from_db()
+        self.assertFalse(nameless.certificate_url)
+        self.assertEqual(s3.put_object.call_count, 2)
+        self.assertEqual(
+            [call.args[2]["name"] for call in render.call_args_list], ["Profile Name"] * 2
+        )
+        self.assertFalse(
+            EmailDelivery.objects.filter(recipient_email=nameless.student.email).exists()
+        )
+        self.assertFalse(queue.due_rows(self.project).exists())
+
+        LearnerProfile.objects.create(user=nameless.student, certificate_name="Corrected Name")
+        self.advance(minutes=15)
+        render.reset_mock()
+        self.run_queue(render)
+        skip.refresh_from_db()
+        self.assertEqual((skip.state, skip.last_error), (State.ISSUED, ""))
+        self.assertEqual(
+            [call.args[2]["name"] for call in render.call_args_list], ["Corrected Name"] * 2
+        )
+
+    def test_selected_manual_skip_is_returned_and_audited(self) -> None:
+        enrollment = self.graduate(1, certificate_name=None)
+        payload = {"confirm": self.cohort.slug, "enrollment_ids": [enrollment.pk]}
+        with patch.object(svc, "render") as render, patch.object(svc, "_s3_client") as s3:
+            result = svc.issue_service(payload, cohort_slug=self.cohort.slug)
+        self.assertEqual(result["issued"], [])
+        self.assertEqual(
+            result["skipped"], [{"enrollment_id": enrollment.pk, "reason": "no name on record"}]
+        )
+        render.assert_not_called()
+        s3.assert_not_called()
+        event = AuditEvent.objects.get(action="courses.certificate.issue_skipped")
+        self.assertEqual(event.target_label, str(enrollment.pk))
+        self.assertEqual(event.metadata["reason"], "no name on record")
+
+    def test_existing_queue_row_without_name_is_skipped_before_setup(self) -> None:
+        enrollment = self.graduate(1, certificate_name=None)
+        row = AutomatedCertificateIssue.objects.create(project=self.project, enrollment=enrollment)
+        self.signer.delete()
+
+        with patch.object(svc, "render") as render:
+            self.assertEqual(queue.issue_chunk(self.project), 0)
+
+        render.assert_not_called()
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.last_error), (State.SKIPPED, "no name on record"))
 
     def test_issues_and_notifies_once_and_skips_manual_certificates(self) -> None:
         manual = self.graduate(1, certificate_url="https://example.test/manual.pdf")

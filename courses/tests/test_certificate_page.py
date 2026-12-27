@@ -77,6 +77,14 @@ class CertificatePageTests(CourseDetailViewTestBase):
         self.assertContains(response, "Your own site or blog")
         self.assertContains(response, "Personal page or portfolio")
 
+    def test_codename_only_recipient_is_shown_as_the_learner(self):
+        self.enrollment.certificate_name = None
+        self.enrollment.display_name = "Competent Herschel"
+        self.enrollment.save(update_fields=["certificate_name", "display_name"])
+        response = self.client.get(self.page)
+        self.assertContains(response, "the learner completed")
+        self.assertNotContains(response, "Competent Herschel")
+
     def test_another_member_sees_no_share_panel(self):
         other = get_user_model().objects.create_user(
             username="other-cert", email="other-cert@example.com", password="x"

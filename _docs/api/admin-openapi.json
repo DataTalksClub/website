@@ -233,6 +233,24 @@
           "queued": {
             "description": "Certificates left to the background queue.",
             "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "properties": {
+                "enrollment_id": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "enrollment_id",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "type": "object"

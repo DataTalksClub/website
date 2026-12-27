@@ -31,6 +31,7 @@ from courses.models.certificate import AutomatedCertificateIssue
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project, ProjectState
 from courses.services.certificates import (
+    NO_NAME_REASON,
     CertificateError,
     Graduate,
     _s3_client,
@@ -78,24 +79,35 @@ def due_rows(project: Project) -> QuerySet[AutomatedCertificateIssue]:
 
 def queue_certificates(project: Project) -> int:
     """Queue every graduate without a certificate and start a job; returns how many are open."""
-    missing = [g.enrollment_id for g in graduates(project.course) if not g.existing_url]
+    missing = [g for g in graduates(project.course) if not g.existing_url]
+    named_ids = [g.enrollment_id for g in missing if g.name]
     with transaction.atomic():
         AutomatedCertificateIssue.objects.bulk_create(
-            [AutomatedCertificateIssue(project=project, enrollment_id=pk) for pk in missing],
+            [
+                AutomatedCertificateIssue(
+                    project=project,
+                    enrollment_id=g.enrollment_id,
+                    state=State.PENDING if g.name else State.SKIPPED,
+                    last_error="" if g.name else NO_NAME_REASON,
+                )
+                for g in missing
+            ],
             ignore_conflicts=True,
         )
-        # An issued certificate whose URL was since cleared is due again.
+        # A cleared certificate needs a fresh attempt. A skipped row can be
+        # tried again after the graduate supplies a name.
         AutomatedCertificateIssue.objects.filter(
-            enrollment_id__in=missing, state=State.ISSUED
-        ).update(project=project, state=State.PENDING, attempts=0, available_at=None)
+            Q(enrollment_id__in=[g.enrollment_id for g in missing], state=State.ISSUED)
+            | Q(enrollment_id__in=named_ids, state=State.SKIPPED)
+        ).update(project=project, state=State.PENDING, attempts=0, available_at=None, last_error="")
     resume_queues(AutomatedCertificateIssue.objects.filter(enrollment__course=project.course))
-    return len(missing)
+    return len(named_ids)
 
 
 def resume_queues(rows: QuerySet[AutomatedCertificateIssue] | None = None) -> None:
     """Start a job for every project with open rows and no job, so a dead job is replaced."""
     rows = AutomatedCertificateIssue.objects.all() if rows is None else rows
-    open_rows = rows.exclude(state=State.ISSUED)
+    open_rows = rows.filter(state__in=(State.PENDING, State.FAILED))
     for project in Project.objects.filter(pk__in=open_rows.values("project_id")):
         _start_job(project)
 
@@ -103,8 +115,9 @@ def resume_queues(rows: QuerySet[AutomatedCertificateIssue] | None = None) -> No
 def queue_cohort(cohort: Cohort) -> int:
     """Queue a cohort on a staff request, after checking that it can be issued at all."""
     template = get_template(cohort)
-    get_signer(cohort)
-    _s3_client(template)
+    if any(g.name and not g.existing_url for g in graduates(cohort)):
+        get_signer(cohort)
+        _s3_client(template)
     project = closing_project(cohort)
     if project is None:
         raise CertificateError("no_completed_project", "The cohort has no completed project.", 409)
@@ -172,6 +185,16 @@ def _settle(row: AutomatedCertificateIssue, graduate: Graduate | None, url: str)
             rows.delete()  # Issued by hand: not ours to announce.
             return
         if not enrollment.certificate_url:
+            if graduate is not None and not graduate.name:
+                rows.update(
+                    state=State.SKIPPED,
+                    last_error=NO_NAME_REASON,
+                    available_at=None,
+                    leased_until=None,
+                    failing_since=None,
+                    updated_at=timezone.now(),
+                )
+                return
             if graduate is None or not url:
                 rows.delete()  # Not a graduate any more; a new graduate is queued again.
                 return
@@ -190,6 +213,23 @@ def _settle(row: AutomatedCertificateIssue, graduate: Graduate | None, url: str)
 def issue_chunk(project: Project, keep_alive: Callable[[], bool] = lambda: True) -> int:
     """Issue due certificates until the time is up; returns how many were issued."""
     cohort = project.course
+    people = {graduate.enrollment_id: graduate for graduate in graduates(cohort)}
+    # Rows may have been queued before a name was removed. Record those skips
+    # even when the signer or publishing configuration is unavailable.
+    due_rows(project).filter(
+        Q(enrollment__certificate_url__isnull=True) | Q(enrollment__certificate_url=""),
+        enrollment_id__in=[g.enrollment_id for g in people.values() if not g.name],
+    ).update(
+        state=State.SKIPPED,
+        certificate_url="",
+        last_error=NO_NAME_REASON,
+        available_at=None,
+        leased_until=None,
+        failing_since=None,
+        updated_at=timezone.now(),
+    )
+    if not due_rows(project).exists():
+        return 0
     try:
         template = get_template(cohort)
         get_signer(cohort)
@@ -202,7 +242,6 @@ def issue_chunk(project: Project, keep_alive: Callable[[], bool] = lambda: True)
             _fail(AutomatedCertificateIssue.objects.filter(pk=pk), error.code, attempts)
         return 0
 
-    people = {graduate.enrollment_id: graduate for graduate in graduates(cohort)}
     published: list[str] = []
     issued = 0
     stop_at = time.monotonic() + CHUNK_SECONDS
@@ -214,7 +253,7 @@ def issue_chunk(project: Project, keep_alive: Callable[[], bool] = lambda: True)
             graduate = people.get(row.enrollment_id)
             try:
                 url = ""
-                if graduate is not None and not graduate.existing_url:
+                if graduate is not None and graduate.name and not graduate.existing_url:
                     # One try per format: the row itself is retried later, with a longer pause.
                     url = publish_certificate(cohort, template, graduate, s3, published, attempts=1)
                 _settle(row, graduate, url)

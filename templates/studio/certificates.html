@@ -15,9 +15,9 @@
       Certificates
     </h1>
     <p class="admin-lede">
-      Preview publishes nothing. Generate issues and emails a certificate to every graduate who
-      has none. The date is the cohort's own, or its last project deadline. A cohort needs an
-      instructor and a signature first.
+      Preview publishes nothing. Generate issues and emails certificates to graduates who
+      have a name on record and need a certificate. The date is the cohort's own, or its last
+      project deadline. A cohort needs an instructor and a signature first.
     </p>
   </div>
 {% endblock %}
@@ -35,7 +35,7 @@
         · Graduates: {{ item.graduate_count }} · Without a certificate: {{ item.missing_count }}
       </p>
       <p>
-        Instructor: {{ item.signer|default:"not set, certificates cannot be issued" }}{% if item.queue.pending %} · Waiting: {{ item.queue.pending }}{% endif %}{% if item.queue.failed %} · Failed, will be retried: {{ item.queue.failed }}{% endif %}
+        Instructor: {{ item.signer|default:"not set, certificates cannot be issued" }}{% if item.queue.pending %} · Waiting: {{ item.queue.pending }}{% endif %}{% if item.queue.failed %} · Failed, will be retried: {{ item.queue.failed }}{% endif %}{% if item.queue.skipped %} · Skipped, no name on record: {{ item.queue.skipped }}{% endif %}
       </p>
       <form class="admin-form" method="post" target="_blank"
             action="{% url 'studio:cohort-certificate-preview' item.cohort %}">
@@ -52,7 +52,7 @@
           {% csrf_token %}
           <div class="field">
             <label class="field-label" for="confirm-{{ item.cohort }}">
-              Type <strong>{{ item.cohort }}</strong> to generate {{ item.missing_count }} real certificates
+              Type <strong>{{ item.cohort }}</strong> to issue missing certificates
             </label>
             <input class="field-input" id="confirm-{{ item.cohort }}" name="confirm" autocomplete="off">
           </div>

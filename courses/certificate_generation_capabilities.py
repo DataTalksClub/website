@@ -29,6 +29,7 @@ _ISSUE_EMPTY = {
     "executed": False,
     "issued": [],
     "queued": 0,
+    "skipped": [],
 }
 
 CERTIFICATE_PREVIEW = Capability(
