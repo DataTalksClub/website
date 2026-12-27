@@ -123,6 +123,7 @@ MEDIA_KIND = "media"
 #: no Slack or newsletter page.
 SLACK_PAGE_KIND = "slack_page"
 NEWSLETTER_PAGE_KIND = "newsletter_page"
+CONSULTING_PAGE_KIND = "consulting_page"
 #: The Academy pages (one row per page) and the copy they share (one row),
 #: authored under ``academy/`` in the same repository.
 ACADEMY_PAGE_KIND = "academy_page"
@@ -137,6 +138,7 @@ SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
     SLACK_PAGE_KIND,
     NEWSLETTER_PAGE_KIND,
+    CONSULTING_PAGE_KIND,
     OTHER_PROJECTS_KIND,
     ACADEMY_PAGE_KIND,
     ACADEMY_SHARED_KIND,
@@ -1031,6 +1033,13 @@ def newsletter_page() -> Record | None:
     """The ``/newsletter`` page's record, or ``None`` when no row publishes it."""
 
     held = records(NEWSLETTER_PAGE_KIND)
+    return held[0] if held else None
+
+
+def consulting_page() -> Record | None:
+    """The published consulting landing page, if the editorial source has one."""
+
+    held = records(CONSULTING_PAGE_KIND)
     return held[0] if held else None
 
 

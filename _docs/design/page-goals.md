@@ -23,6 +23,13 @@ and course landings).
 
 ## Page types
 
+### Consulting (`/consulting`)
+
+- **Primary goal:** Help companies qualify for a consulting engagement with Alexey Grigorev.
+- **Primary CTA:** The `AI consulting 2027` qualification form.
+- **Roles:** Introduce the practice and its personal delivery, explain the five problems
+  and hands-on process, and set expectations for availability, scope, and location.
+
 ### 1. Homepage (`/`, anonymous landing)
 
 The homepage is a **landing page** for first-time and returning signed-out

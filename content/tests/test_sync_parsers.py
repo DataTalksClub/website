@@ -1931,6 +1931,71 @@ class NewsletterPageParserTests(_CheckoutCase):
                     parser.discover(checkout, source)
 
 
+class ConsultingPageParserTests(_CheckoutCase):
+    page_yaml = b"""
+title: Example Consulting
+definition: Example consulting practice
+delivery: The founder delivers the work personally.
+availability: Consulting slots in 2027.
+problems_heading: What can I help with?
+problems:
+  - Take an idea into production
+process_heading: How do we work together?
+process: Agree on the key metrics.
+limits_heading: What are the limits?
+limits: A small number of engagements.
+audience_heading: Who do I work with?
+audience: Companies worldwide.
+cta_label: Consulting form
+cta_url: https://docs.google.com/forms/d/e/example/viewform
+last_updated: '2026-12-27'
+"""
+
+    def test_published_page_renders_at_its_canonical_url(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("consulting_page")
+        self.assertEqual(self.client.get("/consulting").status_code, 404)
+        with self.checkout({"consulting.yaml": self.page_yaml}) as checkout:
+            (item,) = parser.discover(checkout, source)
+            self.assertEqual(parser.upsert(item, source, media_store()).action, "created")
+
+        response = self.client.get("/consulting")
+        self.assertContains(response, '<h1 class="page-title">Example Consulting</h1>')
+        self.assertContains(response, "The founder delivers the work personally.")
+        self.assertContains(response, "Take an idea into production")
+        self.assertContains(response, "Companies worldwide.")
+        self.assertContains(
+            response, 'href="https://docs.google.com/forms/d/e/example/viewform"', count=1
+        )
+        self.assertContains(response, '<time datetime="2026-12-27">27 December 2026</time>')
+        self.assertContains(
+            response, '<link rel="canonical" href="https://datatalks.club/consulting">'
+        )
+        self.assertRedirects(
+            self.client.get("/consulting/?ref=test"), "/consulting?ref=test", status_code=301
+        )
+        self.assertEqual(self.client.post("/consulting").status_code, 405)
+        self.assertContains(
+            self.client.get("/sitemaps/main.xml"),
+            "<loc>https://datatalks.club/consulting</loc><lastmod>2026-12-27</lastmod>",
+        )
+
+        self.assertEqual(parser.soft_delete_missing(set(), source), 1)
+        self.assertEqual(self.client.get("/consulting").status_code, 404)
+        self.assertNotContains(self.client.get("/sitemaps/main.xml"), "/consulting")
+
+    def test_bad_launch_dates_and_non_responder_links_are_rejected(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("consulting_page")
+        for bad in (
+            self.page_yaml.replace(b"2026-12-27", b"2026-02-31"),
+            self.page_yaml.replace(b"/viewform", b"/edit"),
+        ):
+            with self.checkout({"consulting.yaml": bad}) as checkout:
+                with self.assertRaises(ContentParserError):
+                    parser.discover(checkout, source)
+
+
 def _course_yaml(editions: bytes = b"", title: str = "Data Engineering Zoomcamp") -> bytes:
     catalog = b"catalog:\n  editions:\n" + editions if editions else b""
     return (

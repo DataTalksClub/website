@@ -1,0 +1,86 @@
+{% extends "core/content_page.html" %}
+
+{% block document_title %}{{ page.title }}{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ page.definition }}. {{ page.availability }}">
+{% endblock %}
+
+{% block page_styles %}
+  .consulting-hero {
+    display: grid;
+    gap: var(--space-stack);
+  }
+  .consulting-hero p,
+  .consulting-detail p {
+    margin: 0;
+  }
+  .consulting-hero .cta {
+    justify-self: start;
+  }
+  .consulting-problems {
+    display: grid;
+    gap: var(--space-tight);
+    list-style: disc;
+    margin-block: 0;
+    padding-inline-start: var(--space-5);
+  }
+  .consulting-detail {
+    display: grid;
+    gap: var(--space-stack);
+    align-content: start;
+  }
+  .consulting-detail h2 {
+    margin: 0;
+  }
+  .consulting-updated {
+    color: var(--muted);
+    margin-block-start: var(--space-stack);
+  }
+{% endblock %}
+
+{% block page_header %}
+  <div class="consulting-hero">
+    <h1 class="page-title">{{ page.title }}</h1>
+    <p class="prose-lede">{{ page.definition }}.</p>
+    <p>{{ page.delivery }}</p>
+    <p>{{ page.availability }}</p>
+    {% include "core/_button.html" with href=page.cta_url label=page.cta_label variant="primary" only %}
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <section class="page-chapter" aria-labelledby="consulting-problems">
+    <div class="band-head">
+      <h2 id="consulting-problems">{{ page.problems_heading }}</h2>
+    </div>
+    <ul class="consulting-problems">
+      {% for problem in page.problems %}
+        <li>{{ problem }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section class="page-chapter" aria-labelledby="consulting-process">
+    <div class="band-head">
+      <h2 id="consulting-process">{{ page.process_heading }}</h2>
+    </div>
+    <p>{{ page.process }}</p>
+  </section>
+  <div class="page-chapter card-grid card-grid-2">
+    <section class="card consulting-detail" aria-labelledby="consulting-audience">
+      <h2 id="consulting-audience">{{ page.audience_heading }}</h2>
+      <p>{{ page.audience }}</p>
+      <p>
+        <a href="{{ people_url }}">DataTalks.Club profile</a> ·
+        <a href="{{ personal_url }}">alexeygrigorev.com</a> ·
+        <a href="{{ linkedin_url }}">LinkedIn</a>
+      </p>
+    </section>
+    <section class="card consulting-detail" aria-labelledby="consulting-limits">
+      <h2 id="consulting-limits">{{ page.limits_heading }}</h2>
+      <p>{{ page.limits }}</p>
+    </section>
+  </div>
+  <p class="consulting-updated">Last updated <time datetime="{{ page.last_updated }}">{{ last_updated|date:"j F Y" }}</time></p>
+{% endblock %}

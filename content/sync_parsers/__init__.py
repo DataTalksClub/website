@@ -13,6 +13,7 @@ from . import (  # noqa: F401
     academy,
     articles,
     books,
+    consulting,
     course,
     docs,
     downloads,

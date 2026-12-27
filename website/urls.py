@@ -21,7 +21,7 @@ from content import public_views, review_views
 from content.feeds import site_feed
 from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
-from core import agent_eval_finder, public_catalog
+from core import agent_eval_finder, consulting, public_catalog
 from core import mlops_scan as mlops_scan_views
 from core import tools_views as parquet_tools_views
 from core import views as core_views
@@ -164,6 +164,7 @@ urlpatterns = [
         certificate_page_views.certificate_page,
         name="course_certificate_page",
     ),
+    *page_routes("consulting", consulting.consulting, name="consulting"),
     path("newsletter", core_views.newsletter, name="newsletter"),
     path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(
