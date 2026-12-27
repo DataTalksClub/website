@@ -1,5 +1,11 @@
 {% url 'login' as homework_login_url %}
 <input type="hidden" name="recovery_scope" value="{{ homework_recovery_scope }}">
+<div data-homework-save-failed hidden tabindex="-1">
+  <div class="callout callout-attention" role="alert">
+    <strong>Draft changes were not saved.</strong>
+    <p data-homework-save-error></p>
+  </div>
+</div>
 {% if embedded_mode == "live" %}
   <input type="hidden" name="live_homework_id" value="{{ embedded.homework.pk }}">
   <div data-homework-unavailable hidden tabindex="-1">

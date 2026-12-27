@@ -184,6 +184,81 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertEqual(response.json()["code"], "live_draft_unavailable")
         self.assertEqual(HomeworkDraft.objects.get(user=self.learner).revision, 1)
 
+    def test_native_save_and_submit_refuse_to_overwrite_a_newer_draft(self) -> None:
+        page = self.homework_step_page(self.key(self.free_form))
+        draft = self._page_draft()
+        self.assertEqual(self._autosave(draft, "first", revision=0).status_code, 200)
+        self.assertEqual(self._autosave(draft, "newest", revision=1).status_code, 200)
+        key = self.key(self.free_form)
+        stale = {
+            "draft_token": str(draft.token),
+            "revision": 1,
+            f"present-{key}": "1",
+            f"answer-{key}": "from the stale tab",
+        }
+        for intent in ("save", "submit"):
+            with self.subTest(intent=intent):
+                refused = self.client.post(page, {**stale, "intent": intent}, follow=True)
+                self.assertContains(refused, "Your draft changed before this request could save.")
+                row = HomeworkDraft.objects.get(user=self.learner)
+                self.assertEqual(row.answers[key], "newest")
+                self.assertEqual(row.revision, 2)
+                self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+    def test_a_consumed_draft_cannot_be_recreated_by_a_stale_native_save(self) -> None:
+        draft = self._page_draft()
+        self.assertEqual(self._autosave(draft, "first").status_code, 200)
+        HomeworkDraft.objects.filter(user=self.learner).delete()
+        key = self.key(self.free_form)
+        response = self.client.post(
+            self.homework_step_page(key),
+            {
+                "draft_token": str(draft.token),
+                "revision": 1,
+                "intent": "save",
+                f"present-{key}": "1",
+                f"answer-{key}": "stale",
+            },
+            follow=True,
+        )
+        self.assertContains(response, "Your draft changed before this request could save.")
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+
+    def test_native_save_persists_supplied_final_fields_and_keeps_omitted_fields(self) -> None:
+        self.homework.homework_url_field = True
+        self.homework.time_spent_homework_field = True
+        self.homework.time_spent_lectures_field = True
+        self.homework.save(
+            update_fields=[
+                "homework_url_field",
+                "time_spent_homework_field",
+                "time_spent_lectures_field",
+            ]
+        )
+        review = self.homework_step_page("review")
+        draft = self.client.get(review).context["embedded_draft"]
+        post = {"intent": "save", "draft_token": str(draft.token)}
+        first = self.client.post(
+            review,
+            {
+                **post,
+                "revision": 0,
+                "homework_url": "https://github.com/example/homework",
+                "time_spent_homework": "2",
+            },
+            follow=True,
+        )
+        self.assertContains(first, "Draft saved.")
+        stored = HomeworkDraft.objects.get(user=self.learner)
+        second = self.client.post(
+            review, {**post, "revision": stored.revision, "time_spent_lectures": "1"}, follow=True
+        )
+        self.assertContains(second, "Draft saved.")
+        stored.refresh_from_db()
+        self.assertEqual(stored.final_fields["homework_url"], "https://github.com/example/homework")
+        self.assertEqual(stored.final_fields["time_spent_homework"], "2")
+        self.assertEqual(stored.final_fields["time_spent_lectures"], "1")
+
     def test_first_autosave_creates_the_draft_and_a_reload_resumes_it(self) -> None:
         unsaved = self._page_draft()
 

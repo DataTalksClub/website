@@ -1009,6 +1009,15 @@ def _posted_token(request: HttpRequest) -> uuid.UUID | None:
         return None
 
 
+def _draft_form_version_matches(request: HttpRequest, draft: HomeworkDraft | None) -> bool:
+    # Native homework forms send the same revision as autosave. For older
+    # callers without that field, the write still compares its loaded revision.
+    revision = request.POST.get("revision")
+    return (draft is None or _posted_token(request) == draft.token) and (
+        revision is None or revision == str(draft.revision if draft else 0)
+    )
+
+
 def _reader_draft(request: HttpRequest, assignment: Assignment) -> HomeworkDraft | DraftSnapshot:
     """A GET reads (and never writes) the draft; a form POST creates it if needed."""
 
@@ -1027,9 +1036,9 @@ def _reader_draft(request: HttpRequest, assignment: Assignment) -> HomeworkDraft
             return _unsaved_draft(request.user, assignment)
         return draft_for_read(request.user, assignment)
     draft = _existing_draft(request.user, assignment.key)
-    if draft is None:
+    if draft is None and _draft_form_version_matches(request, None):
         draft, _ = draft_for_first_write(request.user, assignment, token)
-    return draft
+    return draft if draft is not None else _unsaved_draft(request.user, assignment)
 
 
 def _select_bundle_placement(
@@ -2491,6 +2500,11 @@ def _handle_module_homework_post_postgresql(
         token = _posted_token(request)
         if token is None:
             return _changed_elsewhere(request, failure_page)
+        if not _draft_form_version_matches(request, state.draft):
+            if attempt == 0:
+                # The form may already have the revision from its last primary write.
+                continue
+            return _changed_elsewhere(request, failure_page)
 
         questions = list(meta.full_questions_by_hw.get(homework.pk, ()))
         if state.mode == PRACTICE:
@@ -2508,11 +2522,6 @@ def _handle_module_homework_post_postgresql(
         had_existing_draft = state.draft is not None
         if state.draft is not None:
             draft = state.draft
-            if request.POST.get("draft_token", "") != str(draft.token):
-                if attempt == 0:
-                    # Re-verify against primary in case standby draft lagged.
-                    continue
-                return _changed_elsewhere(request, failure_page)
         else:
             draft = _unsaved_draft(request.user, assignment)
             draft.token = token
@@ -2863,7 +2872,7 @@ def _module_homework_for_write(
     token = _posted_token(request)
     draft = _existing_draft(user, assignment.key) if token is not None else None
     if draft is None:
-        if token is None:
+        if token is None or not _draft_form_version_matches(request, None):
             draft = _unsaved_draft(user, assignment)
         elif _post_intent(request) == "submit":
             submission = Submission.objects.filter(homework=homework, student=user).first()
@@ -2919,6 +2928,7 @@ def _recover_signed_out_homework(request: HttpRequest) -> HttpResponse:
             "next_step",
             "recovery_scope",
             "confirm_empty",
+            "live_homework_id",
         }
     }
     response = render(
@@ -2973,10 +2983,17 @@ def _save_posted(
             )
     if len(questions) < len(assignment.questions) and LEARNING_IN_PUBLIC_KEY in request.POST:
         posted_answers[LEARNING_IN_PUBLIC_KEY] = request.POST[LEARNING_IN_PUBLIC_KEY]
-    final_fields = assignment.final_fields
+    field_updates = {
+        item.key: request.POST[item.key].strip()
+        for item in assignment.final_fields
+        if item.key in request.POST
+    }
     posted_fields = (
-        {item.key: request.POST[item.key].strip() for item in final_fields}
-        if final_fields and all(item.key in request.POST for item in final_fields)
+        {
+            item.key: field_updates.get(item.key, draft.final_fields.get(item.key, ""))
+            for item in assignment.final_fields
+        }
+        if field_updates
         else None
     )
     return save_draft_form(
@@ -2993,7 +3010,8 @@ def _save_posted(
 def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
     messages.error(
         request,
-        "Your answers changed in another tab. Check them and save again.",
+        "Your draft changed before this request could save. "
+        "Check the latest answers and try again.",
         extra_tags="homework",
     )
     return redirect(destination)
@@ -3192,12 +3210,12 @@ def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpRes
                     inputs.prior_answers,
                 )
                 draft = inputs.draft
+                if not _draft_form_version_matches(request, draft):
+                    raise DraftConflict
                 if draft is None:
                     draft = _unsaved_draft(request.user, assignment)
                     draft.token = token
                 original_revision = draft.revision
-                if request.POST.get("draft_token") != str(draft.token):
-                    raise DraftConflict
                 draft_version = (
                     (draft.pk, original_revision, draft.token) if draft.pk is not None else None
                 )
@@ -3288,7 +3306,7 @@ def _submit(
             request, "Practice answers are saved, never submitted.", extra_tags="homework"
         )
         return redirect(failure_page)
-    if request.POST.get("draft_token", "") != str(found.draft.token):
+    if _posted_token(request) is None or not _draft_form_version_matches(request, found.draft):
         return _changed_elsewhere(request, failure_page)
     original_revision = found.draft.revision
     original_token = found.draft.token

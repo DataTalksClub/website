@@ -127,6 +127,8 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     page.route(save_url, lambda route: route.fulfill(json={"saved": False}))
     answer.fill("Because it comes first")
     expect(answer_section.locator("[data-question-status]")).to_have_text("Not saved: try again")
+    expect(page.get_by_text("Draft changes were not saved.", exact=True)).to_be_visible()
+    expect(page.locator("[data-autosave-status]")).to_have_text("draft changes not saved")
     expect(answer).to_have_value("Because it comes first")
     page.get_by_role("button", name="Save & review").click()
 
@@ -151,6 +153,66 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     page.get_by_role("button", name="Submit homework").click()
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
     assert Submission.objects.filter(student=member, homework=homework).count() == 1
+
+
+def test_homework_navigation_and_native_save_wait_for_in_flight_autosave(page: Page, live_server):
+    homework, member = _open_homework(page, live_server)
+    step = page.url
+    expect(page.locator("[data-embedded-homework]")).to_have_attribute(
+        "data-autosave-ready", "true"
+    )
+    status = page.locator("[data-question-status]")
+    page.get_by_label("Alpha").check()
+    expect(status).to_have_text("Saved")
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => new Promise(resolve => {
+            window.releaseDraftSave = () => {
+                window.fetch = fetch;
+                resolve(fetch(...args));
+            };
+        });
+    }""")
+    page.get_by_label("Beta").check()
+    page.wait_for_function("typeof window.releaseDraftSave === 'function'")
+    page.get_by_label("Alpha").check()
+    page.locator('[data-testid="homework-rail-steps"]').get_by_role(
+        "link", name="Review & submit"
+    ).click()
+    expect(page).to_have_url(step)
+    page.evaluate("window.releaseDraftSave()")
+    summary = page.get_by_test_id("homework-review-summary")
+    expect(summary).to_contain_text("Alpha")
+    expect(summary).not_to_contain_text("Beta")
+
+    page.locator('[data-testid="homework-rail-steps"]').get_by_role(
+        "link", name="Question 2"
+    ).click()
+    expect(page.locator("[data-embedded-homework]")).to_have_attribute(
+        "data-autosave-ready", "true"
+    )
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = (...args) => new Promise(resolve => {
+            window.releaseDraftSave = () => {
+                window.fetch = fetch;
+                resolve(fetch(...args));
+            };
+        });
+    }""")
+    text = page.locator("textarea[data-answer-input], input[data-answer-input]").first
+    text.fill("input captured by autosave")
+    text.blur()
+    page.wait_for_function("typeof window.releaseDraftSave === 'function'")
+    text.fill("newer input included in the form")
+    step = page.url
+    page.get_by_role("button", name="Save & review").click()
+    expect(page).to_have_url(step)
+    page.evaluate("window.releaseDraftSave()")
+    expect(summary).to_contain_text("newer input included in the form")
+    draft = HomeworkDraft.objects.get(user=member, assignment_key=assignment_key(homework))
+    assert "newer input included in the form" in draft.answers.values()
+    assert not Submission.objects.filter(student=member, homework=homework).exists()
 
 
 def test_stale_live_homework_shows_refusal_for_autosave_and_submit(page: Page, live_server):
@@ -413,3 +475,15 @@ def test_text_autosave_blur_and_timer_send_one_revision_per_edit(page: Page):
     answer.blur()
     expect(page.locator("[data-question-status]")).to_have_text("Saved")
     assert page.evaluate("window.revisions") == ["0", "1", "2", "2"]
+
+    page.evaluate("""() => {
+        window.fetch = (_, {signal}) => new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("timed out")));
+        });
+    }""")
+    answer.fill("a fourth edit")
+    answer.blur()
+    expect(page.locator("[data-question-status]")).to_have_text("Saving…")
+    page.clock.fast_forward(16000)
+    expect(page.locator("[data-question-status]")).to_have_text("Not saved: check your connection")
+    expect(answer).to_have_value("a fourth edit")

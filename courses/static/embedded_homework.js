@@ -18,13 +18,13 @@
     }
   }
 
-  function answerOf(item) {
+  function answerOf(item, initial) {
     var kind = item.getAttribute("data-question-kind");
     var inputs = item.querySelectorAll("[data-answer-input]");
     if (kind === "checkbox") {
       var values = [];
       inputs.forEach(function (input) {
-        if (input.checked) {
+        if (initial ? input.defaultChecked : input.checked) {
           values.push(input.value);
         }
       });
@@ -33,13 +33,13 @@
     if (kind === "choice") {
       var picked = "";
       inputs.forEach(function (input) {
-        if (input.checked) {
+        if (initial ? input.defaultChecked : input.checked) {
           picked = input.value;
         }
       });
       return picked;
     }
-    return inputs.length ? inputs[0].value : "";
+    return inputs.length ? (initial ? inputs[0].defaultValue : inputs[0].value) : "";
   }
 
   function syncStepIndicators(key, answered) {
@@ -157,7 +157,6 @@
       if (restored) {
         root.querySelector("[data-homework-restored]").hidden = false;
         root.querySelectorAll("[data-question-key]").forEach(function (item) {
-          markAnswered(root, item, answerOf(item));
           setItemStatus(item, "Unsaved changes");
         });
       }
@@ -165,6 +164,9 @@
 
     restoreAnswers();
     root.addEventListener("submit", function (event) {
+    if (event.defaultPrevented) {
+      return;
+    }
       if (blocked) {
         event.preventDefault();
         banner.focus();
@@ -199,15 +201,70 @@
     var token = root.getAttribute("data-draft-token");
     var revision = parseInt(root.getAttribute("data-revision"), 10);
     var csrf = root.querySelector("input[name=csrfmiddlewaretoken]");
+    var items = Array.from(root.querySelectorAll("[data-question-key][data-save-url]"));
+    var acknowledged = new Map(items.map(function (item) {
+      return [item, JSON.stringify(answerOf(item, true))];
+    }));
+    var finalValues = new Map();
+    root.querySelectorAll("[data-answer-input]").forEach(function (input) {
+      if (!input.closest("[data-save-url]")) {
+        finalValues.set(input, input.defaultValue);
+      }
+    });
     var signedOut = setupRecovery(root);
     if (!token || isNaN(revision) || !csrf || !window.fetch) {
       return;
     }
     var queue = Promise.resolve();
+    var pending = 0;
     var stopped = false;
-    var acknowledged = new WeakMap();
+    var waitingToSubmit = false;
+    var allowNativeSubmit = false;
+    var nativeSubmit = false;
     var liveHomework = root.querySelector("input[name=live_homework_id]");
     var unavailable = root.querySelector("[data-homework-unavailable]");
+    var failed = root.querySelector("[data-homework-save-failed]");
+    var timers = new Map();
+
+    function answerIsDirty(item) {
+      return acknowledged.get(item) !== JSON.stringify(answerOf(item));
+    }
+
+    function finalFieldsAreDirty() {
+      return Array.from(finalValues).some(function (entry) {
+        return entry[0].value !== entry[1];
+      });
+    }
+
+    function hasUnsavedChanges() {
+      return items.some(answerIsDirty) || finalFieldsAreDirty();
+    }
+
+    function showFailure(message) {
+      setStatus(root, "draft changes not saved");
+      if (failed) {
+        failed.querySelector("[data-homework-save-error]").textContent = message;
+        failed.hidden = false;
+      }
+    }
+
+    function focusFailure() {
+      if (failed && !failed.hidden) {
+        failed.focus();
+      }
+    }
+
+    function savedStatus(item) {
+      setItemStatus(item, answerIsDirty(item) ? "Unsaved changes" : "Saved");
+      if (hasUnsavedChanges()) {
+        setStatus(root, "unsaved draft changes");
+      } else {
+        if (failed) {
+          failed.hidden = true;
+        }
+        setStatus(root, liveHomework ? "draft saved" : "practice answers saved");
+      }
+    }
 
     function stopLiveDraft() {
       stopped = true;
@@ -224,31 +281,24 @@
       unavailable.focus();
     }
 
-    if (unavailable) {
-      root.addEventListener("submit", function (event) {
-        if (!unavailable.hidden) {
-          event.preventDefault();
-          unavailable.focus();
-        }
-      });
-    }
-
     function save(item) {
       var url = item.getAttribute("data-save-url");
-      if (!url || stopped) {
+      if (stopped || waitingToSubmit) {
         return;
       }
       var answer = answerOf(item);
-      markAnswered(root, item, answer);
+      var serialized = JSON.stringify(answer);
       setItemStatus(item, "Unsaved changes");
+      setStatus(root, "unsaved draft changes");
+      pending += 1;
       queue = queue.then(function () {
         if (stopped) {
           return null;
         }
         // Blur may queue the same text while the debounce save is in flight.
         // Compare only after its response, so a failed save can be retried.
-        if (typeof answer === "string" && acknowledged.get(item) === answer) {
-          setItemStatus(item, "Saved");
+        if (acknowledged.get(item) === serialized) {
+          savedStatus(item);
           return null;
         }
         acknowledged.delete(item);
@@ -267,10 +317,14 @@
           body.append("answer", answer);
         }
         setItemStatus(item, "Saving…");
+        setStatus(root, "saving draft…");
+        var controller = window.AbortController ? new AbortController() : null;
+        var timeout = controller && window.setTimeout(function () { controller.abort(); }, 15000);
         return fetch(url, {
           method: "POST",
           body: body,
           credentials: "same-origin",
+          signal: controller ? controller.signal : undefined,
           headers: { "X-Requested-With": "fetch" },
         })
           .then(function (response) {
@@ -282,17 +336,16 @@
             if (unavailable && !unavailable.hidden) {
               return;
             }
-            if (result.status === 200 && result.data.saved) {
+            if (result.status === 200 && result.data.saved &&
+                Number.isInteger(result.data.revision) && result.data.revision > revision) {
               revision = result.data.revision;
-              if (typeof answer === "string") {
-                acknowledged.set(item, answer);
-              }
+              acknowledged.set(item, serialized);
               var field = root.querySelector("input[name=revision]");
               if (field) {
                 field.value = String(revision);
               }
-              setItemStatus(item, "Saved");
-              setStatus(root, liveHomework ? "draft saved" : "practice answers saved");
+              markAnswered(root, item, answer);
+              savedStatus(item);
             } else if (unavailable && result.data.code === "live_draft_unavailable") {
               setItemStatus(item, "Not saved");
               stopLiveDraft();
@@ -304,19 +357,110 @@
             } else if (result.status === 409) {
               stopped = true;
               setItemStatus(item, "Not saved");
-              setStatus(root, "your answers changed in another tab: reload the page to continue");
+              showFailure("The draft changed. Copy your unsaved answers before reloading.");
             } else {
               setItemStatus(item, (result.data && result.data.error) || "Not saved: try again");
+              showFailure(result.data.error || "Try saving again before leaving this page.");
             }
           })
           .catch(function () {
             setItemStatus(item, "Not saved: check your connection");
+            showFailure("Check your connection and try saving again before leaving this page.");
+          })
+          .finally(function () {
+            if (timeout) {
+              clearTimeout(timeout);
+            }
           });
+      }).finally(function () {
+        pending -= 1;
       });
     }
 
-    var timers = new WeakMap();
-    root.querySelectorAll("[data-question-key]").forEach(function (item) {
+    root.addEventListener("submit", function (event) {
+      if (allowNativeSubmit) {
+        nativeSubmit = true;
+        return;
+      }
+      if (stopped || waitingToSubmit) {
+        event.preventDefault();
+        focusFailure();
+        return;
+      }
+      // The form already includes the current inputs. Finish any request
+      // that was sent before posting them with its acknowledged revision.
+      timers.forEach(function (timer) { clearTimeout(timer); });
+      if (!pending) {
+        nativeSubmit = true;
+        return;
+      }
+      event.preventDefault();
+      var submitter = event.submitter;
+      waitingToSubmit = true;
+      queue.then(function () {
+        window.setTimeout(function () {
+          waitingToSubmit = false;
+          if (stopped) {
+            focusFailure();
+            return;
+          }
+          allowNativeSubmit = true;
+          root.requestSubmit(submitter || undefined);
+          allowNativeSubmit = false;
+        }, 0);
+      });
+    }, true);
+
+    document.addEventListener("click", function (event) {
+      var link = event.target.closest("a[data-step-pill], [data-testid=homework-rail-steps] a");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey || (!pending && !hasUnsavedChanges())) {
+        return;
+      }
+      event.preventDefault();
+      if (stopped) {
+        focusFailure();
+        return;
+      }
+      if (finalFieldsAreDirty()) {
+        showFailure("Save a draft or submit your homework before leaving Review.");
+        focusFailure();
+        return;
+      }
+      items.forEach(function (item) {
+        clearTimeout(timers.get(item));
+        if (pending || answerIsDirty(item)) {
+          save(item);
+        }
+      });
+      queue.then(function () {
+        if (!hasUnsavedChanges()) {
+          window.location.assign(link.href);
+        } else {
+          focusFailure();
+        }
+      });
+    });
+
+    window.addEventListener("beforeunload", function (event) {
+      var browserCopy = root.querySelector("[data-homework-storage-ok]");
+      if (!nativeSubmit && (!browserCopy || browserCopy.hidden) && (pending || hasUnsavedChanges())) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+    window.addEventListener("pageshow", function () {
+      nativeSubmit = false;
+    });
+
+    finalValues.forEach(function (_value, input) {
+      input.addEventListener("input", function () {
+        if (!stopped) {
+          setStatus(root, "unsaved draft changes");
+        }
+      });
+    });
+    items.forEach(function (item) {
       item.addEventListener("change", function () {
         clearTimeout(timers.get(item));
         save(item);
@@ -324,6 +468,10 @@
       item.addEventListener("input", function (event) {
         if (event.target.type === "radio" || event.target.type === "checkbox") {
           return;
+        }
+        if (!stopped) {
+          setItemStatus(item, "Unsaved changes");
+          setStatus(root, "unsaved draft changes");
         }
         clearTimeout(timers.get(item));
         timers.set(
@@ -334,6 +482,9 @@
         );
       });
     });
+    if (hasUnsavedChanges()) {
+      setStatus(root, "unsaved draft changes");
+    }
     root.setAttribute("data-autosave-ready", "true");
   }
 
