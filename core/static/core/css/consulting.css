@@ -9,7 +9,15 @@
 .consulting-hero .cta {
   justify-self: start;
 }
-.consulting-problems {
+.consulting-services {
+  display: grid;
+  gap: var(--space-head);
+}
+.consulting-services h3 {
+  font-size: var(--text-h3);
+  margin: 0 0 var(--space-tight);
+}
+.consulting-examples {
   display: grid;
   gap: var(--space-tight);
   list-style: disc;

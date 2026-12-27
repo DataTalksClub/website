@@ -23,16 +23,25 @@
 {% endblock %}
 
 {% block page_content %}
-  <section class="page-chapter" aria-labelledby="consulting-problems">
-    <div class="band-head">
-      <h2 id="consulting-problems">{{ page.problems_heading }}</h2>
-    </div>
-    <ul class="consulting-problems">
-      {% for problem in page.problems %}
-        <li>{{ problem }}</li>
-      {% endfor %}
-    </ul>
-  </section>
+  {% if page.services %}
+    <section class="page-chapter" aria-labelledby="consulting-services">
+      <div class="band-head">
+        <h2 id="consulting-services">{{ page.problems_heading }}</h2>
+      </div>
+      <div class="consulting-services">
+        {% for service in page.services %}
+          <section aria-labelledby="consulting-service-{{ forloop.counter }}">
+            <h3 id="consulting-service-{{ forloop.counter }}">{{ service.heading }}</h3>
+            <ul class="consulting-examples">
+              {% for example in service.examples %}
+                <li>{{ example }}</li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
   <section class="page-chapter" aria-labelledby="consulting-process">
     <div class="band-head">
       <h2 id="consulting-process">{{ page.process_heading }}</h2>

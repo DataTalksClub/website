@@ -34,6 +34,32 @@ _TEXT_FIELDS = {
 }
 
 
+def _examples(raw: object) -> list[str]:
+    if not isinstance(raw, list) or not raw:
+        base.fail("consulting service examples rejected", SOURCE_FILE)
+    return [
+        builder._string(example, field="consulting service example", maximum=300) for example in raw
+    ]
+
+
+def _services(raw: object) -> list[dict[str, str | list[str]]]:
+    if not isinstance(raw, list) or not raw:
+        base.fail("consulting services rejected", SOURCE_FILE)
+    services: list[dict[str, str | list[str]]] = []
+    for service in raw:
+        if not isinstance(service, dict) or set(service) != {"heading", "examples"}:
+            base.fail("consulting service rejected", SOURCE_FILE)
+        services.append(
+            {
+                "heading": builder._string(
+                    service["heading"], field="consulting service heading", maximum=100
+                ),
+                "examples": _examples(service["examples"]),
+            }
+        )
+    return services
+
+
 class ConsultingPageParser:
     def discover(self, checkout, source):
         if source.slug != SOURCE_SLUG:
@@ -43,7 +69,10 @@ class ConsultingPageParser:
             return []
 
         raw = builder._load_yaml(base.snapshot_path(checkout, SOURCE_FILE))
-        if not isinstance(raw, dict) or set(raw) != {*_TEXT_FIELDS, "problems", "cta_url"}:
+        if not isinstance(raw, dict) or set(raw) not in (
+            {*_TEXT_FIELDS, "services", "cta_url"},
+            {*_TEXT_FIELDS, "problems", "cta_url"},
+        ):
             base.fail("consulting page record rejected", SOURCE_FILE)
         page = {
             field: builder._string(raw[field], field=f"consulting page {field}", maximum=cap)
@@ -54,12 +83,13 @@ class ConsultingPageParser:
         except ValueError:
             base.fail("consulting page last_updated must be an ISO date", SOURCE_FILE)
 
-        if not isinstance(raw["problems"], list) or not raw["problems"]:
-            base.fail("consulting page problems rejected", SOURCE_FILE)
-        problems = [
-            builder._string(problem, field="consulting page problem", maximum=300)
-            for problem in raw["problems"]
-        ]
+        # Production deploys the importer before the new source document. The
+        # previous source remains valid during that handoff.
+        if "services" in raw:
+            services = _services(raw["services"])
+        else:
+            _examples(raw["problems"])
+            services = []
         cta_url = builder._safe_url(raw["cta_url"], field="consulting page form", optional=False)
         form = urlsplit(cta_url)
         if (
@@ -75,7 +105,7 @@ class ConsultingPageParser:
             **page,
             "last_updated": last_updated.isoformat(),
             "public_path": PUBLIC_PATH,
-            "problems": problems,
+            "services": services,
             "cta_url": cta_url,
             "provenance": builder._provenance(
                 repository="DataTalksClub/content",

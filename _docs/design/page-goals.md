@@ -27,8 +27,9 @@ and course landings).
 
 - **Primary goal:** Help companies qualify for a consulting engagement with Alexey Grigorev.
 - **Primary CTA:** The `AI consulting 2027` qualification form.
-- **Roles:** Introduce the practice and its personal delivery, explain the five problems
-  and hands-on process, and set expectations for availability, scope, and location.
+- **Roles:** Introduce the practice and its personal delivery, explain the three
+  service niches and hands-on process, and set expectations for availability, scope,
+  and location.
 
 ### 1. Homepage (`/`, anonymous landing)
 

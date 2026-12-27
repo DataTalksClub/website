@@ -1938,8 +1938,16 @@ definition: Example consulting practice
 delivery: The founder delivers the work personally.
 availability: Consulting slots in 2027.
 problems_heading: What can I help with?
-problems:
-  - Take an idea into production
+services:
+  - heading: Prototype delivery
+    examples:
+      - Take an idea into production
+  - heading: System reliability
+    examples:
+      - Improve an existing system
+  - heading: Team tooling
+    examples:
+      - Work with coding agents
 process_heading: How do we work together?
 process: Agree on the key metrics.
 limits_heading: What are the limits?
@@ -1962,7 +1970,26 @@ last_updated: '2026-12-27'
         response = self.client.get("/consulting")
         self.assertContains(response, '<h1 class="page-title">Example Consulting</h1>')
         self.assertContains(response, "The founder delivers the work personally.")
-        self.assertContains(response, "Take an idea into production")
+        for position, (heading, example) in enumerate(
+            (
+                ("Prototype delivery", "Take an idea into production"),
+                ("System reliability", "Improve an existing system"),
+                ("Team tooling", "Work with coding agents"),
+            ),
+            start=1,
+        ):
+            section = f"consulting-service-{position}"
+            self.assertContains(
+                response,
+                f"""
+                <section aria-labelledby="{section}">
+                  <h3 id="{section}">{heading}</h3>
+                  <ul class="consulting-examples"><li>{example}</li></ul>
+                </section>
+                """,
+                html=True,
+                count=1,
+            )
         self.assertContains(response, "Companies worldwide.")
         self.assertContains(
             response, 'href="https://docs.google.com/forms/d/e/example/viewform"', count=1
@@ -1984,12 +2011,26 @@ last_updated: '2026-12-27'
         self.assertEqual(self.client.get("/consulting").status_code, 404)
         self.assertNotContains(self.client.get("/sitemaps/main.xml"), "/consulting")
 
-    def test_bad_launch_dates_and_non_responder_links_are_rejected(self) -> None:
+    def test_previous_source_can_sync_before_the_editorial_update(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("consulting_page")
+        header, service_block = self.page_yaml.split(b"services:\n", 1)
+        _, footer = service_block.split(b"process_heading:", 1)
+        previous = (
+            header + b"problems:\n  - Take an idea into production\nprocess_heading:" + footer
+        )
+        with self.checkout({"consulting.yaml": previous}) as checkout:
+            (item,) = parser.discover(checkout, source)
+        self.assertEqual(item.data["record"]["services"], [])
+        self.assertEqual(item.data["record"]["title"], "Example Consulting")
+
+    def test_invalid_page_fields_are_rejected(self) -> None:
         source = _source("dtc-content")
         parser = get_parser("consulting_page")
         for bad in (
             self.page_yaml.replace(b"2026-12-27", b"2026-02-31"),
             self.page_yaml.replace(b"/viewform", b"/edit"),
+            self.page_yaml.replace(b"examples:", b"unexpected:", 1),
         ):
             with self.checkout({"consulting.yaml": bad}) as checkout:
                 with self.assertRaises(ContentParserError):
