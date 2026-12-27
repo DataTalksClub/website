@@ -1,7 +1,9 @@
 """The homework/project header facts line, the project page at phone width, and the
 homework form's back-to-lesson row."""
 
+import re
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -17,7 +19,10 @@ from courses.models import (
     Course,
     Enrollment,
     Homework,
+    PeerReview,
     Project,
+    ProjectState,
+    ProjectSubmission,
     SharedCurriculum,
     SharedLesson,
     SharedModule,
@@ -103,6 +108,80 @@ def test_project_form_has_one_border_per_input(page: Page, project_url: str, wid
     expect(field).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     expect(field.locator("input")).to_have_css("border-top-style", "solid")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.mark.parametrize("width", [390, 1440, 1920])
+def test_project_deadline_and_peer_review_notice_show_historical_copy(
+    page: Page, project_url: str, live_server, width: int
+) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(project_url, wait_until="networkidle")
+    _settle_analytics_preferences(page)
+    meta = page.get_by_test_id("project-meta")
+    expect(meta.locator("time")).to_have_attribute("data-local-deadline", "date")
+    expect(meta.locator("time")).not_to_contain_text(re.compile(r"\d{1,2}:\d{2}|GMT"))
+    expect(meta.locator(".time-left")).not_to_be_empty()
+    notices = page.locator(".submission-notices")
+    expect(notices).to_contain_text("Submissions are saved only for logged-in students.")
+    expect(notices).not_to_contain_text(re.compile(r"Peer review starts after|Submit by"))
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    screenshots = Path(".tmp/screenshots/restored-project-surfaces")
+    page.screenshot(path=screenshots / f"project-{width}.png", full_page=True)
+    page.goto(project_url + "/eval", wait_until="networkidle")
+    expect(page.locator(".notice.info").filter(has_text="Peer review opens")).to_have_text(
+        "Peer review opens after submissions close and reviewers are assigned."
+    )
+    expect(page.get_by_test_id("review-deadline")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=screenshots / f"peer-review-{width}.png", full_page=True)
+
+    project = Project.objects.get(course__slug="header-2025", slug="project1")
+    project.state = ProjectState.PEER_REVIEWING.value
+    project.save(update_fields=["state"])
+    reviewer = User.objects.create_user(username="synthetic-reviewer")
+    author = User.objects.create_user(username="synthetic-author")
+    reviewer_submission = ProjectSubmission.objects.create(
+        student=reviewer,
+        project=project,
+        enrollment=Enrollment.objects.create(student=reviewer, course=project.course),
+    )
+    reviewed_submission = ProjectSubmission.objects.create(
+        student=author,
+        project=project,
+        enrollment=Enrollment.objects.create(student=author, course=project.course),
+        github_link="https://github.com/example/project",
+        commit_id="abcdef1",
+    )
+    review = PeerReview.objects.create(
+        reviewer=reviewer_submission, submission_under_evaluation=reviewed_submission
+    )
+    client = Client()
+    client.force_login(reviewer)
+    page.context.add_cookies(
+        [
+            {
+                "name": settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+    page.goto(project_url + "/eval", wait_until="networkidle")
+    expect(page.get_by_test_id("review-deadline").locator("time")).to_have_attribute(
+        "data-local-deadline", "date"
+    )
+    page.screenshot(path=screenshots / f"peer-review-active-{width}.png", full_page=True)
+
+    url = reverse(
+        "cohort_projects_eval_submit", args=["header-course", "2025", "project1", review.pk]
+    )
+    page.goto(live_server.url + url, wait_until="networkidle")
+    stamp = page.locator(".submission-specs time")
+    expect(stamp).to_have_attribute("data-local-deadline", "date")
+    expect(stamp).not_to_contain_text(re.compile(r"\d{1,2}:\d{2}|GMT"))
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=screenshots / f"peer-review-form-{width}.png", full_page=True)
 
 
 @pytest.mark.parametrize("use_generated_name", [False, True])

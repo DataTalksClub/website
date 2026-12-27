@@ -548,7 +548,8 @@ def test_hard_close_is_visible_on_homework_rail_and_project(
     screenshots = Path(".tmp/screenshots/deadline-clarity")
     screenshots.mkdir(parents=True, exist_ok=True)
     label = zone.split("/")[-1]
-    expected = _expected_schedule(close, zone)
+    expected_timestamp = _expected_schedule(close, zone)
+    expected_project_date = close.astimezone(ZoneInfo(zone)).strftime("%a %-d %b %Y")
 
     with browser.new_context(timezone_id=zone, reduced_motion="reduce") as context:
         page = context.new_page()
@@ -562,11 +563,8 @@ def test_hard_close_is_visible_on_homework_rail_and_project(
                 if name == "lesson-rail" and rail.get_attribute("open") is None:
                     rail.locator("summary").click()
                 stamp = page.locator(selector).locator(f'time[datetime="{close.isoformat()}"]')
-                if name == "project":
-                    # The project's state notice names the close twice: until when the
-                    # form saves, and after when peer review starts (issue #794).
-                    expect(stamp).to_have_count(2)
-                    stamp = stamp.first
+                expected = expected_project_date if name == "project" else expected_timestamp
+                expect(stamp).to_have_count(1)
                 expect(stamp).to_be_visible(timeout=15_000)
                 expect(stamp).to_have_text(expected, timeout=15_000)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

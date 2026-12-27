@@ -37,35 +37,16 @@ so a manual press and the sweep never mail twice.
 
 ## What learners are told
 
-The project page, the peer-reviews page, the cohort page's project rows and
-the submission confirmation email read one timeline
-(`courses/services/project_timeline.py`, issue #794) and say, per phase:
+The project and peer-review pages use the current phase and deadlines from
+`courses/services/project_timeline.py`. The hero shows the current deadline
+as a calendar date in the learner's timezone. The project notice can also show
+the scheduled opening or late submission cutoff. Before review opens, the
+review list explains that submissions must close and reviewers must be assigned.
 
-- before the deadline: submit by the deadline; peer review starts after the
-  close of submissions (deadline + 12 hours); how many projects to review, on
-  the peer-reviews page, and by when;
-- after the deadline, while the form still saves: changes are accepted until
-  the close;
-- after the close, before the sweep has assigned reviews: submissions are
-  closed, reviews are not assigned yet, where they will appear and by when
-  they are due. No assignment time is promised, because the sweep can fail and
-  retry;
-- in peer review: k of N reviews done, the peer-review deadline, a button to
-  the peer-reviews page;
-- after reviews close (peer-review deadline + 12 hours): scoring runs after
-  that instant and results appear on the results page;
-- completed: a link to the results.
-
-Those dated statements appear only for a project the sweep moves: live cohort,
-deadline on or after `COURSEWORK_DEADLINE_START_AT`, automation on. The
-peer-review deadline is shown before assignment only when it is later than the
-close of submissions, because the sweep otherwise replaces it with a fresh
-seven-day window. Everything else gets the sequence and the place ("after
-course staff close submissions you review N projects on the peer-reviews
-page") and no date. A manual "Assign peer reviews" in Studio resets the
-peer-review deadline to seven days from the press, so pressing it on an
-automated project before the sweep does changes a date learners were already
-shown.
+Cohort project rows show one calendar date per attempt with a countdown while
+the attempt is unfinished. The confirmation email links back to the saved
+submission. A manual "Assign peer reviews" in Studio still sets the review
+deadline to seven days from the press.
 
 ## What the automation does not cover
 

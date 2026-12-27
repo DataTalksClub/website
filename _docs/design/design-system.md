@@ -1938,30 +1938,21 @@ hand-writes the `<time data-local-deadline>` markup. A project in peer review
 shows the peer-review deadline (project hero and review list), not the passed
 submission deadline.
 
-**A project's phase and dates come from one place.** The project page, the
-peer-reviews page, the cohort page's project rows and the submission
-confirmation email all read `courses.services.project_timeline` (issue #794):
-the phase (`not_open`, `open`, `late`, `awaiting_assignment`, `reviewing`,
-`awaiting_results`, `completed`) and the instants (submission deadline, close of
-submissions, peer-review deadline, close of reviews). No template or view works
-a phase out from `project.state` and a date. A surface states an instant only
-when the system keeps it (`automated`, `review_due_published`): where staff move
-the project by hand, the copy says the sequence and the place and no date.
+**Project deadline summaries use calendar dates in the viewer's timezone.**
+The project page and review list use `courses.services.project_timeline`
+for the phase and the instants that govern submissions and reviews.
 
-- **The hero facts line shows one date and at most one countdown:** the one the
-  learner can still act on (the submission deadline until reviews are assigned,
-  the peer-review deadline after).
-- **One state notice per phase** (`projects/_phase_notice.html`, a `.callout`)
-  holds the other date and the next step, as inline sentences with each date
-  written by `{% deadline %}`. The project page and the peer-reviews page (before
-  reviews are assigned) draw the same notice. It carries the page's one primary
-  action when that action is not the form: `Log in to submit`, `Review your
-  peers`.
+- **The hero facts line shows one date and at most one countdown.** It
+  switches from the submission deadline to the review deadline in peer
+  review. The date uses `{% deadline ... date_only=True %}`.
+- **The notices describe availability.** The project page explains whether
+  the submission form opens later, still accepts late work, or is closed.
+  The peer-reviews page explains that reviews open after submissions close
+  and reviewers are assigned.
 - **A cohort project row shows one calendar date in the viewer's timezone.** It shows the
   submission date until peer review. During review, submitters see the published
   review date. Completed projects show the published review date when available.
   An unfinished attempt shows the schedule countdown beneath its date.
-  Learners can open the project or peer-reviews page for the exact deadlines.
 
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and

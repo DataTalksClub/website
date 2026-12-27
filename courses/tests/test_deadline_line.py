@@ -28,7 +28,6 @@ SUBMISSION_DUE = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 PEER_REVIEW_DUE = datetime(2026, 12, 21, 20, 0, tzinfo=UTC)
 # The same instants in Europe/Berlin (UTC+1 in December), in the schedule form.
 SUBMISSION_DUE_BERLIN = "Mon 14 Dec 2026, 21:00 GMT+01:00"
-PEER_REVIEW_DUE_BERLIN = "Mon 21 Dec 2026, 21:00 GMT+01:00"
 # The long form the member home and the closed notice used to print.
 LONG_FORM_MARKERS = ("December 2026 (", 'data-local-deadline="datetime"')
 
@@ -237,7 +236,7 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         hero = self.hero(self.authenticated_project_response())
 
         self.assertIn('<span class="submission-meta-due">Due <time', hero)
-        self.assertIn(f">{SUBMISSION_DUE_BERLIN}<", hero)
+        self.assertIn(">Mon 14 Dec 2026<", hero)
         self.assertIn('class="time-left" data-deadline="2026-12-14T20:00:00+00:00"', hero)
         self.assertNotIn("Peer review due", hero)
         self.assertIn("account timezone</a>", hero)
@@ -250,13 +249,13 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         hero = self.hero(response)
 
         self.assertIn('<span class="submission-meta-due">Peer review due <time', hero)
-        self.assertIn(f">{PEER_REVIEW_DUE_BERLIN}<", hero)
+        self.assertIn(">Mon 21 Dec 2026<", hero)
         self.assertIn('class="time-left" data-deadline="2026-12-21T20:00:00+00:00"', hero)
-        self.assertNotIn(SUBMISSION_DUE_BERLIN, hero)
+        self.assertNotIn("Mon 14 Dec 2026", hero)
         self.assertIn("Submitted", hero)
-        # The state notice names the same date as the thing to act on (issue #794).
-        self.assertContains(response, "Finish your reviews by")
-        self.assertEqual(response.content.decode().count(f">{PEER_REVIEW_DUE_BERLIN}<"), 2)
+        self.assertContains(response, "Evaluate your peers here.")
+        self.assertContains(response, ">Mon 21 Dec 2026<", count=1)
+        self.assertNotIn("GMT", hero)
 
     def test_peer_review_deadline_is_shown_to_a_visitor_in_utc(self):
         self.set_state(ProjectState.PEER_REVIEWING)
@@ -264,7 +263,7 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         hero = self.hero(self.client.get(self.project_url()))
 
         self.assertIn("Peer review due", hero)
-        self.assertIn(">Mon 21 Dec 2026, 20:00 GMT+00:00<", hero)
+        self.assertIn(">Mon 21 Dec 2026<", hero)
         self.assertIn(">in your timezone</span>", hero)
 
     def test_completed_project_goes_back_to_the_submission_deadline_without_a_countdown(self):
@@ -272,17 +271,17 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
 
         hero = self.hero(self.authenticated_project_response())
 
-        self.assertIn(f">{SUBMISSION_DUE_BERLIN}<", hero)
+        self.assertIn(">Mon 14 Dec 2026<", hero)
         self.assertNotIn("Peer review due", hero)
         self.assertNotIn("time-left", hero)
 
-    def test_the_state_notice_writes_its_date_in_the_schedule_form(self):
+    def test_the_state_notice_does_not_repeat_the_review_deadline(self):
         self.set_state(ProjectState.PEER_REVIEWING)
 
         response = self.client.get(self.project_url())
 
-        self.assertContains(response, "Reviews are due by")
-        self.assertContains(response, ">Mon 21 Dec 2026, 20:00 GMT+00:00<", count=2)
+        self.assertNotContains(response, "Reviews are due by")
+        self.assertContains(response, ">Mon 21 Dec 2026<", count=1)
         for marker in LONG_FORM_MARKERS:
             self.assertNotContains(response, marker)
 
@@ -299,23 +298,23 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
                 anonymous = self.client.get(self.project_url())
                 self.assertContains(
                     anonymous,
-                    'the form still accepts submissions until <span class="deadline-stamp"><time',
+                    '<span class="deadline-stamp">Late submissions are accepted until <time',
                 )
-                self.assertContains(anonymous, ">Tue 15 Dec 2026, 08:00 GMT+00:00</time>")
+                self.assertContains(anonymous, ">Tue 15 Dec 2026</time>")
                 signed_in = self.authenticated_project_response()
                 self.assertContains(
                     signed_in,
-                    'the form still accepts submissions until <span class="deadline-stamp"><time',
+                    '<span class="deadline-stamp">Late submissions are accepted until <time',
                 )
-                self.assertContains(signed_in, ">Tue 15 Dec 2026, 09:00 GMT+01:00</time>")
+                self.assertContains(signed_in, ">Tue 15 Dec 2026</time>")
 
             with patch("django.utils.timezone.now", return_value=closing):
                 closed = self.authenticated_project_response()
                 self.assertContains(
-                    closed, 'Submissions closed on <span class="deadline-stamp"><time'
+                    closed, '<span class="deadline-stamp">Submissions closed on <time'
                 )
-                self.assertContains(closed, ">Tue 15 Dec 2026, 09:00 GMT+01:00</time>")
-                self.assertNotContains(closed, "still accepts submissions")
+                self.assertContains(closed, ">Tue 15 Dec 2026</time>")
+                self.assertNotContains(closed, "Late submissions are accepted until")
 
     def test_project_that_has_not_opened_shows_its_scheduled_start(self):
         self.set_state(ProjectState.CLOSED)
@@ -327,9 +326,9 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         ):
             response = self.client.get(self.project_url())
         self.assertContains(
-            response, 'The submission form opens <span class="deadline-stamp"><time'
+            response, '<span class="deadline-stamp">The submission form opens <time'
         )
-        self.assertContains(response, ">Sat 12 Dec 2026, 20:00 GMT+00:00</time>")
+        self.assertContains(response, ">Sat 12 Dec 2026</time>")
 
     def test_project_scheduled_opening_takes_priority_over_announcement_start(self):
         self.set_state(ProjectState.CLOSED)
@@ -342,10 +341,10 @@ class ProjectHeroDeadlineTests(ProjectViewTestBase):
         ):
             response = self.client.get(self.project_url())
         self.assertContains(
-            response, 'The submission form opens <span class="deadline-stamp"><time'
+            response, '<span class="deadline-stamp">The submission form opens <time'
         )
-        self.assertContains(response, ">Sun 13 Dec 2026, 20:00 GMT+00:00</time>")
-        self.assertNotContains(response, ">Sat 12 Dec 2026, 20:00 GMT+00:00</time>")
+        self.assertContains(response, ">Sun 13 Dec 2026</time>")
+        self.assertNotContains(response, ">Sat 12 Dec 2026</time>")
 
     def test_completed_project_links_a_submitter_to_their_results_first(self):
         self.set_state(ProjectState.COMPLETED)
@@ -411,7 +410,7 @@ class ReviewListDeadlineTests(ProjectEvaluationTestBase):
         line = self.deadline_line(response)
 
         self.assertIn('<span class="deadline-stamp">Peer review due <time', line)
-        self.assertIn(f">{PEER_REVIEW_DUE_BERLIN}<", line)
+        self.assertIn(">Mon 21 Dec 2026<", line)
         self.assertIn(
             'class="time-left time-left--inline" data-deadline="2026-12-21T20:00:00+00:00"', line
         )
@@ -425,7 +424,7 @@ class ReviewListDeadlineTests(ProjectEvaluationTestBase):
     def test_a_visitor_sees_the_deadline_too(self):
         line = self.deadline_line(self.client.get(self.url))
 
-        self.assertIn(">Mon 21 Dec 2026, 20:00 GMT+00:00<", line)
+        self.assertIn(">Mon 21 Dec 2026<", line)
         self.assertIn(">in your timezone</span>", line)
 
     def test_peer_review_uses_the_effective_close_during_grace_and_after(self):
@@ -439,11 +438,11 @@ class ReviewListDeadlineTests(ProjectEvaluationTestBase):
             with patch("django.utils.timezone.now", return_value=close - timedelta(seconds=1)):
                 line = self.deadline_line(self.client.get(self.url))
                 self.assertIn("Late reviews are accepted until <time", line)
-                self.assertIn(">Tue 22 Dec 2026, 08:00 GMT+00:00</time>", line)
+                self.assertIn(">Tue 22 Dec 2026</time>", line)
             with patch("django.utils.timezone.now", return_value=close):
                 line = self.deadline_line(self.client.get(self.url))
                 self.assertIn("Peer review closed <time", line)
-                self.assertIn(">Tue 22 Dec 2026, 08:00 GMT+00:00</time>", line)
+                self.assertIn(">Tue 22 Dec 2026</time>", line)
 
     def test_a_project_outside_peer_review_shows_no_review_deadline(self):
         for state in (ProjectState.COLLECTING_SUBMISSIONS, ProjectState.COMPLETED):

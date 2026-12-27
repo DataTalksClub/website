@@ -93,6 +93,11 @@ def user_deadline(value, user):
     return format_user_deadline(value, user)
 
 
+@register.filter
+def user_calendar_date(value, user):
+    return format_user_datetime(value, user, fmt="%a %-d %b %Y")
+
+
 @register.simple_tag(takes_context=True)
 def deadline(
     context,
@@ -107,6 +112,7 @@ def deadline(
     note=False,
     note_class="",
     part="",
+    date_only=False,
 ):
     """Draw one deadline line with the shared ``courses/_deadline.html`` partial.
 
@@ -130,6 +136,7 @@ def deadline(
             "note": note,
             "note_class": note_class,
             "part": part,
+            "date_only": date_only,
         },
     )
 

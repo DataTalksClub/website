@@ -1,5 +1,6 @@
 import hashlib
 from dataclasses import dataclass
+from datetime import datetime
 from urllib.parse import urlparse
 
 from django.contrib.auth.models import AnonymousUser
@@ -8,12 +9,7 @@ from django.utils.safestring import mark_safe
 
 from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign, User
-from courses.models.project import (
-    PeerReview,
-    PeerReviewState,
-    Project,
-    ProjectSubmission,
-)
+from courses.models.project import Project, ProjectSubmission
 from courses.registration_wall import registration_wall_context
 from courses.services.attempt_flow import project_guide_url
 from courses.services.deadline_availability import (
@@ -102,6 +98,9 @@ def project_build_context(
     else:
         resolved_campaign = None
 
+    now = timezone.now()
+    timeline = project_page_timeline(request, project, now=now)
+    closed_at = timeline.submissions_close or timeline.submission_due
     return {
         "course": course,
         **wall_context,
@@ -113,11 +112,20 @@ def project_build_context(
         "is_authenticated": is_authenticated,
         "disabled": not accepting_submissions or wall_blocked,
         "accepting_submissions": accepting_submissions,
-        **project_timeline_context(
-            request,
-            course,
-            project,
-            submission=user_details.submission,
+        "project_timeline": timeline,
+        "deadline_passed": timeline.submission_due_passed,
+        "submissions_not_open_yet": (
+            timeline.phase == ProjectPhase.NOT_OPEN and not timeline.submission_due_passed
+        ),
+        "submissions_open_at": timeline.submissions_open_at,
+        "late_submissions_until": (
+            timeline.submissions_close if timeline.phase == ProjectPhase.LATE else None
+        ),
+        "submissions_closed_at": (
+            closed_at
+            if closed_at <= now
+            and (timeline.submissions_close is not None or not timeline.submitting)
+            else None
         ),
         "project_description_html": description_html,
         "project_guide_url": guide_url,
@@ -138,93 +146,22 @@ def project_build_context(
     }
 
 
-def project_base_path(course: Cohort, project: Project) -> str:
-    """The project page's path; the peer reviews and results pages hang off it."""
-
-    if course.course_id:
-        return f"/courses/{course.course.slug}/{course.identifier}/project/{project.slug}"
-    return f"/courses/{course.slug}/project/{project.slug}"
-
-
-def completed_review_count(submission: ProjectSubmission) -> int:
-    """How many of the reviews assigned to this submission's author are submitted."""
-
-    return PeerReview.objects.filter(
-        reviewer=submission,
-        optional=False,
-        state=PeerReviewState.SUBMITTED.value,
-    ).count()
-
-
-def reviews_label(count: int) -> str:
-    """ "1 project" / "3 projects": how many projects a learner reviews."""
-
-    return "1 project" if count == 1 else f"{count} projects"
-
-
-def project_timeline_context(
-    request,
-    course: Cohort,
-    project: Project,
-    *,
-    submission: ProjectSubmission | None,
-    reviews_done: int | None = None,
-    timeline: ProjectTimeline | None = None,
-) -> dict:
-    """What the project's state notice needs to know (issue #794).
-
-    The timeline (phase and instants, ``courses.services.project_timeline``)
-    plus the reader's side of it: whether they submitted and how many of
-    their required reviews are in.  The project page and the peer-reviews
-    page both draw ``projects/_phase_notice.html`` from this, so they say the
-    same thing.  The one extra read, the learner's finished reviews, happens
-    only for a submitter once peer review has started.
-    """
-
-    timeline = timeline or project_timeline(project)
-    # An anonymous copy must not outlive the phase it describes.
+def project_page_timeline(
+    request, project: Project, *, now: datetime | None = None
+) -> ProjectTimeline:
+    """Read the current schedule and expire cached copy when its phase changes."""
+    now = now or timezone.now()
+    timeline = project_timeline(project, now=now)
     cap_deadline_cache(
         request,
-        timezone.now(),
+        now,
         timeline.submissions_open_at,
         timeline.submission_due,
         timeline.submissions_close,
         timeline.review_due,
         timeline.reviews_close,
     )
-    user = request.user
-    is_authenticated = user.is_authenticated
-    has_submission = submission is not None
-    if reviews_done is None:
-        reviews_done = (
-            completed_review_count(submission)
-            if submission is not None and not timeline.before_review
-            else 0
-        )
-    required = timeline.reviews_required
-    reviews_complete = has_submission and reviews_done >= required
-    reviewing = timeline.phase == ProjectPhase.REVIEWING
-    # Attention: reviews the learner still owes, or work they did not hand in.
-    attention = (reviewing and has_submission and not reviews_complete) or (
-        is_authenticated and not has_submission and not timeline.before_review
-    )
-    base_path = project_base_path(course, project)
-    return {
-        "project_timeline": timeline,
-        "project_phase": timeline.phase.value,
-        "project_notice_tone": "attention" if attention else "info",
-        "project_reviews_label": reviews_label(required),
-        "project_reviews_done": reviews_done,
-        "project_reviews_complete": reviews_complete,
-        "project_reviews_progress": f"{reviews_done} of {required} reviews done.",
-        # Assignment and results mail skip a learner who turned submission
-        # emails off, so only the others are told an email is coming.
-        "project_email_promised": bool(
-            is_authenticated and getattr(user, "email_submission_confirmations", None) is not False
-        ),
-        "project_eval_url": f"{base_path}/eval",
-        "project_results_url": f"{base_path}/results",
-    }
+    return timeline
 
 
 def _is_github_url(url: str) -> bool:

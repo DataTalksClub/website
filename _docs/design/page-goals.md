@@ -198,16 +198,14 @@ first-time visitors.
   project's timeline (`courses.services.project_timeline`).
 - **Primary CTA:** one per phase. While submissions are accepted: the form's
   `Submit` (a signed-out visitor: `Log in to submit`). In peer review, for a
-  submitter with reviews left: `Review your peers`. Once results are out, for a
-  submitter: `See your results`. In every other phase the page has no primary
-  action, only links.
+  submitter: the `Evaluate your peers here.` link. Once results are out, for a
+  submitter: `See your results`.
 - **What is secondary:** the brief, the evaluation criteria link, the module
   rail, project statistics, the link to the peer-reviews page outside peer
   review.
 - **Roles the page plays:**
-  1. **What comes next and when:** the one state notice names the current
-     phase, the next step and its date (submission deadline, start of peer
-     review, peer-review deadline, where results appear).
+  1. **Deadline and availability:** the hero shows the calendar date and
+     countdown. A state notice explains whether submissions are open or closed.
   2. **The brief:** what to build.
   3. **The submission:** the form while it saves, the saved submission after.
 
@@ -218,9 +216,8 @@ first-time visitors.
 - **Primary CTA:** none of its own: the list of assigned reviews is the
   action, each row a link into its review form.
 - **Roles the page plays:**
-  1. **Before reviews are assigned:** the same state notice as the project
-     page, so the learner reads when peer review starts and by when the reviews
-     are due instead of an undated "not open".
+  1. **Before reviews are assigned:** explain that peer review opens after
+     submissions close and reviewers are assigned.
   2. **During peer review:** progress (k of N), the deadline, the assigned
      and the volunteered reviews.
   3. **After:** that peer review is closed.

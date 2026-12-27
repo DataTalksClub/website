@@ -137,7 +137,7 @@ class LocalProjectReviewSeedTests(TestCase):
         self.assertEqual(project_response.status_code, 200)
         self.assertContains(project_response, 'data-project-form')
         self.assertContains(project_response, 'data-learning-in-public-links')
-        self.assertContains(project_response, "Peer review is open")
+        self.assertContains(project_response, "Evaluate your peers here.")
 
         list_response = self.client.get(
             reverse(
@@ -193,6 +193,8 @@ class LocalProjectReviewSeedTests(TestCase):
             )
         )
         self.assertEqual(review_response.status_code, 200)
+        self.assertContains(review_response, 'data-local-deadline="date"')
+        self.assertNotContains(review_response, 'title="GMT')
         self.assertContains(review_response, 'class="needs-validation cmp-form review-form ')
         self.assertContains(review_response, 'class="field learning-in-public-field"')
         self.assertContains(review_response, "Review criteria")

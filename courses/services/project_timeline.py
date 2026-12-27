@@ -1,10 +1,6 @@
-"""The learner-visible timeline of one project: where it is, and what comes next.
+"""The project's current phase and the instants that govern it.
 
-Every surface that tells a learner about a project's dates reads this one
-value (issue #794): the project page, the peer-reviews page, the cohort
-page's project rows and the submission confirmation email.  They used to work
-the phase out separately from ``project.state``, so the page said "submissions
-closed" and nothing about the reviews that came next, or when.
+The project page, peer-review list, and cohort project rows share this timeline.
 
 The four instants:
 

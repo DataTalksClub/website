@@ -71,14 +71,13 @@
       as the date the window closed, without a countdown.
     {% endcomment %}
     {% if project.state == "PR" %}
-      {% project_review_timing project as timing %}
       <p class="project-lede review-deadline" data-testid="review-deadline">
         {% if eval_closed %}
-          {% deadline timing.closed_at|default:project.peer_review_due_date "Peer review closed" note=True note_class="mono-note" %}
-        {% elif timing.late_until %}
-          {% deadline timing.late_until "Late reviews are accepted until" note=True note_class="mono-note" %}
+          {% deadline project_timeline.reviews_close|default:project_timeline.review_due "Peer review closed" date_only=True note=True note_class="mono-note" %}
+        {% elif project_timeline.late_reviews_until %}
+          {% deadline project_timeline.late_reviews_until "Late reviews are accepted until" date_only=True note=True note_class="mono-note" %}
         {% else %}
-          {% deadline project.peer_review_due_date "Peer review due" countdown=True inline=True note=True note_class="mono-note" %}
+          {% deadline project_timeline.review_due "Peer review due" date_only=True countdown=True inline=True note=True note_class="mono-note" %}
         {% endif %}
       </p>
     {% endif %}
@@ -102,12 +101,9 @@
     </div>
   {% endif %}
   {% if eval_not_open %}
-    {% comment %}
-      Before reviews are assigned: the project's own state notice, with the
-      dates, instead of an undated "this form will open" (issue #794).
-    {% endcomment %}
-    {% login_next_url as login_url %}
-    {% include "projects/_phase_notice.html" with on_reviews_page=True %}
+    <p class="notice info">
+      Peer review opens after submissions close and reviewers are assigned.
+    </p>
   {% elif not is_authenticated %}
     <p class="notice info">
       Please <a href="{% login_next_url %}">log in</a> to see the projects you need to evaluate.
@@ -119,8 +115,6 @@
   {% elif eval_closed %}
     <p class="notice warning">
       Peer review form is closed.
-      {% comment %}Reviews closed, not scored yet: where and when results appear (issue #794).{% endcomment %}
-      {% if project_phase == "awaiting_results" %}{% include "projects/_phase_results_step.html" %}{% endif %}
     </p>
   {% elif not has_submission %}
     <p class="notice info">

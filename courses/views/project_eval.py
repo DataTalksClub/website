@@ -8,11 +8,8 @@ from courses.models.project import (
     Project,
     ProjectSubmission,
 )
-from courses.services.project_timeline import ProjectPhase, project_timeline
-from courses.views.project_page_context import (
-    project_context_submission,
-    project_timeline_context,
-)
+from courses.services.project_timeline import ProjectPhase
+from courses.views.project_page_context import project_page_timeline
 from courses.views.url_utils import get_cohort_or_404
 
 
@@ -86,9 +83,9 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
 
     user = request.user
     is_authenticated = user.is_authenticated
-    # The page's three states are the timeline's phases (issue #794): before
+    # The page's three states are the timeline's phases: before
     # reviews are assigned, reviewing, and after reviews close.
-    timeline = project_timeline(project)
+    timeline = project_page_timeline(request, project)
     eval_not_open = timeline.before_review
     eval_closed = not eval_not_open and timeline.phase != ProjectPhase.REVIEWING
 
@@ -101,8 +98,6 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             "eval_closed": eval_closed,
             "eval_not_open": eval_not_open,
         }
-        submission = None
-        reviews_done = 0
     else:
         context = student_project_eval_context(
             course,
@@ -111,24 +106,7 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             eval_closed,
             eval_not_open,
         )
-        # The learner's own (non-volunteer) submission is needed only to word
-        # the timeline; the review counts above already cover the rest.
-        submission = (
-            project_context_submission(user, project) if context["has_submission"] else None
-        )
-        reviews_done = context["number_of_completed_evaluation"]
-    # The same timeline the project page draws (issue #794): before peer
-    # review opens this page says when it will, instead of an undated notice.
-    context.update(
-        project_timeline_context(
-            request,
-            course,
-            project,
-            submission=submission,
-            reviews_done=reviews_done,
-            timeline=timeline,
-        )
-    )
+    context["project_timeline"] = timeline
 
     response = render(request, "projects/eval.html", context)
     return response
