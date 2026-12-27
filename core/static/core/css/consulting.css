@@ -1,0 +1,30 @@
+.consulting-hero {
+  display: grid;
+  gap: var(--space-stack);
+}
+.consulting-hero p,
+.consulting-detail p {
+  margin: 0;
+}
+.consulting-hero .cta {
+  justify-self: start;
+}
+.consulting-problems {
+  display: grid;
+  gap: var(--space-tight);
+  list-style: disc;
+  margin-block: 0;
+  padding-inline-start: var(--space-5);
+}
+.consulting-detail {
+  display: grid;
+  gap: var(--space-stack);
+  align-content: start;
+}
+.consulting-detail h2 {
+  margin: 0;
+}
+.consulting-updated {
+  color: var(--muted);
+  margin-block-start: var(--space-stack);
+}

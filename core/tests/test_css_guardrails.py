@@ -133,6 +133,8 @@ DUPLICATE_BLOCKS: dict[str, int] = {
 #: sheet past its budget is a reviewable decision: raise the number here, in the same
 #: change, and say why.
 BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
+    # Consulting landing-page spacing and problem list.
+    "consulting.css": (480, 225),
     # The course landing page's and registration section's rules, moved out of
     # the page <style> (intake 1c968197).
     # The journey as stacked stage rows, the intro in two columns and space
