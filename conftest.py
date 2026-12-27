@@ -50,6 +50,9 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_homework_autosave_401_blocks_saving_and_restores_the_answer_after_login": (
         (re.compile(r"^/api/homework-drafts/\d+/questions/q-\d+$"), 401),
     ),
+    "test_stale_live_homework_shows_refusal_for_autosave_and_submit": (
+        (re.compile(r"^/api/homework-drafts/\d+/questions/q-\d+$"), 403),
+    ),
     # The course download's Weekly form answers a bad address with its retry page.
     "test_download_chapter_signup_and_states": (
         (re.compile(r"^/resources/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),

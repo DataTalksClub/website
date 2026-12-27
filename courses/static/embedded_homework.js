@@ -206,6 +206,32 @@
     var queue = Promise.resolve();
     var stopped = false;
     var acknowledged = new WeakMap();
+    var liveHomework = root.querySelector("input[name=live_homework_id]");
+    var unavailable = root.querySelector("[data-homework-unavailable]");
+
+    function stopLiveDraft() {
+      stopped = true;
+      root.querySelectorAll('button[type="submit"]').forEach(function (button) {
+        button.remove();
+      });
+      document.querySelectorAll(
+        '[data-live-homework-timing] [data-deadline], [data-testid="rail-homework"] [data-deadline]'
+      ).forEach(function (countdown) {
+        countdown.remove();
+      });
+      setStatus(root, "submissions are closed from this form");
+      unavailable.hidden = false;
+      unavailable.focus();
+    }
+
+    if (unavailable) {
+      root.addEventListener("submit", function (event) {
+        if (!unavailable.hidden) {
+          event.preventDefault();
+          unavailable.focus();
+        }
+      });
+    }
 
     function save(item) {
       var url = item.getAttribute("data-save-url");
@@ -230,6 +256,9 @@
         body.append("csrfmiddlewaretoken", csrf.value);
         body.append("draft_token", token);
         body.append("revision", String(revision));
+        if (liveHomework) {
+          body.append("live_homework_id", liveHomework.value);
+        }
         if (Array.isArray(answer)) {
           answer.forEach(function (value) {
             body.append("answer", value);
@@ -250,6 +279,9 @@
             });
           })
           .then(function (result) {
+            if (unavailable && !unavailable.hidden) {
+              return;
+            }
             if (result.status === 200 && result.data.saved) {
               revision = result.data.revision;
               if (typeof answer === "string") {
@@ -260,7 +292,10 @@
                 field.value = String(revision);
               }
               setItemStatus(item, "Saved");
-              setStatus(root, "all answers saved");
+              setStatus(root, liveHomework ? "draft saved" : "practice answers saved");
+            } else if (unavailable && result.data.code === "live_draft_unavailable") {
+              setItemStatus(item, "Not saved");
+              stopLiveDraft();
             } else if (result.status === 401) {
               stopped = true;
               setItemStatus(item, "Not saved");

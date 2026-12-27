@@ -111,7 +111,7 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
         "data-autosave-ready", "true"
     )
     page.get_by_label("Alpha").check()
-    expect(page.locator("[data-autosave-status]")).to_have_text("all answers saved")
+    expect(page.locator("[data-autosave-status]")).to_have_text("draft saved")
 
     page.get_by_role("button", name="Save & continue").click()
     expect(page.get_by_text("Explain your choice", exact=True)).to_be_visible()
@@ -153,6 +153,43 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     assert Submission.objects.filter(student=member, homework=homework).count() == 1
 
 
+def test_stale_live_homework_shows_refusal_for_autosave_and_submit(page: Page, live_server):
+    homework, member = _open_homework(page, live_server)
+    review = page.context.new_page()
+    review.goto(page.url)
+    review.locator('[data-testid="homework-rail-steps"]').get_by_role(
+        "link", name="Review & submit"
+    ).click()
+    review.get_by_role("checkbox", name="Submit with these questions unanswered").check()
+    draft_query = HomeworkDraft.objects.filter(user=member)
+    assert not draft_query.exists()
+
+    homework.state = HomeworkState.CLOSED.value
+    homework.save(update_fields=["state"])
+    page.get_by_label("Alpha").check()
+    expect(page.locator("[data-homework-unavailable]")).to_be_visible()
+    expect(page.get_by_role("button", name="Save & continue")).to_have_count(0)
+    expect(page.locator("[data-live-homework-timing] [data-deadline]")).to_be_hidden()
+    expect(page.locator("[data-autosave-status]")).to_have_text(
+        "submissions are closed from this form"
+    )
+    review.get_by_role("button", name="Submit homework").click()
+    expect(review.get_by_role("alert", name="")).to_contain_text(
+        "This homework is no longer open for submissions from this form."
+    )
+    expect(review.get_by_role("button", name="Submit homework")).to_have_count(0)
+    assert not draft_query.exists()
+    assert not Submission.objects.filter(student=member, homework=homework).exists()
+
+    screenshot_dir = Path(settings.BASE_DIR) / ".tmp" / "screenshots"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    for width in (390, 1440, 1920):
+        for label, browser_page in (("autosave", page), ("submit", review)):
+            browser_page.set_viewport_size({"width": width, "height": 900})
+            assert browser_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            browser_page.screenshot(path=screenshot_dir / f"homework-close-{label}-{width}.png")
+
+
 def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: Page, live_server):
     homework, member = _open_homework(page, live_server, require_url=True)
     page.locator('[data-testid="homework-rail-steps"]').get_by_role(
@@ -164,7 +201,7 @@ def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: P
     drafts = HomeworkDraft.objects.filter(user=member, assignment_key=assignment_key(homework))
     assert not drafts.exists()
     page.get_by_role("button", name="Save answers").click()
-    expect(page.get_by_text("Your answers are saved.", exact=True)).to_be_visible()
+    expect(page.get_by_text("Draft saved. Use Review to submit your homework.")).to_be_visible()
     draft = drafts.get()
     assert draft.revision > 0
     assert draft.final_fields.get("homework_url", "") == ""

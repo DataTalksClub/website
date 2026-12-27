@@ -33,7 +33,7 @@
               {% if show_homework_closed or embedded_mode != "practice" or timing.state == "upcoming" and timing.at or timing.state == "closed" and timing.at %}
                 <span>{{ embedded.cohort.identifier }} cohort</span>
                 {% if not show_homework_closed %}
-                  <span class="eh-meta-due">{% include "courses/_homework_deadline.html" with inline=True %}</span>
+                  <span class="eh-meta-due"{% if embedded_mode == "live" %} data-live-homework-timing{% endif %}>{% include "courses/_homework_deadline.html" with inline=True %}</span>
                   {% deadline part="note" %}
                 {% endif %}
               {% endif %}
@@ -70,7 +70,6 @@
                 {% if timing.state == "upcoming" and timing.at %}
                   <strong>This homework is not open yet.</strong>
                   <p>{% deadline timing.at "Opens" inline=True %}</p>
-                  <p>Practice answers are saved separately from graded submissions.</p>
                 {% else %}
                   <strong>This homework is closed.</strong>
                   {% if timing.state == "closed" and timing.at %}
@@ -81,6 +80,7 @@
                     <p>Graded submissions are currently unavailable.</p>
                   {% endif %}
                 {% endif %}
+                <p>Practice answers are saved separately from graded submissions.</p>
               </div>
             {% elif show_practice_banner %}
               <div class="callout callout-info" role="status" data-testid="practice-banner">
@@ -128,7 +128,12 @@
             <p class="eh-progress mono-note" aria-live="polite" data-testid="homework-step-progress">
               <span>Step {{ active_step_index }} of {{ homework_steps|length }}</span>
               {% if embedded_editable %}
-                · <span data-answered-count data-base-answered="{{ embedded_answered }}">{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered · <span data-autosave-status>answers save as you go</span>
+                · <span data-answered-count data-base-answered="{{ embedded_answered }}">{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered
+                · <span data-autosave-status>
+                  {% if embedded_mode == "practice" %}practice answers save as you go
+                  {% elif active_step.kind == "review" %}save a draft or submit your homework
+                  {% else %}draft answers save as you go{% endif %}
+                </span>
               {% endif %}
             </p>
 

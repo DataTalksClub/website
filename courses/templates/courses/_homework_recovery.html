@@ -1,5 +1,11 @@
 {% url 'login' as homework_login_url %}
 <input type="hidden" name="recovery_scope" value="{{ homework_recovery_scope }}">
+{% if embedded_mode == "live" %}
+  <input type="hidden" name="live_homework_id" value="{{ embedded.homework.pk }}">
+  <div data-homework-unavailable hidden tabindex="-1">
+    {% include "core/_callout.html" with tone="attention" role="alert" title="This homework is no longer open for submissions from this form." message="New changes cannot be saved from this page. Copy any unsaved answers before reloading." %}
+  </div>
+{% endif %}
 <div data-homework-signed-out hidden tabindex="-1">
   <div class="callout callout-attention" role="alert">
     <strong>You were signed out.</strong>

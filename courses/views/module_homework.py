@@ -175,6 +175,15 @@ from courses.views.homework_steps import (
 #: Modes in which the reader's inputs are live and autosave.
 EDITABLE_MODES = frozenset({LIVE, PRACTICE})
 
+LIVE_DRAFT_UNAVAILABLE = (
+    "This homework is no longer open for submissions from this form. "
+    "Your latest changes were not saved."
+)
+
+
+class LiveDraftUnavailable(Exception):
+    """A form opened for a graded submission can no longer save its live draft."""
+
 
 @dataclass(frozen=True)
 class PreparedQuestionMeta:
@@ -2031,6 +2040,7 @@ def _pg_upsert_module_draft(
     final_fields: dict[str, Any],
     saved_at: Any,
     had_existing_row: bool,
+    live_homework: Homework | None = None,
 ) -> int:
     """Persist a module homework draft in 1 primary query (INSERT ... ON CONFLICT / UPDATE)."""
 
@@ -2042,12 +2052,18 @@ def _pg_upsert_module_draft(
     answers_json = json.dumps(answers, ensure_ascii=False)
     fields_json = json.dumps(final_fields, ensure_ascii=False)
     prior_wrote = request_has_written()
+    guard, guard_params = (
+        _pg_live_homework_guard(conn.ops.quote_name, live_homework)
+        if live_homework is not None
+        else ("TRUE", [])
+    )
 
     if had_existing_row:
         sql = (
             f"UPDATE {table} "
             "SET answers = %s::jsonb, final_fields = %s::jsonb, revision = %s, saved_at = %s "
             "WHERE user_id = %s AND assignment_key = %s AND token = %s::uuid AND revision = %s "
+            f"AND {guard} "
             "RETURNING revision, pg_current_wal_insert_lsn()::text"
         )
         params: list[Any] = [
@@ -2059,13 +2075,15 @@ def _pg_upsert_module_draft(
             assignment_key_str,
             str(token),
             original_revision,
+            *guard_params,
         ]
     else:
         sql = (
             f"INSERT INTO {table} "
             '("user_id", "assignment_key", "answers", "final_fields", '
             '"token", "revision", "saved_at") '
-            "VALUES (%s, %s, %s::jsonb, %s::jsonb, %s::uuid, %s, %s) "
+            "SELECT %s, %s, %s::jsonb, %s::jsonb, %s::uuid, %s, %s "
+            f"WHERE {guard} "
             'ON CONFLICT ("user_id", "assignment_key") DO UPDATE SET '
             '"answers" = EXCLUDED."answers", '
             '"final_fields" = EXCLUDED."final_fields", '
@@ -2082,6 +2100,7 @@ def _pg_upsert_module_draft(
             str(token),
             new_revision,
             saved_at,
+            *guard_params,
             original_revision,
         ]
 
@@ -2091,6 +2110,8 @@ def _pg_upsert_module_draft(
     if row is None:
         if not prior_wrote:
             _wrote_in_request.set(False)
+        if live_homework is not None and not _live_homework_still_open(live_homework.pk):
+            raise LiveDraftUnavailable
         raise DraftConflict
     note_primary_autocommit_lsn(conn, row[1])
     return int(row[0])
@@ -2450,6 +2471,8 @@ def _handle_module_homework_post_postgresql(
         )
         homework = state.homework
         cohort = state.placement.cohort
+        if _live_form_unavailable(request, homework, state.mode, course):
+            return _refuse_live_form(request)
         if not embedded_homework_enabled(course) and state.mode in {LIVE, BLOCKED}:
             return redirect("cohort_homework", course.slug, cohort.identifier, homework.slug)
         if state.mode == BLOCKED:
@@ -2511,15 +2534,18 @@ def _handle_module_homework_post_postgresql(
                         final_fields=draft.final_fields,
                         saved_at=saved_at,
                         had_existing_row=had_existing_draft,
+                        live_homework=homework if state.mode == LIVE else None,
                     )
                     bump_user_stamp_fast(request.user.pk)
+            except LiveDraftUnavailable:
+                return _refuse_live_form(request)
             except DraftConflict:
                 if attempt == 0 and had_existing_draft:
                     continue
                 return _changed_elsewhere(request, failure_page)
             except ValidationError as error:
                 if draft.revision != original_revision:
-                    with contextlib.suppress(DraftConflict):
+                    try:
                         _pg_upsert_module_draft(
                             request.user.pk,
                             assignment.key,
@@ -2530,7 +2556,13 @@ def _handle_module_homework_post_postgresql(
                             final_fields=draft.final_fields,
                             saved_at=draft.saved_at or timezone.now(),
                             had_existing_row=had_existing_draft,
+                            live_homework=homework if state.mode == LIVE else None,
                         )
+                    except LiveDraftUnavailable:
+                        return _refuse_live_form(request)
+                    except DraftConflict:
+                        pass
+                    else:
                         bump_user_stamp_fast(request.user.pk)
                 for message in error.messages:
                     messages.error(request, message, extra_tags="homework")
@@ -2542,7 +2574,7 @@ def _handle_module_homework_post_postgresql(
             valid_keys = {"intro", "review"} | {item.key for item in step_qs}
             if next_step and next_step in valid_keys:
                 return redirect(module_homework_step_path(course, module, next_step))
-            messages.success(request, "Your answers are saved.", extra_tags="homework")
+            _draft_saved_message(request, state.mode)
             return redirect(_return_path(request, page))
 
         # intent == "submit" and state.mode == LIVE
@@ -2590,6 +2622,8 @@ def _handle_module_homework_post_postgresql(
             apply_module_submission_fields(
                 homework, submission, draft.final_fields, links, inputs.used_links
             )
+            if not homework_accepting_submissions(homework):
+                raise ValidationError("This homework is not open for submissions.")
             was_update = persist_module_submission(
                 inputs,
                 _module_submission_answers(submission, questions, draft),
@@ -2600,6 +2634,8 @@ def _handle_module_homework_post_postgresql(
                 unseeded_draft_key=assignment.key if draft_version is None else None,
             )
         except EnrollmentRace:
+            if not _live_homework_still_open(homework.pk):
+                return _refuse_live_form(request)
             include_used_links = include_used_links or has_any_lip_cap
             continue
         except DraftConflict:
@@ -2621,7 +2657,10 @@ def _handle_module_homework_post_postgresql(
                         final_fields=draft.final_fields,
                         saved_at=draft.saved_at or timezone.now(),
                         had_existing_row=had_existing_draft,
+                        live_homework=homework,
                     )
+                except LiveDraftUnavailable:
+                    return _refuse_live_form(request)
                 except (DraftConflict, IntegrityError):
                     bump_user_stamp_fast(request.user.pk)
                     return _changed_elsewhere(request, failure_page)
@@ -2671,6 +2710,8 @@ def _handle_module_homework_post(
         found = _module_homework_for_write(request, course, module, write_meta=write_meta)
         if found is None:
             raise Http404("This module sets no homework.")
+        if _live_form_unavailable(request, found.homework, found.mode, course):
+            return _refuse_live_form(request)
         if _answered_on_cohort_page(course, found):
             return redirect(
                 "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
@@ -2794,7 +2835,11 @@ def _module_homework_for_write(
         rows=[],
         enrollment=enrollment,
     )
-    if mode not in EDITABLE_MODES or _answered_on_cohort_page(course, found):
+    if (
+        mode not in EDITABLE_MODES
+        or _answered_on_cohort_page(course, found)
+        or _live_form_unavailable(request, homework, mode, course)
+    ):
         return found
     assert user.pk is not None
     if mode == PRACTICE:
@@ -2952,6 +2997,48 @@ def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
         extra_tags="homework",
     )
     return redirect(destination)
+
+
+def _draft_saved_message(request: HttpRequest, mode: str) -> None:
+    message = (
+        "Draft saved. Use Review to submit your homework."
+        if mode == LIVE
+        else "Practice answers saved."
+    )
+    messages.success(request, message, extra_tags="homework")
+
+
+def _live_form_unavailable(
+    request: HttpRequest, homework: Homework, mode: str, course: Course
+) -> bool:
+    original_homework = request.POST.get("live_homework_id")
+    return bool(
+        original_homework
+        and (
+            mode != LIVE
+            or original_homework != str(homework.pk)
+            or not embedded_homework_enabled(course)
+        )
+    )
+
+
+def _refuse_live_form(request: HttpRequest) -> HttpResponse:
+    messages.error(request, LIVE_DRAFT_UNAVAILABLE, extra_tags="homework")
+    return redirect(request.path)
+
+
+def _live_homework_still_open(homework_id: int) -> bool:
+    homework = (
+        Homework.objects.using(router.db_for_write(Homework))
+        .select_related("course")
+        .filter(pk=homework_id)
+        .first()
+    )
+    return bool(
+        homework
+        and homework.course.delivery_mode == DeliveryMode.LIVE
+        and homework_accepting_submissions(homework)
+    )
 
 
 def _validate_submission_draft(assignment: Assignment, draft: HomeworkDraft) -> None:
@@ -3224,7 +3311,7 @@ def _submit(
             valid_keys = {"intro", "review"} | {item.key for item in questions}
             if next_step and next_step in valid_keys:
                 return redirect(module_homework_step_path(found.course, found.module, next_step))
-            messages.success(request, "Your answers are saved.", extra_tags="homework")
+            _draft_saved_message(request, found.mode)
             return redirect(_return_path(request, page))
         adapter = DtcHomeworkStepsAdapter(
             found.cohort,
@@ -3883,6 +3970,27 @@ def _autosave_draft(
     return draft, False
 
 
+def _pg_live_homework_guard(
+    quote: Callable[[str], str], homework: Homework
+) -> tuple[str, list[Any]]:
+    """Check availability on the primary in the same statement as a draft write."""
+    from community_base.coursework.deadline_policy import DEADLINE_GRACE, get_deadline_start_at
+
+    start = get_deadline_start_at()
+    deadline_guard = ""
+    params: list[Any] = [homework.pk, HomeworkState.OPEN.value, DeliveryMode.LIVE]
+    if start is not None:
+        deadline_guard = ' AND NOT (hw."due_date" >= %s AND hw."due_date" <= %s)'
+        params.extend([start, timezone.now() - DEADLINE_GRACE])
+    return (
+        f"EXISTS (SELECT 1 FROM {quote(Homework._meta.db_table)} hw "
+        f'JOIN {quote(Cohort._meta.db_table)} co ON co."id" = hw."course_id" '
+        'WHERE hw."id" = %s AND hw."state" = %s AND co."delivery_mode" = %s'
+        f"{deadline_guard})",
+        params,
+    )
+
+
 def _pg_try_single_statement_autosave(
     request: HttpRequest,
     meta: _DraftHomeworkMeta,
@@ -4054,7 +4162,23 @@ def _pg_try_single_statement_autosave(
     # Resolve the assignment once for the write and (only on a miss) the
     # conflict check. Never classify an unauthorized assignment as stale.
     guard = " AND ".join(guard_clauses) or "TRUE"
-    target = f"WITH guarded AS (SELECT {key_sql}::text AS target_key, ({guard}) AS can_write), "
+    availability_sql = "TRUE"
+    availability_params: list[Any] = []
+    expects_live = bool(request.POST.get("live_homework_id"))
+    if may_target_live:
+        live_guard, live_params = _pg_live_homework_guard(quote, homework)
+        operator = "=" if expects_live else "!="
+        conjunction = "AND" if expects_live else "OR"
+        availability_sql = f"(target_key {operator} %s {conjunction} {live_guard})"
+        availability_params = [meta.live_key, *live_params]
+    elif expects_live:
+        raise LiveDraftUnavailable
+    target = (
+        f"WITH target AS (SELECT {key_sql}::text AS target_key, ({guard}) AS eligible), "
+        f"availability AS (SELECT *, {availability_sql} AS available FROM target), "
+        "guarded AS (SELECT target_key, available, eligible AND available AS can_write "
+        "FROM availability), "
+    )
     if revision == 0:
         initial_answers = {} if answer in ("", []) else {question_key_str: answer}
         initial_answers_json = json.dumps(initial_answers, ensure_ascii=False)
@@ -4130,19 +4254,30 @@ def _pg_try_single_statement_autosave(
 
     sql = (
         target + f"written AS ({sql}) "
-        "SELECT revision, lsn, FALSE FROM written UNION ALL "
-        "SELECT NULL, NULL, TRUE WHERE NOT EXISTS (SELECT 1 FROM written) "
+        "SELECT revision, lsn, FALSE, TRUE FROM written UNION ALL "
+        "SELECT NULL, NULL, FALSE, FALSE FROM guarded WHERE NOT available UNION ALL "
+        "SELECT NULL, NULL, TRUE, TRUE WHERE NOT EXISTS (SELECT 1 FROM written) "
         f"AND EXISTS (SELECT 1 FROM guarded g JOIN {table} d ON d.assignment_key = g.target_key "
         "WHERE g.can_write AND d.user_id = %s AND (d.token <> %s::uuid OR d.revision <> %s))"
     )
-    params = [*key_params, *guard_params, *params, user.pk, str(token), revision]
+    params = [
+        *key_params,
+        *guard_params,
+        *availability_params,
+        *params,
+        user.pk,
+        str(token),
+        revision,
+    ]
     with conn.cursor() as cursor:
         cursor.execute(sql, params)
         row = cursor.fetchone()
-    if row is None or row[2]:
+    if row is None or row[2] or not row[3]:
         if not prior_wrote:
             _wrote_in_request.set(False)
         if row is not None:
+            if not row[3]:
+                raise LiveDraftUnavailable
             raise DraftConflict
         return None
     note_primary_autocommit_lsn(conn, row[1])
@@ -4417,6 +4552,7 @@ def _pg_try_cold_single_statement_autosave(
         "SELECT "
         "CASE WHEN m.is_live_embedded THEN m.live_key ELSE m.practice_key END AS target_key, "
         "((m.is_live_embedded OR m.mode = 'practice') "
+        "AND (NOT %(expects_live)s OR m.is_live_embedded) "
         f"AND {answer_valid_sql} AND {rev0_live_sub_guard}) AS can_write, "
         f"{is_empty_sql} AS is_empty_answer, "
         f"{patch_json_sql} AS patch_json "
@@ -4430,7 +4566,8 @@ def _pg_try_cold_single_statement_autosave(
         "CASE WHEN NOT EXISTS (SELECT 1 FROM written) THEN EXISTS ("
         f"SELECT 1 FROM guarded g JOIN {draft_table} d ON d.assignment_key = g.target_key "
         "WHERE g.can_write AND d.user_id = %(user_id)s AND "
-        "(d.token <> %(token)s::uuid OR d.revision <> %(revision)s)) ELSE FALSE END"
+        "(d.token <> %(token)s::uuid OR d.revision <> %(revision)s)) ELSE FALSE END, "
+        "(SELECT is_live_embedded FROM mode_flags)"
     )
 
     params: dict[str, Any] = {
@@ -4443,6 +4580,7 @@ def _pg_try_cold_single_statement_autosave(
         "approved_status": CourseRegistration.Status.APPROVED,
         "deadline_start": deadline_start,
         "due_cutoff": due_cutoff,
+        "expects_live": bool(request.POST.get("live_homework_id")),
         "q_key": question_key_str,
         "raw_scalar": raw_scalar,
         "raw_list": raw_list,
@@ -4465,7 +4603,11 @@ def _pg_try_cold_single_statement_autosave(
         if not prior_wrote:
             _wrote_in_request.set(False)
         return None, None, False
-    saved_rev, insert_lsn, raw_meta, stale = row
+    saved_rev, insert_lsn, raw_meta, stale, is_live_embedded = row
+    if params["expects_live"] and not is_live_embedded:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        raise LiveDraftUnavailable
     if stale:
         if not prior_wrote:
             _wrote_in_request.set(False)
@@ -4488,7 +4630,13 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
 
     with coalesce_post_shared_cache_writes():
         try:
+            if request.POST.get("live_homework_id") not in (None, "", str(homework_id)):
+                raise LiveDraftUnavailable
             return _save_embedded_answer_impl(request, homework_id, question_key)
+        except LiveDraftUnavailable:
+            return JsonResponse(
+                {"error": LIVE_DRAFT_UNAVAILABLE, "code": "live_draft_unavailable"}, status=403
+            )
         except DraftConflict:
             return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
 
@@ -4583,7 +4731,13 @@ def _save_embedded_answer_impl(
     )
     mode = user_state.mode
     enrollment = user_state.enrollment
+    if request.POST.get("live_homework_id") and (
+        mode != LIVE or not embedded_homework_enabled(course)
+    ):
+        raise LiveDraftUnavailable
     if mode == LIVE and embedded_homework_enabled(course):
+        if _is_postgresql() and not tried_fast_pg and not _live_homework_still_open(homework.pk):
+            raise LiveDraftUnavailable
         full = meta.full_questions
         assignment = _live_assignment(placement, homework, full, None, enrollment)
     elif mode == PRACTICE:

@@ -17,12 +17,13 @@ from typing import Any
 from unittest import mock
 
 from community_base.homework_steps.models import HomeworkDraft
-from django.db import connection
+from django.conf import settings
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from courses.models import Enrollment, Submission
-from courses.models.homework import Answer
+from courses.models.homework import Answer, Homework, HomeworkState
 from courses.tests.test_homework_project_page_reads import _app_queries, primary_routing
 from courses.tests.test_module_homework import EmbeddedHomeworkTestCase
 from courses.views import module_homework
@@ -112,10 +113,76 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             self.save_url(self.key(self.free_form)),
             {
                 "draft_token": str(draft.token),
+                "live_homework_id": self.homework.pk
+                if draft.assignment_key.startswith("dtc:cohort:")
+                else "",
                 "revision": draft.revision if revision is None else revision,
                 "answer": answer,
             },
         )
+
+    def test_live_form_keeps_accepting_through_grace_then_refuses_saves_and_submit(self) -> None:
+        now = timezone.now()
+        self.homework.due_date = now - timedelta(hours=4)
+        self.homework.save(update_fields=["due_date"])
+        config = {
+            **settings.COMMUNITY_BASE,
+            "COURSEWORK_DEADLINE_START_AT": now - timedelta(days=1),
+        }
+        with self.settings(COMMUNITY_BASE=config):
+            draft = self._page_draft()
+            late_save = self._autosave(draft, "before hard close")
+            self.assertEqual(late_save.status_code, 200)
+            review = self.homework_step_page("review")
+            post = {
+                "draft_token": str(draft.token),
+                "live_homework_id": self.homework.pk,
+                "revision": late_save.json()["revision"],
+            }
+            deadline = self.homework.due_date + timedelta(hours=12)
+            with mock.patch("django.utils.timezone.now", return_value=deadline):
+                refused = self._autosave(draft, "after hard close", revision=post["revision"])
+                self.assertEqual(refused.status_code, 403)
+                self.assertEqual(refused.json()["code"], "live_draft_unavailable")
+                for intent in ("save", "submit"):
+                    response = self.client.post(review, {**post, "intent": intent}, follow=True)
+                    self.assertContains(response, module_homework.LIVE_DRAFT_UNAVAILABLE)
+                    self.assertNotContains(response, "Submit homework")
+
+        row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(row.answers[self.key(self.free_form)], "before hard close")
+        self.assertEqual(row.revision, post["revision"])
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+    def test_stale_first_save_cannot_become_a_practice_draft(self) -> None:
+        draft = self._page_draft()
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save(update_fields=["state"])
+        refused = self._autosave(draft, "from a stale tab")
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(refused.json()["code"], "live_draft_unavailable")
+        response = self.client.post(
+            self.homework_step_page("review"),
+            {
+                "intent": "save",
+                "draft_token": str(draft.token),
+                "live_homework_id": self.homework.pk,
+            },
+            follow=True,
+        )
+        self.assertContains(response, module_homework.LIVE_DRAFT_UNAVAILABLE)
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+
+    def test_primary_close_blocks_autosave_even_with_warm_postgresql_metadata(self) -> None:
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL warm-write check")
+        draft = self._page_draft()
+        self.assertEqual(self._autosave(draft, "saved while open").status_code, 200)
+        Homework.objects.filter(pk=self.homework.pk).update(state=HomeworkState.CLOSED.value)
+        response = self._autosave(draft, "refused", revision=1)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "live_draft_unavailable")
+        self.assertEqual(HomeworkDraft.objects.get(user=self.learner).revision, 1)
 
     def test_first_autosave_creates_the_draft_and_a_reload_resumes_it(self) -> None:
         unsaved = self._page_draft()
