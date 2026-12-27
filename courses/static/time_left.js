@@ -196,13 +196,17 @@
     var parts = zonedParts(date, timezoneName);
     var monthShort = MONTHS_SHORT[parts.month - 1] || '';
     var monthLong = MONTHS_LONG[parts.month - 1] || '';
+    var calendarDate = parts.weekday + ' ' + parts.day + ' ' + monthShort + ' ' + parts.year;
+    if (mode === 'date') {
+      return {text: calendarDate, timezoneLabel: ''};
+    }
     var text;
     if (mode === 'datetime') {
       text = parts.day + ' ' + monthLong + ' ' + parts.year + ' (' + parts.weekday + '), ' + parts.hour + ':' + parts.minute;
     } else if (mode === 'short') {
       text = monthShort + ' ' + parts.day;
     } else {
-      text = parts.weekday + ' ' + parts.day + ' ' + monthShort + ' ' + parts.year + ', ' + parts.hour + ':' + parts.minute;
+      text = calendarDate + ', ' + parts.hour + ':' + parts.minute;
     }
     var offset = formatOffsetLabel(date, parts);
     return {
@@ -218,20 +222,7 @@
     var isPast = deadline.getTime() <= Date.now();
     var stepsWhen = el.closest('.steps-when');
     if (stepsWhen) {
-      // A project row holds two dates: each is muted on its own, and the whole
-      // block only once both have passed.
-      var stamps = stepsWhen.querySelectorAll('[data-local-deadline]');
-      var allPast = isPast;
-      if (stamps.length > 1) {
-        var ownDate = el.closest('.steps-when-date');
-        if (ownDate) {
-          ownDate.classList.toggle('is-past', isPast);
-        }
-        allPast = Array.prototype.every.call(stamps, function(stamp) {
-          return new Date(stamp.getAttribute('datetime')).getTime() <= Date.now();
-        });
-      }
-      stepsWhen.classList.toggle('is-past', allPast);
+      stepsWhen.classList.toggle('is-past', isPast);
     }
     var stepsItem = el.closest('.steps-item');
     if (stepsItem && isPast && !stepsItem.classList.contains('steps-project')) {
@@ -304,7 +295,9 @@
     var mode = el.getAttribute('data-local-deadline') || 'schedule';
     var formatted = formatDeadlineInZone(deadline, timezoneName, mode);
     el.textContent = formatted.text;
-    el.setAttribute('title', formatted.timezoneLabel);
+    if (formatted.timezoneLabel) {
+      el.setAttribute('title', formatted.timezoneLabel);
+    }
     el.setAttribute('data-resolved-timezone', timezoneName);
     syncStepPastState(el, deadline);
   }

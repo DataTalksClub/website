@@ -860,37 +860,31 @@ class CohortProjectRowTests(TimelineTestBase):
             self.cohort,
             [self.project],
             is_authenticated=is_authenticated,
-            viewer=None,
         )[0]
 
-    def test_open_row_carries_both_labelled_dates_and_counts_down_to_the_submission(
-        self,
-    ) -> None:
+    def test_open_row_shows_only_the_submission_date(self) -> None:
         row = self.row()
 
-        self.assertEqual(row.when_caption, "Submit by")
-        self.assertEqual(row.when.text, X_TEXT)
-        self.assertEqual(row.when.deadline_iso, X.isoformat())
-        self.assertEqual(row.when_also.label, "Peer review by")
-        self.assertEqual(row.when_also.text, Y_TEXT)
-        self.assertEqual(row.when_also.deadline_iso, "")
+        self.assertEqual(row.when.text, "Mon 21 Dec 2026")
+        self.assertEqual(row.when.deadline_iso, "")
+        self.assertTrue(row.when.date_only)
+        self.assertEqual(row.url, self.base_path)
         self.assertFalse(row.done)
         self.assertEqual(row.status_label, "")
 
-    def test_reviewing_row_counts_down_to_the_review_date_only_for_a_submitter(self) -> None:
+    def test_reviewing_row_shows_the_review_date_only_for_a_submitter(self) -> None:
         self.set_state(ProjectState.PEER_REVIEWING)
         self.at(C + timedelta(hours=1))
 
         submitter = self.row(submitted=True, is_authenticated=True)
         visitor = self.row()
 
-        self.assertEqual(submitter.when.deadline_iso, "")
-        self.assertTrue(submitter.when.past)
-        self.assertEqual(submitter.when_also.deadline_iso, Y.isoformat())
+        self.assertEqual(submitter.when.text, "Mon 28 Dec 2026")
+        self.assertFalse(submitter.when.past)
         self.assertEqual(submitter.url, f"{self.base_path}/eval")
-        self.assertEqual(visitor.when.deadline_iso, "")
-        self.assertEqual(visitor.when_also.deadline_iso, "")
-        self.assertEqual(visitor.when_also.text, Y_TEXT)
+        self.assertEqual(visitor.when.text, "Mon 21 Dec 2026")
+        self.assertTrue(visitor.when.past)
+        self.assertFalse(visitor.done)
 
     def test_completed_row_keeps_the_completed_note_and_reads_past(self) -> None:
         self.set_state(ProjectState.COMPLETED)
@@ -898,10 +892,10 @@ class CohortProjectRowTests(TimelineTestBase):
 
         row = self.row(is_authenticated=True)
 
-        self.assertEqual(row.when_also.note, "Completed")
-        self.assertEqual(row.when.note, "")
+        self.assertEqual(row.when.note, "Completed")
+        self.assertEqual(row.when.text, "Mon 28 Dec 2026")
+        self.assertEqual(row.url, f"{self.base_path}/results")
         self.assertTrue(row.done)
-        self.assertEqual(row.when.deadline_iso + row.when_also.deadline_iso, "")
 
     def test_unpublished_review_date_leaves_the_named_submission_date(self) -> None:
         self.enterContext(
@@ -912,23 +906,27 @@ class CohortProjectRowTests(TimelineTestBase):
 
         row = self.row()
 
-        self.assertIsNone(row.when_also)
-        self.assertEqual(row.when_caption, "Submit by")
-        self.assertEqual(row.when.text, X_TEXT)
+        self.assertEqual(row.when.text, "Mon 21 Dec 2026")
 
-    def test_cohort_page_draws_both_dates_for_a_signed_out_visitor(self) -> None:
+    def test_cohort_page_draws_only_the_calendar_date_for_a_signed_out_visitor(self) -> None:
         response = self.client.get("/courses/timeline-course/2026")
 
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
-        self.assertIn('<span class="steps-when-caption">Submit by</span>', html)
-        self.assertIn('<span class="steps-when-caption">Peer review by</span>', html)
-        self.assertIn(X_TEXT, html)
-        self.assertIn(Y_TEXT, html)
         start = html.index("steps-project")
         row = html[start : html.index("</li>", start)]
-        self.assertEqual(row.count("data-deadline="), 1)
-        self.assertNotIn("status-pill", row)
+        self.assertIn("Mon 21 Dec 2026", row)
+        self.assertIn(f'href="{self.base_path}"', row)
+        for text in (
+            "Submit by",
+            "Peer review by",
+            "28 Dec",
+            ", 23:00",
+            "GMT",
+            "time-left",
+            "status-pill",
+        ):
+            self.assertNotIn(text, row)
 
 
 class ConfirmationEmailTimelineTests(TimelineTestBase):

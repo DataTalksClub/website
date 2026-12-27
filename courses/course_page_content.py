@@ -19,7 +19,11 @@ from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_deadline, format_user_timezone
+from accounts.services.timezones import (
+    format_user_datetime,
+    format_user_deadline,
+    format_user_timezone,
+)
 from courses.models import SharedModule
 from courses.registration_questions import campaign_asks_application
 from courses.services.module_numbering import module_display_title, module_number
@@ -822,6 +826,7 @@ class ScheduleDate:
     # Actual timestamp instant + viewer timezone label when backed by a datetime.
     timestamp_iso: str = ""
     timezone_label: str = ""
+    date_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -852,11 +857,6 @@ class ProgramScheduleRow:
     secondary_url: str = ""
     when_label: str = ""
     when: ScheduleDate | None = None
-    # A project row names its dates, submission then peer review (once that
-    # is published): ``when_caption`` is the visible word before ``when``, and
-    # ``when_also`` is the second date, captioned by its own ``label``.
-    when_caption: str = ""
-    when_also: ScheduleDate | None = None
     attempts: tuple[ScheduleAttempt, ...] = ()
     brief_url: str = ""
     is_next: bool = False
@@ -1343,29 +1343,6 @@ def _is_past_moment(value: Any, now: datetime) -> bool:
     return moment is not None and now_moment is not None and moment < now_moment
 
 
-def schedule_deadline(
-    value: datetime,
-    viewer: Any,
-    now: datetime,
-    *,
-    countdown: bool,
-    label: str = "",
-    note: str = "",
-) -> ScheduleDate:
-    """One deadline of a schedule row, in the viewer's timezone."""
-
-    ts_iso, tz_label = _timestamp_fields(value, viewer)
-    return ScheduleDate(
-        label=label,
-        text=_cohort_deadline_text(value, viewer),
-        past=_is_past_moment(value, now),
-        deadline_iso=value.isoformat() if countdown else "",
-        note=note,
-        timestamp_iso=ts_iso,
-        timezone_label=tz_label,
-    )
-
-
 def _cohort_project_row(
     course,
     project,
@@ -1375,15 +1352,7 @@ def _cohort_project_row(
     now: datetime,
     automation: bool,
 ) -> ProgramScheduleRow:
-    """One project of the cohort page, with its submission and peer-review dates.
-
-    Both dates come from the project's timeline (issue #794); the peer-review
-    date only when the site can stand behind it (``review_due_published``).
-    The one countdown sits on the date the learner can still act on: the
-    submission deadline while the form is open, the peer-review deadline for
-    a submitter while peer review is open.  Before, the row said one date at
-    a time, so nobody saw the review deadline until reviews were assigned.
-    """
+    """One project of the cohort page, with a single calendar date."""
 
     base_project_path = f"/courses/{course.course.slug}/{course.identifier}/project/{project.slug}"
     if project.state == "CS":
@@ -1404,35 +1373,28 @@ def _cohort_project_row(
     timeline = project_timeline(project, now=now, automation=automation)
     completed = timeline.phase == ProjectPhase.COMPLETED
     review_due = timeline.published_review_due
-    completed_note = "Completed" if completed and is_authenticated else ""
-    when = None
-    when_also = None
-    if timeline.submission_due is not None:
-        when = schedule_deadline(
-            timeline.submission_due,
-            viewer,
-            now,
-            countdown=timeline.submitting or timeline.phase == ProjectPhase.NOT_OPEN,
-            note="" if review_due is not None else completed_note,
+    due = timeline.submission_due
+    if review_due is not None and (completed or (project.state == "PR" and submitted)):
+        due = review_due
+    when = (
+        ScheduleDate(
+            label="",
+            text=format_user_datetime(due, viewer, fmt="%a %-d %b %Y"),
+            past=_is_past_moment(due, now),
+            note="Completed" if completed and is_authenticated else "",
+            timestamp_iso=due.isoformat(),
+            date_only=True,
         )
-    if when is not None and review_due is not None:
-        when_also = schedule_deadline(
-            review_due,
-            viewer,
-            now,
-            countdown=timeline.phase == ProjectPhase.REVIEWING and submitted,
-            label="Peer review by",
-            note=completed_note,
-        )
-    last_date = when_also or when
+        if due is not None
+        else None
+    )
+    last_due = review_due or timeline.submission_due
     return ProgramScheduleRow(
         kind="project",
         title=project.title,
         url=url,
         when=when,
-        when_caption="Submit by" if when is not None else "",
-        when_also=when_also,
-        done=bool(last_date and last_date.past),
+        done=_is_past_moment(last_due, now),
         status_pill=getattr(project, "badge_pill", "") if is_authenticated else "",
         status_label=getattr(project, "badge_state_name", "") if is_authenticated else "",
     )

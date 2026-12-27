@@ -226,44 +226,56 @@ def _seed_mediagen_course() -> dict[str, object]:
     }
 
 
-def test_late_project_row_mutes_only_the_passed_date(
+def test_cohort_project_attempts_show_only_calendar_dates(
     browser: Browser, live_server, settings
 ) -> None:
     settings.COMMUNITY_BASE = {
         **settings.COMMUNITY_BASE,
         "COURSEWORK_DEADLINE_START_AT": "2020-01-01T00:00:00Z",
     }
-    now = timezone.now().replace(microsecond=0)
-    course = Course.objects.create(slug="late-row-course", title="Late row course")
+    now = timezone.now().astimezone(UTC).replace(microsecond=0)
+    course = Course.objects.create(slug="project-attempts", title="Project attempts")
     cohort = Cohort.objects.create(
-        course=course, slug="late-row-course-2026", title="2026", year=2026, identifier="2026"
+        course=course, slug="project-attempts-2026", title="2026", year=2026, identifier="2026"
     )
-    Project.objects.create(
-        course=cohort,
-        slug="late",
-        title="Late project",
-        state="CS",
-        submission_due_date=now - timedelta(hours=1),
-        peer_review_due_date=now + timedelta(days=7),
-    )
+    expected_dates = {}
+    for attempt in range(3):
+        due = now.replace(hour=23, minute=59) + timedelta(days=7 * attempt - 1)
+        for project_type in ("Capstone", "Research"):
+            slug = f"{project_type.lower()}-{attempt}"
+            Project.objects.create(
+                course=cohort,
+                slug=slug,
+                title=f"{project_type} Project: Attempt {attempt}",
+                state="CS",
+                submission_due_date=due,
+                peer_review_due_date=due + timedelta(days=5),
+            )
+            expected_dates[slug] = due.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%a %-d %b %Y")
 
-    # A context of its own: the shared page fixture freezes the browser clock.
-    with browser.new_context(timezone_id="Europe/Berlin", reduced_motion="reduce") as context:
+    with browser.new_context(timezone_id="Asia/Kolkata", reduced_motion="reduce") as context:
         page = context.new_page()
-        page.goto(f"{live_server.url}/courses/late-row-course/2026", wait_until="networkidle")
+        base_path = "/courses/project-attempts/2026"
+        page.goto(f"{live_server.url}{base_path}", wait_until="networkidle")
+        _dismiss_analytics(page)
 
-        row = page.locator(".steps-project")
-        dates = row.locator(".steps-when-date")
-        expect(dates).to_have_count(2)
-        expect(dates.first).to_contain_text("Submit by")
-        expect(dates.last).to_contain_text("Peer review by")
-        expect(dates.last.locator("time")).to_have_attribute(
-            "data-resolved-timezone", re.compile(".")
+        section = page.get_by_role("region", name="Projects", exact=True)
+        expect(section.locator(".steps-project")).to_have_count(6)
+        for slug, expected_date in expected_dates.items():
+            path = f"{base_path}/project/{slug}"
+            row = section.locator(".steps-project").filter(has=page.locator(f'a[href="{path}"]'))
+            expect(row.locator(".steps-when-date time")).to_have_text(expected_date)
+            expect(row.locator(".steps-title a")).to_have_attribute("href", path)
+        expect(section.locator(".time-left, time[title]")).to_have_count(0)
+        expect(section).not_to_contain_text(
+            re.compile(r"\d{1,2}:\d{2}|GMT[+-]|\b(?:days?|hours?|min) left\b|Peer review by")
         )
-        muted = re.compile(r"\bis-past\b")
-        expect(dates.first).to_have_class(muted)
-        expect(dates.last).not_to_have_class(muted)
-        expect(row.locator(".steps-when")).not_to_have_class(muted)
+
+        screenshots = Path(".tmp/screenshots/project-attempt-dates")
+        for width, height in ((390, 844), (1440, 900), (1920, 1080)):
+            page.set_viewport_size({"width": width, "height": height})
+            assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+            page.screenshot(path=screenshots / f"cohort-{width}.png", full_page=True)
 
 
 def test_course_deadlines_localize_across_timezones_and_states(

@@ -1957,12 +1957,10 @@ the project by hand, the copy says the sequence and the place and no date.
   reviews are assigned) draw the same notice. It carries the page's one primary
   action when that action is not the form: `Log in to submit`, `Review your
   peers`.
-- **A cohort project row shows both dates, each named** ("Submit by", "Peer
-  review by"): `ProgramScheduleRow.when_caption` and `when_also` in the schedule
-  variant of `core/_steps.html`. The peer-review date appears only when it is
-  published; one of the two carries the countdown; a passed date is muted on its
-  own. A project row with only a submission date still
-  says "Submit by"; homework and module rows stay unlabelled.
+- **A cohort project row shows one calendar date in the viewer's timezone.** It shows the
+  submission date until peer review. During review, submitters see the published
+  review date. Completed projects show the published review date when available.
+  Learners can open the project or peer-reviews page for the exact deadlines.
 
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
