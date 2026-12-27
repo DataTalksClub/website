@@ -226,7 +226,7 @@ def _seed_mediagen_course() -> dict[str, object]:
     }
 
 
-def test_cohort_project_attempts_show_only_calendar_dates(
+def test_cohort_project_attempts_show_calendar_dates_and_original_countdown(
     browser: Browser, live_server, settings
 ) -> None:
     settings.COMMUNITY_BASE = {
@@ -238,9 +238,14 @@ def test_cohort_project_attempts_show_only_calendar_dates(
     cohort = Cohort.objects.create(
         course=course, slug="project-attempts-2026", title="2026", year=2026, identifier="2026"
     )
-    expected_dates = {}
-    for attempt in range(3):
-        due = now.replace(hour=23, minute=59) + timedelta(days=7 * attempt - 1)
+    expected_rows = {}
+    attempts = (
+        (timedelta(hours=-1), "Deadline passed"),
+        (timedelta(hours=5, minutes=25), "5 hours 25 min left"),
+        (timedelta(days=7, hours=4), "7 days 4 hours left"),
+    )
+    for attempt, (until_due, countdown) in enumerate(attempts):
+        due = now + until_due
         for project_type in ("Capstone", "Research"):
             slug = f"{project_type.lower()}-{attempt}"
             Project.objects.create(
@@ -251,27 +256,31 @@ def test_cohort_project_attempts_show_only_calendar_dates(
                 submission_due_date=due,
                 peer_review_due_date=due + timedelta(days=5),
             )
-            expected_dates[slug] = due.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%a %-d %b %Y")
+            date = due.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%a %-d %b %Y")
+            expected_rows[slug] = (date, countdown)
 
     with browser.new_context(timezone_id="Asia/Kolkata", reduced_motion="reduce") as context:
         page = context.new_page()
+        page.clock.set_fixed_time(now)
         base_path = "/courses/project-attempts/2026"
         page.goto(f"{live_server.url}{base_path}", wait_until="networkidle")
         _dismiss_analytics(page)
 
         section = page.get_by_role("region", name="Projects", exact=True)
         expect(section.locator(".steps-project")).to_have_count(6)
-        for slug, expected_date in expected_dates.items():
+        for slug, (expected_date, countdown) in expected_rows.items():
             path = f"{base_path}/project/{slug}"
             row = section.locator(".steps-project").filter(has=page.locator(f'a[href="{path}"]'))
             expect(row.locator(".steps-when-date time")).to_have_text(expected_date)
+            expect(row.locator(".time-left")).to_have_text(countdown)
+            expect(row.locator(".time-left")).to_have_attribute("data-past-tone", "muted")
             expect(row.locator(".steps-title a")).to_have_attribute("href", path)
-        expect(section.locator(".time-left, time[title]")).to_have_count(0)
+        expect(section.locator("time[title]")).to_have_count(0)
         expect(section).not_to_contain_text(
-            re.compile(r"\d{1,2}:\d{2}|GMT[+-]|\b(?:days?|hours?|min) left\b|Peer review by")
+            re.compile(r"\d{1,2}:\d{2}|GMT[+-]|Submit by|Peer review by")
         )
 
-        screenshots = Path(".tmp/screenshots/project-attempt-dates")
+        screenshots = Path(".tmp/screenshots/project-attempt-original-countdown")
         for width, height in ((390, 844), (1440, 900), (1920, 1080)):
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")

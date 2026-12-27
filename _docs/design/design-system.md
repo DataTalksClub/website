@@ -1960,6 +1960,7 @@ the project by hand, the copy says the sequence and the place and no date.
 - **A cohort project row shows one calendar date in the viewer's timezone.** It shows the
   submission date until peer review. During review, submitters see the published
   review date. Completed projects show the published review date when available.
+  An unfinished attempt shows the schedule countdown beneath its date.
   Learners can open the project or peer-reviews page for the exact deadlines.
 
 The landing shares its hero and sections with the registration page (design review

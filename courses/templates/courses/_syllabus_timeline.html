@@ -4,6 +4,7 @@
 
   Delegates to the design system's numbered-steps schedule component
   (core/_steps.html, variant="schedule") so both pages render one consistent
-  timeline component and stylesheet.
+  timeline component and stylesheet. Cohort project attempts use the calendar
+  date format and the same countdown slot as the other schedule rows.
 {% endcomment %}
 {% include "core/_steps.html" with steps=steps variant="schedule" heading_level=heading_level|default:3 %}

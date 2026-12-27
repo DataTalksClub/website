@@ -1372,15 +1372,18 @@ def _cohort_project_row(
     project.course = course
     timeline = project_timeline(project, now=now, automation=automation)
     completed = timeline.phase == ProjectPhase.COMPLETED
-    review_due = timeline.published_review_due
-    due = timeline.submission_due
-    if review_due is not None and (completed or (project.state == "PR" and submitted)):
-        due = review_due
+    due = (
+        timeline.review_due
+        if completed or (project.state == "PR" and submitted)
+        else timeline.submission_due
+    )
+    past = _is_past_moment(due, now)
     when = (
         ScheduleDate(
             label="",
             text=format_user_datetime(due, viewer, fmt="%a %-d %b %Y"),
-            past=_is_past_moment(due, now),
+            past=past,
+            deadline_iso=due.isoformat() if not completed else "",
             note="Completed" if completed and is_authenticated else "",
             timestamp_iso=due.isoformat(),
             date_only=True,
@@ -1388,13 +1391,12 @@ def _cohort_project_row(
         if due is not None
         else None
     )
-    last_due = review_due or timeline.submission_due
     return ProgramScheduleRow(
         kind="project",
         title=project.title,
         url=url,
         when=when,
-        done=_is_past_moment(last_due, now),
+        done=past,
         status_pill=getattr(project, "badge_pill", "") if is_authenticated else "",
         status_label=getattr(project, "badge_state_name", "") if is_authenticated else "",
     )
