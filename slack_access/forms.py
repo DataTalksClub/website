@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from . import linkedin_short_links, services
+from .models import Application
 
 VOUCH_WARNING = (
     "If you know this person, vouch only if you trust them to join. "
@@ -197,6 +198,11 @@ VOUCH_PROFILE_CONSENT_ERROR = (
 )
 
 
+class AttributionRadioSelect(forms.RadioSelect):
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, index if index is not None else "0")
+
+
 class JoinRulesForm(forms.Form):
     """The method pages' one form: the community rules, and (for a vouch link) the sharing consent.
 
@@ -207,16 +213,41 @@ class JoinRulesForm(forms.Form):
     where every member edits it.
     """
 
-    def __init__(self, *args, ask_rules: bool = True, ask_consent: bool = False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        ask_rules: bool = True,
+        ask_consent: bool = False,
+        ask_attribution: bool = False,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         if ask_rules:
             self.fields.update(rules_acknowledgement_fields())
+        if ask_attribution:
+            self.fields["heard_from"] = forms.ChoiceField(
+                label="How did you hear about DataTalks.Club?",
+                required=False,
+                choices=Application.HeardFrom.choices,
+                widget=AttributionRadioSelect(attrs={"class": "form-check-input"}),
+            )
+            self.fields["heard_from_other"] = forms.CharField(
+                label="Other (please specify)",
+                max_length=255,
+                required=False,
+                widget=forms.TextInput(attrs={"class": "field-input"}),
+            )
         if ask_consent:
             self.fields["public_profile_consent"] = forms.BooleanField(
                 label=VOUCH_PROFILE_CONSENT_LABEL,
                 error_messages={"required": VOUCH_PROFILE_CONSENT_ERROR},
                 widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
             )
+
+    def clean_heard_from_other(self):
+        if self.cleaned_data.get("heard_from") == Application.HeardFrom.OTHER:
+            return self.cleaned_data["heard_from_other"]
+        return ""
 
 
 #: The existing community docs the join form's three rules boxes link to (the

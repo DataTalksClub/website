@@ -38,6 +38,15 @@
     {% endif %}
     {# The profile step (intake 2955fb98): the bio and the profile's name, company and links. #}
     <dl class="admin-facts"><div><dt>Short bio</dt><dd>{{ application.bio }}</dd></div><div><dt>Name</dt><dd>{{ application.name }}</dd></div><div><dt>Company</dt><dd>{{ application.company }}</dd></div>{% include "slack_access/_profile_links.html" with links=application.profile_links %}<div><dt>Accountable member</dt><dd>{{ application.sponsor_id|default:'No vouch yet' }}</dd></div><div><dt>LinkedIn evidence</dt><dd>{% if not application.linkedin or application.linkedin.status == 'awaiting' %}None submitted{% elif application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ application.linkedin.issue }}); waiting for the applicant to resubmit{% endif %}</dd></div></dl>
+    <dl class="admin-facts">
+      <div>
+        <dt>How did you hear about DataTalks.Club?</dt>
+        <dd>{{ application.heard_from_label|default:"Unanswered" }}</dd>
+      </div>
+      {% if application.heard_from_other %}
+        <div><dt>Other (please specify)</dt><dd>{{ application.heard_from_other }}</dd></div>
+      {% endif %}
+    </dl>
     {% if application.linkedin and application.linkedin.status == 'submitted' %}
       {% include "slack_access/_linkedin_review.html" with evidence=application.linkedin %}
     {% endif %}

@@ -92,6 +92,7 @@ class SlackHandler(HandlerBase):
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from slack_access import request_details, shared_links
         from slack_access import services as slack_services
+        from slack_access.attribution import attribution_fields
         from slack_access.existing_member import current_member
         from slack_access.models import Application
 
@@ -136,6 +137,7 @@ class SlackHandler(HandlerBase):
                 application = request_details.open_request(
                     user,
                     sponsor=sponsor,
+                    attribution=attribution_fields(intent.answers or {}),
                     new_only=signed_in
                     and (intent.pk is None or not getattr(intent, "_ob_has_slack_app", True)),
                     consent=signed_in

@@ -9,6 +9,8 @@ from django.db import models
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
+from courses.models.cohort import CourseRegistration
+
 #: How long one site-owned DTC invite stays redeemable, in the email and on the
 #: request page alike. Unrelated to the upstream Slack destination's lifecycle.
 DTC_INVITE_LIFETIME = timedelta(hours=24)
@@ -45,6 +47,7 @@ class Membership(models.Model):
 
 class Application(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    HeardFrom = CourseRegistration.HeardFrom
 
     VOUCH_APPROVAL = "vouch"
     VOUCH_RENEWAL = "vouch_renewal"
@@ -64,6 +67,10 @@ class Application(models.Model):
     sponsor = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT)
     vouch_key = models.UUIDField(default=uuid.uuid4, null=True, unique=True, editable=False)
     approval_source = models.CharField(max_length=16, blank=True)
+    heard_from = models.CharField(
+        max_length=16, choices=HeardFrom.choices, blank=True, default="", db_default=""
+    )
+    heard_from_other = models.CharField(max_length=255, blank=True, default="", db_default="")
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

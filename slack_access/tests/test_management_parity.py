@@ -386,6 +386,28 @@ class ManagementParityTests(TestCase):
         self.assertNotIn("join.slack.com", report.content.decode())
         self.assertContains(self.studio.get(reverse("studio:slack-report")), "UOUTPAR1")
 
+    def test_attribution_is_visible_in_studio_and_for_the_requested_uuid(self):
+        application = self.application("attribution")
+        application.heard_from = "other"
+        application.heard_from_other = "A synthetic study group"
+        application.save(update_fields=["heard_from", "heard_from_other"])
+        self.application("unanswered")
+        url = "/api/v1/admin/slack/applications"
+
+        rows = self.api("get", url).json()["applications"]
+        self.assertNotIn("heard_from", rows[0])
+        rows = self.api("get", url, {"attribution_for": str(application.public_id)}).json()[
+            "applications"
+        ]
+        self.assertEqual(rows[0]["heard_from"], "other")
+        self.assertEqual(rows[0]["heard_from_label"], "Other")
+        self.assertEqual(rows[0]["heard_from_other"], "A synthetic study group")
+        self.assertNotIn("heard_from", rows[1])
+        html = self.studio.get(reverse("studio:slack-review"))
+        self.assertContains(html, "How did you hear about DataTalks.Club?")
+        self.assertContains(html, "A synthetic study group")
+        self.assertContains(html, "Unanswered")
+
     def test_branch_scope_token_rejects_a_changed_branch_or_pending_request(self):
         member = Membership.objects.create(slack_user_id="USCOPE01")
         InvitationEdge.objects.create(voucher=self.sponsor, invitee=member, source="vouch")

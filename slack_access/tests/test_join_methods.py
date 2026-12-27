@@ -189,7 +189,7 @@ class VouchMethodTests(JoinPagesTests):
         self.assertNotContains(page, 'name="linkedin"')
         self.assertEqual(
             set(page.context["form"].fields),
-            {"rules_guidelines", "rules_asking", "rules_promotion", "public_profile_consent"},
+            {*RULES, "public_profile_consent", "heard_from", "heard_from_other"},
         )
 
         refused = self.client.post(VOUCH_PAGE, {})
@@ -205,6 +205,7 @@ class VouchMethodTests(JoinPagesTests):
         self.assertIsNotNone(application.vouch_key)
         self.assertIsNotNone(application.vouch_profile_consented_at)
         self.assertEqual(application.vouch_bio, "A synthetic applicant builds data pipelines.")
+        self.assertEqual((application.heard_from, application.heard_from_other), ("", ""))
 
         page = self.client.get(VOUCH_PAGE)
         self.assertEqual(page.context["state"], "ready")
@@ -244,13 +245,18 @@ class VouchMethodTests(JoinPagesTests):
     def test_the_linkedin_method_opens_the_request_and_asks_no_consent(self):
         page = self.client.get(LINKEDIN_PAGE)
         self.assertEqual(page.context["state"], "form")
-        self.assertEqual(set(page.context["form"].fields), set(RULES))
-        response = self.client.post(LINKEDIN_PAGE, RULES)
+        self.assertEqual(
+            set(page.context["form"].fields), {*RULES, "heard_from", "heard_from_other"}
+        )
+        response = self.client.post(
+            LINKEDIN_PAGE, {**RULES, "heard_from": "youtube", "heard_from_other": "Discard me"}
+        )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], LINKEDIN_PAGE)
         self.assertEqual(self.applications(), 1)
         application = Application.objects.get(user=self.applicant)
         self.assertIsNone(application.vouch_profile_consented_at)
+        self.assertEqual((application.heard_from, application.heard_from_other), ("youtube", ""))
         evidence = LinkedInEvidence.objects.get(application=application)
         # The route continues where it stopped: the post template and its form.
         page = self.client.get(LINKEDIN_PAGE)
@@ -264,6 +270,26 @@ class VouchMethodTests(JoinPagesTests):
         self.assertEqual(self.client.post(VOUCH_PAGE, CONSENT).status_code, 302)
         self.assertContains(self.client.get(VOUCH_PAGE), "data-vouch-copy")
         self.assertEqual(self.applications(), 1)
+
+    def test_optional_attribution_radios_and_other_text(self):
+        response = self.client.get(VOUCH_PAGE)
+        self.assertContains(response, "How did you hear about DataTalks.Club? (optional)")
+        self.assertContains(response, 'name="heard_from"', count=8)
+        self.assertContains(response, "Other (please specify)")
+        self.assertContains(response, 'maxlength="255"')
+        self.assertNotContains(response, 'name="heard_from" required')
+        invalid = self.client.post(VOUCH_PAGE, {**RULES, **CONSENT, "heard_from": "unknown"})
+        self.assertContains(invalid, 'href="#id_heard_from_0"')
+        self.assertEqual(self.applications(), 0)
+        response = self.client.post(
+            VOUCH_PAGE,
+            {**RULES, **CONSENT, "heard_from": "other", "heard_from_other": "  A study group  "},
+        )
+        self.assertRedirects(response, VOUCH_PAGE, fetch_redirect_response=False)
+        application = Application.objects.get(user=self.applicant)
+        self.assertEqual(
+            (application.heard_from, application.heard_from_other), ("other", "A study group")
+        )
 
     def test_an_incomplete_profile_shows_only_one_more_step(self):
         LearnerProfile.objects.filter(user=self.applicant).update(about_me="")

@@ -70,7 +70,13 @@ def show_application(application_id: UUID, state: str | None) -> None:
             after = 0
             while True:
                 page = profile.client.get(
-                    API, params={"state": queue, "after": after, "limit": 100}
+                    API,
+                    params={
+                        "state": queue,
+                        "after": after,
+                        "limit": 100,
+                        "attribution_for": str(application_id),
+                    },
                 )
                 for application in page["applications"]:
                     if application["id"] == str(application_id):

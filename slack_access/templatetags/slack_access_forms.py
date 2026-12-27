@@ -80,10 +80,14 @@ def _render_widget(field: BoundField) -> SafeString:
 
 
 @register.simple_tag
-def render_slack_fields(form: forms.BaseForm, inline_checkbox: bool = False) -> SafeString:
+def render_slack_fields(
+    form: forms.BaseForm, inline_checkbox: bool = False, *, omit_attribution: bool = False
+) -> SafeString:
     """Render all fields of ``form`` with deterministic help and error markup."""
     parts: list[str] = []
     for field in form:
+        if omit_attribution and field.name in {"heard_from", "heard_from_other"}:
+            continue
         widget = field.field.widget
         is_checkbox = getattr(widget, "input_type", None) == "checkbox"
         id_for_label = conditional_escape(field.id_for_label)

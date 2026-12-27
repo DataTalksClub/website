@@ -158,6 +158,7 @@ def open_request(
     sponsor: Any = None,
     consent: bool = False,
     new_only: bool = False,
+    attribution: Mapping[str, str] | None = None,
 ) -> Any:
     """Open (or resume) the Slack request without a profile step.
 
@@ -173,10 +174,16 @@ def open_request(
 
     if not transaction.get_connection().in_atomic_block:
         with transaction.atomic():
-            return open_request(user, sponsor=sponsor, consent=consent, new_only=new_only)
+            return open_request(
+                user, sponsor=sponsor, consent=consent, new_only=new_only, attribution=attribution
+            )
     profile_fields = shared_links.creation_consent(user) if consent else {}
     application, created = services.apply_in_transaction(
-        user, sponsor=sponsor, vouch_profile_fields=profile_fields, new_only=new_only
+        user,
+        sponsor=sponsor,
+        vouch_profile_fields=profile_fields,
+        new_only=new_only,
+        attribution=attribution,
     )
     if consent and profile_fields:
         shared_links.save_submitted_profile(

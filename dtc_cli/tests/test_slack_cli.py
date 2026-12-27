@@ -116,6 +116,11 @@ def test_list_with_evidence_returns_full_rows_in_one_request(invoke):
 
 def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
     state = "pending"
+    attribution = {
+        "heard_from": "other",
+        "heard_from_label": "Other",
+        "heard_from_other": "A study group",
+    }
 
     def handler(request):
         nonlocal state
@@ -130,6 +135,7 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
                 json={"application": {"id": TARGET, "state": state, "approval_source": "staff"}},
             )
         assert request.url.path == API
+        assert request.url.params["attribution_for"] == TARGET
         if state == "approved" and request.url.params["state"] == "pending":
             return httpx.Response(200, json={"applications": [], "next_after": None})
         assert request.url.params["state"] == state
@@ -139,12 +145,16 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
             )
         assert request.url.params["after"] == "100"
         return httpx.Response(
-            200, json={"applications": [_application(TARGET, state)], "next_after": None}
+            200,
+            json={
+                "applications": [{**_application(TARGET, state), **attribution}],
+                "next_after": None,
+            },
         )
 
     pending = invoke(handler, "show", TARGET)
     assert pending.exit_code == 0, pending.output
-    assert json.loads(pending.output) == _application(TARGET)
+    assert json.loads(pending.output) == {**_application(TARGET), **attribution}
     approved = invoke(
         handler, "review", TARGET, "approve", "--idempotency-key", "controlled-review"
     )
@@ -156,7 +166,7 @@ def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
     }
     readback = invoke(handler, "show", TARGET)
     assert readback.exit_code == 0, readback.output
-    assert json.loads(readback.output) == _application(TARGET, "approved")
+    assert json.loads(readback.output) == {**_application(TARGET, "approved"), **attribution}
 
 
 def test_show_searches_every_state_when_uuid_is_missing(invoke):

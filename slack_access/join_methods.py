@@ -38,6 +38,7 @@ from onboarding.partners import PARTNER_CODE_KEY
 from onboarding.slack_join import carried_query, join_vouch_url
 
 from . import services, shared_links
+from .attribution import attribution_fields
 from .existing_member import WORKSPACE_URL
 from .forms import JoinRulesForm
 from .rate_limits import business_rate
@@ -292,7 +293,7 @@ def _vouch_page(
         if current is None or not awaiting:
             state = "step" if not complete else "form"
             if state == "form":
-                form = JoinRulesForm(ask_rules=True, ask_consent=True)
+                form = JoinRulesForm(ask_consent=True, ask_attribution=True)
                 ask_rules = True
         elif not consented:
             state = "step" if not complete else "form"
@@ -354,7 +355,7 @@ def _linkedin_page(
     if current is None:
         state = "form"
         if form is None:
-            form = JoinRulesForm(ask_rules=True, ask_consent=False)
+            form = JoinRulesForm(ask_attribution=True)
     else:
         state = "route"
     context_values = _start_context(request, request.GET)
@@ -403,11 +404,13 @@ def join_vouch(request: HttpRequest) -> HttpResponse:
         if not shared_links.profile_is_complete(user):
             return _vouch_page(request, current)
         if current is None:
-            form = JoinRulesForm(request.POST, ask_rules=True, ask_consent=True)
+            form = JoinRulesForm(request.POST, ask_consent=True, ask_attribution=True)
             if not form.is_valid():
                 return _vouch_page(request, current, form=form, ask_rules=True)
             outcome, error = _open_request(
-                request, {shared_links.CONSENT_FIELD: True}, back=_back_url(request, VOUCH)
+                request,
+                {**attribution_fields(form.cleaned_data), shared_links.CONSENT_FIELD: True},
+                back=_back_url(request, VOUCH),
             )
             if error is not None:
                 _form_error(form, error)
@@ -455,10 +458,12 @@ def join_linkedin(request: HttpRequest) -> HttpResponse:
         if request.method == "POST":
             if current is not None:
                 return redirect("slack-access:join-linkedin")
-            form = JoinRulesForm(request.POST, ask_rules=True, ask_consent=False)
+            form = JoinRulesForm(request.POST, ask_attribution=True)
             if not form.is_valid():
                 return _linkedin_page(request, current, form=form)
-            outcome, error = _open_request(request, {}, back=_back_url(request, LINKEDIN))
+            outcome, error = _open_request(
+                request, attribution_fields(form.cleaned_data), back=_back_url(request, LINKEDIN)
+            )
             if error is not None:
                 _form_error(form, error)
                 return _linkedin_page(request, current, form=form)

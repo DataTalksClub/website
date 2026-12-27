@@ -4911,6 +4911,27 @@
               "null"
             ]
           },
+          "heard_from": {
+            "enum": [
+              "",
+              "friend",
+              "google",
+              "youtube",
+              "linkedin",
+              "x",
+              "newsletter",
+              "podcast",
+              "other"
+            ],
+            "type": "string"
+          },
+          "heard_from_label": {
+            "type": "string"
+          },
+          "heard_from_other": {
+            "maxLength": 255,
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -21698,6 +21719,15 @@
       "get": {
         "operationId": "slack.applications.list",
         "parameters": [
+          {
+            "description": "Include discovery attribution for this application UUID.",
+            "in": "query",
+            "name": "attribution_for",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "after",

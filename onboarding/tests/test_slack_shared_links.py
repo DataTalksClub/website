@@ -117,7 +117,9 @@ class VouchConsentTests(TestCase):
             github_url=GITHUB,
         )
         self.client.force_login(user)
-        response = self.client.post(VOUCH, CONSENT)
+        response = self.client.post(
+            VOUCH, {**CONSENT, "heard_from": "other", "heard_from_other": "A study group"}
+        )
         intent = PendingIntent.objects.get(user=user)
         self.assertRedirects(
             response,
@@ -133,6 +135,9 @@ class VouchConsentTests(TestCase):
         self.assertEqual(rows(application), [("linkedin", LINKEDIN), ("github", GITHUB)])
         self.assertEqual(application.vouch_bio, BIO)
         self.assertEqual(application.vouch_display_name, user.get_full_name())
+        self.assertEqual(
+            (application.heard_from, application.heard_from_other), ("other", "A study group")
+        )
 
     def test_signed_out_or_legacy_intent_never_gains_consent(self):
         for label, signed_in in (("forged", False), ("legacy", True)):

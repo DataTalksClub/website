@@ -29,7 +29,8 @@
     {% endif %}
     <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
     <div class="cmp-form-fields">
-      {% render_slack_fields form %}
+      {% render_slack_fields form omit_attribution=True %}
+      {% include "slack_access/_application_attribution.html" %}
     </div>
     <div class="cmp-form-actions">
       {% include "core/_button.html" with tag="button" type="submit" label="Get my verification code" variant="primary" %}

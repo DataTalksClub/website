@@ -109,7 +109,11 @@ def slack_schemas():
                 "linkedin": {
                     "oneOf": [{"type": "null"}, _reference("SlackLinkedInEvidence")],
                 },
-            }
+                "heard_from": {"type": "string", "enum": ["", *Application.HeardFrom.values]},
+                "heard_from_other": {"type": "string", "maxLength": 255},
+                "heard_from_label": {"type": "string"},
+            },
+            required=[*summary, "email", "application_code", "bio", "linkedin"],
         ),
         "SlackLinkedInEvidence": _object(
             {
@@ -309,6 +313,16 @@ def slack_parameters(key, parameters):
     if key not in {"slack.applications.list", "slack.joins.report"}:
         return parameters
     selector = "state" if key == "slack.applications.list" else "classification"
+    if key == "slack.applications.list":
+        parameters = [
+            *parameters,
+            {
+                "name": "attribution_for",
+                "in": "query",
+                "description": "Include discovery attribution for this application UUID.",
+                "schema": {"type": "string", "format": "uuid"},
+            },
+        ]
     return [
         *parameters,
         {"name": "after", "in": "query", "schema": {"type": "integer", "minimum": 0}},

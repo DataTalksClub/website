@@ -4246,6 +4246,7 @@ def try_pg_complete_slack_cte(
     from slack_access import request_details, shared_links
     from slack_access import services as slack_services
     from slack_access.application_writes import eligible_applicant
+    from slack_access.attribution import attribution_fields
     from slack_access.models import Application, Decision, LinkedInEvidence, SharedLink
 
     from .handlers.slack import MESSAGES as SLACK_MESSAGES
@@ -4347,7 +4348,7 @@ def try_pg_complete_slack_cte(
         ctes.append(f"new_ea AS ({ea_sql})")
         params.extend(ea_params)
 
-        application = Application(sponsor=None)
+        application = Application(sponsor=None, **attribution_fields(intent.answers or {}))
         app_sql, app_params = _compile_insert(
             application,
             using=using,
@@ -4521,7 +4522,12 @@ def try_pg_complete_slack_cte(
     )
     params.extend(eligibility_params)
 
-    application = Application(user_id=user_obj.pk, sponsor=sponsor, **vouch_fields)
+    application = Application(
+        user_id=user_obj.pk,
+        sponsor=sponsor,
+        **vouch_fields,
+        **attribution_fields(intent.answers or {}),
+    )
     app_sql, app_params = _compile_insert(
         application,
         using=using,

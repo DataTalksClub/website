@@ -206,17 +206,24 @@ def _summary(application):
     }
 
 
-def _detailed(application):
+def _detailed(application, *, include_attribution=False):
     """The scoped queue read with applicant identifiers and review evidence."""
 
     linkedin = _linkedin(application)
-    return {
+    result = {
         **_summary(application),
         "email": application.user.email or None,
         "application_code": linkedin["code"] if linkedin is not None else None,
         "bio": _bio(application),
         "linkedin": linkedin,
     }
+    if include_attribution:
+        result.update(
+            heard_from=application.heard_from,
+            heard_from_other=application.heard_from_other,
+            heard_from_label=application.get_heard_from_display(),
+        )
+    return result
 
 
 def _linkedin(application):
@@ -319,12 +326,20 @@ def _populate_queue_preloaded(sink: dict[str, Any], rows: list[Application]) -> 
 
 def list_applications(payload, *, context: ServiceContext):
     actor = _actor(context)
-    _payload(payload, {"after", "limit", "state"})
+    _payload(payload, {"after", "limit", "state", "attribution_for"})
     after, limit = _page(payload)
     state = payload.get("state", Application.State.PENDING)
     if not isinstance(state, str) or state not in Application.State.values:
         raise SlackManagementError(400, "invalid_state", "Choose a documented application state.")
     sink = _review_queue_preloaded.get()
+    attribution_for = None
+    if "attribution_for" in payload:
+        try:
+            attribution_for = UUID(str(payload["attribution_for"]))
+        except ValueError:
+            raise SlackManagementError(
+                400, "invalid_identifier", "Use an application UUID."
+            ) from None
     relations = ["sponsor", "linkedin_evidence", "user__learner_profile"]
     if sink is not None:
         relations.append("user__slack_membership__roster_account")
@@ -358,7 +373,10 @@ def list_applications(payload, *, context: ServiceContext):
         _populate_queue_preloaded(sink, page_rows)
     _audit("slack.applications.list", context, actor, metadata={"row_count": len(page_rows)})
     return {
-        "applications": [_detailed(row) for row in page_rows],
+        "applications": [
+            _detailed(row, include_attribution=sink is not None or row.public_id == attribution_for)
+            for row in page_rows
+        ],
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 
