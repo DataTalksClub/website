@@ -109,6 +109,12 @@ class Course(SourceProvenanceModel):
             "from course.yaml instructors; preserved when an import omits it."
         ),
     )
+    syllabus = models.JSONField(
+        blank=True,
+        default=list,
+        db_default=[],
+        help_text="Ordered public syllabus entries imported from course.yaml.",
+    )
     progression = models.JSONField(
         blank=True,
         default=list,

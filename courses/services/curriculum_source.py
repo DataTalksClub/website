@@ -25,6 +25,14 @@ class HomeworkSummarySource:
 
 
 @dataclass(frozen=True, slots=True)
+class SyllabusEntrySource:
+    title: str
+    summary: str = ""
+    slug: str = ""
+    project: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class InstructorSource:
     """One course instructor named by the course repository."""
 
@@ -80,6 +88,9 @@ class CourseSource:
     # that do not declare their own ``description`` file in ``cohort.yaml``.
     project_instructions_markdown: str = ""
     project_instructions_source_path: str | None = None
+    syllabus: tuple[SyllabusEntrySource, ...] | None = field(
+        default=None, metadata={"checksum_omit_none": True}
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +372,7 @@ __all__ = (
     "HomeworkQuestionSource",
     "HomeworkSource",
     "HomeworkSummarySource",
+    "SyllabusEntrySource",
     "InstructorSource",
     "LessonCodeSource",
     "LessonMetadata",

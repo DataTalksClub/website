@@ -33,6 +33,7 @@ from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
     CourseHero,
     ProgramUnit,
+    authored_syllabus_rows,
     cohort_homework_schedule_rows,
     cohort_module_schedule_rows,
     cohort_project_schedule_rows,
@@ -2086,6 +2087,7 @@ def _family_program_inputs(
             ProgramUnit(
                 title=row.title,
                 summary=row.summary,
+                slug=row.slug,
                 url=row.url if shared_modules else "",
                 due=due,
                 # The syllabus row's index is the module's own number.
@@ -2142,6 +2144,7 @@ def _family_program_inputs(
                 ProgramUnit(
                     title=unit.title,
                     summary=unit.summary,
+                    slug=module.slug,
                     url=reverse("shared_module", args=[family.slug, module.slug]),
                     due=homework.due_date if homework is not None else planned_due,
                     number=str(number),
@@ -2166,6 +2169,7 @@ def _family_program_inputs(
             ProgramUnit(
                 title=row.title,
                 summary=row.summary,
+                slug=homework.slug,
                 due=homework.due_date,
                 # An empty closed shell has no deadline to meet.
                 show_due=not (
@@ -2190,6 +2194,7 @@ def _family_program_inputs(
             ProgramUnit(
                 title=row.title,
                 summary=row.summary,
+                slug=homework.slug,
                 due=homework.due_date,
                 countdown_active=(
                     homework.state != HomeworkState.CLOSED.value
@@ -2973,6 +2978,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             extra_homework=program_extra_homework,
             projects=program_projects,
             tools=family_tools,
+            syllabus=family.syllabus,
             facts=family_course_facts(
                 # How the course runs, from its editions: live cohorts and/or
                 # materials a learner can take at their own pace.
@@ -3075,7 +3081,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_transformation": transformation,
         "family_overview": overview,
         "front_cohort": front_cohort,
-        "family_syllabus_rows": syllabus_rows,
+        "family_syllabus_rows": (
+            authored_syllabus_rows(family.syllabus, syllabus_rows)
+            if family.syllabus
+            else syllabus_rows
+        ),
         # The day the program's states ("Next deadline", past rows) were
         # decided for: the public body is cached per day.
         "today": today,

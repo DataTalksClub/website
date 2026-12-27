@@ -121,6 +121,51 @@ def test_schema_one_course_manifest_accepts_optional_family_landing_content() ->
     )
 
 
+def test_schema_one_accepts_ordered_syllabus():
+    snapshot = fixture_snapshot()
+    snapshot["course.yaml"] += (
+        b"\nsyllabus:\n"
+        b'  - title: "Module 1: Introduction"\n'
+        b"    slug: hw01\n"
+        b"    summary: Collect source data.\n"
+        b"  - title: Final Project\n"
+        b"    project: project1\n"
+    )
+
+    entries = parse_course_repository(snapshot).course.syllabus
+
+    assert entries is not None
+    assert [(entry.title, entry.slug, entry.project) for entry in entries] == [
+        ("Module 1: Introduction", "hw01", ""),
+        ("Final Project", "", "project1"),
+    ]
+    assert entries[0].summary == "Collect source data."
+
+
+@pytest.mark.parametrize(
+    ("entry", "code"),
+    [
+        (b"  - title: '  '\n", "invalid_string"),
+        (
+            b"  - title: Intro\n    slug: first\n    project: project1\n",
+            "syllabus_multiple_bindings",
+        ),
+        (
+            b"  - title: Intro\n    slug: first\n  - title: Next\n    slug: first\n",
+            "duplicate_syllabus_binding",
+        ),
+    ],
+)
+def test_rejects_invalid_syllabus(entry, code):
+    snapshot = fixture_snapshot()
+    snapshot["course.yaml"] += b"\nsyllabus:\n" + entry
+
+    with pytest.raises(CourseRepositoryValidationError) as raised:
+        parse_course_repository(snapshot)
+
+    assert diagnostic_code(raised) == code
+
+
 def test_rejects_non_youtube_lesson_video_url() -> None:
     snapshot = fixture_snapshot()
     path = "cohorts/2026/01-agentic-rag/lessons/01-intro.md"

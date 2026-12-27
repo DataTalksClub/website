@@ -121,6 +121,19 @@ Legacy Cohorts do not publish module rows, and module pages render one determini
 second Projects section. Existing Homework, Project, submission, review, scoring, and result
 destinations remain unchanged.
 
+### Public course syllabus
+
+Either version of `course.yaml` accepts a top-level `syllabus` list in teaching order.
+Each entry requires a published `title` and may include a short `summary` from the course
+materials. The optional `slug` identifies an existing module or legacy homework for its
+material link and deadlines. Use `project` with an existing attempt slug to attach that
+project's links and submission schedule. A title alone is valid for a published topic without
+a platform record.
+
+The course-repository importer stores the list on the Course. The public course family
+and certificate use that order and copy, including for legacy cohorts. A missing or empty
+list restores the existing curriculum and homework-based display.
+
 ### Shared current curriculum (added 2026-09-07)
 
 Each Course owns exactly one current curriculum graph, imported from a schema-2 course repository:

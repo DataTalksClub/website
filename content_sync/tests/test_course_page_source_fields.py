@@ -328,3 +328,25 @@ class ProjectPlacementTests(TestCase):
         snapshot = fixture_snapshot()
         snapshot[COHORT] += b"projects:\n  - slug: project1\n    module: 09-nope\n"
         self.assertEqual(parse_code(snapshot), "curriculum_source_mismatch")
+
+
+class CourseSyllabusImportTests(TestCase):
+    def test_imports_course_syllabus_and_clears_it_when_removed(self):
+        snapshot = fixture_snapshot()
+        snapshot["course.yaml"] += (
+            b"\nsyllabus:\n"
+            b'  - title: "Module 1: Published name"\n'
+            b"    slug: 01-agentic-rag\n"
+            b"  - title: Capstone Project\n"
+        )
+        command = make_command(snapshot, commit_sha="a" * 40)
+        import_course_repository_curriculum(command)
+        course = Course.objects.get(slug=command.source.course.slug)
+        self.assertEqual(
+            [entry["title"] for entry in course.syllabus],
+            ["Module 1: Published name", "Capstone Project"],
+        )
+
+        import_course_repository_curriculum(make_command(fixture_snapshot(), commit_sha="b" * 40))
+        course.refresh_from_db()
+        self.assertEqual(course.syllabus, [])

@@ -118,6 +118,28 @@ class CertificatePageTests(CourseDetailViewTestBase):
         self.assertNotContains(response, "Unpublished work")
         self.assertNotContains(response, "New edition topic")
 
+    def test_both_public_pages_use_imported_course_syllabus_instead_of_homework_titles(self):
+        family = self.course.course
+        family.syllabus = [
+            {"title": "Module 1: Data Sources", "slug": self.homework1.slug},
+            {"title": "Module 2: Trading Strategy", "summary": "Evaluate a trading strategy."},
+            {"title": "Project", "project": "project1"},
+        ]
+        family.save(update_fields=["syllabus"])
+
+        certificate = self.client.get(self.page)
+        family_page = self.client.get(self.course_family_url)
+        expected = ["Data Sources", "Trading Strategy", "Project"]
+        for page in (certificate, family_page):
+            self.assertContains(page, "Evaluate a trading strategy.")
+            self.assertNotContains(page, self.homework1.title)
+        self.assertEqual([row.title for row in certificate.context["syllabus"]], expected)
+        self.assertEqual(
+            [row.title for row in family_page.context["family_syllabus_rows"]], expected
+        )
+        for title in expected:
+            self.assertContains(family_page, title)
+
     def test_shared_syllabus_only_uses_published_modules_placed_in_the_cohort(self):
         self.course.curriculum_format = CurriculumFormat.SHARED
         self.course.save(update_fields=["curriculum_format"])

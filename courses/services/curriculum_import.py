@@ -683,6 +683,15 @@ class _CurriculumImporter:
                 {"heading": step.heading, "description": step.description}
                 for step in source.progression
             ]
+        course.syllabus = [
+            {
+                "title": entry.title,
+                "summary": entry.summary,
+                "slug": entry.slug,
+                "project": entry.project,
+            }
+            for entry in source.syllabus or ()
+        ]
         course.outcome = source.outcome
         course.github_repo_url = source.repository_url
         course.docs_url = source.docs_url

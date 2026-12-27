@@ -46,6 +46,7 @@ from courses.services.curriculum_source import (
     ModuleFlowSource,
     ModuleSource,
     ProjectFlowSource,
+    SyllabusEntrySource,
     UnitSource,
 )
 
@@ -465,6 +466,49 @@ def _course_progression(
     return tuple(steps)
 
 
+def _course_syllabus(
+    mapping: Mapping[str, Any], *, path: str
+) -> tuple[SyllabusEntrySource, ...] | None:
+    if "syllabus" not in mapping:
+        return None
+    entries = []
+    bindings = set()
+    for index, value in enumerate(_sequence(mapping["syllabus"], path=path, pointer="/syllabus")):
+        pointer = f"/syllabus/{index}"
+        item = _strict_mapping(
+            value,
+            path=path,
+            pointer=pointer,
+            allowed=frozenset({"title", "summary", "slug", "project"}),
+            required=frozenset({"title"}),
+        )
+        if "slug" in item and "project" in item:
+            _fail("syllabus_multiple_bindings", path, pointer)
+        refs = {}
+        for key in ("slug", "project"):
+            if key in item:
+                ref = _slug(item[key], path=path, pointer=f"{pointer}/{key}")
+                if (key, ref) in bindings:
+                    _fail("duplicate_syllabus_binding", path, f"{pointer}/{key}")
+                bindings.add((key, ref))
+                refs[key] = ref
+        title = _string(item["title"], path=path, pointer=f"{pointer}/title", maximum=200).strip()
+        if not title:
+            _fail("invalid_string", path, f"{pointer}/title")
+        entries.append(
+            SyllabusEntrySource(
+                title=title,
+                summary=(
+                    _string(item["summary"], path=path, pointer=f"{pointer}/summary", maximum=500)
+                    if "summary" in item
+                    else ""
+                ),
+                **refs,
+            )
+        )
+    return tuple(entries)
+
+
 def _homework_summaries(
     value: object,
     *,
@@ -862,6 +906,7 @@ class _Parser:
                     "prerequisites",
                     "progression",
                     "homework_summaries",
+                    "syllabus",
                     "outcome",
                     "repository_url",
                     "docs_url",
@@ -924,6 +969,7 @@ class _Parser:
                 if "progression" in mapping
                 else None
             ),
+            syllabus=_course_syllabus(mapping, path=path),
             homework_summaries=(
                 _homework_summaries(
                     mapping["homework_summaries"],

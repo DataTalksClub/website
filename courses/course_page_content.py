@@ -10,7 +10,7 @@ and their homework and project rows.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from typing import Any
@@ -221,6 +221,7 @@ class FamilyProjectAttempt:
     submission_due: Any = None
     peer_review_due: Any = None
     countdown_active: bool = True
+    slug: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,12 +244,15 @@ class FamilySyllabusRow:
     is_project: bool = False
     attempts: tuple[FamilyProjectAttempt, ...] = ()
     brief_url: str = ""
+    slug: str = ""
 
 
 # Curriculum modules and homework both arrive titled "Module 1: Agentic RAG"
 # or "Homework 3: Orchestration"; the row's own mono index already says the
 # number, so the spoken prefix would repeat it.
 _UNIT_TITLE_PREFIX = re.compile(r"^(?:module|homework)\s+\d+\s*:\s*", re.IGNORECASE)
+
+_SYLLABUS_MODULE_PREFIX = re.compile(r"^module\s+(\d+)\s*:\s*", re.IGNORECASE)
 
 # A summary field that holds only a link is a pointer, not a description: the
 # imported homework and project rows often carry their instructions URL there.
@@ -339,6 +343,44 @@ def family_syllabus_rows(
                     getattr(unit, "summary", "") or getattr(unit, "description", "") or ""
                 ),
                 url=url,
+                slug=getattr(unit, "slug", ""),
+            )
+        )
+    return tuple(rows)
+
+
+def authored_syllabus_rows(
+    syllabus: Sequence[Mapping[str, str]],
+    existing: Sequence[FamilySyllabusRow] = (),
+) -> tuple[FamilySyllabusRow, ...]:
+    """Use the manifest's order and copy, attaching existing links and project attempts."""
+
+    units = {row.slug: row for row in existing if row.slug and not row.is_project}
+    projects = {attempt.slug: row for row in existing for attempt in row.attempts if attempt.slug}
+    project_refs = {entry.get("project") for entry in syllabus}
+    rows = []
+    for entry in syllabus:
+        title = entry["title"]
+        number = _SYLLABUS_MODULE_PREFIX.match(title)
+        project = entry.get("project", "")
+        slug = project or entry.get("slug", "")
+        bound = projects.get(project) if project else units.get(slug)
+        if (
+            bound is not None
+            and project
+            and sum(attempt.slug in project_refs for attempt in bound.attempts) > 1
+        ):
+            # The manifest can name separate capstones where the old schedule grouped them.
+            attempt = next(attempt for attempt in bound.attempts if attempt.slug == project)
+            bound = replace(bound, url=attempt.url, attempts=(attempt,))
+        rows.append(
+            replace(
+                bound or FamilySyllabusRow(index="", title=""),
+                index=f"{int(number[1]):02d}" if number else "",
+                title=title[number.end() :] if number else title,
+                summary=_usable_summary(entry.get("summary", "")),
+                is_project=bool(project),
+                slug=slug,
             )
         )
     return tuple(rows)
@@ -377,6 +419,7 @@ def _project_group_row(
             submission_due=getattr(project, "submission_due_date", None),
             peer_review_due=getattr(project, "peer_review_due_date", None),
             countdown_active=getattr(project, "state", "") != "CO",
+            slug=getattr(project, "slug", ""),
         )
         for project, url in zip(projects, urls, strict=True)
     )
@@ -809,6 +852,7 @@ class ProgramUnit:
     # The module's own teaching range (first day, last day) when it has no
     # homework deadline to show: a homework-less module still says when it runs.
     span: tuple[date, date] | None = None
+    slug: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -984,6 +1028,46 @@ def _ordered_program(
     return ordered
 
 
+def _authored_program(
+    syllabus: Sequence[Mapping[str, str]],
+    modules: Sequence[ProgramUnit],
+    extra_homework: Sequence[ProgramUnit],
+    projects: Sequence[FamilySyllabusRow],
+) -> list[tuple[str, ProgramUnit | FamilySyllabusRow, int]]:
+    units = {unit.slug: unit for unit in (*modules, *extra_homework) if unit.slug}
+    ordered: list[tuple[str, ProgramUnit | FamilySyllabusRow, int]] = []
+    used_units: set[str] = set()
+    used_attempts: set[str] = set()
+    for row in authored_syllabus_rows(syllabus, projects):
+        if row.is_project:
+            ordered.append(("project", row, 0))
+            used_attempts.update(attempt.slug for attempt in row.attempts)
+        else:
+            unit = units.get(row.slug) or ProgramUnit(title=row.title)
+            if row.slug:
+                used_units.add(row.slug)
+            ordered.append(
+                (
+                    "module",
+                    replace(
+                        unit,
+                        title=row.title,
+                        summary=row.summary,
+                        number=str(int(row.index)) if row.index else "",
+                    ),
+                    int(row.index) if row.index else 0,
+                )
+            )
+    # Continue to show scheduled work outside the public syllabus.
+    ordered.extend(("homework", unit, 0) for unit in extra_homework if unit.slug not in used_units)
+    ordered.extend(
+        ("project", row, 0)
+        for row in projects
+        if not any(attempt.slug in used_attempts for attempt in row.attempts)
+    )
+    return ordered
+
+
 def family_program_schedule(
     *,
     cohort=None,
@@ -993,6 +1077,7 @@ def family_program_schedule(
     extra_homework: Sequence[ProgramUnit] = (),
     projects: Sequence[FamilySyllabusRow] = (),
     tools: Sequence[str] = (),
+    syllabus: Sequence[Mapping[str, str]] = (),
 ) -> CourseSection | None:
     """The family page's one "Program and schedule" list (owner-approved redesign).
 
@@ -1064,7 +1149,30 @@ def family_program_schedule(
                 [is_past_value(cohort.start_date)],
             )
         )
-    for kind, item, number in _ordered_program(modules, extra_homework, projects):
+    ordered = (
+        _authored_program(syllabus, modules, extra_homework, projects)
+        if syllabus
+        else _ordered_program(modules, extra_homework, projects)
+    )
+    upcoming: list[tuple[datetime, int]] = []
+    for kind, item, number in ordered:
+        if syllabus and dated and not over:
+            deadlines = (
+                [
+                    due
+                    for attempt in item.attempts
+                    for due in (attempt.submission_due, attempt.peer_review_due)
+                ]
+                if kind == "project"
+                else [item.due]
+                if item.show_due
+                else []
+            )
+            upcoming.extend(
+                (moment, len(rows))
+                for due in deadlines
+                if (moment := _moment(due)) is not None and not is_past_value(due)
+            )
         if kind == "project":
             attempts: list[ScheduleAttempt] = []
             past_flags: list[bool] = []
@@ -1124,6 +1232,7 @@ def family_program_schedule(
             continue
         raw_due = item.due if dated and item.show_due else None
         due = _as_date(raw_due)
+        badge = str(number) if kind == "module" and (number or item.number == "0") else ""
         if kind == "module" and dated and not due and item.span:
             first, last = item.span
             rows.append(
@@ -1131,7 +1240,7 @@ def family_program_schedule(
                     ProgramScheduleRow(
                         kind=kind,
                         title=item.title,
-                        number=str(number),
+                        number=badge,
                         url=item.url,
                         summary=item.summary,
                         secondary_title="No separate homework",
@@ -1154,7 +1263,7 @@ def family_program_schedule(
                 ProgramScheduleRow(
                     kind=kind,
                     title=item.title,
-                    number=str(number) if kind == "module" else "",
+                    number=badge,
                     url=item.url,
                     summary=item.summary,
                     when_label="Homework due" if due else "",
@@ -1182,7 +1291,9 @@ def family_program_schedule(
     # "Next deadline" marks a deadline: a homework or a project, never the
     # course start or end milestone (owner t4431u: it sat on "Course starts").
     next_index = None
-    if dated and not over:
+    if upcoming:
+        next_index = min(upcoming)[1]
+    elif dated and not over and not syllabus:
         next_index = next(
             (
                 index
@@ -1292,6 +1403,7 @@ def family_course_sections(
     extra_homework: Sequence[ProgramUnit] = (),
     projects: Sequence[FamilySyllabusRow] = (),
     tools: Sequence[str] = (),
+    syllabus: Sequence[Mapping[str, str]] = (),
     facts: tuple[CourseSpec, ...] = (),
 ) -> CourseSections:
     """The family page's intro, its facts and its one "Program and schedule" section.
@@ -1323,6 +1435,7 @@ def family_course_sections(
         extra_homework=extra_homework,
         projects=projects,
         tools=tools,
+        syllabus=syllabus,
     )
     return CourseSections(
         intro_html=intro_html, sections=(program,) if program else (), facts=facts

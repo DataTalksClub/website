@@ -32,7 +32,7 @@
 </p>
 {% if syllabus %}
   <h2>Course syllabus</h2>
-  <p>{{ syllabus|length }} module{{ syllabus|length|pluralize }}</p>
+  {% if not cohort.course.syllabus %}<p>{{ syllabus|length }} module{{ syllabus|length|pluralize }}</p>{% endif %}
   <ul>
     {% for module in syllabus %}
       <li>{% if module.summary %}<strong>{{ module.title }}</strong><br>{{ module.summary }}{% else %}{{ module.title }}{% endif %}</li>

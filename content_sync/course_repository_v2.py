@@ -37,6 +37,7 @@ from .course_repository import (
     _boolean,
     _content_id,
     _course_progression,
+    _course_syllabus,
     _date,
     _datetime,
     _decode_utf8,
@@ -187,6 +188,7 @@ class SharedCurriculumParserV2:
                     "prerequisites",
                     "progression",
                     "homework_summaries",
+                    "syllabus",
                     "outcome",
                     "urls",
                     "hashtag",
@@ -292,6 +294,7 @@ class SharedCurriculumParserV2:
                 if "progression" in mapping
                 else None
             ),
+            syllabus=_course_syllabus(mapping, path=path),
             homework_summaries=(
                 _homework_summaries(
                     mapping["homework_summaries"],

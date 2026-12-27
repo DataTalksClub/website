@@ -8,7 +8,11 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from courses import certificate_pages
-from courses.course_page_content import FamilySyllabusRow, family_syllabus_rows
+from courses.course_page_content import (
+    FamilySyllabusRow,
+    authored_syllabus_rows,
+    family_syllabus_rows,
+)
 from courses.models.cohort import Cohort, CurriculumFormat
 from courses.models.curriculum import Module
 from courses.models.shared_curriculum import SharedModule
@@ -16,6 +20,8 @@ from courses.views.course_homeworks import homework_rows_for_cohort
 
 
 def _cohort_syllabus(cohort: Cohort) -> tuple[FamilySyllabusRow, ...]:
+    if cohort.course.syllabus:
+        return authored_syllabus_rows(cohort.course.syllabus)
     if cohort.curriculum_format == CurriculumFormat.SHARED:
         return family_syllabus_rows(
             list(
