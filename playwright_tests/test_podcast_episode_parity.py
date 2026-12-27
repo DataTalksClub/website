@@ -199,6 +199,9 @@ def test_the_bar_plays_seeks_changes_speed_switches_to_video_and_docks(
     page.goto(f"{live_server.url}{episode['public_path']}", wait_until="networkidle")
     _settle_analytics_preferences(page)
     card = page.locator("[data-player]")
+    dock = page.locator("[data-player-dock]")
+    docked = re.compile(r"\bis-docked\b")
+    title = page.locator("[data-player-title]")
     time = page.locator("[data-player-time]")
 
     # Play: the episode's audio file plays and the clock runs.
@@ -219,11 +222,12 @@ def test_the_bar_plays_seeks_changes_speed_switches_to_video_and_docks(
         " return row && Number(row.dataset.chapterStart) === s; }",
         arg=seconds,
     )
-    expect(page.locator("[data-player-title]")).to_have_text(
-        target.get_attribute("data-chapter-title") or ""
-    )
+    expect(title).to_have_text(target.get_attribute("data-chapter-title") or "")
 
-    # The scrub bar seeks where it is pressed.
+    # Chapter clicks can scroll the player out of view. Return to the inline
+    # bar before measuring its scrub track and checking its title visibility.
+    dock.scroll_into_view_if_needed()
+    expect(card).not_to_have_class(docked)
     scrub = page.locator("[data-player-scrub]")
     box = scrub.bounding_box()
     assert box is not None
@@ -240,7 +244,7 @@ def test_the_bar_plays_seeks_changes_speed_switches_to_video_and_docks(
     expect(page.locator("[data-player-ticks] [data-tick]").nth(1)).to_contain_text(
         second.get_attribute("data-chapter-title") or ""
     )
-    expect(page.locator("[data-player-title]")).to_be_hidden()
+    expect(title).to_be_hidden()
 
     # Speed: 1x, 1.25x, 1.5x, 2x, then round again; the scrub bar keeps its
     # length whatever the speed's label.
@@ -281,11 +285,13 @@ def test_the_bar_plays_seeks_changes_speed_switches_to_video_and_docks(
     )
 
     # Scrolled away while playing, the same bar docks; closing puts it back.
-    expect(card).not_to_have_class(re.compile(r"\bis-docked\b"))
+    dock.scroll_into_view_if_needed()
+    expect(card).not_to_have_class(docked)
     page.locator("#guests").scroll_into_view_if_needed()
-    expect(card).to_have_class(re.compile(r"\bis-docked\b"))
+    expect(card).to_have_class(docked)
+    expect(title).to_be_visible()
     page.get_by_role("button", name="Close the docked player").click()
-    expect(card).not_to_have_class(re.compile(r"\bis-docked\b"))
+    expect(card).not_to_have_class(docked)
 
 
 def test_a_t_link_opens_the_page_with_the_player_cued_there(
