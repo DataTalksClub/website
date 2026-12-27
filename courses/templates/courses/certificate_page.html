@@ -30,12 +30,23 @@
   {% if is_owner %} · <a href="{{ certificate_pdf_url }}" target="_blank" rel="noopener">Download PDF</a>{% endif %}
   {% if is_owner and name_correction_url %} · <a href="{{ name_correction_url }}">Edit profile name &amp; reissue</a>{% endif %}
 </p>
+{% if syllabus %}
+  <h2>What the course covered</h2>
+  <p>{{ syllabus|length }} module{{ syllabus|length|pluralize }}</p>
+  <ul>
+    {% for module in syllabus %}
+      <li>{% if module.summary %}<strong>{{ module.title }}</strong><br>{{ module.summary }}{% else %}{{ module.title }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+{% endif %}
 {% if is_owner %}
   {% include "courses/_certificate_share.html" %}
 {% endif %}
 {% endblock %}
 {% block actions %}
-{% if not is_owner %}
+{% if is_owner %}
+  {% button "View the course" variant="text" href=course_url %}
+{% else %}
   {% button "Take the course" variant="primary" href=course_url %}
   {% button "View PDF" variant="text" href=certificate_pdf_url target="_blank" rel="noopener" %}
 {% endif %}

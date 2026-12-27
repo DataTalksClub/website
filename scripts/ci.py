@@ -70,6 +70,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/certificate.py",
     "courses/services/certificate_template_admin.py",
     "courses/services/certificates.py",
+    "courses/services/certificate_assets.py",
     "courses/tests/test_certificate_template_admin.py",
     "courses/tests/test_certificates.py",
     # Public certificate pages and the share panel (intake f814dfab).

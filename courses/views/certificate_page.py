@@ -8,6 +8,44 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from courses import certificate_pages
+from courses.course_page_content import FamilySyllabusRow, family_syllabus_rows
+from courses.models.cohort import Cohort, CurriculumFormat
+from courses.models.curriculum import Module
+from courses.models.shared_curriculum import SharedModule
+from courses.views.course_homeworks import homework_rows_for_cohort
+
+
+def _cohort_syllabus(cohort: Cohort) -> tuple[FamilySyllabusRow, ...]:
+    if cohort.curriculum_format == CurriculumFormat.SHARED:
+        return family_syllabus_rows(
+            list(
+                SharedModule.objects.filter(
+                    curriculum__course_id=cohort.course_id,
+                    placements__cohort=cohort,
+                    published=True,
+                    retired_at__isnull=True,
+                )
+                .only("slug", "title", "summary")
+                .order_by("placements__position")
+            )
+        )
+    if cohort.curriculum_format == CurriculumFormat.MODULES:
+        return family_syllabus_rows(
+            list(
+                Module.objects.filter(cohort=cohort, flow_items__cohort=cohort).order_by(
+                    "flow_items__position"
+                )
+            )
+        )
+    # Courses without imported modules use their homework rows as syllabus
+    # units on the family page. Use the certificate's cohort for those rows.
+    return family_syllabus_rows(
+        [
+            homework
+            for homework in homework_rows_for_cohort(cohort)
+            if "[draft]" not in homework.title.lower()
+        ]
+    )
 
 
 @never_cache
@@ -39,6 +77,7 @@ def certificate_page(request, course_slug: str, year: int, cert_id: str):
                 else enrollment.certificate_url.strip()
             ),
             "certificate_id": cert_id,
+            "syllabus": _cohort_syllabus(cohort),
             "course_url": reverse("course_family", kwargs={"course_slug": cohort.course.slug}),
             "page_title": title,
             "seo_title": f"{title} · DataTalks.Club",

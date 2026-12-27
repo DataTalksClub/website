@@ -5,8 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
 
 from courses import certificate_pages
+from courses.models.cohort import Cohort, CurriculumFormat
+from courses.models.shared_curriculum import CohortSharedModule, SharedCurriculum, SharedModule
 from courses.tests.course_view_base import CourseDetailViewTestBase
 
 PDF = "https://certificate.datatalks.club/{slug}/{year}/0123abcd.pdf"
@@ -76,6 +79,81 @@ class CertificatePageTests(CourseDetailViewTestBase):
         self.assertContains(response, "GitHub profile README")
         self.assertContains(response, "Your own site or blog")
         self.assertContains(response, "Personal page or portfolio")
+        self.assertContains(response, "View the course")
+        self.assertContains(response, f'href="{self.course_family_url}"')
+
+    @property
+    def course_family_url(self):
+        return reverse("course_family", kwargs={"course_slug": self.course.course.slug})
+
+    def test_certificate_uses_the_recipients_cohort_syllabus(self):
+        self.homework1.title = "Homework 1: Data Sources"
+        self.homework1.description = "Collect public data in Python."
+        self.homework1.save(update_fields=["title", "description"])
+        self.homework2.title = "Homework 2: Trading Systems"
+        self.homework2.description = "https://example.com/instructions"
+        self.homework2.save(update_fields=["title", "description"])
+        self.homework3.title = "Homework 3: [DRAFT] Unpublished work"
+        self.homework3.save(update_fields=["title"])
+        newer = Cohort.objects.create(
+            course=self.course.course, identifier="2027", slug="test-course-2027", year=2027
+        )
+        self.homework1.pk = None
+        self.homework1.course = newer
+        self.homework1.title = "Homework 1: New edition topic"
+        self.homework1.save()
+
+        response = self.client.get(self.page)
+
+        self.assertContains(response, "<h2>What the course covered</h2>", html=True)
+        self.assertContains(response, "<p>2 modules</p>", html=True)
+        self.assertContains(
+            response,
+            "<li><strong>Data Sources</strong><br>Collect public data in Python.</li>",
+            html=True,
+        )
+        self.assertContains(response, "<li>Trading Systems</li>", html=True)
+        self.assertContains(response, f'href="{self.course_family_url}"')
+        self.assertNotContains(response, "Unpublished work")
+        self.assertNotContains(response, "New edition topic")
+
+    def test_shared_syllabus_only_uses_published_modules_placed_in_the_cohort(self):
+        self.course.curriculum_format = CurriculumFormat.SHARED
+        self.course.save(update_fields=["curriculum_format"])
+        curriculum = SharedCurriculum.objects.create(
+            course=self.course.course, parser_version="test"
+        )
+        for position, title, placed, published in (
+            (0, "Cohort module", True, True),
+            (1, "Other cohort module", False, True),
+            (2, "Unpublished module", True, False),
+        ):
+            module = SharedModule.objects.create(
+                curriculum=curriculum,
+                position=position,
+                slug=f"topic-{position}",
+                title=title,
+                published=published,
+            )
+            if placed:
+                CohortSharedModule.objects.create(
+                    cohort=self.course, position=position, shared_module=module
+                )
+
+        response = self.client.get(self.page)
+
+        self.assertContains(response, "<p>1 module</p>", html=True)
+        self.assertContains(response, "<li>Cohort module</li>", html=True)
+        self.assertNotContains(response, "Other cohort module")
+        self.assertNotContains(response, "Unpublished module")
+        self.assertNotContains(response, self.homework1.title)
+
+    def test_certificate_without_syllabus_has_no_empty_section(self):
+        self.course.homework_set.all().delete()
+        response = self.client.get(self.page)
+        self.assertNotContains(response, "What the course covered")
+        self.assertNotContains(response, "0 modules")
+        self.assertContains(response, f'href="{self.course_family_url}"')
 
     def test_codename_only_recipient_is_shown_as_the_learner(self):
         self.enrollment.certificate_name = None

@@ -370,7 +370,9 @@ class ReissueAtTheSameUrlTests(CertificateCoverageFixture):
         for spec in renderer.specs:
             self.assertEqual(set(spec), SPEC_KEYS)
             self.assertEqual(spec["certificate_url"], url)
-            self.assertEqual(spec["qr"], svc.qr_data_uri(url))
+            self.assertEqual(
+                spec["qr"], svc.qr_data_uri(certificate_pages.certificate_page_url(url))
+            )
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.certificate_url, url)
         after = CBCertificate.objects.get()
@@ -393,7 +395,9 @@ class ReissueAtTheSameUrlTests(CertificateCoverageFixture):
         for spec in renderer.specs:
             self.assertEqual(spec["certificate_id"], "0ldleg")
             self.assertEqual(spec["certificate_url"], legacy)
-            self.assertEqual(spec["qr"], svc.qr_data_uri(legacy))
+            self.assertEqual(
+                spec["qr"], svc.qr_data_uri(certificate_pages.certificate_page_url(legacy))
+            )
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.certificate_url, legacy)
 
@@ -492,7 +496,9 @@ class ReissueAtTheSameUrlTests(CertificateCoverageFixture):
         self.assertEqual(
             put_keys(s3), ["crit-cert/2024/0ldlegacyid.pdf", "crit-cert/2024/0ldlegacyid.png"]
         )
-        self.assertEqual(renderer.specs[0]["qr"], svc.qr_data_uri(stored))
+        self.assertEqual(
+            renderer.specs[0]["qr"], svc.qr_data_uri(certificate_pages.certificate_page_url(stored))
+        )
 
 
 class TemplateRenderingInputTests(CertificateCoverageFixture):
@@ -506,7 +512,7 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
             "dates": "17 November 2026",
             "certificate_id": svc.certificate_hash("ada@example.com")[:6],
             "certificate_url": url,
-            "qr": svc.qr_data_uri(url),
+            "qr": svc.qr_data_uri(certificate_pages.certificate_page_url(url)),
             **SIGNER_SPEC,
         }
         self.assertEqual(
@@ -552,7 +558,9 @@ class TemplateRenderingInputTests(CertificateCoverageFixture):
                 (payload["template"], payload["size"]), ("other-certificate", "other-size")
             )
             self.assertEqual(payload["data"]["certificate_url"], url)
-            self.assertEqual(payload["data"]["qr"], svc.qr_data_uri(url))
+            self.assertEqual(
+                payload["data"]["qr"], svc.qr_data_uri(certificate_pages.certificate_page_url(url))
+            )
         self.assertEqual(
             {call.kwargs["Bucket"] for call in s3.put_object.call_args_list}, {"other-bucket"}
         )

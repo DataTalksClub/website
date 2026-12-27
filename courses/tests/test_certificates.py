@@ -1,9 +1,16 @@
+import io
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
+from PIL import Image, ImageDraw
+from pypdf import PdfReader
+from pypdf.generic import DictionaryObject
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 
+from core.mail_context import site_url
 from core.models import AuditEvent
 from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Course, Enrollment, User
@@ -81,6 +88,50 @@ class CertificateFixture(TestCase):
 
 
 class CertificateServiceTests(CertificateFixture):
+    @RENDER
+    def test_large_pdf_render_keeps_selectable_text_and_the_id_link(self):
+        texture = Image.effect_noise((1920, 1080), 24).convert("RGBA")
+        texture.putalpha(26)
+        raw = io.BytesIO()
+        document = Canvas(raw, pagesize=(1440, 810))
+        document.drawImage(ImageReader(texture), 0, 0, width=1440, height=810, mask="auto")
+        document.drawString(40, 100, "Ada Lovelace")
+        url = "https://certificate.datatalks.club/test/2026/example.pdf"
+        document.linkURL(url, (40, 40, 100, 60))
+        document.save()
+        before = raw.getvalue()
+        self.assertGreater(len(before), 250_000)
+
+        with patch.object(svc.requests, "post", return_value=_response(before)):
+            compact = svc.render(svc.get_template(self.cohort), "pdf", {})
+
+        self.assertLessEqual(len(compact), 250_000)
+        page = PdfReader(io.BytesIO(compact)).pages[0]
+        self.assertIn("Ada Lovelace", page.extract_text())
+        assert page.annotations
+        link = page.annotations[0].get_object()
+        assert isinstance(link, DictionaryObject)
+        action = link["/A"]
+        assert isinstance(action, DictionaryObject)
+        self.assertEqual(action["/URI"], url)
+        self.assertEqual(tuple(page.mediabox), (0, 0, 1440, 810))
+
+    @RENDER
+    def test_large_png_render_stays_a_png_at_preview_resolution(self):
+        preview = Image.new("RGB", (1920, 1080), "white")
+        ImageDraw.Draw(preview).rectangle((200, 200, 1200, 500), fill="#2056a2")
+        raw = io.BytesIO()
+        preview.save(raw, "PNG", compress_level=0)
+
+        with patch.object(svc.requests, "post", return_value=_response(raw.getvalue())):
+            compact = svc.render(svc.get_template(self.cohort), "png", {})
+
+        self.assertLessEqual(len(compact), 300_000)
+        with Image.open(io.BytesIO(compact)) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.size, (1200, 675))
+            self.assertEqual(image.convert("RGB").getpixel((600, 200)), (32, 86, 162))
+
     def test_date_is_last_project_deadline_in_template_timezone(self):
         # 2026-11-16 23:00 UTC is already 17 November in Berlin.
         self.assertEqual(
@@ -148,7 +199,7 @@ class CertificateServiceTests(CertificateFixture):
     @RENDER
     def test_named_issue_publishes_pdf_and_png_and_records_url(self):
         s3 = MagicMock()
-        with patch.object(svc.requests, "post", return_value=_response()):
+        with patch.object(svc.requests, "post", return_value=_response()) as render:
             with patch.object(svc, "_s3_client", return_value=s3):
                 result = svc.issue_service(
                     {"confirm": self.cohort.slug, "enrollment_ids": [self.graduate.pk]},
@@ -166,6 +217,12 @@ class CertificateServiceTests(CertificateFixture):
             self.graduate.certificate_url,
             f"https://certificate.datatalks.club/ai-dev-tools/2026/{cert_id}.pdf",
         )
+        for call in render.call_args_list:
+            spec = call.kwargs["json"]["data"]
+            self.assertEqual(
+                spec["qr"],
+                svc.qr_data_uri(f"{site_url()}/certificates/ai-dev-tools/2026/{cert_id}"),
+            )
 
     @RENDER
     def test_targeted_reissue_preserves_published_path_and_date(self):
@@ -196,7 +253,10 @@ class CertificateServiceTests(CertificateFixture):
         for call in render.call_args_list:
             spec = call.kwargs["json"]["data"]
             self.assertEqual(spec["certificate_url"], stored)
-            self.assertEqual(spec["qr"], svc.qr_data_uri(stored))
+            self.assertEqual(
+                spec["qr"],
+                svc.qr_data_uri(f"{site_url()}/certificates/earlier-course-slug/2026/original"),
+            )
             self.assertEqual(spec["dates"], "30 November 2026")
         self.graduate.refresh_from_db()
         self.assertEqual(self.graduate.certificate_url, stored)

@@ -31,10 +31,11 @@ from django.db.models import Count, Q
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent
-from courses.certificate_pages import recipient_name
+from courses.certificate_pages import certificate_page_url, recipient_name
 from courses.models.certificate import CertificateSigner, CertificateTemplate
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project
+from courses.services.certificate_assets import compact_render
 from courses.services.launch_validation import serialize_rows
 
 CERT_WIDTH = 1920
@@ -134,7 +135,8 @@ def qr_data_uri(url: str) -> str:
     import segno
 
     buffer = io.BytesIO()
-    segno.make(url, error="m").save(buffer, kind="svg", scale=4, border=1, dark="#000000")
+    # The banner overlays a logo on the code and places it on a textured background.
+    segno.make(url, error="h").save(buffer, kind="svg", scale=4, border=4, light="#ffffff")
     return "data:image/svg+xml;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
@@ -237,7 +239,7 @@ def render(
         raise CertificateError(
             "renderer_error", f"Renderer returned HTTP {response.status_code}.", 502
         )
-    return response.content
+    return compact_render(template.banner_template, fmt, response.content)
 
 
 def _spec(
@@ -259,7 +261,7 @@ def _spec(
         "dates": printed_date or certificate_date(cohort, template),
         "certificate_id": cert_id[:6],
         "certificate_url": url,
-        "qr": qr_data_uri(url),
+        "qr": qr_data_uri(certificate_page_url(url)),
         "instructor_name": signer.instructor_name,
         "instructor_title": signer.instructor_title,
         "signature": signer.signature_image,

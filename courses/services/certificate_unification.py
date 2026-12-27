@@ -198,7 +198,9 @@ class DTCertificateReissueBackend:
             if address is not None
             else (certificate.hash or certificate_hash(enrollment.student.email))
         )
-        spec = _spec(template, cohort, new_name.strip(), cert_id)
+        spec = _spec(
+            template, cohort, new_name.strip(), cert_id, url=certificate.url if address else None
+        )
         # Preserve the exact existing URL
         spec["certificate_url"] = certificate.url
 
