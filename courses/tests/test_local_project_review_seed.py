@@ -193,7 +193,7 @@ class LocalProjectReviewSeedTests(TestCase):
             )
         )
         self.assertEqual(review_response.status_code, 200)
-        self.assertContains(review_response, 'data-local-deadline="date"')
+        self.assertContains(review_response, 'data-local-deadline="date-offset"')
         self.assertNotContains(review_response, 'title="GMT')
         self.assertContains(review_response, 'class="needs-validation cmp-form review-form ')
         self.assertContains(review_response, 'class="field learning-in-public-field"')

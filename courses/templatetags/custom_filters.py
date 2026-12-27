@@ -94,8 +94,8 @@ def user_deadline(value, user):
 
 
 @register.filter
-def user_calendar_date(value, user):
-    return format_user_datetime(value, user, fmt="%a %-d %b %Y")
+def user_calendar_deadline(value, user):
+    return format_user_deadline(value, user, fmt="%a %-d %b %Y")
 
 
 @register.simple_tag(takes_context=True)

@@ -246,9 +246,11 @@ def format_user_timezone(value: datetime, viewer=None) -> str:
     return f"{_format_offset(int(offset.total_seconds() // 60))} {timezone_name}"
 
 
-def format_user_deadline(value: datetime, viewer=None) -> str:
-    """Render a schedule timestamp with its visible UTC offset."""
-    stamp = format_user_datetime(value, viewer, fmt=SCHEDULE_DATETIME_FORMAT)
+def format_user_deadline(
+    value: datetime, viewer=None, *, fmt: str = SCHEDULE_DATETIME_FORMAT
+) -> str:
+    """Render a deadline with the viewer's UTC offset at that instant."""
+    stamp = format_user_datetime(value, viewer, fmt=fmt)
     if not stamp:
         return ""
     offset = format_user_timezone(value, viewer).split()[0]

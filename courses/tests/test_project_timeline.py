@@ -264,7 +264,7 @@ class ProjectPageNoticeTests(TimelineTestBase):
         html = self.page()
         hero = self.hero(html)
         self.assertIn("Due <time", hero)
-        self.assertIn('data-local-deadline="date">Mon 21 Dec 2026</time>', hero)
+        self.assertIn('data-local-deadline="date-offset">Mon 21 Dec 2026 GMT+00:00</time>', hero)
         self.assertEqual(hero.count('class="time-left"'), 1)
         self.assertIn(f'data-deadline="{X.isoformat()}"', hero)
         self.assertIn("Log in to submit this project", html)
@@ -272,7 +272,6 @@ class ProjectPageNoticeTests(TimelineTestBase):
         self.assertNotIn("Submit by", html)
         self.assertNotIn("Peer review starts after", html)
         self.assertNotIn("28 Dec 2026", html)
-        self.assertNotIn("GMT", hero)
 
     def test_open_signed_in_has_no_duplicate_deadline_notice(self) -> None:
         self.submit()
@@ -301,11 +300,10 @@ class ProjectPageNoticeTests(TimelineTestBase):
         html = self.page(user=self.learner)
         hero = self.hero(html)
         self.assertIn("Peer review due <time", hero)
-        self.assertIn('data-local-deadline="date">Mon 28 Dec 2026</time>', hero)
+        self.assertIn('data-local-deadline="date-offset">Mon 28 Dec 2026 GMT+00:00</time>', hero)
         self.assertIn(f'data-deadline="{Y.isoformat()}"', hero)
         self.assertIn("Evaluate your peers here.", html)
         self.assertNotIn("Finish your reviews by", html)
-        self.assertNotIn("GMT", hero)
 
     def test_completed_submitter_still_has_the_results_link(self) -> None:
         self.set_state(ProjectState.COMPLETED)
@@ -323,7 +321,7 @@ class ProjectPageNoticeTests(TimelineTestBase):
         self.project.save(update_fields=["opens_at"])
         html = self.page()
         self.assertIn("The submission form opens <time", html)
-        self.assertIn('data-local-deadline="date">Sun 20 Dec 2026</time>', html)
+        self.assertIn('data-local-deadline="date-offset">Sun 20 Dec 2026 GMT+00:00</time>', html)
         self.assertNotIn("Peer reviews are due by", html)
 
     def test_signed_out_reader_keeps_the_login_action_behind_the_approval_wall(self) -> None:
@@ -415,7 +413,7 @@ class PeerReviewsPageBeforeAssignmentTests(TimelineTestBase):
         html = self.page("/eval", user=self.learner)
         self.assertIn("Review progress", html)
         self.assertIn("<strong>1 / 3</strong>", html)
-        self.assertIn('data-local-deadline="date">Mon 28 Dec 2026</time>', html)
+        self.assertIn('data-local-deadline="date-offset">Mon 28 Dec 2026 GMT+00:00</time>', html)
         self.assertIn(f'data-deadline="{Y.isoformat()}"', html)
 
     def test_after_reviews_close_the_page_keeps_the_original_notice(self) -> None:

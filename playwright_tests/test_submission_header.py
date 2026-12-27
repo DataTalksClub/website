@@ -110,6 +110,9 @@ def test_project_form_has_one_border_per_input(page: Page, project_url: str, wid
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+CALENDAR_DEADLINE = re.compile(r"^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4} GMT[+-]\d{2}:\d{2}$")
+
+
 @pytest.mark.parametrize("width", [390, 1440, 1920])
 def test_project_deadline_and_peer_review_notice_show_historical_copy(
     page: Page, project_url: str, live_server, width: int
@@ -118,8 +121,8 @@ def test_project_deadline_and_peer_review_notice_show_historical_copy(
     page.goto(project_url, wait_until="networkidle")
     _settle_analytics_preferences(page)
     meta = page.get_by_test_id("project-meta")
-    expect(meta.locator("time")).to_have_attribute("data-local-deadline", "date")
-    expect(meta.locator("time")).not_to_contain_text(re.compile(r"\d{1,2}:\d{2}|GMT"))
+    expect(meta.locator("time")).to_have_attribute("data-local-deadline", "date-offset")
+    expect(meta.locator("time")).to_have_text(CALENDAR_DEADLINE)
     expect(meta.locator(".time-left")).not_to_be_empty()
     notices = page.locator(".submission-notices")
     expect(notices).to_contain_text("Submissions are saved only for logged-in students.")
@@ -168,9 +171,9 @@ def test_project_deadline_and_peer_review_notice_show_historical_copy(
         ]
     )
     page.goto(project_url + "/eval", wait_until="networkidle")
-    expect(page.get_by_test_id("review-deadline").locator("time")).to_have_attribute(
-        "data-local-deadline", "date"
-    )
+    review_deadline = page.get_by_test_id("review-deadline").locator("time")
+    expect(review_deadline).to_have_attribute("data-local-deadline", "date-offset")
+    expect(review_deadline).to_have_text(CALENDAR_DEADLINE)
     page.screenshot(path=screenshots / f"peer-review-active-{width}.png", full_page=True)
 
     url = reverse(
@@ -178,8 +181,8 @@ def test_project_deadline_and_peer_review_notice_show_historical_copy(
     )
     page.goto(live_server.url + url, wait_until="networkidle")
     stamp = page.locator(".submission-specs time")
-    expect(stamp).to_have_attribute("data-local-deadline", "date")
-    expect(stamp).not_to_contain_text(re.compile(r"\d{1,2}:\d{2}|GMT"))
+    expect(stamp).to_have_attribute("data-local-deadline", "date-offset")
+    expect(stamp).to_have_text(CALENDAR_DEADLINE)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=screenshots / f"peer-review-form-{width}.png", full_page=True)
 

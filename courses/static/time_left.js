@@ -201,7 +201,9 @@
       return {text: calendarDate, timezoneLabel: ''};
     }
     var text;
-    if (mode === 'datetime') {
+    if (mode === 'date-offset') {
+      text = calendarDate;
+    } else if (mode === 'datetime') {
       text = parts.day + ' ' + monthLong + ' ' + parts.year + ' (' + parts.weekday + '), ' + parts.hour + ':' + parts.minute;
     } else if (mode === 'short') {
       text = monthShort + ' ' + parts.day;
