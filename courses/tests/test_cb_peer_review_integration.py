@@ -145,6 +145,8 @@ class CommunityBasePeerReviewIntegrationTests(TestCase):
                 data={
                     "github_link": "https://github.com/student1/capstone",
                     "commit_id": "1111111",
+                    "certificate_name": "Student Example",
+                    "certificate_name_confirmed": "on",
                 },
             )
             self.assertTrue(form.is_valid(), form.errors)
