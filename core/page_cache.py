@@ -298,6 +298,7 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "content.legal_views.privacy": "static legal page, edge-cached, a few requests a day",
     "content.legal_views.terms": "static legal page, edge-cached, a few requests a day",
     "core.views.community_badge": "template-only badge page, no database read, edge-cached",
+    "core.consulting.consulting": "one synced row read through the catalogue's in-process cache",
     "core.mlops_scan.mlops_maturity_scan": (
         "template-only client-side scan page, no database read, edge-cached"
     ),
