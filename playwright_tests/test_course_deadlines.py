@@ -69,10 +69,11 @@ def _set_theme(page: Page, dark: bool) -> None:
     )
 
 
-def _expected_schedule(instant: datetime, tz_name: str) -> str:
+def _expected_schedule(instant: datetime, tz_name: str, *, date_only: bool = False) -> str:
     local = instant.astimezone(ZoneInfo(tz_name))
     offset = local.strftime("%z")
-    return f"{local:%a %-d %b %Y, %H:%M} GMT{offset[:3]}:{offset[3:]}"
+    date_format = "%a %-d %b %Y" if date_only else "%a %-d %b %Y, %H:%M"
+    return f"{local:{date_format}} GMT{offset[:3]}:{offset[3:]}"
 
 
 def _seed_mediagen_course() -> dict[str, object]:
@@ -549,7 +550,7 @@ def test_hard_close_is_visible_on_homework_rail_and_project(
     screenshots.mkdir(parents=True, exist_ok=True)
     label = zone.split("/")[-1]
     expected_timestamp = _expected_schedule(close, zone)
-    expected_project_date = close.astimezone(ZoneInfo(zone)).strftime("%a %-d %b %Y")
+    expected_project_date = _expected_schedule(close, zone, date_only=True)
 
     with browser.new_context(timezone_id=zone, reduced_motion="reduce") as context:
         page = context.new_page()
