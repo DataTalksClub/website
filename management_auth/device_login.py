@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from allauth.account.models import EmailAddress
 from community_base.kernel.redaction import is_sensitive_text
 from django.contrib.auth.models import Permission
@@ -11,6 +13,12 @@ from django.utils import timezone
 from accounts.course_operator_scope import is_global_course_operator
 from accounts.identity_resolution import identity_state_eligible
 from accounts.navigation import can_access_studio
+from accounts.privacy_capabilities import (
+    ERASURE_APPLY,
+    ERASURE_EXPORT,
+    ERASURE_INSPECT,
+    ERASURE_PERMISSION,
+)
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
 from content.resource_capabilities import RESOURCE_SCOPES
@@ -153,6 +161,8 @@ SLACK_OPERATOR_SCOPES = (
     "slack.reconciliation.preview",
     "slack.reconciliation.apply",
 )
+PRIVACY_DEVICE_SCOPES = ("studio.home.read", ERASURE_INSPECT, ERASURE_EXPORT, ERASURE_APPLY)
+PRIVACY_CREDENTIAL_LIFETIME = timedelta(hours=6)
 
 
 def _can_manage_courses_or_events(user) -> bool:
@@ -165,11 +175,23 @@ def _can_review_slack(user) -> bool:
     return can_access_studio(user) and has_explicit_permission(user, _SLACK_REVIEW_PERMISSION)
 
 
+def _can_manage_privacy(user) -> bool:
+    return (
+        can_access_studio(user)
+        and has_explicit_permission(user, ERASURE_PERMISSION)
+        and EmailAddress.objects.filter(user=user, verified=True).exists()
+    )
+
+
 def is_device_login_admin(user) -> bool:
     return bool(
         getattr(user, "is_active", False)
         and identity_state_eligible(user)
-        and (_can_manage_courses_or_events(user) or _can_review_slack(user))
+        and (
+            _can_manage_courses_or_events(user)
+            or _can_review_slack(user)
+            or _can_manage_privacy(user)
+        )
     )
 
 
@@ -253,6 +275,10 @@ def _device_permissions(user, label: str) -> dict[str, Permission]:
         slack = _entitled_permissions(user, (*SLACK_OPERATOR_SCOPES, SLACK_STAFF_APPROVAL_SCOPE))
         if {"studio.home.read", "slack.applications.list"} <= slack.keys():
             entitled.update(slack)
+    if _can_manage_privacy(user):
+        privacy = _entitled_permissions(user, PRIVACY_DEVICE_SCOPES)
+        if set(PRIVACY_DEVICE_SCOPES) <= privacy.keys():
+            entitled.update(privacy)
     return entitled
 
 
@@ -298,19 +324,24 @@ def mint_device_credential(*, user, label: str, request) -> dict:
 
     entitled = _device_permissions(user, label)
     if not entitled:
-        raise ValueError("approver needs course launch, event management, or Slack review access")
+        raise ValueError("approver needs course, event, Slack review, or privacy access")
 
     # Mirror only the grants used by these scopes. Human checks re-verify the
     # user's live permission on each request, including after revocation.
     principal = _principal_for(user)
     principal.permissions.add(*entitled.values())
     primary = set(entitled)
+    privacy = primary.intersection(PRIVACY_DEVICE_SCOPES)
+    has_privacy = set(PRIVACY_DEVICE_SCOPES) <= privacy
+    if has_privacy:
+        primary.difference_update(privacy - {"studio.home.read"})
     slack = primary.intersection((*SLACK_OPERATOR_SCOPES, SLACK_STAFF_APPROVAL_SCOPE))
     split = len(primary) > MAX_CREDENTIAL_SCOPES
     if split:
         primary.difference_update(slack - {"studio.home.read"})
 
-    expires_at = timezone.now() + DEFAULT_CREDENTIAL_LIFETIME
+    now = timezone.now()
+    expires_at = now + DEFAULT_CREDENTIAL_LIFETIME
     issued: dict[str, object] = {
         "token": _issue_device_token(
             user=user,
@@ -334,5 +365,13 @@ def mint_device_credential(*, user, label: str, request) -> dict:
             scopes=slack,
             name=_credential_name("Slack operations"),
             expires_at=expires_at,
+        )
+    if has_privacy:
+        issued["privacy_token"] = _issue_device_token(
+            user=user,
+            principal=principal,
+            scopes=privacy,
+            name=_credential_name("Privacy operations"),
+            expires_at=now + PRIVACY_CREDENTIAL_LIFETIME,
         )
     return issued

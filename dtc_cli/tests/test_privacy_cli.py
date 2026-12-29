@@ -1,9 +1,56 @@
 from unittest.mock import Mock, patch
 
+import pytest
 from click.testing import CliRunner
 from dtc_cli.cli import cli
+from dtc_cli.config import write_profile
 
 EMAIL = "synthetic@example.test"
+
+
+@pytest.mark.parametrize("override", [None, "explicit"])
+def test_ordinary_login_saves_privacy_companion_and_uses_it_for_erasure(
+    tmp_path, monkeypatch, override
+):
+    profile = tmp_path / "credentials.json"
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(profile))
+    monkeypatch.delenv("DTC_URL", raising=False)
+    monkeypatch.delenv("DTC_TOKEN", raising=False)
+    client = Mock()
+    runner = CliRunner()
+    origin = "https://controlled.example"
+    with (
+        patch(
+            "dtc_cli.commands.auth.device_credential",
+            return_value={"token": "ordinary", "privacy_token": "privacy-companion"},
+        ),
+        patch("dtc_cli.commands.auth.get_client", return_value=client),
+    ):
+        client.get.return_value = {"status": "ok"}
+        login = runner.invoke(cli, ["login", "--url", origin])
+        assert login.exit_code == 0, login.output
+        assert "privacy-companion" not in login.output
+
+    if override:
+        monkeypatch.setenv("DTC_TOKEN", override)
+    with patch("dtc_cli.commands.privacy.get_client", return_value=client) as factory:
+        client.post.return_value = {"counts": {}, "preview_token": "preview"}
+        result = runner.invoke(cli, ["privacy", "erasure", "preview", "--email", EMAIL])
+        assert result.exit_code == 0, result.output
+        if override:
+            factory.assert_called_once_with()
+        else:
+            factory.assert_called_once_with(url=origin, token="privacy-companion")
+
+    write_profile(
+        {"url": origin, "token": "ordinary", "privacy_token": "privacy-companion"}, profile
+    )
+    monkeypatch.delenv("DTC_TOKEN", raising=False)
+    monkeypatch.setenv("DTC_URL", "https://different.example")
+    with patch("dtc_cli.commands.privacy.get_client", return_value=client) as factory:
+        result = runner.invoke(cli, ["privacy", "erasure", "preview", "--email", EMAIL])
+        assert result.exit_code == 0, result.output
+        factory.assert_called_once_with()
 
 
 def test_public_cli_preview_apply_and_verify(tmp_path):

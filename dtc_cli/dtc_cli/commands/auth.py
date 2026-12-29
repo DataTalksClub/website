@@ -70,6 +70,8 @@ def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:
             profile["slack_operator"] = "true"
             if slack_token := credential.get("slack_token"):
                 profile["slack_token"] = str(slack_token)
+        if privacy_token := credential.get("privacy_token"):
+            profile["privacy_token"] = str(privacy_token)
 
     # Verify token against /api/v1/admin/health
     health = get_client(url=base_url, token=token).get("/api/v1/admin/health")

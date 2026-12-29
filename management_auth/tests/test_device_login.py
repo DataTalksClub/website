@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from allauth.account.models import EmailAddress
+from community_base.studio.impersonation import SESSION_KEY
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -11,6 +12,8 @@ from management_auth.constants import SLACK_STAFF_APPROVAL_SCOPE
 from management_auth.device_login import (
     _SLACK_REVIEW_DEVICE_LABEL,
     DEVICE_LOGIN_SCOPES,
+    PRIVACY_CREDENTIAL_LIFETIME,
+    PRIVACY_DEVICE_SCOPES,
     SLACK_OPERATOR_SCOPES,
     is_device_login_admin,
 )
@@ -60,6 +63,70 @@ class DeviceLoginTests(TestCase):
         return self.client.post(
             "/api/auth/device/token", {"device_code": code}, content_type="application/json"
         )
+
+    def test_device_login_issues_short_lived_privacy_access_only_for_a_verified_grantee(self):
+        erase = _permission("accounts", "erase_website_records")
+        self.user.user_permissions.add(self.studio, erase)
+        self.assertFalse(is_device_login_admin(self.user))
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True)
+
+        response = self._poll(self._approve())
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        ordinary_token = parse_token(payload["token"])
+        privacy_token = parse_token(payload["privacy_token"])
+        assert ordinary_token is not None
+        assert privacy_token is not None
+        credentials = APICredential.objects.filter(principal__user=self.user)
+        self.assertEqual(credentials.count(), 2)
+        ordinary = credentials.get(prefix=ordinary_token.prefix)
+        privacy = credentials.get(prefix=privacy_token.prefix)
+        self.assertEqual(ordinary.scopes, ["studio.home.read"])
+        self.assertCountEqual(privacy.scopes, PRIVACY_DEVICE_SCOPES)
+        self.assertAlmostEqual(
+            (privacy.expires_at - privacy.created_at).total_seconds(),
+            PRIVACY_CREDENTIAL_LIFETIME.total_seconds(),
+            delta=2,
+        )
+        inspect = "/api/v1/admin/privacy/erasure/inspect"
+        body = {"email": "device-audit@example.invalid", "mode": "preview"}
+        ordinary_headers = {"Authorization": f"Bearer {payload['token']}"}
+        privacy_headers = {"Authorization": f"Bearer {payload['privacy_token']}"}
+        self.assertEqual(
+            self.client.post(
+                inspect, body, content_type="application/json", headers=ordinary_headers
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                inspect, body, content_type="application/json", headers=privacy_headers
+            ).status_code,
+            200,
+        )
+        self.user.user_permissions.remove(erase)
+        self.assertEqual(
+            self.client.post(
+                inspect, body, content_type="application/json", headers=privacy_headers
+            ).status_code,
+            403,
+        )
+
+    def test_an_impersonated_privacy_grantee_cannot_authorize_a_device(self):
+        self.user.user_permissions.add(self.studio, self.review)
+        self.client.force_login(self.user)
+        session = self.client.session
+        session[SESSION_KEY] = self.user.pk + 1
+        session.save()
+
+        response = self.client.post("/api/auth/device/approve", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "device_approval_impersonated")
+
+        self.user.user_permissions.add(_permission("accounts", "erase_website_records"))
+        response = self.client.post("/api/auth/device/approve", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "privacy_operator_impersonated")
 
     def test_slack_only_reviewer_receives_exact_scopes_and_loses_revoked_access(self):
         self.user.user_permissions.add(

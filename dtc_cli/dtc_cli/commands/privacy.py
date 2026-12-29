@@ -21,6 +21,7 @@ import click
 
 from dtc_cli import cmp_erasure, privacy_backup
 from dtc_cli.client import get_client
+from dtc_cli.config import ConfigError, read_profile, resolve_origin
 from dtc_cli.output import emit
 
 _ERASURE_API = "/api/v1/admin/privacy/erasure"
@@ -48,6 +49,18 @@ _backup_option = click.option(
     type=click.Path(exists=True, dir_okay=False),
     help="Manifest from `dtc privacy backup` for this database, at most 6 hours old.",
 )
+
+
+def _erasure_client():
+    if not os.getenv("DTC_TOKEN"):
+        try:
+            profile = read_profile()
+            origin = resolve_origin()
+        except ConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if profile.get("url") == origin and (token := profile.get("privacy_token")):
+            return get_client(url=origin, token=token)
+    return get_client()
 
 
 def _fail_cleanly(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -91,7 +104,9 @@ def erasure() -> None:
 def preview(email: str) -> None:
     """Show match counts and issue a short-lived preview token."""
     emit(
-        get_client().post(f"{_ERASURE_API}/inspect", json_body={"email": email, "mode": "preview"}),
+        _erasure_client().post(
+            f"{_ERASURE_API}/inspect", json_body={"email": email, "mode": "preview"}
+        ),
         "json",
     )
 
@@ -120,7 +135,7 @@ def export_records(email: str, output: Path) -> None:
     """
     if output.exists():
         raise click.UsageError(f"{output} exists; choose a new file.")
-    result = get_client().post(f"{_ERASURE_API}/export", json_body={"email": email})
+    result = _erasure_client().post(f"{_ERASURE_API}/export", json_body={"email": email})
     token = result.pop("export_token")
     data = json.dumps(result, indent=2, sort_keys=True).encode()
     _write_private(output, data)
@@ -163,7 +178,7 @@ def apply(
     if not confirm:
         raise click.UsageError("Apply requires --confirm.")
     privacy_backup.check_manifest(backup_manifest, "website")
-    result = get_client().post(
+    result = _erasure_client().post(
         f"{_ERASURE_API}/apply",
         json_body={
             "email": email,
@@ -181,7 +196,7 @@ def apply(
 @_email_option
 def verify(email: str) -> None:
     """Check that the primary database has zero remaining matches."""
-    result = get_client().post(
+    result = _erasure_client().post(
         f"{_ERASURE_API}/inspect", json_body={"email": email, "mode": "verify"}
     )
     emit(result, "json")

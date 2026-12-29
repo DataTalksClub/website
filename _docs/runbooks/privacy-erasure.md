@@ -40,11 +40,16 @@ expires the copy, because the copy still contains the person's data.
 
 ## Run the website request
 
-Use the repository's normal `dtc` installation and a management credential
-issued to the operator. Grant `accounts.erase_website_records` and the
-`privacy.erasure.inspect` scope to preview and verify. Apply additionally
-requires `privacy.erasure.apply`. Use a short-lived credential and check the
-selected `dtc` origin before entering the address.
+Grant `accounts.erase_website_records` explicitly to the verified staff
+operator. One ordinary `dtc login` from the operator's own Studio session then
+issues a six-hour privacy credential alongside their ordinary credential. The
+website erasure commands select it for the same origin. Refresh an expired
+credential with `dtc login`. A separately issued privacy credential can also
+be selected through `DTC_PROFILE_PATH` or `DTC_TOKEN`.
+
+Preview and verify require `privacy.erasure.inspect`, export requires
+`privacy.erasure.export`, and apply requires `privacy.erasure.apply`. Check the
+selected origin before entering the address.
 
 ```bash
 dtc privacy erasure export --output ~/.local/state/dtc/privacy-exports/<case-id>.json
@@ -139,10 +144,16 @@ account and learning records to the person's rows in the CMP database.
 ## Run the retained CMP request
 
 The Course Management Platform stopped on 2026-12-12 and its repository is
-archived. Its `cmp` database is retained in `pg-shared`, with `CONNECT` revoked
-from the application role. No CMP application can run its erasure, so
-`dtc privacy cmp` runs it as SQL through `psql`. Run it for every request, even
-when the person never used CMP. Preview then reports no matches.
+archived. The original retention setup kept its `cmp` database in
+`pg-shared` with `CONNECT` revoked from the application role.
+`dtc privacy cmp` runs erasure SQL through `psql`. When the retained database
+is reachable, run preview for every request. Preview reports zero matches
+when the person never used CMP.
+
+Confirm that the retained live `cmp` database exists before treating a
+connection failure as a preview result. If it is unavailable and only
+retained archives can be located, keep the source unresolved and coordinate
+archive retention or restore handling with the database owner.
 
 Set `DTC_CMP_PSQL` to a command that runs `psql` on the `cmp` database as a role
 that can connect. The command must read SQL from stdin. For example, run it
