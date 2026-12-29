@@ -84,6 +84,10 @@ class SlackManagementError(ValueError):
         super().__init__(self.message)
 
 
+class SlackCommandDenied(PermissionDenied):
+    """A domain refusal raised after the command resolved its authorized actor."""
+
+
 def _actor(context: ServiceContext, *, ban=False, permission=None):
     reference = context.actor_ref or ""
     kind, _, identifier = reference.partition(":")
@@ -273,7 +277,12 @@ def _command(action, payload, context, actor, command):
         raise SlackManagementError(400, "idempotency_required", "An idempotency key is required.")
 
     def effect():
-        result = command()
+        try:
+            result = command()
+        except (moderator_decisions.StaffApprovalDenied, services.SlackReviewerDenied):
+            raise
+        except PermissionDenied as error:
+            raise SlackCommandDenied(*error.args) from error
         _audit(action, context, actor, metadata=result)
         return result
 

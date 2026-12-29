@@ -39,12 +39,11 @@ def device_credential(base_url: str, label: str) -> dict:
         )
 
 
-def _device_login(base_url: str, label: str) -> str:
+def _device_login(base_url: str, label: str) -> dict:
     try:
-        credential = device_credential(base_url, label)
+        return device_credential(base_url, label)
     except DeviceLoginError as exc:
         raise click.ClickException(str(exc)) from exc
-    return str(credential["token"])
 
 
 @click.command("login")
@@ -58,17 +57,23 @@ def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:
     except ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
 
+    profile = {"url": base_url}
     if token_stdin:
         token = sys.stdin.read().strip()
         if not token:
             raise click.ClickException("No token received on stdin.")
     else:
         device_label = label or f"dtc CLI ({socket.gethostname()})"
-        token = _device_login(base_url, device_label)
+        credential = _device_login(base_url, device_label)
+        token = str(credential["token"])
+        if credential.get("slack_operator") is True:
+            profile["slack_operator"] = "true"
+            if slack_token := credential.get("slack_token"):
+                profile["slack_token"] = str(slack_token)
 
     # Verify token against /api/v1/admin/health
     health = get_client(url=base_url, token=token).get("/api/v1/admin/health")
-    saved = write_profile({"url": base_url, "token": token})
+    saved = write_profile({**profile, "token": token})
     emit({"status": "authenticated", "url": base_url, "profile": str(saved), "health": health})
 
 

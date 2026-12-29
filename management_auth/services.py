@@ -28,8 +28,11 @@ from .constants import (
     DIGEST_VERSION,
     LAST_USED_WRITE_INTERVAL,
     MAX_CREDENTIAL_LIFETIME,
+    MAX_CREDENTIAL_SCOPES,
     MAX_ROTATION_OVERLAP,
     PREFIX_COLLISION_RETRIES,
+    SLACK_STAFF_APPROVAL_PERMISSION,
+    SLACK_STAFF_APPROVAL_SCOPE,
 )
 from .idempotency import (
     OneTimeCommandResult,
@@ -470,6 +473,7 @@ COMPATIBILITY_SCOPE_PERMISSIONS: dict[str, str] = {
     COMPATIBILITY_COURSE_OPERATIONS_SCOPE: STUDIO_ACCESS,
     SLACK_MEMBER_JOINS_INGEST_SCOPE: "slack_access.ingest_member_joins",
     SLACK_DIRECT_ADDITIONS_INGEST_SCOPE: "slack_access.ingest_direct_additions",
+    SLACK_STAFF_APPROVAL_SCOPE: SLACK_STAFF_APPROVAL_PERMISSION,
 }
 
 
@@ -488,6 +492,10 @@ def principal_can_hold_scope(principal: APIPrincipal, scope: str) -> bool:
     compatibility_permission = COMPATIBILITY_SCOPE_PERMISSIONS.get(scope)
     if compatibility_permission is None:
         return False
+    if scope == SLACK_STAFF_APPROVAL_SCOPE:
+        return principal.kind == APIPrincipal.Kind.HUMAN and principal_has_permission(
+            principal, compatibility_permission
+        )
     if principal.kind == APIPrincipal.Kind.SERVICE:
         return principal_has_permission(principal, compatibility_permission)
     if scope in {SLACK_MEMBER_JOINS_INGEST_SCOPE, SLACK_DIRECT_ADDITIONS_INGEST_SCOPE}:
@@ -509,7 +517,7 @@ def normalize_scopes(scopes: Iterable[str], *, principal: APIPrincipal) -> tuple
         if not principal_can_hold_scope(principal, value):
             raise PermissionError("credential scope exceeds principal authority")
         normalized.add(value)
-    if not normalized or len(normalized) > 64:
+    if not normalized or len(normalized) > MAX_CREDENTIAL_SCOPES:
         raise ValueError("credentials require between 1 and 64 scopes")
     return tuple(sorted(normalized))
 

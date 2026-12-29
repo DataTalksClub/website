@@ -1,109 +1,54 @@
 # Review Slack applications with dtc
 
-Install the CLI from the website repository using the same distribution path
-as the event CLI. The application reviewer sign-in requires dtc 0.6.0 or
-later. Invite recovery has its own sign-in starting in 0.7.1.
+Install the current CLI from the website repository using the same distribution
+path as the event CLI.
 
 ```sh
 uv tool install --reinstall 'git+https://github.com/DataTalksClub/website#subdirectory=dtc_cli'
 dtc --version
 ```
 
-## Sign in as a Slack reviewer
+## Sign in once
 
-The API requires the reviewer's `slack_access.review_applications` permission
-and checks the exact bearer scope for each operation:
+Run device sign-in on the operator's machine. Approve the device in the
+operator's own Studio session.
+
+```sh
+dtc login --url https://datatalks.club
+dtc slack whoami
+dtc slack recover whoami
+dtc slack reconcile preview --limit 1
+```
+
+The account must be active staff with explicit `core.access_studio` and
+`slack_access.review_applications`. Each API operation also checks its own
+bearer scope.
 
 | Commands | Bearer scope |
 | --- | --- |
-| `list`, `show` | `slack.applications.list` |
-| `review` | `slack.applications.review` |
-| `linkedin-verify`, `linkedin-correct` | `slack.applications.linkedin_review` |
+| `applications list`, `applications show` | `slack.applications.list` |
+| `applications review` | `slack.applications.review` |
+| `applications linkedin-verify`, `applications linkedin-correct` | `slack.applications.linkedin_review` |
+| `recover preview`, `recover apply` | `slack.invite_recovery.preview`, `slack.invite_recovery.apply` |
+| `reconcile preview`, `reconcile apply` | `slack.reconciliation.preview`, `slack.reconciliation.apply` |
 
-```sh
-dtc slack login --url https://datatalks.club
-dtc slack whoami
-```
+If the combined scopes exceed the 64-scope credential limit, the same browser
+approval issues a Slack credential alongside the ordinary credential. The CLI
+saves both in its default private profile and uses the Slack credential
+automatically. `dtc slack login` and `dtc slack recover login` remain available
+for operators deliberately choosing standalone credentials. A newer
+standalone sign-in takes precedence for its workflow. An explicit
+`DTC_TOKEN` overrides saved credentials. A saved credential applies only to
+its own origin. `dtc logout` removes the saved profiles.
 
-`dtc slack login` runs the same browser device approval as `dtc login`, under
-the device label `DTC Slack application reviewer`. The approving account must
-be active staff with explicit Studio access (`core.access_studio`) and
-`slack_access.review_applications`; the `site_admin` Studio role carries both.
-For that device label the server issues a credential with only the four Slack
-review scopes (`studio.home.read` and the three above), even when the account
-also manages courses or events.
-
-When the approval page answers `Only admins can approve a device login`, the
-signed-in account is not allowed to approve: an owner must give it the two
-permissions above. The page then offers no approve control, so cancel the
-command (`Ctrl+C`) instead of waiting for the code to expire.
-
-Before it saves anything, the CLI reads one row of the pending list with the
-new credential. That proves the `slack.applications.list` scope; the row is
-not printed. When that read is refused, nothing is saved and the command prints
-the refusal described below.
-
-The credential goes to its own profile, `credentials-slack-reviewer.json`
-beside the default profile (beside the file `DTC_PROFILE_PATH` names). `dtc
-slack login` never replaces the default profile, and the other commands keep
-using it. A file already at that path which `dtc slack login` did not write is
-left as it is. Each `dtc slack applications` command and `dtc slack whoami`
-takes its credential from the first of these that fits the origin:
-
-1. `DTC_TOKEN`, when it is set.
-2. The Slack reviewer profile.
-3. The default profile.
-
-The origin is `--url` on `login` and `whoami`, then `DTC_URL`, then the Slack
-reviewer profile's origin, then the default profile's, then
-`https://datatalks.club`. With `DTC_TOKEN`, origin selection skips the Slack
-reviewer profile. A saved profile only supplies a credential for its own origin.
-`dtc slack whoami` repeats the list-scope proof and prints which credential is
-in use.
-
-`dtc slack reconcile` uses `DTC_TOKEN` or the default profile. `dtc logout`
-removes the default, Slack reviewer and Slack recovery profiles.
-
-An existing authorized reviewer credential takes the same path without the
-browser:
-
-```sh
-<approved credential provider> | dtc slack login --token-stdin --url https://datatalks.club
-```
+Staff approval of a sponsored request requires the verified owner or an active,
+verified staff account holding the explicit
+`slack_access.approve_on_staff_grounds` permission. For a delegated approver,
+ordinary device sign-in also adds `slack.applications.staff_approve`. Approve
+from the operator's own session. For verified LinkedIn requests, use the
+evidence flow described below.
 
 Keep credentials, queue results and evidence in the authorized operator session.
-
-## Sign in for invite recovery
-
-If the operator lacks access, a site owner must grant their active staff
-account `core.access_studio` and `slack_access.review_applications`, directly
-or through a group. The `site_admin` role includes both permissions.
-
-On the operator's machine, run device login and approve the **DTC Slack
-invite recovery** device in the browser while signed in to Studio as the
-operator.
-
-```sh
-dtc slack recover login --url https://datatalks.club
-```
-
-The server issues the approving account a token with `studio.home.read`,
-`slack.invite_recovery.preview`, and `slack.invite_recovery.apply`. The CLI
-receives it and checks preview access before saving it in
-`credentials-slack-recovery.json` beside the default profile. To import a
-recovery token already issued to the operator, pipe it from secure storage
-into the same login command with `--token-stdin`.
-
-Unset `DTC_TOKEN` and run `dtc slack recover whoami`. The output should show
-`profile_kind: recovery` and `preview_scope: ok`.
-
-Recovery commands use `DTC_TOKEN` first, then the saved recovery profile and
-then the default profile for the selected origin. With a saved recovery profile,
-its origin takes precedence over the default profile unless you set `DTC_TOKEN`,
-`DTC_URL` or pass `--url`. An existing recovery
-credential managed through `DTC_PROFILE_PATH` still works. See the [operator
-handoff](../../slack_access/README.md#operator-handoff-invite-recovery) for
-destination rotation and per-applicant recovery.
 
 ## When a command answers permission_denied
 
@@ -117,7 +62,7 @@ command needed and the sign-in for that scope:
 Error: permission_denied: Permission is denied. [request_id=<request id>]
 Used <profile> (default profile) at https://datatalks.club.
 This command needs the credential scope slack.applications.list, and the account must hold slack_access.review_applications. The server does not say which of the two is missing.
-To sign in as a Slack reviewer: dtc slack login --url https://datatalks.club
+To refresh your Slack access: dtc login --url https://datatalks.club
 The CLI cannot grant access. If that sign-in is refused, the account is not allowed to review Slack applications: an owner must grant it that permission.
 ```
 
@@ -142,8 +87,8 @@ With `DTC_USE_ENV_PROXY=1`, the CLI keeps that proxy configuration after
 CloudFront errors. For proxy access, leave `DTC_FORCE_IPV4` unset and keep
 `datatalks.club` out of `NO_PROXY` and `no_proxy`.
 
-For reconciliation, use a credential issued with
-`slack.reconciliation.preview` and `slack.reconciliation.apply`.
+Domain refusals such as missing verified evidence display the reason from the
+API.
 
 ## Read and review the queue
 

@@ -148,7 +148,7 @@ class StaffOnlyApprovalTests(Base):
         operator.save(update_fields=["is_superuser"])
         self.grant(operator, "review_applications")
 
-        with self.assertRaisesMessage(PermissionDenied, "Only Alexey can approve"):
+        with self.assertRaisesMessage(PermissionDenied, "authorized approver signed in directly"):
             services.review(operator, application.pk, approve=True)
 
         application.refresh_from_db()
@@ -164,7 +164,9 @@ class StaffOnlyApprovalTests(Base):
             user=self.staff, email="unverified-owner@example.test", verified=False
         )
         with override_settings(SLACK_STAFF_APPROVER_EMAIL="unverified-owner@example.test"):
-            with self.assertRaisesMessage(PermissionDenied, "Only Alexey can approve"):
+            with self.assertRaisesMessage(
+                PermissionDenied, "authorized approver signed in directly"
+            ):
                 services.review(self.staff, application.pk, approve=True)
 
         self.assertTrue(

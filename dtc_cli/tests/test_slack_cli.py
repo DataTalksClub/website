@@ -206,7 +206,7 @@ def test_review_surfaces_permission_refusal(invoke):
     assert lines[1] == "Used DTC_TOKEN at https://controlled.example."
     assert "credential scope slack.applications.review" in result.output
     assert "slack_access.review_applications" in result.output
-    assert "dtc slack login --url https://controlled.example" in result.output
+    assert "dtc login --url https://controlled.example" in result.output
 
 
 def test_review_surfaces_owner_only_refusal(invoke):

@@ -8,9 +8,12 @@ from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_api.dispatch import admin_capability
 from management_api.errors import APIError
 from management_api.json_input import parse_json_object
+from management_auth.constants import SLACK_STAFF_APPROVAL_PERMISSION, SLACK_STAFF_APPROVAL_SCOPE
+from management_auth.services import principal_has_permission
 from management_registry import CAPABILITY_REGISTRY
 
-from .management_services import SlackManagementError
+from .management_services import SlackCommandDenied, SlackManagementError
+from .moderator_decisions import require_staff_approval_scope
 
 
 def _invoke(request, key, payload):
@@ -30,10 +33,10 @@ def _invoke(request, key, payload):
         return JsonResponse(CAPABILITY_REGISTRY.require(key).service(payload, context=context))
     except SlackManagementError as error:
         raise APIError(error.status, error.code, error.message) from None
-    except PermissionDenied as error:
-        if key == "slack.applications.review" and (message := str(error)):
-            # The CLI reserves permission_denied for credential and scope errors.
-            raise APIError(403, "review_denied", message) from None
+    except SlackCommandDenied as error:
+        code = "review_denied" if key == "slack.applications.review" else "operation_denied"
+        raise APIError(403, code, str(error) or "The Slack command was refused.") from None
+    except PermissionDenied:
         raise APIError(403, "permission_denied", "Slack management permission is denied.") from None
     except (IdempotencyConflict, IdempotencyInProgress):
         raise APIError(
@@ -63,9 +66,15 @@ def application_list(request):
 
 @admin_capability("slack.applications.review")
 def application_review(request, application_id):
-    return _invoke(
-        request, "slack.applications.review", _body(request, "application_id", application_id)
+    identity = request.api_identity
+    delegated = (
+        SLACK_STAFF_APPROVAL_SCOPE in identity.credential.scopes
+        and principal_has_permission(identity.principal, SLACK_STAFF_APPROVAL_PERMISSION)
     )
+    with require_staff_approval_scope(delegated):
+        return _invoke(
+            request, "slack.applications.review", _body(request, "application_id", application_id)
+        )
 
 
 @admin_capability("slack.applications.linkedin_review")

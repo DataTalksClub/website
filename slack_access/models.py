@@ -101,6 +101,7 @@ class Application(models.Model):
     class Meta:
         permissions = [
             ("review_applications", "Review Slack applications and join reports"),
+            ("approve_on_staff_grounds", "Approve Slack applications on staff grounds"),
             ("ban_members", "Revoke Slack website access with accountability cascade"),
         ]
 

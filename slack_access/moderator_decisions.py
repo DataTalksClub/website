@@ -2,12 +2,16 @@
 
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+
+from accounts.studio_authorization import has_explicit_permission
+from management_auth.constants import SLACK_STAFF_APPROVAL_PERMISSION
 
 from .decision_delivery import notify_applicant, notify_linkedin_correction
 from .invitation_delivery import issue_invite
@@ -17,6 +21,7 @@ MAX_DECLINE_REASON_LENGTH = 400
 DEFAULT_DECLINE_REASON = (
     "We couldn't verify that your request meets the requirements for Slack access."
 )
+_staff_delegation_allowed: ContextVar[bool] = ContextVar("staff_delegation_allowed", default=True)
 
 
 def confirmed_memberships():
@@ -75,8 +80,8 @@ def require_not_joined(application):
 
 
 class StaffApprovalDenied(PermissionDenied):
-    code = "staff_approval_owner_only"
-    message = "Only Alexey can approve a Slack application on staff grounds."
+    code = "staff_approval_permission_required"
+    message = "Staff approval requires an authorized approver signed in directly."
 
     def __init__(self, application, actor_id):
         super().__init__(self.message)
@@ -114,9 +119,30 @@ def is_staff_approver(user_id):
     )
 
 
+def can_approve_on_staff_grounds(user):
+    if user is None or not user.is_active or not user.is_staff:
+        return False
+    return is_staff_approver(user.pk) or (
+        _staff_delegation_allowed.get()
+        and has_explicit_permission(user, SLACK_STAFF_APPROVAL_PERMISSION)
+        and EmailAddress.objects.filter(user=user, verified=True).exists()
+    )
+
+
+@contextmanager
+def require_staff_approval_scope(has_scope):
+    setting = _staff_delegation_allowed.set(has_scope)
+    try:
+        yield
+    finally:
+        _staff_delegation_allowed.reset(setting)
+
+
 def record_approval(application, actor, *, source, impersonator_id=None):
     actor_id = actor.pk if actor is not None else None
-    if source == "staff" and (impersonator_id is not None or not is_staff_approver(actor_id)):
+    if source == "staff" and (
+        impersonator_id is not None or not can_approve_on_staff_grounds(actor)
+    ):
         raise StaffApprovalDenied(application, impersonator_id or actor_id)
     application.state = Application.State.APPROVED
     application.vouch_key = None

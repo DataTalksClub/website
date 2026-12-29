@@ -1,11 +1,7 @@
 """Slack reviewer sign-in, profile selection and actionable refusals.
 
-Every ``dtc slack`` command goes through here. ``applications`` and ``whoami``
-pick their credential (an explicit ``DTC_TOKEN``, then the Slack reviewer
-profile, then the default profile); ``recover`` uses its own profile and
-``reconcile`` uses the ordinary CLI profile. All turn the server's exact
-``permission_denied`` into the authorized way forward. A network or edge
-failure is never read as an authorization answer.
+Slack commands prefer the credential from ordinary device sign-in, keeping
+legacy reviewer and recovery profiles usable until the next sign-in.
 """
 
 from __future__ import annotations
@@ -91,9 +87,7 @@ class SlackProfile:
 
 
 def _not_signed_in(origin: str, default: dict[str, str], reviewer: dict[str, str]) -> str:
-    advice = (
-        f" Run 'dtc slack login --url {origin}' to sign in as a Slack reviewer, or set DTC_TOKEN."
-    )
+    advice = f" Run 'dtc login --url {origin}' to sign in, or set DTC_TOKEN."
     elsewhere = sorted(
         {data["url"] for data in (default, reviewer) if data.get("url") and data["url"] != origin}
     )
@@ -110,10 +104,35 @@ def _fits(data: dict[str, str], origin: str) -> bool:
     return bool(data.get("token")) and (data.get("url") or "").rstrip("/") == origin
 
 
+def device_slack_profile(
+    url: str | None, default: dict[str, str], *, legacy_path: Path | None = None
+) -> SlackProfile | None:
+    if os.getenv("DTC_TOKEN") or default.get("slack_operator") != "true":
+        return None
+    origin = slack_origin(url, default, {})
+    if not _fits(default, origin):
+        return None
+    default_path = profile_path()
+    if legacy_path is not None:
+        # A standalone sign-in performed after ordinary login is deliberate.
+        try:
+            newer = legacy_path.stat().st_mtime_ns > default_path.stat().st_mtime_ns
+        except FileNotFoundError:
+            newer = False
+        if newer:
+            standalone = read_profile(legacy_path)
+            if _fits(standalone, slack_origin(url, standalone, default)):
+                return None
+    used = Credential(origin, str(default_path), "default")
+    return SlackProfile(used, DtcClient(origin, default.get("slack_token") or default["token"]))
+
+
 def _select(url: str | None) -> SlackProfile:
     default_path, reviewer_path = profile_path(), slack_reviewer_profile_path()
     token = os.getenv("DTC_TOKEN")
     default = read_profile()
+    if device := device_slack_profile(url, default, legacy_path=reviewer_path):
+        return device
     reviewer = {} if token else read_profile(reviewer_path)
     origin = slack_origin(url, reviewer, default)
     if token:
@@ -151,6 +170,8 @@ def operator_profile(url: str | None = None) -> SlackProfile:
     It is the one every other ``dtc`` command uses.
     """
     try:
+        if device := device_slack_profile(url, read_profile()):
+            return device
         origin, token = resolve_credentials(url)
     except ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -161,43 +182,22 @@ def operator_profile(url: str | None = None) -> SlackProfile:
     return SlackProfile(used, DtcClient(origin, token))
 
 
-def _sign_in(scope: str, credential: Credential) -> list[str]:
-    """The authorized way to get a credential that carries ``scope``."""
+def _sign_in(credential: Credential) -> list[str]:
+    """The ordinary device sign-in includes Slack permissions for eligible staff."""
     origin = credential.origin
     lines = []
     if credential.kind == "token":
         lines.append("DTC_TOKEN is set and is used before any saved profile; unset it to use one.")
-    if scope.startswith("slack.invite_recovery."):
-        lines.append(f"To sign in for invite recovery: dtc slack recover login --url {origin}")
-    elif scope.startswith("slack.reconciliation."):
-        lines.append(
-            f"No device login carries {scope}. Sign in with a credential issued for it, "
-            f"saved to its own file: DTC_PROFILE_PATH=<reconcile file> dtc login --url {origin} "
-            "--token-stdin"
-        )
-        lines.append("Then run this command with DTC_PROFILE_PATH=<reconcile file>.")
-    else:
-        lines.append(f"To sign in as a Slack reviewer: dtc slack login --url {origin}")
+    lines.append(f"To refresh your Slack access: dtc login --url {origin}")
     return lines
 
 
-def _sign_in_again(scope: str, credential: Credential) -> list[str]:
+def _sign_in_again(credential: Credential) -> list[str]:
     if credential.kind == "token":
         return ["Replace DTC_TOKEN, or unset it to use a saved profile."]
     if credential.kind == "new":
         return ["The server refused the credential it had just issued; sign in again."]
-    if credential.kind == "reviewer":
-        return [f"Sign in again: dtc slack login --url {credential.origin}"]
-    if scope.startswith(("slack.invite_recovery.", "slack.reconciliation.")):
-        return [
-            "Sign in again with the credential this command needs:",
-            *_sign_in(scope, credential),
-        ]
-    return [
-        f"Sign in again to refresh that profile: dtc login --url {credential.origin}. "
-        "To use a Slack reviewer credential instead: "
-        f"dtc slack login --url {credential.origin}",
-    ]
+    return [f"Sign in again: dtc login --url {credential.origin}"]
 
 
 def _elsewhere(credential: Credential) -> list[str]:
@@ -227,7 +227,7 @@ def describe_refusal(
             used,
             f"This command needs the credential scope {scope}, and the account must hold "
             f"{REVIEW_PERMISSION}. The server does not say which of the two is missing.",
-            *_sign_in(scope, credential),
+            *_sign_in(credential),
             _CANNOT_GRANT,
             *_elsewhere(credential),
         ]
@@ -236,7 +236,7 @@ def describe_refusal(
             line,
             used,
             "The server refused that credential: it expired or was revoked.",
-            *_sign_in_again(scope, credential),
+            *_sign_in_again(credential),
         ]
     elif isinstance(exc, (TransportError, EdgeBlockedError)):
         lines = [line, used, _NOT_A_DECISION, *_elsewhere(credential)]

@@ -1,13 +1,22 @@
 from pathlib import Path
 
+from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.core.cache import cache
 from django.test import TestCase
 
-from management_auth.device_login import _SLACK_REVIEW_DEVICE_LABEL, is_device_login_admin
+from management_auth.constants import SLACK_STAFF_APPROVAL_SCOPE
+from management_auth.device_login import (
+    _SLACK_REVIEW_DEVICE_LABEL,
+    DEVICE_LOGIN_SCOPES,
+    SLACK_OPERATOR_SCOPES,
+    is_device_login_admin,
+)
 from management_auth.models import APICredential
+from management_auth.tokens import parse_token
+from management_registry import CAPABILITY_REGISTRY
 
 _REVIEW_SCOPES = [
     "studio.home.read",
@@ -61,16 +70,10 @@ class DeviceLoginTests(TestCase):
         )
         response = self._poll(self._approve())
         self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["slack_operator"], True)
+        self.assertNotIn("slack_token", response.json())
         credential = APICredential.objects.get(principal__user=self.user)
-        self.assertCountEqual(
-            credential.scopes,
-            [
-                "studio.home.read",
-                "slack.applications.list",
-                "slack.applications.review",
-                "slack.applications.linkedin_review",
-            ],
-        )
+        self.assertCountEqual(credential.scopes, SLACK_OPERATOR_SCOPES)
         header = {"Authorization": f"Bearer {response.json()['token']}"}
         applications = "/api/v1/admin/slack/applications"
         self.assertEqual(self.client.get("/api/v1/admin/health", headers=header).status_code, 200)
@@ -80,6 +83,54 @@ class DeviceLoginTests(TestCase):
         )
         self.user.user_permissions.remove(self.review)
         self.assertEqual(self.client.get(applications, headers=header).status_code, 403)
+
+    def test_device_login_withholds_staff_approval_scope_until_email_is_verified(self):
+        self.user.user_permissions.add(
+            self.studio, self.review, _permission("slack_access", "approve_on_staff_grounds")
+        )
+        response = self._poll(self._approve())
+        self.assertEqual(response.status_code, 200)
+        credential = APICredential.objects.get(principal__user=self.user)
+        self.assertCountEqual(credential.scopes, SLACK_OPERATOR_SCOPES)
+
+    def test_full_operator_gets_both_credentials_from_one_device_approval(self):
+        group, _ = Group.objects.get_or_create(name="site_admin")
+        for scope in (*DEVICE_LOGIN_SCOPES, *SLACK_OPERATOR_SCOPES):
+            permission = CAPABILITY_REGISTRY.require(scope).django_permission.split(".")
+            self.user.user_permissions.add(_permission(*permission))
+        self.user.user_permissions.add(_permission("slack_access", "approve_on_staff_grounds"))
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True)
+        self.user.groups.add(group)
+
+        response = self._poll(self._approve())
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIs(payload["slack_operator"], True)
+        credentials = APICredential.objects.filter(principal__user=self.user)
+        self.assertEqual(credentials.count(), 2)
+        ordinary_token = parse_token(payload["token"])
+        slack_token = parse_token(payload["slack_token"])
+        assert ordinary_token is not None
+        assert slack_token is not None
+        ordinary = credentials.get(prefix=ordinary_token.prefix)
+        slack = credentials.get(prefix=slack_token.prefix)
+        self.assertTrue(set(DEVICE_LOGIN_SCOPES) <= set(ordinary.scopes))
+        self.assertIn("compatibility.course_operations", ordinary.scopes)
+        self.assertIn("studio.home.read", ordinary.scopes)
+        self.assertCountEqual(slack.scopes, (*SLACK_OPERATOR_SCOPES, SLACK_STAFF_APPROVAL_SCOPE))
+
+        for path in (
+            "slack/applications",
+            "slack/recovery/invites",
+            "slack/reconciliation/already-members",
+        ):
+            with self.subTest(path=path):
+                result = self.client.get(
+                    f"/api/v1/admin/{path}",
+                    {"limit": 1},
+                    headers={"Authorization": f"Bearer {payload['slack_token']}"},
+                )
+                self.assertEqual(result.status_code, 200, result.json())
 
     def test_reviewer_device_stays_narrow_for_an_approver_with_two_roles(self):
         """The same approver manages course launches and reviews Slack applications."""

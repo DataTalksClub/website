@@ -349,6 +349,10 @@ def _unbanned(user):
 DESTINATION_PERMISSION = "slack_access.manage_invite_destination"
 
 
+class SlackReviewerDenied(PermissionDenied):
+    """The actor failed a review permission or eligibility check."""
+
+
 def reviewer(user, *, ban=False, permission=None):
     permission = permission or (
         "slack_access.ban_members" if ban else "slack_access.review_applications"
@@ -362,7 +366,7 @@ def reviewer(user, *, ban=False, permission=None):
                 and (user.user is None or not user.user.is_staff)
             )
         ):
-            raise PermissionDenied("Slack review permission is required.")
+            raise SlackReviewerDenied("Slack review permission is required.")
         return
     has_perm = (
         bool(getattr(user, "_has_explicit_perm", False))
@@ -375,7 +379,7 @@ def reviewer(user, *, ban=False, permission=None):
         else identity_state_eligible(user)
     )
     if not user.is_active or not user.is_staff or not identity_ok or not has_perm:
-        raise PermissionDenied("Slack review permission is required.")
+        raise SlackReviewerDenied("Slack review permission is required.")
 
 
 def _actor_user(actor):

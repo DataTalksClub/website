@@ -20,6 +20,7 @@ from dtc_cli.commands.slack_auth import (
     _fits,
     _same_file,
     describe_refusal,
+    device_slack_profile,
     refusal,
 )
 from dtc_cli.config import (
@@ -44,6 +45,8 @@ def _recovery_profile(url: str | None = None) -> SlackProfile:
     token = os.getenv("DTC_TOKEN")
     try:
         default = read_profile()
+        if device := device_slack_profile(url, default, legacy_path=path):
+            return device
         recovery = {} if token else read_profile(path)
         origin = slack_origin(url, recovery, default)
     except ConfigError as exc:
@@ -58,7 +61,7 @@ def _recovery_profile(url: str | None = None) -> SlackProfile:
         return SlackProfile(used, DtcClient(origin, default["token"]))
     raise click.ClickException(
         f"No invite recovery credential for {origin}. "
-        f"Run 'dtc slack recover login --url {origin}' or set DTC_TOKEN."
+        f"Run 'dtc login --url {origin}' or set DTC_TOKEN."
     )
 
 

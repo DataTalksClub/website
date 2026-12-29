@@ -347,7 +347,7 @@ def test_device_login_uses_server_routes_and_retries_network_errors() -> None:
     )
     with _patched_httpx(transport):
         token = auth._device_login("https://x", "t")
-    assert token == "tok"
+    assert token == {"token": "tok"}
     assert seen == ["/api/auth/device", "/api/auth/device/token", "/api/auth/device/token"]
 
 

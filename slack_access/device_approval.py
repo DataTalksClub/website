@@ -5,8 +5,10 @@ from community_base.studio.impersonation import SESSION_KEY
 from django.http import JsonResponse
 from django.utils.deprecation import MiddlewareMixin
 
+from accounts.studio_authorization import has_explicit_permission
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent
+from management_auth.constants import SLACK_STAFF_APPROVAL_PERMISSION
 
 from .moderator_decisions import is_staff_approver
 
@@ -24,11 +26,16 @@ class StaffApproverDeviceMiddleware(MiddlewareMixin):
         ):
             return None
         impersonator_id = request.session.get(SESSION_KEY)
-        if impersonator_id is None or not is_staff_approver(request.user.pk):
+        if impersonator_id is None:
+            return None
+        if not (
+            is_staff_approver(request.user.pk)
+            or has_explicit_permission(request.user, SLACK_STAFF_APPROVAL_PERMISSION)
+        ):
             return None
 
         reason = "staff_approval_owner_impersonated"
-        message = "Only Alexey can authorize a device for his own account."
+        message = "Staff approvers must sign in directly to authorize their devices."
         context = ServiceContext.from_current(actor_ref=f"user:{impersonator_id}")
         record_audit_event(
             action="auth.device_login.approval",

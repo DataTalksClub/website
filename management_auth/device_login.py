@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from allauth.account.models import EmailAddress
 from community_base.kernel.redaction import is_sensitive_text
 from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
@@ -17,7 +18,10 @@ from management_auth.constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DIGEST_ALGORITHM,
     DIGEST_VERSION,
+    MAX_CREDENTIAL_SCOPES,
     PREFIX_COLLISION_RETRIES,
+    SLACK_STAFF_APPROVAL_PERMISSION,
+    SLACK_STAFF_APPROVAL_SCOPE,
 )
 from management_auth.models import APIPrincipal
 from management_auth.services import (
@@ -75,6 +79,7 @@ COURSE_CATALOG_SCOPES = (
     "courses.catalog.list",
     "courses.catalog.read",
     "courses.catalog.update",
+    "courses.registrations.totals",
     "courses.project.read",
     "courses.project.update",
     "courses.peer_reviews.read",
@@ -133,15 +138,20 @@ _SLACK_REVIEW_SCOPES = (
     "slack.applications.review",
     "slack.applications.linkedin_review",
 )
-#: ``dtc slack login`` reports this device label; the credential then carries
-#: the Slack review scopes alone. A reviewer who also manages courses or events
-#: would otherwise receive the merged device scopes, all 64 allowed ones.
+#: Older CLI clients can still request these narrow credentials explicitly.
 _SLACK_REVIEW_DEVICE_LABEL = "DTC Slack application reviewer"
 _SLACK_INVITE_RECOVERY_DEVICE_LABEL = "DTC Slack invite recovery"
 _SLACK_INVITE_RECOVERY_SCOPES = (
     "studio.home.read",
     "slack.invite_recovery.preview",
     "slack.invite_recovery.apply",
+)
+SLACK_OPERATOR_SCOPES = (
+    *_SLACK_REVIEW_SCOPES,
+    "slack.invite_recovery.preview",
+    "slack.invite_recovery.apply",
+    "slack.reconciliation.preview",
+    "slack.reconciliation.apply",
 )
 
 
@@ -196,11 +206,17 @@ def _entitled_permissions(user, candidates: tuple[str, ...]) -> dict[str, Permis
 
     entitled = {}
     for scope in candidates:
-        capability = CAPABILITY_REGISTRY.get(scope)
-        if capability is None:
-            raise ValueError(f"unknown credential scope: {scope}")
-        app_label, codename = capability.django_permission.split(".", 1)
-        if not has_explicit_permission(user, capability.django_permission):
+        if scope == SLACK_STAFF_APPROVAL_SCOPE:
+            permission_key = SLACK_STAFF_APPROVAL_PERMISSION
+        else:
+            permission_key = CAPABILITY_REGISTRY.require(scope).django_permission
+        app_label, codename = permission_key.split(".", 1)
+        if not has_explicit_permission(user, permission_key):
+            continue
+        if (
+            scope == SLACK_STAFF_APPROVAL_SCOPE
+            and not EmailAddress.objects.filter(user=user, verified=True).exists()
+        ):
             continue
         permission = Permission.objects.filter(
             content_type__app_label=app_label, codename=codename
@@ -212,8 +228,6 @@ def _entitled_permissions(user, candidates: tuple[str, ...]) -> dict[str, Permis
 
 def _device_permissions(user, label: str) -> dict[str, Permission]:
     if label == _SLACK_REVIEW_DEVICE_LABEL:
-        # A label only ever narrows: these scopes are the ones the ordinary
-        # device already merges for a reviewer.
         if not _can_review_slack(user):
             raise ValueError("approver needs Slack review access")
         return _entitled_permissions(user, _SLACK_REVIEW_SCOPES)
@@ -236,29 +250,16 @@ def _device_permissions(user, label: str) -> dict[str, Permission]:
         if studio_permission is not None:
             entitled[COMPATIBILITY_COURSE_OPERATIONS_SCOPE] = studio_permission
     if _can_review_slack(user):
-        slack_review = _entitled_permissions(user, _SLACK_REVIEW_SCOPES)
-        if {"studio.home.read", "slack.applications.list"} <= slack_review.keys():
-            entitled.update(slack_review)
+        slack = _entitled_permissions(user, (*SLACK_OPERATOR_SCOPES, SLACK_STAFF_APPROVAL_SCOPE))
+        if {"studio.home.read", "slack.applications.list"} <= slack.keys():
+            entitled.update(slack)
     return entitled
 
 
-def mint_device_credential(*, user, label: str, request) -> dict:
+def _issue_device_token(*, user, principal, scopes, name, expires_at) -> str:
     from management_auth.models import APICredential
 
-    if not getattr(user, "is_active", False) or not identity_state_eligible(user):
-        raise ValueError("approver is not eligible for device login")
-
-    entitled = _device_permissions(user, label)
-    if not entitled:
-        raise ValueError("approver needs course launch, event management, or Slack review access")
-
-    # Mirror only the grants used by these scopes. Human checks re-verify the
-    # user's live permission on each request, including after revocation.
-    principal = _principal_for(user)
-    principal.permissions.add(*entitled.values())
-    scopes = normalize_scopes(entitled, principal=principal)
-    name = _credential_name(label)
-    expires_at = timezone.now() + DEFAULT_CREDENTIAL_LIFETIME
+    scopes = normalize_scopes(scopes, principal=principal)
     for _ in range(PREFIX_COLLISION_RETRIES):
         generated = generate_token()
         try:
@@ -286,12 +287,52 @@ def mint_device_credential(*, user, label: str, request) -> dict:
                 )
         except IntegrityError:
             continue
-        return {
-            "token": generated.raw,
-            "expires_at": expires_at.isoformat(),
-            "user": {
-                "email": getattr(user, "email", ""),
-                "name": getattr(user, "get_full_name", lambda: "")() or "",
-            },
-        }
+        return generated.raw
     raise ValueError("credential prefix allocation failed")
+
+
+@transaction.atomic
+def mint_device_credential(*, user, label: str, request) -> dict:
+    if not getattr(user, "is_active", False) or not identity_state_eligible(user):
+        raise ValueError("approver is not eligible for device login")
+
+    entitled = _device_permissions(user, label)
+    if not entitled:
+        raise ValueError("approver needs course launch, event management, or Slack review access")
+
+    # Mirror only the grants used by these scopes. Human checks re-verify the
+    # user's live permission on each request, including after revocation.
+    principal = _principal_for(user)
+    principal.permissions.add(*entitled.values())
+    primary = set(entitled)
+    slack = primary.intersection((*SLACK_OPERATOR_SCOPES, SLACK_STAFF_APPROVAL_SCOPE))
+    split = len(primary) > MAX_CREDENTIAL_SCOPES
+    if split:
+        primary.difference_update(slack - {"studio.home.read"})
+
+    expires_at = timezone.now() + DEFAULT_CREDENTIAL_LIFETIME
+    issued: dict[str, object] = {
+        "token": _issue_device_token(
+            user=user,
+            principal=principal,
+            scopes=primary,
+            name=_credential_name(label),
+            expires_at=expires_at,
+        ),
+        "expires_at": expires_at.isoformat(),
+        "user": {
+            "email": getattr(user, "email", ""),
+            "name": getattr(user, "get_full_name", lambda: "")() or "",
+        },
+    }
+    if set(SLACK_OPERATOR_SCOPES) <= slack:
+        issued["slack_operator"] = True
+    if split:
+        issued["slack_token"] = _issue_device_token(
+            user=user,
+            principal=principal,
+            scopes=slack,
+            name=_credential_name("Slack operations"),
+            expires_at=expires_at,
+        )
+    return issued

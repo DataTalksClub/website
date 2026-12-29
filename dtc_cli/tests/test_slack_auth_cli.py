@@ -40,7 +40,7 @@ NEEDS_LIST = (
     "This command needs the credential scope slack.applications.list, and the account must "
     "hold slack_access.review_applications. The server does not say which of the two is missing."
 )
-SIGN_IN = "To sign in as a Slack reviewer: dtc slack login --url https://datatalks.club"
+SIGN_IN = "To refresh your Slack access: dtc login --url https://datatalks.club"
 NOT_A_DECISION = "not an authorization decision"
 NOT_SAVED = "Nothing was saved; run 'dtc slack login' again once this is resolved."
 APPROVAL_HINT = (
@@ -372,7 +372,7 @@ def test_without_a_matching_profile_nothing_is_sent_and_the_fix_is_named(
     assert result.output == (
         "Error: Not signed in to https://datatalks.club: the saved profile is for "
         "https://dev.datatalks.club. Set DTC_URL=https://dev.datatalks.club to use it. "
-        "Run 'dtc slack login --url https://datatalks.club' to sign in as a Slack reviewer, "
+        "Run 'dtc login --url https://datatalks.club' to sign in, "
         "or set DTC_TOKEN.\n"
     )
 
@@ -385,8 +385,8 @@ def test_without_any_credential_nothing_is_sent(profiles, serve):
     assert seen == []
     assert result.exit_code == 1
     assert result.output == (
-        "Error: Not signed in to https://datatalks.club. Run 'dtc slack login --url "
-        "https://datatalks.club' to sign in as a Slack reviewer, or set DTC_TOKEN.\n"
+        "Error: Not signed in to https://datatalks.club. Run 'dtc login --url "
+        "https://datatalks.club' to sign in, or set DTC_TOKEN.\n"
     )
 
 
@@ -777,11 +777,11 @@ def test_an_expired_credential_is_told_to_sign_in_again_not_to_seek_permission(p
         f"[request_id={REQUEST_ID}]",
         f"Used {profiles.reviewer} (Slack reviewer profile) at {ORIGIN}.",
         "The server refused that credential: it expired or was revoked.",
-        "Sign in again: dtc slack login --url https://datatalks.club",
+        "Sign in again: dtc login --url https://datatalks.club",
     ]
 
 
-def test_an_expired_default_profile_points_to_both_sign_ins(profiles, serve):
+def test_an_expired_default_profile_points_to_ordinary_sign_in(profiles, serve):
     config.write_profile({"url": ORIGIN, "token": "expired-token"}, profiles.default)
     serve(lambda request: _refused_credentials())
 
@@ -790,8 +790,7 @@ def test_an_expired_default_profile_points_to_both_sign_ins(profiles, serve):
     assert result.exit_code == 1
     assert result.output.splitlines()[-2:] == [
         "The server refused that credential: it expired or was revoked.",
-        "Sign in again to refresh that profile: dtc login --url https://datatalks.club. "
-        "To use a Slack reviewer credential instead: dtc slack login --url https://datatalks.club",
+        "Sign in again: dtc login --url https://datatalks.club",
     ]
 
 
@@ -848,20 +847,7 @@ def test_the_same_answer_without_the_edge_signature_is_not_a_permission_denial(p
 # --- The other Slack capabilities keep their own authorized paths --------------------
 
 
-RECOVERY_SIGN_IN = [
-    "To sign in for invite recovery: dtc slack recover login --url https://datatalks.club",
-]
-RECONCILE_SIGN_IN = [
-    "No device login carries slack.reconciliation.preview. Sign in with a credential issued "
-    "for it, saved to its own file: DTC_PROFILE_PATH=<reconcile file> dtc login --url "
-    "https://datatalks.club --token-stdin",
-    "Then run this command with DTC_PROFILE_PATH=<reconcile file>.",
-]
-
-
-def test_a_recovery_denial_names_the_recovery_device_and_its_separate_profile(
-    profiles, serve, monkeypatch
-):
+def test_a_recovery_denial_points_to_ordinary_sign_in(profiles, serve, monkeypatch):
     monkeypatch.setenv("DTC_TOKEN", "review-only-token")
     seen = serve(lambda request: _denied("0f883d2530c74e279ec3603fcec03ece"))
 
@@ -879,14 +865,12 @@ def test_a_recovery_denial_names_the_recovery_device_and_its_separate_profile(
         "account must hold slack_access.review_applications. The server does not say which of "
         "the two is missing.",
         "DTC_TOKEN is set and is used before any saved profile; unset it to use one.",
-        *RECOVERY_SIGN_IN,
+        SIGN_IN,
         GUIDANCE,
     ]
 
 
-def test_a_recovery_denial_with_the_handoff_profile_names_the_recovery_device(
-    profiles, serve, monkeypatch
-):
+def test_a_recovery_denial_names_the_handoff_profile(profiles, serve, monkeypatch):
     recovery = profiles.default.with_name("recovery-credentials.json")
     config.write_profile({"url": ORIGIN, "token": "ordinary-token"}, recovery)
     monkeypatch.setenv("DTC_PROFILE_PATH", str(recovery))
@@ -903,12 +887,12 @@ def test_a_recovery_denial_with_the_handoff_profile_names_the_recovery_device(
         "This command needs the credential scope slack.invite_recovery.preview, and the "
         "account must hold slack_access.review_applications. The server does not say which of "
         "the two is missing.",
-        *RECOVERY_SIGN_IN,
+        SIGN_IN,
         GUIDANCE,
     ]
 
 
-def test_an_expired_recovery_credential_goes_back_to_its_own_device(profiles, serve, monkeypatch):
+def test_an_expired_recovery_credential_points_to_ordinary_sign_in(profiles, serve, monkeypatch):
     recovery = profiles.default.with_name("recovery-credentials.json")
     config.write_profile({"url": ORIGIN, "token": "expired-recovery-token"}, recovery)
     monkeypatch.setenv("DTC_PROFILE_PATH", str(recovery))
@@ -921,12 +905,11 @@ def test_an_expired_recovery_credential_goes_back_to_its_own_device(profiles, se
     assert lines[1] == f"Used {recovery} (default profile) at {ORIGIN}."
     assert lines[2:] == [
         "The server refused that credential: it expired or was revoked.",
-        "Sign in again with the credential this command needs:",
-        *RECOVERY_SIGN_IN,
+        "Sign in again: dtc login --url https://datatalks.club",
     ]
 
 
-def test_a_reconciliation_denial_says_no_device_login_carries_that_scope(profiles, serve):
+def test_a_reconciliation_denial_points_to_ordinary_sign_in(profiles, serve):
     config.write_profile({"url": ORIGIN, "token": "ordinary-token"}, profiles.default)
     seen = serve(lambda request: _denied())
 
@@ -940,7 +923,7 @@ def test_a_reconciliation_denial_says_no_device_login_carries_that_scope(profile
         "This command needs the credential scope slack.reconciliation.preview, and the account "
         "must hold slack_access.review_applications. The server does not say which of the two "
         "is missing.",
-        *RECONCILE_SIGN_IN,
+        SIGN_IN,
         GUIDANCE,
     ]
 
@@ -1041,3 +1024,95 @@ def test_the_labels_are_the_ones_the_approving_server_knows():
 
     assert REVIEWER_DEVICE_LABEL == "DTC Slack application reviewer"
     assert RECOVERY_DEVICE_LABEL == "DTC Slack invite recovery"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_one_device_login_supplies_all_slack_commands(profiles, serve, monkeypatch, split):
+    config.write_profile({"url": ORIGIN, "token": "legacy"}, profiles.reviewer)
+    payload = {"token": "ordinary", "slack_operator": True}
+    if split:
+        payload["slack_token"] = "companion"
+    device_calls = []
+
+    def device_credential(origin, label):
+        device_calls.append((origin, label))
+        return payload
+
+    monkeypatch.setattr("dtc_cli.commands.auth.device_credential", device_credential)
+    seen = serve(
+        lambda request: (
+            httpx.Response(200, json={"applications": [], "next_after": None})
+            if request.url.path == APPLICATIONS
+            else httpx.Response(200, json={})
+        )
+    )
+
+    login = run("login", "--url", ORIGIN)
+    assert login.exit_code == 0, login.output
+    assert "companion" not in login.output
+    for args in (
+        ("applications", "list", "--limit", "1"),
+        ("recover", "preview", "--limit", "1"),
+        ("reconcile", "preview", "--limit", "1"),
+    ):
+        result = run("slack", *args)
+        assert result.exit_code == 0, result.output
+    assert len(device_calls) == 1
+    assert seen[0].headers["authorization"] == "Bearer ordinary"
+    slack_token = "companion" if split else "ordinary"
+    assert [r.headers["authorization"] for r in seen[1:]] == [f"Bearer {slack_token}"] * 3
+
+
+@pytest.mark.parametrize("standalone_origin", [ORIGIN, OTHER_ORIGIN])
+def test_standalone_sign_in_after_ordinary_login_overrides_only_its_slack_workflow(
+    profiles, serve, standalone_origin
+):
+    config.write_profile(
+        {"url": ORIGIN, "token": "ordinary", "slack_operator": "true", "slack_token": "companion"},
+        profiles.default,
+    )
+    seen = serve(lambda request: _page())
+
+    reviewer = CliRunner().invoke(
+        cli, ["slack", "login", "--url", standalone_origin, "--token-stdin"], input="reviewer\n"
+    )
+    recovery = CliRunner().invoke(
+        cli,
+        ["slack", "recover", "login", "--url", standalone_origin, "--token-stdin"],
+        input="recovery\n",
+    )
+    assert reviewer.exit_code == 0, reviewer.output
+    assert recovery.exit_code == 0, recovery.output
+    assert run("slack", "whoami").exit_code == 0
+    assert run("slack", "recover", "whoami").exit_code == 0
+    assert run("slack", "reconcile", "preview").exit_code == 0
+    assert [r.headers["authorization"] for r in seen] == [
+        "Bearer reviewer",
+        "Bearer recovery",
+        "Bearer reviewer",
+        "Bearer recovery",
+        "Bearer companion",
+    ]
+    assert [str(r.url).split("/api/")[0] for r in seen] == [standalone_origin] * 4 + [ORIGIN]
+
+
+def test_a_domain_review_denial_keeps_its_message_without_sign_in_guidance(profiles, serve):
+    config.write_profile({"url": ORIGIN, "token": "reviewer"}, profiles.reviewer)
+    serve(
+        lambda request: httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": "review_denied",
+                    "message": "A member vouch or verified LinkedIn evidence is required.",
+                }
+            },
+        )
+    )
+    result = run(
+        "slack", "applications", "review", "a18f4395-1a73-43cd-8b12-cc0dd9188af5", "approve"
+    )
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: review_denied: A member vouch or verified LinkedIn evidence is required.\n"
+    )

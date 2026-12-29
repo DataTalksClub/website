@@ -4,11 +4,13 @@ import json
 import uuid
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import PermissionDenied
 from django.test import TestCase, override_settings
 from django.urls import resolve, reverse
 from django.utils import timezone
@@ -17,6 +19,7 @@ from accounts.studio_test_support import authenticated_studio_client
 from core.models import AuditEvent, IdempotencyRecord
 from management_api.openapi import generate_document
 from management_api.parity import parity_errors
+from management_auth.constants import SLACK_STAFF_APPROVAL_SCOPE
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from management_registry import CAPABILITY_REGISTRY
@@ -97,14 +100,18 @@ class ManagementParityTests(TestCase):
             user=self.person("sponsor"), slack_user_id="UPARITY1"
         )
 
-    def use_human_credential(self, user):
-        principal = APIPrincipal.objects.create(
+    def use_human_credential(self, user, *, approval=None):
+        principal, _ = APIPrincipal.objects.get_or_create(
             kind=APIPrincipal.Kind.HUMAN,
             user=user,
-            name="Synthetic human reviewer",
-            identity_snapshot=f"human:{user.pk}",
+            defaults={
+                "name": "Synthetic human reviewer",
+                "identity_snapshot": f"human:{user.pk}",
+            },
         )
         principal.permissions.add(*self.permissions)
+        if approval is not None:
+            principal.permissions.add(approval)
         token = generate_token()
         APICredential.objects.create(
             principal=principal,
@@ -113,7 +120,8 @@ class ManagementParityTests(TestCase):
             secret_digest=encode_secret(token.secret),
             digest_algorithm="pbkdf2_sha256",
             digest_version=1,
-            scopes=["slack.applications.review"],
+            scopes=["slack.applications.review"]
+            + ([SLACK_STAFF_APPROVAL_SCOPE] if approval is not None else []),
             expires_at=timezone.now() + timedelta(hours=1),
         )
         self.token = token.raw
@@ -313,14 +321,15 @@ class ManagementParityTests(TestCase):
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(conflict.json()["error"]["code"], "idempotency_conflict")
 
-    def _impersonate_staff_approver(self):
+    def _impersonate_staff_approver(self, approver=None):
+        approver = approver or self.staff
         operator = self.person("impersonating-admin", staff=True)
         operator.is_superuser = True
         operator.save(update_fields=["is_superuser"])
         self.studio = authenticated_studio_client(operator)
-        response = self.studio.post(reverse("studio_impersonate", args=[self.staff.pk]))
+        response = self.studio.post(reverse("studio_impersonate", args=[approver.pk]))
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(int(self.studio.session["_auth_user_id"]), self.staff.pk)
+        self.assertEqual(int(self.studio.session["_auth_user_id"]), approver.pk)
         return operator
 
     def test_staff_approval_denied_in_impersonated_owner_session(self):
@@ -329,7 +338,7 @@ class ManagementParityTests(TestCase):
 
         response = self.review_html(application)
 
-        self.assertContains(response, "Only Alexey can approve", status_code=403)
+        self.assertContains(response, "authorized approver signed in directly", status_code=403)
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.PENDING)
         self.assertTrue(
@@ -375,7 +384,9 @@ class ManagementParityTests(TestCase):
             (html_response, html_application, operator),
         ):
             with self.subTest(application=application.pk):
-                self.assertContains(response, "Only Alexey can approve", status_code=403)
+                self.assertContains(
+                    response, "authorized approver signed in directly", status_code=403
+                )
                 application.refresh_from_db()
                 self.assertEqual(application.state, Application.State.PENDING)
                 self.assertEqual(application.approval_source, "")
@@ -384,7 +395,7 @@ class ManagementParityTests(TestCase):
                 self.assertEqual(decision.action, "deny_approve_staff")
                 self.assertEqual(decision.actor, actor)
         for response in (service_response, api_response):
-            self.assertEqual(response.json()["error"]["code"], "staff_approval_owner_only")
+            self.assertEqual(response.json()["error"]["code"], "staff_approval_permission_required")
         denied = AuditEvent.objects.filter(
             action="slack.applications.review", outcome=AuditEvent.Outcome.DENIED
         )
@@ -392,6 +403,72 @@ class ManagementParityTests(TestCase):
             denied.values_list("api_principal_id", flat=True),
             [self.principal.pk, human.pk, None],
         )
+
+    def test_staff_approval_is_available_to_an_explicitly_delegated_reviewer(self):
+        operator = self.person("delegated-reviewer", staff=True)
+        approval = Permission.objects.get(
+            content_type__app_label="slack_access", codename="approve_on_staff_grounds"
+        )
+        operator.user_permissions.add(*self.permissions, approval)
+        self.use_human_credential(operator)
+        legacy_token = self.token
+        self.use_human_credential(operator, approval=approval)
+        scoped_token = self.token
+        legacy = self.application("delegated-reviewer-legacy-credential")
+        self.token = legacy_token
+        self.assertEqual(self.review_api(legacy).status_code, 403)
+
+        self.token = scoped_token
+        application = self.application("delegated-approval")
+
+        self.assertEqual(self.review_api(application).status_code, 200)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertEqual(application.approved_by, operator)
+
+        pending = self.application("delegation-revoked")
+        operator.user_permissions.remove(approval)
+        response = self.api(
+            "post",
+            f"/api/v1/admin/slack/applications/{pending.public_id}/review",
+            {"action": "approve", "expected_state": "pending"},
+            key="revoked-delegation",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"]["code"], "staff_approval_permission_required")
+        pending.refresh_from_db()
+        self.assertEqual(pending.state, Application.State.PENDING)
+
+    def test_impersonated_delegate_cannot_authorize_a_device_or_approve(self):
+        operator = self.person("impersonated-delegate", staff=True)
+        approval = Permission.objects.get(
+            content_type__app_label="slack_access", codename="approve_on_staff_grounds"
+        )
+        operator.user_permissions.add(*self.permissions, approval)
+        self._impersonate_staff_approver(operator)
+        application = self.application("impersonated-delegation-denied")
+
+        response = self.studio.post(reverse("community_device_login_approve"), {})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.review_html(application).status_code, 403)
+        EmailAddress.objects.filter(user=operator).update(verified=False)
+        response = self.studio.post(reverse("community_device_login_approve"), {})
+        self.assertEqual(response.status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+
+    def test_non_application_command_domain_denial_preserves_the_message(self):
+        application = self.application("linkedin-refusal")
+        message = "Synthetic domain condition prevents this decision."
+        with patch("slack_access.services._lock", side_effect=PermissionDenied(message)):
+            response = self.api(
+                "post",
+                f"/api/v1/admin/slack/applications/{application.public_id}/linkedin-review",
+                {"outcome": "mismatch", "issue": "mismatched", "expected_status": "submitted"},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"]["code"], "operation_denied")
+        self.assertEqual(response.json()["error"]["message"], message)
 
     def test_review_without_sponsor_is_denied_by_both_adapters(self):
         application = self.application("no-sponsor")
