@@ -19,14 +19,14 @@ def invoke(monkeypatch, tmp_path):
     monkeypatch.setenv("DTC_TOKEN", "test-token")
     monkeypatch.setenv("DTC_PROFILE_PATH", str(tmp_path / "profile.json"))
 
-    def run(handler, *args):
+    def run(handler, *args, input=None):
         with httpx.Client(
             base_url="https://controlled.example",
             headers={"Authorization": "Bearer test-token"},
             transport=httpx.MockTransport(handler),
         ) as http:
             monkeypatch.setattr("dtc_cli.client._make_http_client", lambda *a, **k: http)
-            return CliRunner().invoke(cli, [*PREFIX, *args])
+            return CliRunner().invoke(cli, [*PREFIX, *args], input=input)
 
     return run
 
@@ -45,6 +45,72 @@ def _application(public_id, state="pending"):
         "what": "",
         "linkedin": None,
     }
+
+
+def test_linkedin_verify_batch_sends_all_stdin_ids_in_one_call(invoke):
+    responses = []
+    outcome = {"results": [{"application_id": TARGET, "result": {"linkedin_status": "verified"}}]}
+
+    def handler(request):
+        responses.append(request)
+        assert request.method == "POST"
+        assert request.url.path == f"{API}/linkedin-verify-batch"
+        assert request.headers["Idempotency-Key"] == "controlled-batch"
+        assert json.loads(request.content) == {
+            "application_ids": [TARGET, OTHER],
+            "checklist": {
+                "post_public": True,
+                "author_is_claimed_profile": True,
+                "profile_identity_verified": True,
+                "post_matches_template_and_code": True,
+            },
+        }
+        return httpx.Response(200, json=outcome)
+
+    result = invoke(
+        handler,
+        "linkedin-verify-batch",
+        "--ids-file",
+        "-",
+        "--post-public",
+        "--author-matches",
+        "--identity-verified",
+        "--template-and-code-match",
+        "--idempotency-key",
+        "controlled-batch",
+        input=f"{TARGET}\n{OTHER}\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == outcome
+    assert len(responses) == 1
+
+
+def test_approve_batch_outputs_every_outcome_and_exits_nonzero_on_partial_failure(invoke):
+    outcome = {
+        "results": [
+            {"application_id": TARGET, "error": {"code": "state_conflict", "message": "Stale."}},
+            {"application_id": OTHER, "result": {"application": {"state": "approved"}}},
+        ]
+    }
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == f"{API}/approve-batch"
+        assert json.loads(request.content) == {"application_ids": [TARGET, OTHER]}
+        return httpx.Response(200, json=outcome)
+
+    result = invoke(handler, "approve-batch", "--id", TARGET, "--id", OTHER)
+    assert result.exit_code == 1
+    assert json.loads(result.output) == outcome
+
+
+def test_linkedin_verify_batch_requires_every_checklist_flag(invoke):
+    def handler(request):
+        pytest.fail(f"Unexpected request to {request.url.path}")
+
+    result = invoke(handler, "linkedin-verify-batch", "--id", TARGET, "--post-public")
+    assert result.exit_code == 2
+    assert "Verification requires all four checklist flags." in result.output
 
 
 def test_review_sends_an_applicant_facing_rejection_reason(invoke):

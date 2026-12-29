@@ -145,6 +145,8 @@ _SLACK_REVIEW_SCOPES = (
     "slack.applications.list",
     "slack.applications.review",
     "slack.applications.linkedin_review",
+    "slack.applications.approve_batch",
+    "slack.applications.linkedin_verify_batch",
 )
 #: Older CLI clients can still request these narrow credentials explicitly.
 _SLACK_REVIEW_DEVICE_LABEL = "DTC Slack application reviewer"

@@ -29,6 +29,8 @@ bearer scope.
 | `applications list`, `applications show` | `slack.applications.list` |
 | `applications review` | `slack.applications.review` |
 | `applications linkedin-verify`, `applications linkedin-correct` | `slack.applications.linkedin_review` |
+| `applications linkedin-verify-batch` | `slack.applications.linkedin_verify_batch` |
+| `applications approve-batch` | `slack.applications.approve_batch` |
 | `recover preview`, `recover apply` | `slack.invite_recovery.preview`, `slack.invite_recovery.apply` |
 | `reconcile preview`, `reconcile apply` | `slack.reconciliation.preview`, `slack.reconciliation.apply` |
 
@@ -156,6 +158,38 @@ the evidence required for approval. Use `--state rejected` to read back a
 rejection. A `joined` request is in the corresponding separate queue. If
 retrying a decision after an uncertain response, read the current state and
 reuse the same `--idempotency-key` you supplied for the first attempt.
+
+### Verify and approve a batch
+
+Reinstall the CLI and run `dtc login --url https://datatalks.club` again to get
+both batch scopes. Save 1–100 reviewed application UUIDs, one per line, in
+`reviewed-ids.txt`. Include only applications whose evidence passed all four
+checks. Keep the files in the authorized operator session.
+
+```sh
+review_batch_id=$(date -u +%Y%m%dT%H%M%SZ)
+dtc slack applications linkedin-verify-batch --ids-file reviewed-ids.txt \
+  --post-public --author-matches --identity-verified --template-and-code-match \
+  --idempotency-key "linkedin-verify-${review_batch_id}" > verified.json
+```
+
+Inspect `verified.json` before proceeding. Each outcome is in input order and
+contains an `application_id` and either a `result` or an `error` with its code
+and message. Both commands print every outcome and exit with status 1 if any
+item fails. To approve the successful verifications:
+
+```sh
+jq -r '.results[] | select(.result.linkedin_status == "verified") | .application_id' verified.json \
+  | dtc slack applications approve-batch --ids-file - \
+      --idempotency-key "approve-${review_batch_id}" > approved.json
+```
+
+You can also repeat `--id UUID` for either command. Use a fresh idempotency key
+for a new batch or a corrected subset. After an interrupted response, retry
+with the same key and the same ordered UUIDs to recover completed outcomes and
+continue processing. A full verify-and-approve pair costs 10 write units for
+100 applications. The 30-unit budget permits up to three full pairs per minute
+per principal when no other writes use that budget.
 
 For a deployed test, use a controlled applicant, an existing authorized
 reviewer credential, and a credential without review scope. Verify refusal,

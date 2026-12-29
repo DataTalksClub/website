@@ -425,6 +425,16 @@ urlpatterns = [
     path("privacy/erasure/apply", privacy_views.erasure_apply, name="admin-privacy-erasure-apply"),
     path("slack/applications", slack_api.application_list, name="admin-slack-applications"),
     path(
+        "slack/applications/approve-batch",
+        slack_api.application_approve_batch,
+        name="admin-slack-approve-batch",
+    ),
+    path(
+        "slack/applications/linkedin-verify-batch",
+        slack_api.linkedin_verify_batch,
+        name="admin-slack-linkedin-verify-batch",
+    ),
+    path(
         "slack/applications/<uuid:application_id>/review",
         slack_api.application_review,
         name="admin-slack-review",

@@ -5072,6 +5072,102 @@
         ],
         "type": "object"
       },
+      "SlackApproveBatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "application_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_ids"
+        ],
+        "type": "object"
+      },
+      "SlackApproveBatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "description": "One outcome per submitted ID, in request order.",
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "application_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "result": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "application": {
+                          "$ref": "#/components/schemas/SlackApplicationSummary"
+                        }
+                      },
+                      "required": [
+                        "application"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "application_id",
+                    "result"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "application_id": {
+                      "format": "uuid",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "application_id",
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
       "SlackBranchMember": {
         "additionalProperties": false,
         "properties": {
@@ -6075,6 +6171,153 @@
           "linkedin_status",
           "issue",
           "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInVerifyBatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "application_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "checklist": {
+            "additionalProperties": false,
+            "properties": {
+              "author_is_claimed_profile": {
+                "const": true,
+                "description": "The post's author is the applicant: it matches the claimed profile if one was given; otherwise check the post author's own profile for LinkedIn verification.",
+                "type": "boolean"
+              },
+              "post_matches_template_and_code": {
+                "const": true,
+                "type": "boolean"
+              },
+              "post_public": {
+                "const": true,
+                "type": "boolean"
+              },
+              "profile_identity_verified": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post_public",
+              "author_is_claimed_profile",
+              "profile_identity_verified",
+              "post_matches_template_and_code"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "application_ids",
+          "checklist"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInVerifyBatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "description": "One outcome per submitted ID, in request order.",
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "application_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "result": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "application": {
+                          "$ref": "#/components/schemas/SlackApplicationSummary"
+                        },
+                        "issue": {
+                          "enum": [
+                            "",
+                            "missing",
+                            "private",
+                            "mismatched",
+                            "unverified"
+                          ],
+                          "type": "string"
+                        },
+                        "linkedin_status": {
+                          "enum": [
+                            "awaiting",
+                            "submitted",
+                            "verified",
+                            "mismatched"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "application",
+                        "linkedin_status",
+                        "issue"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "application_id",
+                    "result"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "application_id": {
+                      "format": "uuid",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "application_id",
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
         ],
         "type": "object"
       },
@@ -21911,6 +22154,334 @@
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1
+      }
+    },
+    "/slack/applications/approve-batch": {
+      "post": {
+        "operationId": "slack.applications.approve_batch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackApproveBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackApproveBatchResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.applications.approve_batch"
+            ]
+          }
+        ],
+        "summary": "Approve up to 100 pending Slack applications",
+        "x-audit-action": "slack.applications.approve_batch",
+        "x-capability-key": "slack.applications.approve_batch",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
+      }
+    },
+    "/slack/applications/linkedin-verify-batch": {
+      "post": {
+        "operationId": "slack.applications.linkedin_verify_batch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackLinkedInVerifyBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackLinkedInVerifyBatchResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.applications.linkedin_verify_batch"
+            ]
+          }
+        ],
+        "summary": "Verify LinkedIn ownership evidence for up to 100 Slack applications",
+        "x-audit-action": "slack.applications.linkedin_verify_batch",
+        "x-capability-key": "slack.applications.linkedin_verify_batch",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
       }
     },
     "/slack/applications/{application_id}/linkedin-review": {

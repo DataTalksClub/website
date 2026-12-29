@@ -1,5 +1,7 @@
 """Bearer-only JSON adapters; the domain owns authorization and effects."""
 
+from contextlib import contextmanager
+
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
@@ -64,14 +66,20 @@ def application_list(request):
     return _invoke(request, "slack.applications.list", _query(request))
 
 
-@admin_capability("slack.applications.review")
-def application_review(request, application_id):
+@contextmanager
+def _staff_approval_scope(request):
     identity = request.api_identity
     delegated = (
         SLACK_STAFF_APPROVAL_SCOPE in identity.credential.scopes
         and principal_has_permission(identity.principal, SLACK_STAFF_APPROVAL_PERMISSION)
     )
     with require_staff_approval_scope(delegated):
+        yield
+
+
+@admin_capability("slack.applications.review")
+def application_review(request, application_id):
+    with _staff_approval_scope(request):
         return _invoke(
             request, "slack.applications.review", _body(request, "application_id", application_id)
         )
@@ -84,6 +92,17 @@ def linkedin_review(request, application_id):
         "slack.applications.linkedin_review",
         _body(request, "application_id", application_id),
     )
+
+
+@admin_capability("slack.applications.approve_batch")
+def application_approve_batch(request):
+    with _staff_approval_scope(request):
+        return _invoke(request, "slack.applications.approve_batch", parse_json_object(request))
+
+
+@admin_capability("slack.applications.linkedin_verify_batch")
+def linkedin_verify_batch(request):
+    return _invoke(request, "slack.applications.linkedin_verify_batch", parse_json_object(request))
 
 
 @admin_capability("slack.branches.preview")

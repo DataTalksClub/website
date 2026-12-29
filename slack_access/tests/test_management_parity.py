@@ -19,6 +19,7 @@ from accounts.studio_test_support import authenticated_studio_client
 from core.models import AuditEvent, IdempotencyRecord
 from management_api.openapi import generate_document
 from management_api.parity import parity_errors
+from management_auth import rate_counters
 from management_auth.constants import SLACK_STAFF_APPROVAL_SCOPE
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
@@ -87,6 +88,8 @@ class ManagementParityTests(TestCase):
                 "slack.applications.list",
                 "slack.applications.review",
                 "slack.applications.linkedin_review",
+                "slack.applications.approve_batch",
+                "slack.applications.linkedin_verify_batch",
                 "slack.branches.preview",
                 "slack.branches.suspend",
                 "slack.members.slack_status",
@@ -156,6 +159,164 @@ class ManagementParityTests(TestCase):
                 "idempotency_key": "synthetic-html-command",
                 **changes,
             },
+        )
+
+    def batch(self, endpoint, ids, *, key, **fields):
+        return self.api(
+            "post",
+            f"/api/v1/admin/slack/applications/{endpoint}",
+            {"application_ids": ids, **fields},
+            key=key,
+        )
+
+    def linkedin_application(self, suffix):
+        application = Application.objects.create(user=self.person(suffix))
+        services.submit_linkedin(
+            application.user,
+            profile_url="https://www.linkedin.com/in/synthetic-person",
+            post_url="https://www.linkedin.com/posts/synthetic-evidence",
+        )
+        return application
+
+    def test_hundred_linkedin_reviews_and_approvals_use_ten_write_units(self):
+        applications = [self.linkedin_application(f"batch-{index}") for index in range(100)]
+        ids = [str(application.public_id) for application in applications]
+        checklist = dict.fromkeys(services.LINKEDIN_CHECKLIST, True)
+        # Pin the cache window so a wall-clock boundary cannot refill the budget.
+        with patch.object(rate_counters, "window", return_value=(1, 60)):
+            verified = self.batch(
+                "linkedin-verify-batch", ids, key="verify-hundred", checklist=checklist
+            )
+            approved = self.batch("approve-batch", ids, key="approve-hundred")
+            self.assertEqual(verified.status_code, 200, verified.content)
+            self.assertEqual(approved.status_code, 200, approved.content)
+            verified_results = verified.json()["results"]
+            approved_results = approved.json()["results"]
+            self.assertEqual([item["application_id"] for item in verified_results], ids)
+            self.assertEqual([item["application_id"] for item in approved_results], ids)
+            self.assertEqual(
+                [item["result"]["linkedin_status"] for item in verified_results],
+                ["verified"] * 100,
+            )
+            self.assertEqual(
+                [item["result"]["application"]["approval_source"] for item in approved_results],
+                ["linkedin"] * 100,
+            )
+            # Four more 5-unit calls fit, and the next call is refused.
+            for _ in range(4):
+                replay = self.batch("approve-batch", ids, key="approve-hundred")
+                self.assertEqual(replay.status_code, 200)
+                self.assertEqual(replay.json(), approved.json())
+            refused = self.batch("approve-batch", ids, key="approve-hundred")
+            self.assertEqual(refused.status_code, 429)
+            self.assertEqual(refused.json()["error"]["code"], "rate_limited")
+
+        self.assertCountEqual(
+            Decision.objects.filter(action__in=["linkedin_verify", "approve_linkedin"]).values_list(
+                "application_id", "action"
+            ),
+            [
+                (application.pk, action)
+                for application in applications
+                for action in ("linkedin_verify", "approve_linkedin")
+            ],
+        )
+        self.assertCountEqual(
+            EmailDelivery.objects.filter(template_key="slack-access").values_list(
+                "recipient_user_id", flat=True
+            ),
+            [application.user_id for application in applications],
+        )
+
+    def test_batches_report_ineligible_application_between_successes(self):
+        first = self.linkedin_application("first")
+        ineligible = self.application("staff-approval-denied")
+        last = self.linkedin_application("last")
+        ids = [str(application.public_id) for application in (first, ineligible, last)]
+        verified = self.batch(
+            "linkedin-verify-batch",
+            ids,
+            key="verify-mixed",
+            checklist=dict.fromkeys(services.LINKEDIN_CHECKLIST, True),
+        )
+        approved = self.batch("approve-batch", ids, key="approve-mixed")
+        for response, code, message in (
+            (verified, "state_conflict", "The LinkedIn evidence is no longer awaiting review."),
+            (
+                approved,
+                "staff_approval_permission_required",
+                "Staff approval requires an authorized approver signed in directly.",
+            ),
+        ):
+            self.assertEqual(response.status_code, 200, response.content)
+            before, error, after = response.json()["results"]
+            self.assertIn("result", before)
+            self.assertIn("result", after)
+            self.assertEqual(
+                error,
+                {"application_id": ids[1], "error": {"code": code, "message": message}},
+            )
+
+        replay = self.batch("approve-batch", ids, key="approve-mixed")
+        self.assertEqual(replay.json(), approved.json())
+        conflict = self.batch("approve-batch", ids[::-1], key="approve-mixed")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["error"]["code"], "idempotency_conflict")
+        ineligible.refresh_from_db()
+        self.assertEqual(ineligible.state, Application.State.PENDING)
+        self.assertEqual(Decision.objects.get(application=ineligible).action, "deny_approve_staff")
+
+    def test_batch_input_boundary_and_scope(self):
+        identifier = str(uuid.uuid4())
+        for ids in ([], [identifier] * 101):
+            response = self.batch("approve-batch", ids, key="invalid-size")
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["error"]["code"], "invalid_batch")
+        response = self.batch("linkedin-verify-batch", [identifier], key="invalid-checklist")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "invalid_linkedin_review")
+        response = self.batch("approve-batch", [None, identifier], key="invalid-item")
+        self.assertEqual(response.status_code, 200, response.content)
+        invalid, missing = response.json()["results"]
+        self.assertIsNone(invalid["application_id"])
+        self.assertEqual(invalid["error"]["code"], "invalid_identifier")
+        self.assertEqual(missing["error"]["code"], "not_found")
+
+        self.use_human_credential(self.staff)  # Only the single review scope.
+        response = self.batch("approve-batch", [identifier], key="wrong-scope")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"]["code"], "permission_denied")
+
+    def test_batch_retry_recovers_an_interrupted_request(self):
+        first = self.linkedin_application("interrupted-first")
+        last = self.linkedin_application("interrupted-last")
+        ids = [str(application.public_id) for application in (first, last)]
+        checklist = dict.fromkeys(services.LINKEDIN_CHECKLIST, True)
+        review = services._review_linkedin_locked
+
+        def interrupt(actor, application, evidence, **fields):
+            if application.pk == last.pk:
+                raise RuntimeError("Simulated interruption")
+            return review(actor, application, evidence, **fields)
+
+        with patch.object(services, "_review_linkedin_locked", side_effect=interrupt):
+            with self.assertLogs("management_api.dispatch", level="ERROR"):
+                failure = self.batch(
+                    "linkedin-verify-batch", ids, key="interrupted", checklist=checklist
+                )
+        self.assertEqual(failure.status_code, 500)
+        self.assertEqual(failure.json()["error"]["code"], "internal_error")
+        decisions = Decision.objects.filter(action="linkedin_verify")
+        self.assertEqual(list(decisions.values_list("application_id", flat=True)), [first.pk])
+
+        retried = self.batch("linkedin-verify-batch", ids, key="interrupted", checklist=checklist)
+        self.assertEqual(retried.status_code, 200, retried.content)
+        self.assertEqual(
+            [item["result"]["linkedin_status"] for item in retried.json()["results"]],
+            ["verified", "verified"],
+        )
+        self.assertCountEqual(
+            decisions.values_list("application_id", flat=True), [first.pk, last.pk]
         )
 
     def test_capabilities_bind_shared_services_runtime_routes_and_openapi(self):

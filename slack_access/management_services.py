@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from django.db.models import Exists, OuterRef, Q, Subquery
 from core.audit import AuditWriteContext, record_audit_event
 from core.idempotency import execute_idempotent, hash_idempotency_key
 from core.models import AuditEvent
+from management_auth.constants import MAX_BULK_ITEMS
 from management_auth.models import APIPrincipal
 
 from . import moderator_decisions, request_details, services
@@ -272,25 +274,29 @@ def _audit(action, context, actor, *, metadata=None, target="slack-management"):
     )
 
 
-def _command(action, payload, context, actor, command):
+def _audited_effect(action, context, actor, command):
+    try:
+        result = command()
+    except (moderator_decisions.StaffApprovalDenied, services.SlackReviewerDenied):
+        raise
+    except PermissionDenied as error:
+        raise SlackCommandDenied(*error.args) from error
+    _audit(action, context, actor, metadata=result)
+    return result
+
+
+def _command_key(context):
     if not context.idempotency_key:
         raise SlackManagementError(400, "idempotency_required", "An idempotency key is required.")
+    return context.idempotency_key
 
-    def effect():
-        try:
-            result = command()
-        except (moderator_decisions.StaffApprovalDenied, services.SlackReviewerDenied):
-            raise
-        except PermissionDenied as error:
-            raise SlackCommandDenied(*error.args) from error
-        _audit(action, context, actor, metadata=result)
-        return result
 
+def _command(action, payload, context, actor, command):
     result = execute_idempotent(
         scope=f"{action}:{context.actor_ref}",
-        key=context.idempotency_key,
+        key=_command_key(context),
         request=payload,
-        command=effect,
+        command=lambda: _audited_effect(action, context, actor, command),
         insert_first=action == "slack.applications.linkedin_review",
     )
     return {**result.value, "replayed": result.replayed}
@@ -391,7 +397,10 @@ def list_applications(payload, *, context: ServiceContext):
 
 
 def review_application(payload, *, context: ServiceContext):
-    actor = _actor(context)
+    return _review_application(payload, context, _actor(context), _command)
+
+
+def _review_application(payload, context, actor, execute):
     _payload(payload, {"application_id", "action", "expected_state", "reason"})
     identifier = _uuid(payload.get("application_id"))
     action = payload.get("action")
@@ -435,7 +444,7 @@ def review_application(payload, *, context: ServiceContext):
 
     try:
         with moderator_decisions.audit_staff_approval_denial():
-            return _command("slack.applications.review", payload, context, actor, effect)
+            return execute("slack.applications.review", payload, context, actor, effect)
     except moderator_decisions.StaffApprovalDenied as error:
         raise SlackManagementError(403, error.code, error.message) from error
 
@@ -443,17 +452,24 @@ def review_application(payload, *, context: ServiceContext):
 def review_linkedin_evidence(payload, *, context: ServiceContext):
     """Review submitted or previously mismatched LinkedIn evidence."""
 
-    actor = _actor(context)
+    return _review_linkedin_evidence(payload, context, _actor(context), _command)
+
+
+def _checklist_confirmed(checklist):
+    return (
+        isinstance(checklist, dict)
+        and set(checklist) == set(services.LINKEDIN_CHECKLIST)
+        and all(value is True for value in checklist.values())
+    )
+
+
+def _review_linkedin_evidence(payload, context, actor, execute):
     _payload(payload, {"application_id", "outcome", "issue", "checklist", "expected_status"})
     identifier = _uuid(payload.get("application_id"))
     outcome = payload.get("outcome")
     issue = payload.get("issue", "")
     checklist = payload.get("checklist", {})
-    confirmed = (
-        isinstance(checklist, dict)
-        and set(checklist) == set(services.LINKEDIN_CHECKLIST)
-        and all(value is True for value in checklist.values())
-    )
+    confirmed = _checklist_confirmed(checklist)
     if (
         not isinstance(outcome, str)
         or outcome not in services.LINKEDIN_OUTCOMES
@@ -469,7 +485,7 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
         )
 
     def effect():
-        # _command holds the idempotency transaction through audit and completion.
+        # The executor holds the transaction through audit and completion.
         # The graph lock precedes every moderation write. Start at the evidence
         # so both joins are inner joins and PostgreSQL locks all three rows.
         services._lock()
@@ -503,7 +519,101 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
             "issue": evidence.issue,
         }
 
-    return _command("slack.applications.linkedin_review", payload, context, actor, effect)
+    return execute("slack.applications.linkedin_review", payload, context, actor, effect)
+
+
+def _batch_item(action, _payload, context, actor, command):
+    # Roll back a refused command before the approval handler records its denial.
+    with transaction.atomic():
+        return _audited_effect(action, context, actor, command)
+
+
+def _batch_outcome(identifier, *, review, fields, context, actor):
+    application_id = None
+    try:
+        application_id = _uuid(identifier)
+        result = review({**fields, "application_id": application_id}, context, actor, _batch_item)
+    except SlackManagementError as error:
+        code, message = error.code, error.message
+    except SlackCommandDenied as error:
+        code, message = "review_denied", str(error) or "The Slack command was refused."
+    except PermissionDenied:
+        code, message = "permission_denied", "Slack management permission is denied."
+    except ValueError:
+        code, message = "invalid_request", "The management request is invalid."
+    else:
+        return {"application_id": application_id, "result": result}
+    return {"application_id": application_id, "error": {"code": code, "message": message}}
+
+
+def _review_batch(action, payload, context, actor, review, fields):
+    identifiers = payload.get("application_ids")
+    if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= MAX_BULK_ITEMS:
+        raise SlackManagementError(400, "invalid_batch", "Supply between 1 and 100 applications.")
+    # Bind the key to the full ordered request before committing any item. Each
+    # item then commits its outcome with its effects so a retry can resume a
+    # partial request without repeating a decision or its delivery.
+    key = _command_key(context)
+    batch = execute_idempotent(
+        scope=f"{action}:{context.actor_ref}",
+        key=key,
+        request=payload,
+        command=lambda: _audited_effect(
+            action, context, actor, lambda: {"item_count": len(identifiers)}
+        ),
+    )
+    results = []
+    for index, identifier in enumerate(identifiers):
+        outcome = execute_idempotent(
+            scope=f"{action}:{batch.record_id}:{index}",
+            key=key,
+            request={},
+            command=partial(
+                _batch_outcome,
+                identifier,
+                review=review,
+                fields=fields,
+                context=context,
+                actor=actor,
+            ),
+        )
+        results.append(outcome.value)
+    return {"results": results}
+
+
+def approve_batch(payload, *, context: ServiceContext):
+    actor = _actor(context)
+    _payload(payload, {"application_ids"})
+    return _review_batch(
+        "slack.applications.approve_batch",
+        payload,
+        context,
+        actor,
+        _review_application,
+        {"action": "approve", "expected_state": Application.State.PENDING},
+    )
+
+
+def linkedin_verify_batch(payload, *, context: ServiceContext):
+    actor = _actor(context)
+    _payload(payload, {"application_ids", "checklist"})
+    checklist = payload.get("checklist")
+    if not _checklist_confirmed(checklist):
+        raise SlackManagementError(
+            400, "invalid_linkedin_review", "Confirm every checklist item before verifying."
+        )
+    return _review_batch(
+        "slack.applications.linkedin_verify_batch",
+        payload,
+        context,
+        actor,
+        _review_linkedin_evidence,
+        {
+            "outcome": "verify",
+            "expected_status": LinkedInEvidence.Status.SUBMITTED,
+            "checklist": checklist,
+        },
+    )
 
 
 def join_report(payload, *, context: ServiceContext):

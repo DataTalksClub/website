@@ -1,5 +1,7 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
+from management_auth.constants import MAX_BULK_ITEMS
+
 from .invite_recovery_schemas import invite_recovery_parameters, invite_recovery_schemas
 from .join_schemas import member_join_parameters, member_join_schemas
 from .models import Application
@@ -26,6 +28,40 @@ def _object(properties, required=None):
 
 def _reference(name):
     return {"$ref": f"#/components/schemas/{name}"}
+
+
+def _batch_result(result_fields):
+    return _object(
+        {
+            "results": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_BULK_ITEMS,
+                "description": "One outcome per submitted ID, in request order.",
+                "items": {
+                    "oneOf": [
+                        _object(
+                            {
+                                "application_id": {"type": "string", "format": "uuid"},
+                                "result": _object(result_fields),
+                            }
+                        ),
+                        _object(
+                            {
+                                "application_id": {"type": ["string", "null"], "format": "uuid"},
+                                "error": _object(
+                                    {
+                                        "code": {"type": "string"},
+                                        "message": {"type": "string"},
+                                    }
+                                ),
+                            }
+                        ),
+                    ]
+                },
+            }
+        }
+    )
 
 
 def slack_schemas():
@@ -79,6 +115,23 @@ def slack_schemas():
         "type": "string",
         "enum": ["", "missing", "private", "mismatched", "unverified"],
     }
+    checklist = {
+        "post_public": {"type": "boolean"},
+        "author_is_claimed_profile": {
+            "type": "boolean",
+            "description": LINKEDIN_AUTHOR_CHECK,
+        },
+        "profile_identity_verified": {"type": "boolean"},
+        "post_matches_template_and_code": {"type": "boolean"},
+    }
+    application_ids = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_BULK_ITEMS,
+        "items": uuid_identifier,
+    }
+    review_result = {"application": _reference("SlackApplicationSummary")}
+    linkedin_result = {**review_result, "linkedin_status": linkedin_status, "issue": linkedin_issue}
     linkedin_url = {"type": "string", "maxLength": 500}
     application_code = {"type": "string", "pattern": "^DTC-[2-9A-Z]{6}$"}
     destination = {
@@ -133,29 +186,23 @@ def slack_schemas():
                 "outcome": {"type": "string", "enum": ["verify", "mismatch"]},
                 "issue": linkedin_issue,
                 # The daily-review SOP; verify needs every item true.
-                "checklist": _object(
-                    {
-                        "post_public": {"type": "boolean"},
-                        "author_is_claimed_profile": {
-                            "type": "boolean",
-                            "description": LINKEDIN_AUTHOR_CHECK,
-                        },
-                        "profile_identity_verified": {"type": "boolean"},
-                        "post_matches_template_and_code": {"type": "boolean"},
-                    }
-                ),
+                "checklist": _object(checklist),
                 "expected_status": {"type": "string", "enum": list(LINKEDIN_REVIEWABLE_STATUSES)},
             },
             required=["outcome", "expected_status"],
         ),
-        "SlackLinkedInReviewResult": _object(
+        "SlackLinkedInReviewResult": _object({**linkedin_result, "replayed": {"type": "boolean"}}),
+        "SlackApproveBatchRequest": _object({"application_ids": application_ids}),
+        "SlackApproveBatchResult": _batch_result(review_result),
+        "SlackLinkedInVerifyBatchRequest": _object(
             {
-                "application": _reference("SlackApplicationSummary"),
-                "linkedin_status": linkedin_status,
-                "issue": linkedin_issue,
-                "replayed": {"type": "boolean"},
+                "application_ids": application_ids,
+                "checklist": _object(
+                    {key: {**schema, "const": True} for key, schema in checklist.items()}
+                ),
             }
         ),
+        "SlackLinkedInVerifyBatchResult": _batch_result(linkedin_result),
         "SlackApplications": _object(
             {
                 "applications": {
@@ -178,12 +225,7 @@ def slack_schemas():
             },
             required=["action", "expected_state"],
         ),
-        "SlackReviewResult": _object(
-            {
-                "application": _reference("SlackApplicationSummary"),
-                "replayed": {"type": "boolean"},
-            }
-        ),
+        "SlackReviewResult": _object({**review_result, "replayed": {"type": "boolean"}}),
         "SlackBranchMember": _object(
             {
                 "slack_user_id": slack_id,

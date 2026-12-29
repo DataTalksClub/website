@@ -26,6 +26,8 @@ _REVIEW_SCOPES = [
     "slack.applications.list",
     "slack.applications.review",
     "slack.applications.linkedin_review",
+    "slack.applications.approve_batch",
+    "slack.applications.linkedin_verify_batch",
 ]
 
 

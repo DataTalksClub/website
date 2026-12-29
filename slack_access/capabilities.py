@@ -47,7 +47,11 @@ def _capability(
         django_permission=permission
         or f"slack_access.{'ban_members' if ban else 'review_applications'}",
         studio=AdapterMetadata(
-            route=studio, method=method, operation_id=f"{key}.html", writable_fields=fields
+            route=studio or f"/studio/_fixtures/{key}",
+            method=method,
+            operation_id=f"{key}.html",
+            writable_fields=fields,
+            test_only=studio is None,
         ),
         admin_api=AdapterMetadata(
             route=f"/api/v1/admin/slack/{api}",
@@ -117,6 +121,28 @@ LINKEDIN_REVIEW = _capability(
     request_schema="SlackLinkedInReviewRequest",
     fields=("outcome", "issue", "checklist", "expected_status"),
 )
+APPLICATION_APPROVE_BATCH = _capability(
+    "slack.applications.approve_batch",
+    "Approve up to 100 pending Slack applications",
+    services.approve_batch,
+    None,
+    "applications/approve-batch",
+    "SlackApproveBatchResult",
+    command=True,
+    request_schema="SlackApproveBatchRequest",
+    fields=("application_ids",),
+)
+LINKEDIN_VERIFY_BATCH = _capability(
+    "slack.applications.linkedin_verify_batch",
+    "Verify LinkedIn ownership evidence for up to 100 Slack applications",
+    services.linkedin_verify_batch,
+    None,
+    "applications/linkedin-verify-batch",
+    "SlackLinkedInVerifyBatchResult",
+    command=True,
+    request_schema="SlackLinkedInVerifyBatchRequest",
+    fields=("application_ids", "checklist"),
+)
 BRANCH_PREVIEW = _capability(
     "slack.branches.preview",
     "Preview the invitation branch of a confirmed Slack incident",
@@ -183,6 +209,8 @@ SLACK_CAPABILITIES = (
     APPLICATION_LIST,
     APPLICATION_REVIEW,
     LINKEDIN_REVIEW,
+    APPLICATION_APPROVE_BATCH,
+    LINKEDIN_VERIFY_BATCH,
     BRANCH_PREVIEW,
     BRANCH_SUSPEND,
     SLACK_STATUS,

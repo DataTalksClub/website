@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import TextIO
 from uuid import UUID
 
 import click
@@ -93,12 +94,36 @@ def show_application(application_id: UUID, state: str | None) -> None:
 
 
 def _review(application_id: UUID, endpoint: str, body: dict, key: str | None, scope: str) -> None:
+    emit(_post_review(f"{application_id}/{endpoint}", body, key, scope))
+
+
+def _post_review(endpoint: str, body: dict, key: str | None, scope: str) -> dict:
     profile = slack_profile()
     with refusal(scope, profile.credential):
-        result = profile.client.post(
-            f"{API}/{application_id}/{endpoint}", json_body=body, idempotency_key=key
-        )
+        return profile.client.post(f"{API}/{endpoint}", json_body=body, idempotency_key=key)
+
+
+def _batch_ids(ids: tuple[UUID, ...], ids_file: TextIO | None) -> list[str]:
+    if ids_file is not None:
+        if ids:
+            raise click.UsageError("Use either --id or --ids-file.")
+        values = []
+        for line in ids_file:
+            if value := line.strip():
+                values.append(click.UUID.convert(value, None, None))
+                if len(values) > 100:
+                    break
+        ids = tuple(values)
+    if not 1 <= len(ids) <= 100:
+        raise click.UsageError("Supply between 1 and 100 application UUIDs.")
+    return [str(identifier) for identifier in ids]
+
+
+def _batch_review(endpoint: str, body: dict, key: str | None, scope: str) -> None:
+    result = _post_review(endpoint, body, key, scope)
     emit(result)
+    if any("error" in item for item in result["results"]):
+        raise click.exceptions.Exit(1)
 
 
 @applications.command("review")
@@ -134,23 +159,78 @@ def linkedin_verify(
     idempotency_key: str | None,
 ) -> None:
     """Verify submitted LinkedIn evidence after checking all four items."""
-    if not all((post_public, author_matches, identity_verified, template_and_code_match)):
-        raise click.UsageError("Verification requires all four checklist flags.")
     _review(
         application_id,
         "linkedin-review",
         {
             "outcome": "verify",
             "expected_status": "submitted",
-            "checklist": {
-                "post_public": post_public,
-                "author_is_claimed_profile": author_matches,
-                "profile_identity_verified": identity_verified,
-                "post_matches_template_and_code": template_and_code_match,
-            },
+            "checklist": _checklist(
+                post_public, author_matches, identity_verified, template_and_code_match
+            ),
         },
         idempotency_key,
         "slack.applications.linkedin_review",
+    )
+
+
+def _checklist(
+    post_public: bool, author_matches: bool, identity_verified: bool, template_and_code_match: bool
+) -> dict[str, bool]:
+    if not all((post_public, author_matches, identity_verified, template_and_code_match)):
+        raise click.UsageError("Verification requires all four checklist flags.")
+    return {
+        "post_public": post_public,
+        "author_is_claimed_profile": author_matches,
+        "profile_identity_verified": identity_verified,
+        "post_matches_template_and_code": template_and_code_match,
+    }
+
+
+@applications.command("approve-batch")
+@click.option("--id", "ids", type=click.UUID, multiple=True, help="Application UUID. Repeatable.")
+@click.option("--ids-file", type=click.File(), help="Read one UUID per line. Use - for stdin.")
+@click.option("--idempotency-key", help="Reuse a key when retrying the same batch.")
+def approve_batch(
+    ids: tuple[UUID, ...], ids_file: TextIO | None, idempotency_key: str | None
+) -> None:
+    """Approve up to 100 pending Slack applications."""
+    _batch_review(
+        "approve-batch",
+        {"application_ids": _batch_ids(ids, ids_file)},
+        idempotency_key,
+        "slack.applications.approve_batch",
+    )
+
+
+@applications.command("linkedin-verify-batch")
+@click.option("--id", "ids", type=click.UUID, multiple=True, help="Application UUID. Repeatable.")
+@click.option("--ids-file", type=click.File(), help="Read one UUID per line. Use - for stdin.")
+@click.option("--post-public", is_flag=True)
+@click.option("--author-matches", is_flag=True, help="The post author is the applicant.")
+@click.option("--identity-verified", is_flag=True, help="The author has LinkedIn identity proof.")
+@click.option("--template-and-code-match", is_flag=True)
+@click.option("--idempotency-key", help="Reuse a key when retrying the same batch.")
+def linkedin_verify_batch(
+    ids: tuple[UUID, ...],
+    ids_file: TextIO | None,
+    post_public: bool,
+    author_matches: bool,
+    identity_verified: bool,
+    template_and_code_match: bool,
+    idempotency_key: str | None,
+) -> None:
+    """Verify up to 100 applications after checking all four items for each."""
+    _batch_review(
+        "linkedin-verify-batch",
+        {
+            "application_ids": _batch_ids(ids, ids_file),
+            "checklist": _checklist(
+                post_public, author_matches, identity_verified, template_and_code_match
+            ),
+        },
+        idempotency_key,
+        "slack.applications.linkedin_verify_batch",
     )
 
 
