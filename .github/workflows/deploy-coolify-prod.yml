@@ -212,9 +212,8 @@ jobs:
             --require-email \
             --failed-job "promote-prod"
 
-  # Refresh the edge copy of public HTML once production serves the promoted
-  # release, only if the release changed templates, static asset inputs, the
-  # lock, settings or the image build (intakes 62054647, 29d35506).
+  # Refresh the homepage and affected mutable objects once production serves
+  # the promoted release. Other pages revalidate on their Cache-Control.
   edge-refresh:
     name: Refresh Edge After Promotion
     needs: promote

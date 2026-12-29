@@ -12,7 +12,7 @@ import yaml
 
 from core.redirect_usage import classify_user_agent
 from deploy import sitemap_warm
-from deploy.edge_refresh import HUB_PATHS
+from deploy.edge_refresh import plan_release
 from deploy.sitemap_warm import Fetch, same_site_locations, sitemap_urls, warm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -275,8 +275,8 @@ def test_path_warm_request_count_is_bounded_and_reported(
     report = json.loads(capsys.readouterr().out)
     assert (report["requested"], report["urls"], report["skipped_by_bound"]) == (30, 10, 20)
 
-    # The hub plan a template/static release now makes covers ~20 exact URLs.
-    assert len(HUB_PATHS) <= real_bound <= 500
+    # An ordinary release warms only the homepage.
+    assert len(plan_release(["templates/base.html"]).paths) <= real_bound <= 500
     warm_flow = workflow("sitemap-warm.yml")
     assert "skipped_by_bound" in warm_flow["jobs"]["warm"]["steps"][-1]["run"]
 

@@ -11,29 +11,14 @@ This module narrows the refresh to what can have changed:
 * **Never** ``/*``, ``/static/*`` or ``/images/*``.  Static file names carry a
   content hash and image variants carry a digest (``/images/_w/<w>/<digest>/``),
   so a changed file is a new URL and an existing URL never changes.
-* **Promotion**: compare the source production served before the promotion
-  with the promoted source.  Only a change to what anonymous HTML is made of —
-  templates and template tags, the static asset inputs that decide hashed
-  names, the dependency lock (shared templates and Django's static pipeline),
-  the rendering settings (templates, static, apps, middleware) and the image
-  build — refreshes the exact hub pages (``HUB_PATHS``: home, editorial
-  pages, section indexes); every other page picks the release up on its
-  origin ``s-maxage`` through the edge's stale-while-revalidate window.
-  Changes to the Resources route handlers refresh the catalogue and its
-  sitemap. Other Python changes, tests,
-  CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
-* **Content sync**: compare the content repository's last synced commit with
-  the synced head and refresh only the URL families those files render
-  (articles -> ``/blog*``, FAQ questions -> ``/faq*`` and so on).
+* **Promotion**: refresh the homepage for rendering changes and exact mutable
+  objects when their inputs change. Other pages revalidate on their origin
+  Cache-Control. Hashed asset-only releases need no purge.
+* **Content sync**: combine changed sources into one batch. Use the affected
+  URL families where known and refresh only the homepage for unknown inputs.
+* **Manual dispatch**: batch explicit exact paths. An operator can opt into
+  all HTML families for an urgent refresh affecting the entire site.
 
-Anything the module cannot classify (no previous source, a failed diff, an
-unknown content file) refreshes every HTML document family: that is still a
-small fixed list of paths, never ``/*``.
-
-A manual run may also name exact objects (root icons after a change the
-release diff no longer touches) with ``--paths``: a space-separated list of
-absolute paths with no wildcards, at most 30 entries.  They are validated
-like every other path and invalidated in addition to the planned families.
 """
 
 from __future__ import annotations
@@ -93,28 +78,6 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *RESOURCE_PATHS,
     *WIKI_PATHS,
 )
-#: Exact hub pages a template or static release refreshes (intake 78b03d11):
-#: the home page, the editorial pages and each section's index.  Purging
-#: every family made the warm walk all ~2,300 sitemap URLs after each such
-#: release (7 walks in 95 minutes on 9 Dec 2026), each a cold origin render.
-#: The long tail picks up the release through its origin ``s-maxage`` and the
-#: edge's stale-while-revalidate window: one visit after expiry refreshes it.
-HUB_PATHS: tuple[str, ...] = (
-    HOME_PATH,
-    *EDITORIAL_PATHS,
-    "/academy",
-    "/blog",
-    "/books",
-    "/courses",
-    "/docs",
-    "/events",
-    "/faq",
-    "/people",
-    "/podcast",
-    "/resources",
-    "/wiki",
-)
-
 #: Root icon and manifest files served by WhiteNoise from ``core/root_static``
 #: (the white-D favicon set).  Browsers request ``/favicon.ico`` without
 #: reading HTML, and the link tags carry ``?v=`` versioned URLs, so when these
@@ -233,15 +196,13 @@ _RENDERING_SETTING_TOKENS = (
     "MIDDLEWARE",
     "WHITENOISE",
 )
-#: Directory names, at any depth, holding templates, template tags or static
-#: asset sources.  Mail templates never reach a page.
-_RELEASE_HTML_SEGMENTS = frozenset({"static", "templates", "templatetags"})
+#: Directory names, at any depth, holding public templates or template tags.
+_RELEASE_HTML_SEGMENTS = frozenset({"templates", "templatetags"})
 _RELEASE_IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
 #: Templates rendered only on private surfaces (studio, admin theme, surveys,
 #: Slack access, management API, mail) that no public template includes.
 #: Their pages live in the CloudFront private partition and are never cached,
-#: so a change there needs no refresh.  Their static files still count: a
-#: changed hashed name is checked wherever it lives.
+#: so a change there needs no refresh.
 _PRIVATE_TEMPLATE_PREFIXES = (
     "onboarding/templates/",
     "slack_access/templates/",
@@ -274,7 +235,7 @@ def release_file_changes_html(path: str) -> bool:
     ):
         return False
     parts = PurePosixPath(path).parts
-    if not parts or _is_test_path(parts):
+    if not parts or _is_test_path(parts) or "static" in parts[:-1]:
         return False
     if path in _RELEASE_HTML_FILES or path.startswith(_RELEASE_HTML_PREFIXES):
         return True
@@ -340,8 +301,8 @@ def plan_release(
 
     if changed_files is None:
         return RefreshPlan(
-            validate_paths([*HTML_DOCUMENT_PATHS, *ROOT_ICON_PATHS]),
-            "previous production source unknown; refreshing HTML families and root icons",
+            validate_paths([HOME_PATH, *ROOT_ICON_PATHS]),
+            "previous production source unknown; refreshing the homepage and mutable root icons",
         )
     diffs = settings_diffs or {}
 
@@ -356,38 +317,18 @@ def plan_release(
     matched = sorted(path for path in changed_files if changes_html(path))
     icon_paths = sorted(set(changed_files).intersection(_ROOT_ICON_FILES))
     icon_urls = sorted(f"/{PurePosixPath(path).name}" for path in icon_paths)
-    if not matched:
-        resource_changes = sorted(_RESOURCE_RELEASE_FILES.intersection(changed_files))
-        if resource_changes:
-            return RefreshPlan(
-                validate_paths(RESOURCE_PATHS), "release changes Resources routes", resource_changes
-            )
-        if icon_urls:
-            return RefreshPlan(
-                validate_paths(icon_urls),
-                "release changes root icons only; refreshing the icon objects",
-                icon_paths,
-            )
-        return RefreshPlan(
-            [],
-            f"release changes no template, static input, lock or settings file "
-            f"({len(changed_files)} files changed); hashed assets are unchanged and "
-            f"pages refresh on their origin s-maxage",
-        )
-    if icon_urls:
-        return RefreshPlan(
-            validate_paths([*HUB_PATHS, *icon_urls]),
-            f"release changes {len(matched)} template/static/build files "
-            f"including {len(icon_urls)} root icons; "
-            f"refreshing {len(HUB_PATHS)} hub pages and the icon objects, "
-            f"the long tail refreshes on its s-maxage",
-            matched,
-        )
+    paths = set(icon_urls)
+    if matched:
+        paths.add(HOME_PATH)
+    resource_changes = _RESOURCE_RELEASE_FILES.intersection(changed_files)
+    if resource_changes:
+        paths.update(("/resources", "/sitemaps/main.xml"))
+    if not paths:
+        return RefreshPlan([], "no changes requiring an immediate refresh")
     return RefreshPlan(
-        validate_paths(HUB_PATHS),
-        f"release changes {len(matched)} template/static/build files; "
-        f"refreshing {len(HUB_PATHS)} hub pages, the long tail refreshes on its s-maxage",
-        matched,
+        validate_paths(paths),
+        "refreshing the homepage or known mutable paths; other pages revalidate on Cache-Control",
+        sorted(set(matched) | resource_changes),
     )
 
 
@@ -427,7 +368,7 @@ _DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
     "podcasts": (*PODCAST_PATHS, HOME_PATH, *PEOPLE_PATHS),
     "podcast-platforms.yaml": PODCAST_PATHS,
     "books": (*BOOK_PATHS, HOME_PATH, *PEOPLE_PATHS),
-    "people": HTML_DOCUMENT_PATHS,
+    "people": (HOME_PATH,),
     "downloads": (*RESOURCE_PATHS, "/courses*"),
     "academy": ACADEMY_PATHS,
     "newsletter.yaml": ("/newsletter",),
@@ -486,7 +427,7 @@ def _content_file_paths(source: str, path: str) -> tuple[str, ...]:
         return mapping[parts[0]]
     if len(parts) == 1 and path.endswith(".md"):
         return ()  # README.md, AGENTS.md, CONTRIBUTING.md
-    return HTML_DOCUMENT_PATHS
+    return (HOME_PATH,)
 
 
 def plan_content(changes: Mapping[str, Sequence[str] | None]) -> RefreshPlan:
@@ -496,7 +437,7 @@ def plan_content(changes: Mapping[str, Sequence[str] | None]) -> RefreshPlan:
     reasons = []
     for source, files in sorted(changes.items()):
         if files is None:
-            paths.update(HTML_DOCUMENT_PATHS)
+            paths.add(HOME_PATH)
             reasons.append(f"{source}: changed files unknown")
             continue
         source_paths: set[str] = set()
@@ -589,6 +530,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--all-html", action="store_true", help="refresh every HTML family")
+    group.add_argument("--exact", action="store_true", help="refresh only explicit paths")
     group.add_argument("--release", metavar="BASE..HEAD", help="promotion source range")
     group.add_argument(
         "--content",
@@ -599,13 +541,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--paths",
         metavar="PATHS",
         default="",
-        help="space-separated explicit paths to invalidate in addition to "
-        "the planned families (exact objects only, no wildcards)",
+        help="space-separated exact paths to invalidate (no wildcards)",
     )
     args = parser.parse_args(argv)
 
     if args.all_html:
         plan = RefreshPlan(validate_paths(HTML_DOCUMENT_PATHS), "manual: every HTML family")
+    elif args.exact:
+        plan = RefreshPlan([], "manual exact paths")
     elif args.release is not None:
         base, head = _parse_range(args.release)
         files = git_changed_files(base, head)
@@ -621,6 +564,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             changes[source] = github_changed_files(repository, base, head) if repository else None
         plan = plan_content(changes)
     explicit = parse_explicit_paths(args.paths or "")
+    if args.exact and not explicit:
+        parser.error("--exact requires at least one path via --paths")
     if explicit:
         plan = RefreshPlan(
             sorted(set(plan.paths) | set(explicit)),

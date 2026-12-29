@@ -21,7 +21,6 @@ import yaml
 from deploy import edge_refresh
 from deploy.edge_refresh import (
     HTML_DOCUMENT_PATHS,
-    HUB_PATHS,
     MAX_EXPLICIT_PATHS,
     ROOT_ICON_PATHS,
     EdgeRefreshError,
@@ -81,11 +80,8 @@ def test_validate_refuses_whole_edge_hashed_and_malformed_paths(path: str) -> No
         "courses/templates/projects/site_gallery.html",
         "course_platform_templates/base.html",
         "core/templatetags/site_shell.py",
-        "core/static/core/css/design-system.css",
-        "studio_courses/static/studio_courses/editor.js",
         "accounts/templates/account/_sign_in_body.html",
         "templates/public/collection_hub.html",
-        "academy/static/academy/app.js",
         "assets/fonts/inter.woff2",
         "content/faq_assets/logo.png",
         "core/root_static/robots.txt",
@@ -95,11 +91,10 @@ def test_validate_refuses_whole_edge_hashed_and_malformed_paths(path: str) -> No
         "website/settings/collectstatic.py",
     ],
 )
-def test_template_static_lock_settings_and_build_changes_refresh_html(changed: str) -> None:
+def test_rendering_changes_refresh_the_homepage(changed: str) -> None:
     assert release_file_changes_html(changed)
     plan = plan_release(["courses/views/course.py", changed])
-    # Intake 78b03d11: exact hub pages only, never a family wildcard.
-    assert plan.paths == sorted(HUB_PATHS)
+    assert plan.paths == ["/"]
     assert plan.matched == [changed]
 
 
@@ -160,29 +155,20 @@ def test_settings_changes_count_only_when_they_shape_html_or_asset_names() -> No
     assert plan_release([path], {path: DATABASE_SETTINGS_DIFF}).paths == []
     assert plan_release([path], {path: NESTED_TEMPLATES_DIFF}).matched == [path]
     # No diff available: assume it matters.
-    assert plan_release([path], {path: None}).paths == sorted(HUB_PATHS)
-    assert plan_release([path]).paths == sorted(HUB_PATHS)
+    assert plan_release([path], {path: None}).paths == ["/"]
+    assert plan_release([path]).paths == ["/"]
     # Settings tests are never settings modules.
     assert plan_release(["website/settings/tests/test_x.py"]).paths == []
 
 
-def test_hub_paths_are_exact_section_indexes_without_wildcards() -> None:
-    assert validate_paths(HUB_PATHS) == sorted(HUB_PATHS)
-    assert all("*" not in path for path in HUB_PATHS)
-    assert {"/", "/courses", "/events", "/blog", "/podcast", "/about"} <= set(HUB_PATHS)
-    assert len(HUB_PATHS) <= 20
-
-
-def test_css_only_release_refreshes_hub_pages_not_the_sitemap() -> None:
-    plan = plan_release(["core/static/core/css/design-system.css"])
-    assert plan.paths == sorted(HUB_PATHS)
-    assert not any(path.endswith("*") for path in plan.paths)
-    assert "hub pages" in plan.reason
+def test_hashed_asset_only_release_needs_no_refresh() -> None:
+    plan = plan_release(["core/static/core/css/design-system.css", "core/static/core/a.html"])
+    assert plan.paths == []
 
 
 def test_template_release_refreshes_hub_pages_not_the_sitemap() -> None:
     plan = plan_release(["templates/events/detail.html", "events/views.py"])
-    assert plan.paths == sorted(HUB_PATHS)
+    assert plan.paths == ["/"]
     assert plan.matched == ["templates/events/detail.html"]
 
 
@@ -199,27 +185,27 @@ def test_content_only_sync_plan_is_unchanged_by_the_hub_rule() -> None:
 def test_resource_route_release_refreshes_catalogue_and_main_sitemap_only() -> None:
     changed = "accounts/views/downloads.py"
     plan = plan_release([changed, "courses/views/course.py"])
-    assert plan.paths == ["/resources*", "/sitemaps/main.xml"]
+    assert plan.paths == ["/resources", "/sitemaps/main.xml"]
     assert plan.matched == [changed]
 
 
-def test_unknown_previous_source_refreshes_html_families_only() -> None:
+def test_unknown_previous_source_refreshes_homepage_and_icons() -> None:
     plan = plan_release(None)
-    assert plan.paths == sorted([*HTML_DOCUMENT_PATHS, *ROOT_ICON_PATHS])
+    assert plan.paths == sorted(["/", *ROOT_ICON_PATHS])
     assert "/*" not in plan.paths
 
 
 def test_root_icon_change_refreshes_hub_pages_and_icon_objects() -> None:
     plan = plan_release(["core/root_static/favicon.ico"])
-    assert plan.paths == sorted([*HUB_PATHS, "/favicon.ico"])
+    assert plan.paths == sorted(["/", "/favicon.ico"])
     assert plan.matched == ["core/root_static/favicon.ico"]
 
     plan = plan_release(["core/root_static/favicon.svg", "core/root_static/site.webmanifest"])
-    assert plan.paths == sorted([*HUB_PATHS, "/favicon.svg", "/site.webmanifest"])
+    assert plan.paths == sorted(["/", "/favicon.svg", "/site.webmanifest"])
 
     # A non-icon root file (robots.txt) refreshes hub pages but no icon objects.
     plan = plan_release(["core/root_static/robots.txt"])
-    assert plan.paths == sorted(HUB_PATHS)
+    assert plan.paths == ["/"]
     assert all(path not in ROOT_ICON_PATHS for path in plan.paths)
 
 
@@ -270,14 +256,14 @@ def test_content_sync_sources_compare_their_own_repository() -> None:
         assert edge_refresh.CONTENT_REPOSITORIES[entry["source"]] == entry["repository"]
 
 
-def test_unknown_content_changes_fall_back_to_html_families_not_the_whole_edge() -> None:
+def test_unknown_or_cross_site_content_changes_refresh_only_the_homepage() -> None:
     for changes in (
         {"dtc-content": ["brand-new-dir/page.md"]},
         {"dtc-content": ["people/alexeygrigorev.md"]},
         {"dtc-content": None},
         {"dtc-main-site": ["_people/alexeygrigorev.md"]},
     ):
-        assert plan_content(changes).paths == sorted(HTML_DOCUMENT_PATHS)
+        assert plan_content(changes).paths == ["/"]
 
 
 def test_release_diff_reads_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -392,6 +378,15 @@ def test_cli_explicit_paths_join_the_planned_families(
         edge_refresh.main(["--all-html", "--paths", "/faq/*"])
 
 
+def test_manual_dispatch_batches_only_exact_paths_by_default(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert edge_refresh.main(["--exact", "--paths", "/events /courses /events"]) == 0
+    assert json.loads(capsys.readouterr().out)["paths"] == ["/courses", "/events"]
+    with pytest.raises(SystemExit, match="2"):
+        edge_refresh.main(["--exact"])
+
+
 def test_edge_refresh_workflow_invalidates_only_the_planned_paths() -> None:
     text = (ROOT / ".github" / "workflows" / "edge-refresh.yml").read_text(encoding="utf-8")
     assert "--paths '/*'" not in text
@@ -403,6 +398,8 @@ def test_edge_refresh_workflow_invalidates_only_the_planned_paths() -> None:
     invalidate = by_name["Invalidate the planned edge paths"]
     assert "steps.plan.outputs.count != '0'" in invalidate["if"]
     assert "--invalidation-batch" in invalidate["run"]
+    assert "GITHUB_RUN_ATTEMPT" not in invalidate["run"]
+    assert "edge-refresh-${GITHUB_RUN_ID}-${digest}" in invalidate["run"]
     assert invalidate["env"]["PATHS"] == "${{ steps.plan.outputs.paths }}"
 
 
@@ -411,6 +408,7 @@ def test_edge_refresh_workflow_supports_manual_explicit_paths() -> None:
     paths_input = on["workflow_dispatch"]["inputs"]["paths"]
     assert paths_input["required"] in ("false", False)
     assert "no wildcards" in paths_input["description"]
+    assert on["workflow_dispatch"]["inputs"]["all_html"]["default"] == "false"
     steps = workflow("edge-refresh.yml")["jobs"]["invalidate"]["steps"]
     by_name = {step.get("name", step.get("uses", "")): step for step in steps}
     plan = by_name["Plan the invalidation paths"]["run"]

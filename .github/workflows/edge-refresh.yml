@@ -1,23 +1,10 @@
 name: Refresh Website Edge
 
-# Refreshes the datatalks.club CloudFront edge after a production promotion or
-# a content sync changed what public pages render (intakes 62054647, 29d35506).
-# Anonymous public HTML stays at the edge for up to a day (website/cutover.py:
-# short s-maxage plus a long stale-while-revalidate window), so without this a
-# template change or a publish would reach a quiet page only on its second visit.
-#
-# The refresh is narrow (deploy/edge_refresh.py): it never invalidates `/*`,
-# hashed `/static/` files or digest `/images/` variants, so a deploy no longer
-# empties the edge.  A promotion refreshes the HTML document families only when
-# the release changes templates, static asset inputs, the lock, settings or the
-# image build; a content sync refreshes only the URL families its changed files
-# render.  An empty plan creates no invalidation.  A manual dispatch may also
-# name exact objects in the `paths` input (space-separated, no wildcards, at
-# most 30): deploy/edge_refresh.py validates and invalidates them in addition
-# to the planned families.  After an invalidation the
-# sitemap warm (sitemap-warm.yml) fetches the sitemap URLs the invalidated
-# paths cover, so the pages it dropped are an edge hit rather than a cold miss
-# (intakes a76a3764, 949f18e6); the full sitemap stays with its twice-daily run.
+# Refreshes known mutable paths after production promotions and content syncs.
+# Promotions keep the homepage current and target changed mutable objects.
+# Content sync batches the affected URL families in one call. Hashed assets
+# are left in cache. Manual dispatch batches exact paths by default and has an
+# explicit opt-in for every HTML family. The warm fetches only covered URLs.
 #
 # Credentials are short-lived GitHub OIDC only: the role named by
 # `vars.WEBSITE_EDGE_PURGE_ROLE_ARN` (aws-infra main/edge-live) may only create
@@ -40,7 +27,7 @@ on:
         description: >-
           Source SHA production served before the promotion; with
           expect_source_sha it scopes the refresh to what the release changed
-          (empty: refresh every HTML document family)
+          (empty: refresh the homepage and mutable root icons)
         required: false
         default: ""
         type: string
@@ -61,15 +48,19 @@ on:
   workflow_dispatch:
     inputs:
       reason:
-        description: Why the edge is refreshed (every HTML document family, never /static/ or /images/)
+        description: Why the edge is refreshed
         required: true
         default: manual
         type: string
+      all_html:
+        description: Refresh every public HTML family for an urgent site-wide change
+        required: false
+        default: false
+        type: boolean
       paths:
         description: >-
-          Space-separated explicit paths to invalidate in addition to the
-          planned families (exact objects only, no wildcards, at most 30;
-          e.g. the root icons after an icon change)
+          Space-separated exact paths (required unless all_html is enabled;
+          no wildcards, at most 30).
         required: false
         default: ""
         type: string
@@ -99,6 +90,7 @@ jobs:
       PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
       CONTENT_RANGES: ${{ inputs.content_ranges }}
       REQUIRE_CONVERGENCE: ${{ inputs.require_convergence && 'true' || 'false' }}
+      ALL_HTML: ${{ inputs.all_html && 'true' || 'false' }}
       EXPLICIT_PATHS: ${{ inputs.paths || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -126,10 +118,12 @@ jobs:
           set -euo pipefail
           if [[ -n "${CONTENT_RANGES}" ]]; then
             plan="$(python3 -m deploy.edge_refresh --content "${CONTENT_RANGES}" --paths "${EXPLICIT_PATHS}")"
-          elif [[ -n "${EXPECT_SOURCE_SHA}" && -n "${PREVIOUS_SOURCE_SHA}" ]]; then
+          elif [[ -n "${EXPECT_SOURCE_SHA}" ]]; then
             plan="$(python3 -m deploy.edge_refresh --release "${PREVIOUS_SOURCE_SHA}..${EXPECT_SOURCE_SHA}" --paths "${EXPLICIT_PATHS}")"
-          else
+          elif [[ "${ALL_HTML}" == "true" ]]; then
             plan="$(python3 -m deploy.edge_refresh --all-html --paths "${EXPLICIT_PATHS}")"
+          else
+            plan="$(python3 -m deploy.edge_refresh --exact --paths "${EXPLICIT_PATHS}")"
           fi
           jq . <<< "$plan"
           echo "paths=$(jq -c .paths <<< "$plan")" >> "$GITHUB_OUTPUT"
@@ -189,7 +183,10 @@ jobs:
           PATHS: ${{ steps.plan.outputs.paths }}
         run: |
           set -euo pipefail
-          batch="$(jq -c --arg ref "edge-refresh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+          # CloudFront returns the existing invalidation on a retry of the same plan.
+          # A changed plan under the same run ID still gets its own batch.
+          digest="$(printf '%s' "$PATHS" | sha256sum | cut -d ' ' -f 1)"
+          batch="$(jq -c --arg ref "edge-refresh-${GITHUB_RUN_ID}-${digest}" \
             '{Paths: {Quantity: length, Items: .}, CallerReference: $ref}' <<< "$PATHS")"
           invalidation="$(aws cloudfront create-invalidation \
             --distribution-id "$DISTRIBUTION_ID" \

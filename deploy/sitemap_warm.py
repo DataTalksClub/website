@@ -27,8 +27,7 @@ A path-scoped run is bounded (intake 78b03d11): it fetches at most
 ``--max-urls`` URLs (default ``PATH_WARM_MAX_URLS``) and reports how many the
 invalidation covered, how many it fetched and how many the bound skipped, so
 the per-release request count is logged in the job summary.  A release that
-changes templates or static files now purges only the ~20 hub pages
-(``deploy/edge_refresh.py::HUB_PATHS``), well inside the bound.
+changes rendering normally purges only the homepage, well inside the bound.
 
 ``--verify-sample N`` then fetches a random sample of N of the warmed URLs
 again and reports how many were edge hits -- the job's own proof that the
