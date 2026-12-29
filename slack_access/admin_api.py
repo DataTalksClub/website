@@ -30,7 +30,10 @@ def _invoke(request, key, payload):
         return JsonResponse(CAPABILITY_REGISTRY.require(key).service(payload, context=context))
     except SlackManagementError as error:
         raise APIError(error.status, error.code, error.message) from None
-    except PermissionDenied:
+    except PermissionDenied as error:
+        if key == "slack.applications.review" and (message := str(error)):
+            # The CLI reserves permission_denied for credential and scope errors.
+            raise APIError(403, "review_denied", message) from None
         raise APIError(403, "permission_denied", "Slack management permission is denied.") from None
     except (IdempotencyConflict, IdempotencyInProgress):
         raise APIError(

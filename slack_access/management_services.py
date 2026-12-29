@@ -432,7 +432,7 @@ def review_application(payload, *, context: ServiceContext):
 
 
 def review_linkedin_evidence(payload, *, context: ServiceContext):
-    """Verify or mark mismatched one application's submitted LinkedIn evidence."""
+    """Review submitted or previously mismatched LinkedIn evidence."""
 
     actor = _actor(context)
     _payload(payload, {"application_id", "outcome", "issue", "checklist", "expected_status"})
@@ -448,7 +448,7 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
     if (
         not isinstance(outcome, str)
         or outcome not in services.LINKEDIN_OUTCOMES
-        or payload.get("expected_status") != LinkedInEvidence.Status.SUBMITTED
+        or payload.get("expected_status") not in services.LINKEDIN_REVIEWABLE_STATUSES
         or not isinstance(checklist, dict)
         or (outcome == "verify" and (not confirmed or issue not in ("", None)))
         or (outcome == "mismatch" and issue not in LinkedInEvidence.Issue.values)
@@ -479,7 +479,7 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
         application = current.application
         if (
             application.state != Application.State.PENDING and not services.appealing(application)
-        ) or current.status != LinkedInEvidence.Status.SUBMITTED:
+        ) or current.status not in services.LINKEDIN_REVIEWABLE_STATUSES:
             raise SlackManagementError(
                 409, "state_conflict", "The LinkedIn evidence is no longer awaiting review."
             )

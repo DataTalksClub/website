@@ -27,6 +27,7 @@ from slack_access.models import (
     InvitationEdge,
     InviteDestination,
     JoinObservation,
+    LinkedInEvidence,
     Membership,
 )
 
@@ -203,6 +204,52 @@ class ManagementParityTests(TestCase):
         evidence += str(list(IdempotencyRecord.objects.values("request_hash", "result")))
         self.assertNotIn("Synthetic questionnaire canary", evidence)
         self.assertNotIn("Synthetic workplace", evidence)
+
+    def test_api_explains_approval_denial_and_can_verify_mismatched_evidence(self):
+        application = Application.objects.create(user=self.person("mismatched"))
+        services.submit_linkedin(
+            application.user, post_url="https://www.linkedin.com/posts/synthetic-evidence"
+        )
+        services.review_linkedin(self.staff, application.pk, outcome="mismatch", issue="private")
+
+        denied = self.review_api(application)
+        self.assertEqual(denied.status_code, 403)
+        error = denied.json()["error"]
+        self.assertEqual(error["code"], "review_denied")
+        self.assertEqual(
+            error["message"], "A member vouch or verified LinkedIn evidence is required."
+        )
+
+        verified = self.api(
+            "post",
+            f"/api/v1/admin/slack/applications/{application.public_id}/linkedin-review",
+            {
+                "outcome": "verify",
+                "expected_status": "mismatched",
+                "checklist": dict.fromkeys(services.LINKEDIN_CHECKLIST, True),
+            },
+            key="verify-mismatched",
+        )
+        self.assertEqual(verified.status_code, 200, verified.content)
+        self.assertEqual(verified.json()["linkedin_status"], "verified")
+        self.assertEqual(verified.json()["issue"], "")
+        self.assertEqual(verified.json()["application"]["state"], "pending")
+        evidence = LinkedInEvidence.objects.get(application=application)
+        self.assertEqual(evidence.post_url, "https://www.linkedin.com/posts/synthetic-evidence")
+        self.assertEqual(EmailDelivery.objects.filter(recipient_user=application.user).count(), 1)
+
+        approved = self.review_api(application)
+        self.assertEqual(approved.status_code, 200, approved.content)
+        self.assertEqual(approved.json()["application"]["approval_source"], "linkedin")
+        self.assertEqual(approved.json()["application"]["state"], "approved")
+        self.assertEqual(
+            list(
+                Decision.objects.filter(application=application, action__startswith="linkedin_")
+                .order_by("pk")
+                .values_list("action", flat=True)
+            ),
+            ["linkedin_submit", "linkedin_mismatch", "linkedin_verify"],
+        )
 
     def test_reviewer_api_approves_a_pending_vouch_renewal_once(self):
         applicant = self.person("pending-vouch-renewal")

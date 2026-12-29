@@ -743,13 +743,17 @@ class AppealTests(EnforcementBase):
         listing = studio.get(reverse("studio:slack-appeals"))
         self.assertContains(listing, "Reviewer checklist")
         self.assertNotContains(listing, "Approve and reactivate")  # Not verified yet.
+        services.review_linkedin(self.staff, application.pk, outcome="mismatch", issue="private")
+        listing = studio.get(reverse("studio:slack-appeals"))
+        self.assertContains(listing, 'name="expected_status" value="mismatched"', count=2)
+        self.assertContains(listing, "Reviewer checklist")
         verified = studio.post(
             reverse("studio:slack-linkedin-review"),
             {
                 "idempotency_key": "w4b-linkedin-verify",
                 "application_id": str(application.public_id),
                 "outcome": "verify",
-                "expected_status": "submitted",
+                "expected_status": "mismatched",
                 "check_post_public": "on",
                 "check_author_is_claimed_profile": "on",
                 "check_profile_identity_verified": "on",

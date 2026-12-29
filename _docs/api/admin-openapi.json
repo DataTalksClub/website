@@ -6011,7 +6011,10 @@
             "type": "object"
           },
           "expected_status": {
-            "const": "submitted",
+            "enum": [
+              "submitted",
+              "mismatched"
+            ],
             "type": "string"
           },
           "issue": {

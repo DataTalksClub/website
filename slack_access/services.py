@@ -946,6 +946,10 @@ def submit_linkedin(user, *, post_url, profile_url=""):
 
 
 LINKEDIN_OUTCOMES = ("verify", "mismatch")
+LINKEDIN_REVIEWABLE_STATUSES = (
+    LinkedInEvidence.Status.SUBMITTED,
+    LinkedInEvidence.Status.MISMATCHED,
+)
 #: The daily-review SOP (#670): open the post, then its author's profile.
 #: Verifying needs every item to pass; the same keys in Studio and the admin API.
 LINKEDIN_CHECKLIST = (
@@ -958,7 +962,7 @@ LINKEDIN_CHECKLIST = (
 
 @transaction.atomic
 def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False):
-    """A reviewer's verdict on submitted LinkedIn evidence; it does not approve.
+    """Record a verdict on submitted or mismatched LinkedIn evidence.
 
     ``verify`` needs every ``LINKEDIN_CHECKLIST`` item confirmed: the post is
     public; its author is the applicant (it matches the claimed profile if one was
@@ -983,8 +987,9 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
 def _review_linkedin_locked(user, application, evidence, *, outcome, issue, confirmed):
     if application.state != Application.State.PENDING and not appealing(application):
         raise PermissionDenied("This application is no longer pending.")
-    if evidence is None or evidence.status != LinkedInEvidence.Status.SUBMITTED:
+    if evidence is None or evidence.status not in LINKEDIN_REVIEWABLE_STATUSES:
         raise PermissionDenied("No LinkedIn evidence is awaiting review.")
+    send_correction = False
     if outcome == "verify":
         if confirmed is not True:
             raise ValueError("Confirm every checklist item before verifying.")
@@ -993,11 +998,13 @@ def _review_linkedin_locked(user, application, evidence, *, outcome, issue, conf
     elif outcome == "mismatch":
         if issue not in LinkedInEvidence.Issue.values:
             raise ValueError("Choose what is wrong with the evidence.")
+        send_correction = application.state == Application.State.PENDING and (
+            evidence.status != LinkedInEvidence.Status.MISMATCHED or evidence.issue != issue
+        )
         evidence.status = LinkedInEvidence.Status.MISMATCHED
         evidence.issue = issue
     else:
         raise ValueError("Choose verify or mismatch.")
-    send_correction = outcome == "mismatch" and application.state == Application.State.PENDING
     if send_correction:
         _verified(application.user)
     return moderator_decisions.save_linkedin_review(

@@ -68,10 +68,13 @@ class ModeratorMailTests(Base):
             services.review_linkedin(
                 self.staff, application.pk, outcome="mismatch", issue=LinkedInEvidence.Issue.PRIVATE
             )
-            with self.assertRaises(PermissionDenied):
-                services.review_linkedin(
-                    self.staff, application.pk, outcome="mismatch", issue="private"
-                )
+            services.review_linkedin(
+                self.staff, application.pk, outcome="mismatch", issue=LinkedInEvidence.Issue.PRIVATE
+            )
+        self.assertEqual(
+            Decision.objects.filter(application=application, action="linkedin_mismatch").count(),
+            4,
+        )
         self.assertEqual(self._mail().filter(purpose=PURPOSE).count(), 2)
         self.assertEqual(
             set(self._mail().values_list("context_data__details", flat=True)),

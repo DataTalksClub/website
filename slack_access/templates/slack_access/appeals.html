@@ -36,7 +36,7 @@
         <div><dt>Company</dt><dd>{{ appeal.application.company }}</dd></div>
         {% include "slack_access/_profile_links.html" with links=appeal.application.profile_links %}
         <div><dt>Accountable member</dt><dd>{{ appeal.application.sponsor_id|default:'No vouch yet' }}</dd></div>
-        <div><dt>LinkedIn evidence</dt><dd>{% if not appeal.application.linkedin or appeal.application.linkedin.status == 'awaiting' %}None submitted{% elif appeal.application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif appeal.application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ appeal.application.linkedin.issue }}); waiting for a resubmission{% endif %}</dd></div>
+        <div><dt>LinkedIn evidence</dt><dd>{% if not appeal.application.linkedin or appeal.application.linkedin.status == 'awaiting' %}None submitted{% elif appeal.application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif appeal.application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ appeal.application.linkedin.issue }}){% endif %}</dd></div>
       {% else %}
         <div><dt>Request</dt><dd>Not started</dd></div>
       {% endif %}
@@ -47,7 +47,7 @@
       {% endif %}
     </dl>
     {% if appeal.state == 'open' %}
-      {% if appeal.application.linkedin and appeal.application.linkedin.status == 'submitted' %}
+      {% if appeal.application.linkedin.status == 'submitted' or appeal.application.linkedin.status == 'mismatched' %}
         {% include "slack_access/_linkedin_review.html" with evidence=appeal.application.linkedin application=appeal.application %}
       {% endif %}
       <form method="post" action="{% url 'studio:slack-appeal-decide' %}" class="admin-form">

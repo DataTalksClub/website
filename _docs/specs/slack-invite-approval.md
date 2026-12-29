@@ -98,8 +98,10 @@ LinkedIn verification); the profile displays LinkedIn identity verification; the
 with the request code on the final line. The reviewer either verifies it
 (recording reviewer and time) or marks it mismatched with a reason (`missing`,
 `private`, `mismatched`, `unverified`); a mismatched request stays pending and the
-applicant sees the reason and resubmits. `unverified` records that the profile
-displays no LinkedIn identity verification; a work-email (workplace)
+applicant sees the reason and can resubmit. A reviewer can also revisit the
+existing evidence. Each verdict is audited, and changing the mismatch reason
+on a pending request sends an updated correction email. `unverified` records
+that the profile displays no LinkedIn identity verification. A work-email (workplace)
 verification alone does not count, and the applicant is told to complete LinkedIn
 identity verification and resubmit, or ask a member to vouch. Verified evidence
 does not approve on its own.

@@ -513,6 +513,33 @@ class StudioAndApiTests(Base):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_studio_rereview_sends_correction_only_when_issue_changes(self):
+        application = self.submitted()
+        services.review_linkedin(self.staff, application.pk, outcome="mismatch", issue="private")
+        page = self.studio.get(reverse("studio:slack-review"))
+        self.assertContains(page, 'name="expected_status" value="mismatched"', count=2)
+        self.assertContains(page, "Verify evidence")
+        self.assertContains(page, "Mark mismatched")
+        corrections = EmailDelivery.objects.filter(
+            recipient_user=self.applicant, template_key="slack-application-decision"
+        )
+        for issue, expected_count in (("private", 1), ("missing", 2)):
+            with self.subTest(issue=issue):
+                result = self.studio_review(
+                    application,
+                    outcome="mismatch",
+                    issue=issue,
+                    expected_status="mismatched",
+                    idempotency_key=f"rereview-{issue}",
+                )
+                self.assertEqual(result.status_code, 302)
+                self.assertEqual(LinkedInEvidence.objects.get().issue, issue)
+                self.assertEqual(corrections.count(), expected_count)
+        self.assertEqual(
+            Decision.objects.filter(application=application, action="linkedin_mismatch").count(),
+            3,
+        )
+
     def test_studio_offers_the_unverified_reason_and_keeps_the_request_pending(self):
         application = self.submitted()
         page = self.studio.get(reverse("studio:slack-review"))
@@ -542,10 +569,10 @@ class StudioAndApiTests(Base):
             ).exists()
         )
         self.assertEqual(EmailDelivery.objects.get().template_key, "slack-application-decision")
-        # The queue reads the reason back and still waits for the applicant.
+        # The queue shows the previous reason.
         self.assertContains(
             self.studio.get(reverse("studio:slack-review")),
-            "Marked mismatched (unverified); waiting for the applicant to resubmit",
+            "Marked mismatched (unverified)",
         )
 
     def api_token(self):
@@ -691,6 +718,7 @@ class StudioAndApiTests(Base):
             "li-api-2",
         )
         self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["error"]["code"], "state_conflict")
         self.assertTrue(
             AuditEvent.objects.filter(
                 action="slack.applications.linkedin_review", api_principal=principal
@@ -701,6 +729,28 @@ class StudioAndApiTests(Base):
         evidence += first.content.decode()
         self.assertNotIn("linkedin.com", evidence)
         self.assertNotIn(application.linkedin_evidence.code, evidence)
+
+    def test_api_refuses_both_rereview_outcomes_after_verification(self):
+        application = self.submitted()
+        services.review_linkedin(self.staff, application.pk, outcome="verify", confirmed=True)
+        _, token = self.api_token()
+        for outcome, fields in (
+            ("verify", {"checklist": dict.fromkeys(services.LINKEDIN_CHECKLIST, True)}),
+            ("mismatch", {"issue": "private"}),
+        ):
+            with self.subTest(outcome=outcome):
+                refused = self.client.post(
+                    f"/api/v1/admin/slack/applications/{application.public_id}/linkedin-review",
+                    {"outcome": outcome, "expected_status": "mismatched", **fields},
+                    content_type="application/json",
+                    HTTP_IDEMPOTENCY_KEY=f"li-api-refused-{outcome}",
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                )
+                self.assertEqual(refused.status_code, 409)
+                self.assertEqual(refused.json()["error"]["code"], "state_conflict")
+        self.assertEqual(LinkedInEvidence.objects.get().status, "verified")
+        self.assertEqual(Decision.objects.filter(action="linkedin_verify").count(), 1)
+        self.assertFalse(Decision.objects.filter(action="linkedin_mismatch").exists())
 
     def test_api_records_the_unverified_reason_as_the_cli_sends_it(self):
         # ``dtc slack applications linkedin-correct <uuid> unverified``.

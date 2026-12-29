@@ -5,6 +5,7 @@ from .join_schemas import member_join_parameters, member_join_schemas
 from .models import Application
 from .moderator_decisions import MAX_DECLINE_REASON_LENGTH
 from .reconciliation_schemas import reconciliation_parameters, reconciliation_schemas
+from .services import LINKEDIN_REVIEWABLE_STATUSES
 
 #: The reviewer checklist's author item, worded the same in Studio and the API.
 #: The profile URL is optional, so the check is never "the author is the author".
@@ -143,7 +144,7 @@ def slack_schemas():
                         "post_matches_template_and_code": {"type": "boolean"},
                     }
                 ),
-                "expected_status": {"type": "string", "const": "submitted"},
+                "expected_status": {"type": "string", "enum": list(LINKEDIN_REVIEWABLE_STATUSES)},
             },
             required=["outcome", "expected_status"],
         ),

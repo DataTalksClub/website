@@ -10,13 +10,13 @@
   <div><dt>Post</dt><dd><a href="{{ evidence.post_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.post_url }}</a></dd></div>
   <div><dt>Claimed profile</dt><dd>{% if evidence.profile_url %}<a href="{{ evidence.profile_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.profile_url }}</a>{% else %}None given: use the post's author{% endif %}</dd></div>
 </dl>
-<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-form">
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-stack">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-verify-{{ application.id }}">
-  <input type="hidden" name="expected_status" value="submitted">
+  <input type="hidden" name="expected_status" value="{{ evidence.status }}">
   <input type="hidden" name="application_id" value="{{ application.id }}">
   <p>Open the post, then its author's profile. Verify only when every check passes; approve in the queue after that.</p>
-  <fieldset class="admin-form">
+  <fieldset class="admin-fieldset">
     <legend class="field-label">Reviewer checklist <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(all required)</span></legend>
     <div class="form-check">
       <input class="form-check-input" id="li-public-{{ application.id }}" type="checkbox" name="check_post_public" required>
@@ -40,21 +40,19 @@
   </div>
 </form>
 <p>If any evidence is missing, private or mismatched, or the profile lacks LinkedIn identity verification, mark it here. A work-email verification alone does not count. The request stays pending and the applicant sees what to correct.</p>
-<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-form">
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="admin-stack">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-mismatch-{{ application.id }}">
-  <input type="hidden" name="expected_status" value="submitted">
+  <input type="hidden" name="expected_status" value="{{ evidence.status }}">
   <input type="hidden" name="application_id" value="{{ application.id }}">
-  <div class="admin-form">
-    <div class="field">
-      <label class="field-label" for="li-issue-{{ application.id }}">What is wrong</label>
-      <select class="field-input" id="li-issue-{{ application.id }}" name="issue" required>
-        <option value="missing">The post is missing or the link does not open it</option>
-        <option value="private">The post is not public</option>
-        <option value="unverified">No LinkedIn identity verification</option>
-        <option value="mismatched">The author, template or code does not match</option>
-      </select>
-    </div>
+  <div class="field">
+    <label class="field-label" for="li-issue-{{ application.id }}">What is wrong</label>
+    <select class="field-input" id="li-issue-{{ application.id }}" name="issue" required>
+      <option value="missing"{% if evidence.issue == 'missing' %} selected{% endif %}>The post is missing or the link does not open it</option>
+      <option value="private"{% if evidence.issue == 'private' %} selected{% endif %}>The post is not public</option>
+      <option value="unverified"{% if evidence.issue == 'unverified' %} selected{% endif %}>No LinkedIn identity verification</option>
+      <option value="mismatched"{% if evidence.issue == 'mismatched' %} selected{% endif %}>The author, template or code does not match</option>
+    </select>
   </div>
   <div class="admin-form-actions">
     {% include "core/_button.html" with tag="button" type="submit" label="Mark mismatched" variant="subtle" name="outcome" value="mismatch" %}
