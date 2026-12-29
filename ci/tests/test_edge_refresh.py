@@ -161,9 +161,14 @@ def test_settings_changes_count_only_when_they_shape_html_or_asset_names() -> No
     assert plan_release(["website/settings/tests/test_x.py"]).paths == []
 
 
-def test_hashed_asset_only_release_needs_no_refresh() -> None:
-    plan = plan_release(["core/static/core/css/design-system.css", "core/static/core/a.html"])
+@pytest.mark.parametrize(
+    "changed", ["core/static/core/css/design-system.css", "core/static/core/a.html"]
+)
+def test_hashed_asset_is_a_render_input_without_requiring_a_refresh(changed: str) -> None:
+    assert release_file_changes_html(changed)
+    plan = plan_release([changed])
     assert plan.paths == []
+    assert plan.matched == []
 
 
 def test_template_release_refreshes_hub_pages_not_the_sitemap() -> None:

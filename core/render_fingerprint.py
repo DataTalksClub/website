@@ -10,12 +10,10 @@ deploy; the boot warm-up (``core.page_cache_warm``) then re-renders every page
 whose stored copy came from an older release, so Python changes still reach
 them within minutes.
 
-The file selection mirrors the edge refresh's rule for "this release changes
-anonymous HTML" (``deploy.edge_refresh.release_file_changes_html``, which is
-not in the runtime image); ``core.tests.test_render_fingerprint`` pins the two
-together.  Static asset sources are represented by the collected manifest,
-which already names every asset by a hash of its bytes; without a manifest
-(local development, tests) the sources are hashed instead.
+The edge refresh reuses this module's file classification before deciding
+which paths to invalidate. Static asset sources are represented by the collected
+manifest, which already names every asset by a hash of its bytes; without a
+manifest (local development, tests) the sources are hashed instead.
 
 Gunicorn computes the digest once in the master (``gunicorn.conf.py``) and
 hands it to workers and the warm process through the environment; this module
@@ -89,8 +87,8 @@ NON_PRODUCTION_SETTINGS = frozenset(
     }
 )
 #: Only settings that shape rendered HTML or hashed asset names are hashed
-#: (the same tokens as ``deploy.edge_refresh._RENDERING_SETTING_TOKENS``):
-#: database, cache, auth and mail tuning re-keyed every page for nothing.
+#: (the edge refresh uses the same tokens). Database, cache, auth and mail
+#: tuning re-keyed every page for nothing.
 RENDERING_SETTING_TOKENS = (
     "STATIC",
     "STORAGES",

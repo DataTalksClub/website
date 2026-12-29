@@ -31,9 +31,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-# Standard library only, like this module: the private-template and settings
-# rules are shared so the edge and the origin page cache agree (intake 78b03d11).
-from core.render_fingerprint import NON_PRODUCTION_SETTINGS, is_private_template
+# Standard library only, like this module. The origin and edge classify render
+# inputs the same way, then apply their own cache policies.
+from core.render_fingerprint import (
+    RENDERING_SETTING_TOKENS,
+    STATIC_SEGMENT,
+    is_render_input,
+    is_settings_module,
+)
 
 #: Every public HTML document family the CloudFront function
 #: (aws-infra main/edge-live/website-cache.js ``isPublicPath``) lets into the
@@ -158,27 +163,6 @@ def validate_paths(paths: Iterable[str]) -> list[str]:
 # Production promotion
 # ---------------------------------------------------------------------------
 
-#: Exact files whose change can alter anonymous HTML markup or hashed asset
-#: names without touching a template or static directory.
-_RELEASE_HTML_FILES = frozenset(
-    {
-        "Dockerfile",  # collectstatic runs in the image build
-        "uv.lock",  # Django, WhiteNoise and the shared community-base templates
-        "core/staticfiles.py",  # hashed-name post-processing (CSS minification)
-        "website/settings/collectstatic.py",  # the image build's static settings
-    }
-)
-#: Directory prefixes with the same effect.
-_RELEASE_HTML_PREFIXES = (
-    "assets/",
-    "content/docs_assets/",
-    "content/faq_assets/",
-    "core/root_static/",
-)
-#: Settings modules count only where a hunk touches a setting that shapes
-#: rendered HTML or hashed asset names (see ``settings_diff_changes_html``):
-#: most settings changes are database, cache or auth tuning.
-SETTINGS_PREFIX = "website/settings/"
 _RESOURCE_RELEASE_FILES = frozenset(
     {
         "accounts/services/downloads_catalog.py",
@@ -187,64 +171,12 @@ _RESOURCE_RELEASE_FILES = frozenset(
         "content/resource_page_settings.py",
     }
 )
-_RENDERING_SETTING_TOKENS = (
-    "STATIC",
-    "STORAGES",
-    "TEMPLATES",
-    "context_processors",
-    "INSTALLED_APPS",
-    "MIDDLEWARE",
-    "WHITENOISE",
-)
-#: Directory names, at any depth, holding public templates or template tags.
-_RELEASE_HTML_SEGMENTS = frozenset({"templates", "templatetags"})
-_RELEASE_IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
-#: Templates rendered only on private surfaces (studio, admin theme, surveys,
-#: Slack access, management API, mail) that no public template includes.
-#: Their pages live in the CloudFront private partition and are never cached,
-#: so a change there needs no refresh.
-_PRIVATE_TEMPLATE_PREFIXES = (
-    "onboarding/templates/",
-    "slack_access/templates/",
-    "studio_courses/templates/",
-    "surveys/templates/",
-    "templates/email/",
-    "templates/management_api/",
-    "templates/studio/",
-    "templates/unfold/",
-)
-
-
-def _is_test_path(parts: Sequence[str]) -> bool:
-    name = parts[-1]
-    return (
-        "tests" in parts[:-1]
-        or "test_support" in parts[:-1]
-        or name.startswith("test_")
-        or name == "conftest.py"
-    )
 
 
 def release_file_changes_html(path: str) -> bool:
-    """Whether a changed source file can change anonymous HTML or hashed asset names."""
+    """Whether a changed source file can affect HTML or asset names without a settings diff."""
 
-    if (
-        path.startswith(_RELEASE_IGNORED_PREFIXES)
-        or path.startswith(_PRIVATE_TEMPLATE_PREFIXES)
-        or is_private_template(path)
-    ):
-        return False
-    parts = PurePosixPath(path).parts
-    if not parts or _is_test_path(parts) or "static" in parts[:-1]:
-        return False
-    if path in _RELEASE_HTML_FILES or path.startswith(_RELEASE_HTML_PREFIXES):
-        return True
-    if _RELEASE_HTML_SEGMENTS.intersection(parts[:-1]):
-        return True
-    # A top-level template directory such as course_platform_templates/.
-    if parts[0].endswith("_templates") and len(parts) > 1:
-        return True
-    return path.endswith(".html")
+    return is_render_input(path) and not is_settings_module(path)
 
 
 def settings_diff_changes_html(diff_text: str) -> bool:
@@ -260,20 +192,10 @@ def settings_diff_changes_html(diff_text: str) -> bool:
         if line.startswith(("+++", "---")):
             continue
         if line.startswith(("@@", "+", "-")) and any(
-            token in line for token in _RENDERING_SETTING_TOKENS
+            token in line for token in RENDERING_SETTING_TOKENS
         ):
             return True
     return False
-
-
-def _is_settings_module(path: str) -> bool:
-    return (
-        path.startswith(SETTINGS_PREFIX)
-        and path.endswith(".py")
-        and path not in _RELEASE_HTML_FILES
-        and path not in NON_PRODUCTION_SETTINGS
-        and not _is_test_path(PurePosixPath(path).parts)
-    )
 
 
 @dataclass(frozen=True)
@@ -308,8 +230,9 @@ def plan_release(
 
     def changes_html(path: str) -> bool:
         if release_file_changes_html(path):
-            return True
-        if not _is_settings_module(path):
+            # Existing hashed asset URLs stay valid while cached HTML revalidates.
+            return STATIC_SEGMENT not in PurePosixPath(path).parts[:-1]
+        if not is_settings_module(path):
             return False
         diff = diffs.get(path)
         return diff is None or settings_diff_changes_html(diff)
@@ -474,7 +397,7 @@ def git_settings_diffs(base: str, head: str, files: Sequence[str]) -> dict[str, 
 
     diffs: dict[str, str | None] = {}
     for path in files:
-        if not _is_settings_module(path):
+        if not is_settings_module(path):
             continue
         try:
             diffs[path] = _run(["git", "diff", "-U0", "--no-renames", base, head, "--", path])
