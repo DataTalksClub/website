@@ -1564,6 +1564,48 @@ class AcademyNoDeployEditingTests(TestCase):
         SyncedDocument.objects.filter(source__slug="dtc-content").delete()
         self.source = fixture.editorial_source()
 
+    def test_voucher_application_question_renders_as_visible_home_prose(self) -> None:
+        question = "How does a Bildungsgutschein application work, step by step?"
+        answer = (
+            "First, join the waitlist for the Academy. Then book an appointment with your adviser "
+            "at the Agentur für Arbeit or the Jobcenter, and tell them about your plan early. "
+            "Your adviser decides whether you get a Bildungsgutschein, and that decision is "
+            "separate from getting a seat. A voucher can pay for this program only after its AZAV "
+            "certification is complete. The funding decision is expected in January-February 2027, "
+            "so today the funding is coming soon, not yet available."
+        )
+        files = fixture.academy_tree()
+        files["academy/index.md"] = (
+            files["academy/index.md"]
+            .decode()
+            .replace(
+                "\nschema:",
+                "\nextra_sections:\n"
+                "  - id: bildungsgutschein-application\n"
+                f"    heading: {question}\n"
+                f"    body: {answer}\n"
+                "schema:",
+            )
+            .encode()
+        )
+        repo = fixture.git_repository(files)
+        log = sync_content_source(self.source, repo_dir=str(repo), force=True)
+        self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
+
+        home = self.client.get("/academy")
+        rendered_block = (
+            '<section class="academy-section academy-band band-cream" '
+            'id="bildungsgutschein-application" aria-labelledby="extra-section-1-heading">'
+            '<div class="academy-chapter"><div class="band-head"><div>'
+            f'<h2 id="extra-section-1-heading">{question}</h2>'
+            f'</div></div><div class="prose"><p>{answer}</p></div></div></section>'
+        )
+        self.assertContains(home, rendered_block, count=1, html=True)
+        block_and_after = home.content.decode().split('id="bildungsgutschein-application"', 1)[1]
+        after_block = block_and_after.split("</section>", 1)[1]
+        self.assertRegex(after_block, r"^\s*</div>\s*</section>\s*</main>")
+        self.assertNotContains(self.client.get("/academy/ai-engineering"), question)
+
     def test_inline_links_and_extra_sections_render_on_home_and_program(self) -> None:
         files = fixture.academy_tree()
         files["academy/index.md"] = (

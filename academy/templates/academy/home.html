@@ -12,9 +12,10 @@
   second head in the same band; the free sessions as three event cards;
   the three newest articles as title cards; a few questions in the FAQ
   panel; the limited seats with the four admission steps as cards; and the
-  closing mint band holding the one waitlist form the hero's action points
-  to.  The anchors older links use (#hero, #signup-hero, #tracks, #facts,
-  #funding) stay on those blocks.  Every word is synced content
+  mint band holding the one waitlist form the hero's action points to.
+  Optional editorial sections follow the waitlist. The anchors older links
+  use (#hero, #signup-hero, #tracks, #facts, #funding) stay on those blocks.
+  Every word is synced content
   (academy/index.md, academy/shared.yaml and the pages it reads from in
   DataTalksClub/content).
 {% endcomment %}
@@ -218,14 +219,14 @@
 
   {% include "academy/_admission.html" with band="band-lavender" %}
 
-  {% if extra_sections %}
-    {% include "academy/_extra_sections.html" with sections=extra_sections band="band-cream" %}
-  {% endif %}
-
   {% if program %}
     {% include "academy/_join.html" with band=True %}
   {% else %}
     {% include "academy/_join.html" with choose_program=True band=True %}
+  {% endif %}
+
+  {% if extra_sections %}
+    {% include "academy/_extra_sections.html" with sections=extra_sections band="band-cream" %}
   {% endif %}
 {% endblock %}
 
