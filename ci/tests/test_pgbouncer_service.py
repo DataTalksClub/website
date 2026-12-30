@@ -159,6 +159,20 @@ def test_staging_database_may_still_live_on_the_shared_instance(tmp_path: Path) 
     assert "website_dev = host=10.100.0.2 port=5432 dbname=website_dev " in result.stdout
 
 
+def test_stale_pidfile_is_removed_before_exec(tmp_path: Path) -> None:
+    """Unclean container restarts leave pgbouncer.pid behind and must not crash-loop."""
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    pidfile = conf / "pgbouncer.pid"
+    pidfile.write_text("1\n")
+
+    result = _render(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert not pidfile.exists()
+
+
 class _FakeCoolify:
     def __init__(self) -> None:
         self.env = {

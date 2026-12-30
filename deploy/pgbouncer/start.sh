@@ -139,4 +139,8 @@ log_disconnections = 0
 log_pooler_errors = 1
 EOF
 
+# Container restarts after an unclean shutdown (e.g. host reboot) leave a
+# stale pidfile in $conf; start.sh is PID 1 so no PgBouncer is running yet.
+rm -f "$conf/pgbouncer.pid"
+
 exec pgbouncer "$conf/pgbouncer.ini"
