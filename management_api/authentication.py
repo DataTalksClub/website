@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import Enum
 
@@ -31,6 +32,8 @@ from management_auth.services import (
 from management_auth.tokens import PREFIX_PATTERN, dummy_verify, parse_token, verify_secret
 
 from .errors import APIError, authentication_required, permission_denied
+
+logger = logging.getLogger(__name__)
 
 _TOKEN_INPUT_KEYS = frozenset({"access_token", "authorization", "bearer", "token"})
 _INLINE_SAFE_POLICIES = frozenset({staff_or_active_principal, _management_function_policy})
@@ -325,8 +328,7 @@ def _authenticate_core(
             raise authentication_required()
 
     assert credential is not None
-    # Inline admission shares the adaptive failed-secret minute window.
-    # Flagged credentials use the hourly budget after authorization.
+    # Flagged credentials skip rate admission after authentication and authorization.
     inline_admit = not credential.rate_limit_exempt and _can_inline_admit(
         credential,
         now=timezone.now(),
@@ -461,6 +463,16 @@ def complete_capability_admission(
     cost_class: str,
     cost: int,
 ) -> None:
+    if identity.credential.rate_limit_exempt:
+        logger.info(
+            "management_rate_exempt_admitted",
+            extra={
+                "api_principal_id": str(identity.principal.id),
+                "cost_class": cost_class,
+                "cost": cost,
+            },
+        )
+        return
     if outcome is CapabilityAdmission.ADMITTED:
         return
     if isinstance(outcome, AdmitRateLimited):
@@ -470,7 +482,6 @@ def complete_capability_admission(
             cost_class=cost_class,
             cost=cost,
             principal=identity.principal,
-            rate_limit_exempt=identity.credential.rate_limit_exempt,
         )
     except (RateLimitExceeded, RateLimitUnavailable) as error:
         _raise_rate(error)

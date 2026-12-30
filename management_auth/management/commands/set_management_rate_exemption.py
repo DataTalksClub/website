@@ -9,7 +9,7 @@ from management_auth.models import APICredential
 
 
 class Command(BaseCommand):
-    help = "Set the hourly management API budget for explicit credential UUIDs."
+    help = "Set management API rate exemptions for explicit credential UUIDs."
 
     def add_arguments(self, parser):
         parser.add_argument("credential_ids", nargs="+", type=UUID)

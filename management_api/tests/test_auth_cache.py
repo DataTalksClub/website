@@ -18,7 +18,7 @@ from unittest import mock
 from django.core.cache import caches
 from django.core.management import call_command
 from django.db import connection, connections
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -42,6 +42,30 @@ HEALTH = "/api/v1/admin/health"
 
 def _unavailable() -> None:
     raise rate_counters.CounterUnavailable("redis down (test)")
+
+
+class ExemptRateAdmissionTests(SimpleTestCase):
+    def test_exempt_credentials_admit_a_backlog_without_any_rate_counter(self) -> None:
+        principal = APIPrincipal(kind=APIPrincipal.Kind.SERVICE)
+        credential = APICredential(principal=principal, rate_limit_exempt=True)
+        identity = authentication.APIIdentity(principal, credential)
+
+        with (
+            mock.patch.object(authentication, "admit_management") as limiter,
+            self.assertLogs(authentication.__name__, level="INFO") as admissions,
+        ):
+            for cost_class in ("read", "write"):
+                for _ in range(2 * 1770):
+                    authentication.complete_capability_admission(
+                        identity,
+                        authentication.CapabilityAdmission.DEFERRED,
+                        cost_class=cost_class,
+                        cost=5,
+                    )
+
+        limiter.assert_not_called()
+        self.assertEqual(len(admissions.records), 2 * 2 * 1770)
+        self.assertEqual(admissions.records[0].getMessage(), "management_rate_exempt_admitted")
 
 
 @override_settings(RUNTIME_ENVIRONMENT=RuntimeEnvironment.TEST)
