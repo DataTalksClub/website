@@ -1,12 +1,28 @@
 """Body-only, scoped operator endpoints for website privacy requests."""
 
+from base64 import b64decode
+from datetime import datetime
 from hashlib import sha256
+from uuid import UUID
 
 from django.db import DatabaseError
 from django.http import HttpRequest, JsonResponse
 from django.utils.crypto import salted_hmac
+from django.views.decorators.debug import sensitive_variables
 
-from accounts.privacy_capabilities import ERASURE_APPLY, ERASURE_EXPORT, ERASURE_INSPECT
+from accounts.privacy_capabilities import (
+    ERASURE_APPLY,
+    ERASURE_DELIVERY,
+    ERASURE_EXPORT,
+    ERASURE_INSPECT,
+)
+from accounts.services.erasure_download import (
+    HEX_DIGEST,
+    MAX_CHUNK_BYTES,
+    DeliveryError,
+    case_status,
+    store_chunk,
+)
 from accounts.services.privacy_erasure import ErasureError, exact_email
 from core.audit import AuditWriteContext
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress, execute_idempotent
@@ -146,3 +162,62 @@ def erasure_apply(request: HttpRequest) -> JsonResponse:
             503, "erasure_database_error", "Website records could not be erased."
         ) from None
     return _response({**result.value, "replayed": result.replayed})
+
+
+@admin_capability(ERASURE_DELIVERY)
+@sensitive_variables("payload", "sealed_file")
+def erasure_delivery(request: HttpRequest) -> JsonResponse:
+    payload = parse_json_object(request, max_bytes=2 * MAX_CHUNK_BYTES)
+    operation = payload.get("operation")
+    required = {"case_id", "operation"}
+    if operation == "store":
+        required.update(
+            ("token_digest", "expires_at", "sealed_file", "offset", "sealed_size", "file_digest")
+        )
+    _enforce_fields(request, payload, required=frozenset(required))
+    try:
+        # Case references are opaque identifiers. They never enter a public route.
+        case_id = UUID(payload["case_id"])
+        if operation == "store":
+            digest = payload["token_digest"]
+            file_digest = payload["file_digest"]
+            if not all(
+                isinstance(value, str) and HEX_DIGEST.fullmatch(value)
+                for value in (digest, file_digest)
+            ):
+                raise ValueError
+            expires_at = datetime.fromisoformat(payload["expires_at"])
+            sealed_file = b64decode(payload["sealed_file"], validate=True)
+            offset, sealed_size = payload["offset"], payload["sealed_size"]
+            if expires_at.tzinfo is None or type(offset) is not int or type(sealed_size) is not int:
+                raise ValueError
+            case = store_chunk(
+                case_id,
+                digest,
+                expires_at,
+                sealed_file,
+                offset=offset,
+                sealed_size=sealed_size,
+                file_digest=file_digest,
+            )
+            return _response(
+                {
+                    "file_digest": case.file_digest,
+                    "expires_at": case.expires_at,
+                    "ready": case.uploaded_at is not None,
+                }
+            )
+        if operation not in ("status", "expire"):
+            raise ValueError
+        record = case_status(case_id, expire=operation == "expire")
+        if record is None:
+            raise APIError(404, "case_file_missing", "The private case file does not exist.")
+        return _response(record)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise APIError(400, "invalid_fields", "The request fields are invalid.") from None
+    except DeliveryError as error:
+        raise APIError(409, str(error), "The private case file could not be stored.") from None
+    except DatabaseError:
+        raise APIError(
+            503, "case_file_unavailable", "The private case file is unavailable."
+        ) from None

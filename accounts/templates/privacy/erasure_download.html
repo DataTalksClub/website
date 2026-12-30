@@ -1,0 +1,33 @@
+{% load static design_system %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Personal data download | DataTalks.Club</title>
+  <link rel="stylesheet" href="{% static 'core/css/design-system.css' %}">
+  <link rel="stylesheet" href="{% static 'accounts/erasure-download.css' %}">
+  {% if landing %}<script defer src="{% static 'accounts/erasure-download.js' %}"></script>{% endif %}
+</head>
+<body>
+  <main class="shell shell-reading erasure-download">
+    <h1 id="export-heading">{% if landing %}Personal data download{% else %}Download link expired{% endif %}</h1>
+    {% if landing %}
+      <p id="export-status" role="status"></p>
+      <noscript><p>Enable JavaScript and reopen the link from your email.</p></noscript>
+      <div id="export-details" hidden data-inspect="{% url 'erasure-download-inspect' %}">
+        <p id="export-file"></p>
+        <form method="post" action="{% url 'erasure-download-file' %}">
+          <input type="hidden" name="token">
+          {% button "Download" variant="primary" type="submit" %}
+        </form>
+        <form id="export-restore" method="post" action="{% url 'erasure-download-restore' %}">
+          {% button "Request restore" variant="secondary" type="submit" %}
+        </form>
+      </div>
+    {% else %}
+      <p>This link is no longer available.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

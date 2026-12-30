@@ -469,6 +469,33 @@ def _privacy_erasure_schemas() -> dict[str, Any]:
     counts = {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
     scope = {"const": "website_database"}
     return {
+        "PrivacyErasureDelivery": {
+            "type": "object",
+            "required": ["case_id", "operation"],
+            "additionalProperties": False,
+            "properties": {
+                "case_id": {"type": "string", "format": "uuid"},
+                "operation": {"enum": ["store", "status", "expire"]},
+                "token_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "expires_at": {"type": "string", "format": "date-time"},
+                "sealed_file": {"type": "string", "contentEncoding": "base64"},
+                "offset": {"type": "integer", "minimum": 0},
+                "sealed_size": {"type": "integer", "minimum": 1},
+                "file_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            },
+        },
+        "PrivacyErasureDeliveryRecord": {
+            "type": "object",
+            "required": ["expires_at"],
+            "properties": {
+                "expires_at": {"type": "string", "format": "date-time"},
+                "file_digest": {"type": "string"},
+                "ready": {"type": "boolean"},
+                "deleted_at": {"type": ["string", "null"], "format": "date-time"},
+                "restore_requested_at": {"type": ["string", "null"], "format": "date-time"},
+                "downloads": {"type": "array", "items": {"type": "string", "format": "date-time"}},
+            },
+        },
         "PrivacyErasureInspect": {
             "type": "object",
             "additionalProperties": False,

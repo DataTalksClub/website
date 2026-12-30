@@ -9,6 +9,7 @@ class AccountsConfig(AppConfig):
         from django.db.backends.signals import connection_created
 
         import accounts.checks  # noqa: F401  (registers the sign-in provider check)
+        import accounts.erasure_jobs  # noqa: F401
         import accounts.identity_monitoring  # noqa: F401  (identity audit monitor)
         import accounts.newsletter_jobs  # noqa: F401  (Relay newsletter push handlers)
         import accounts.signals  # noqa: F401

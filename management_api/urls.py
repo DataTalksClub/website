@@ -423,6 +423,11 @@ urlpatterns = [
         "privacy/erasure/export", privacy_views.erasure_export, name="admin-privacy-erasure-export"
     ),
     path("privacy/erasure/apply", privacy_views.erasure_apply, name="admin-privacy-erasure-apply"),
+    path(
+        "privacy/erasure/delivery",
+        privacy_views.erasure_delivery,
+        name="admin-privacy-erasure-delivery",
+    ),
     path("slack/applications", slack_api.application_list, name="admin-slack-applications"),
     path(
         "slack/applications/approve-batch",

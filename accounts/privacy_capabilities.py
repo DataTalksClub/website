@@ -9,6 +9,7 @@ from core.capabilities import (
 )
 from management_auth.policies import CREDENTIAL_CONFIRMATION_POLICY
 
+from .services.erasure_download import case_status
 from .services.privacy_erasure import apply_erasure, inspect_erasure
 from .services.privacy_export import export_recipient
 
@@ -16,10 +17,20 @@ ERASURE_PERMISSION = "accounts.erase_website_records"
 ERASURE_INSPECT = "privacy.erasure.inspect"
 ERASURE_APPLY = "privacy.erasure.apply"
 ERASURE_EXPORT = "privacy.erasure.export"
+ERASURE_DELIVERY = "privacy.erasure.delivery"
 
 
 def _capability(
-    *, key, route, description, service, fields, request_schema, result_schema, apply=False
+    *,
+    key,
+    route,
+    description,
+    service,
+    fields,
+    request_schema,
+    result_schema,
+    apply=False,
+    write=False,
 ):
     return Capability(
         key=key,
@@ -42,7 +53,7 @@ def _capability(
             writable_fields=fields,
             request_schema=request_schema,
             result_schema=result_schema,
-            rate_class="write" if apply else "read",
+            rate_class="write" if apply or write else "read",
         ),
         idempotency=IdempotencyPolicy.REQUIRED if apply else IdempotencyPolicy.OPTIONAL,
         concurrency=ConcurrencyPolicy.NONE,
@@ -54,6 +65,8 @@ def _capability(
             "preview_token",
             "export_token",
             "request_body",
+            "sealed_file",
+            "token_digest",
             "records",
         ),
         test_factory=lambda: {"scope": "website_database"},
@@ -63,6 +76,25 @@ def _capability(
 
 
 PRIVACY_ERASURE_CAPABILITIES = (
+    _capability(
+        key=ERASURE_DELIVERY,
+        route="delivery",
+        description="Store, inspect or expire a private erasure case file",
+        service=case_status,
+        fields=(
+            "case_id",
+            "operation",
+            "token_digest",
+            "expires_at",
+            "sealed_file",
+            "offset",
+            "sealed_size",
+            "file_digest",
+        ),
+        request_schema="PrivacyErasureDelivery",
+        result_schema="PrivacyErasureDeliveryRecord",
+        write=True,
+    ),
     _capability(
         key=ERASURE_INSPECT,
         route="inspect",

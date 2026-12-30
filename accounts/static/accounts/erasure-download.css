@@ -1,0 +1,12 @@
+.erasure-download {
+  padding-block: var(--space-8);
+  text-align: center;
+}
+
+#export-file {
+  margin-block-end: var(--space-4);
+}
+
+.erasure-download form + form {
+  margin-block-start: var(--space-4);
+}

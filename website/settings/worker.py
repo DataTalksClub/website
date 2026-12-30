@@ -50,6 +50,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
         "WORKER_LOCAL_SCHEDULES",
         (
             "accounts.monitor-google-link-conflicts,"
+            "accounts.expire-erasure-downloads,"
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"
             "content.media-variants-pregenerate,"

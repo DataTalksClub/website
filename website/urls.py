@@ -7,6 +7,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path, re_path
 
 from accounts import api as account_api
+from accounts.views import erasure_download
 from accounts.views.continuity import explicit_reauthentication
 from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
 from accounts.views.downloads import (
@@ -85,6 +86,25 @@ namespaced_course_patterns.append(
 )
 
 urlpatterns = [
+    path("privacy/export/", erasure_download.landing, name="erasure-download"),
+    path(
+        "privacy/export/check",
+        erasure_download.action,
+        {"operation": "inspect"},
+        name="erasure-download-inspect",
+    ),
+    path(
+        "privacy/export/file",
+        erasure_download.action,
+        {"operation": "download"},
+        name="erasure-download-file",
+    ),
+    path(
+        "privacy/export/restore",
+        erasure_download.action,
+        {"operation": "restore"},
+        name="erasure-download-restore",
+    ),
     # Routing, session authentication and Django dispatch all resolve this
     # exact autosave path. Avoid scanning the public catalogue on every edit.
     path(

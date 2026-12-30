@@ -474,3 +474,22 @@ class RegistrationResourceCount(models.Model):
 
     def __str__(self):
         return f"{self.resource_slug}:{self.day}:{self.metric}"
+
+
+class ErasureDownload(models.Model):
+    """Private case file and its recipient credential, independent of the erased account."""
+
+    case_id = models.UUIDField(primary_key=True, editable=False)
+    token_digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    expires_at = models.DateTimeField(db_index=True)
+    sealed_file = models.BinaryField(null=True)
+    file_size = models.PositiveIntegerField()
+    file_digest = models.CharField(max_length=64, editable=False)
+    uploaded_at = models.DateTimeField(null=True)
+    restore_requested_at = models.DateTimeField(null=True)
+    deleted_at = models.DateTimeField(null=True)
+
+
+class ErasureDownloadEvent(models.Model):
+    case = models.ForeignKey(ErasureDownload, on_delete=models.CASCADE, related_name="downloads")
+    downloaded_at = models.DateTimeField()
