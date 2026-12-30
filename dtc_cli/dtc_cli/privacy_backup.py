@@ -98,30 +98,30 @@ def dump_command(database: str, environ: dict[str, str] | None = None) -> list[s
 def _restore_check(dump: Path, image: str) -> dict[str, Any]:
     name = f"dtc-restore-check-{secrets.token_hex(4)}"
     password = secrets.token_hex(16)
-    _require(
-        _run(
-            [
-                "docker",
-                "run",
-                "-d",
-                "--rm",
-                "--name",
-                name,
-                "--network",
-                "none",
-                "-e",
-                f"POSTGRES_PASSWORD={password}",
-                "-e",
-                "POSTGRES_DB=restore_check",
-                image,
-            ],
-            capture_output=True,
-            text=True,
-        ),
-        "restore_failed",
-        "Starting the restore container",
-    )
     try:
+        _require(
+            _run(
+                [
+                    "docker",
+                    "run",
+                    "-d",
+                    "--rm",
+                    "--name",
+                    name,
+                    "--network",
+                    "none",
+                    "-e",
+                    f"POSTGRES_PASSWORD={password}",
+                    "-e",
+                    "POSTGRES_DB=restore_check",
+                    image,
+                ],
+                capture_output=True,
+                text=True,
+            ),
+            "restore_failed",
+            "Starting the restore container",
+        )
         for _ in range(90):
             ready = _run(
                 [
@@ -199,7 +199,7 @@ def _restore_check(dump: Path, image: str) -> dict[str, Any]:
         _require(count, "restore_failed", "Counting restored tables")
         tables = int(count.stdout.strip() or 0)
     finally:
-        _run(["docker", "rm", "-f", name], capture_output=True)
+        _run(["docker", "rm", "-f", "-v", name], capture_output=True)
     if not expected or tables != expected:
         raise BackupError("restore_failed", f"Restored {tables} tables, the dump lists {expected}.")
     return {"image": image, "tables_expected": expected, "tables_restored": tables, "ok": True}

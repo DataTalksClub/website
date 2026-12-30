@@ -34,19 +34,19 @@ def _docker(*args, **kwargs):
 @pytest.fixture(scope="module")
 def container():
     name = f"dtc-cmp-test-{secrets.token_hex(4)}"
-    _docker(
-        "run",
-        "-d",
-        "--rm",
-        "--name",
-        name,
-        "--network",
-        "none",
-        "-e",
-        "POSTGRES_PASSWORD=test",
-        "postgres:16",
-    )
     try:
+        _docker(
+            "run",
+            "-d",
+            "--rm",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "-e",
+            "POSTGRES_PASSWORD=test",
+            "postgres:16",
+        )
         for _ in range(60):
             if (
                 subprocess.run(
@@ -59,7 +59,7 @@ def container():
             time.sleep(1)
         yield name
     finally:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True)
 
 
 @pytest.fixture
