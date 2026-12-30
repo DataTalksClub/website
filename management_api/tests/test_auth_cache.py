@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import time
 from datetime import timedelta
+from io import StringIO
 from unittest import mock
 
 from django.core.cache import caches
+from django.core.management import call_command
 from django.db import connection, connections
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -105,6 +107,19 @@ class ManagementAuthCacheTests(TestCase):
         self.assertNotIn("management_auth_apiratesubject", sql)
         self.assertNotIn("for update", sql)
         self.assertFalse(APIRateSubject.objects.exists())
+
+    def test_flag_change_applies_to_the_next_request_with_a_cached_secret(self) -> None:
+        for _ in range(READ_RATE_LIMIT // 10):
+            admit_management(cost_class="read", cost=10, principal=self.human)
+        self.assertEqual(self.get().status_code, 429)
+
+        call_command("set_management_rate_exemption", str(self.credential.pk), stdout=StringIO())
+        self.assertEqual(self.get().status_code, 200)
+
+        call_command(
+            "set_management_rate_exemption", str(self.credential.pk), "--disable", stdout=StringIO()
+        )
+        self.assertEqual(self.get().status_code, 429)
 
     def test_no_transaction_is_open_while_the_digest_runs(self) -> None:
         depth_outside = len(connection.atomic_blocks)

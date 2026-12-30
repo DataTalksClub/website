@@ -325,7 +325,9 @@ def _authenticate_core(
             raise authentication_required()
 
     assert credential is not None
-    inline_admit = _can_inline_admit(
+    # Inline admission shares the adaptive failed-secret minute window.
+    # Flagged credentials use the hourly budget after authorization.
+    inline_admit = not credential.rate_limit_exempt and _can_inline_admit(
         credential,
         now=timezone.now(),
         capability=capability,
@@ -468,6 +470,7 @@ def complete_capability_admission(
             cost_class=cost_class,
             cost=cost,
             principal=identity.principal,
+            rate_limit_exempt=identity.credential.rate_limit_exempt,
         )
     except (RateLimitExceeded, RateLimitUnavailable) as error:
         _raise_rate(error)

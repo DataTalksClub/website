@@ -16,9 +16,11 @@ MAX_ROTATION_OVERLAP = timedelta(hours=1)
 LAST_USED_WRITE_INTERVAL = timedelta(hours=1)
 IDEMPOTENCY_RETENTION = timedelta(hours=24)
 RATE_WINDOW = timedelta(seconds=60)
+EXEMPT_RATE_WINDOW = timedelta(hours=1)
 
 READ_RATE_LIMIT = 120
 WRITE_RATE_LIMIT = 30
+EXEMPT_RATE_LIMIT = 3_000  # Separate budget for each of read and write.
 ADAPTIVE_RATE_LIMIT = 10
 MIN_RATE_COST = 1
 MAX_RATE_COST = 10

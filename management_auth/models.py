@@ -101,6 +101,7 @@ class APICredential(RevisionedModel):
     digest_algorithm = models.CharField(max_length=32)
     digest_version = models.PositiveSmallIntegerField()
     scopes = models.JSONField(default=list)
+    rate_limit_exempt = models.BooleanField(default=False, db_default=False)
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     rotated_at = models.DateTimeField(null=True, blank=True)

@@ -11,6 +11,8 @@ from django.utils import timezone
 from . import rate_counters
 from .constants import (
     ADAPTIVE_RATE_LIMIT,
+    EXEMPT_RATE_LIMIT,
+    EXEMPT_RATE_WINDOW,
     MAX_RATE_COST,
     MIN_RATE_COST,
     RATE_WINDOW,
@@ -21,8 +23,8 @@ from .models import APIPrincipal, APIRateAdmission, APIRateSubject
 
 
 class RateLimitExceeded(RuntimeError):
-    def __init__(self, retry_after: int) -> None:
-        self.retry_after = max(1, min(60, retry_after))
+    def __init__(self, retry_after: int, *, max_retry_after: int = 60) -> None:
+        self.retry_after = max(1, min(max_retry_after, retry_after))
         super().__init__("management API rate limit exceeded")
 
 
@@ -71,6 +73,7 @@ def admit(
     cost: int,
     principal: APIPrincipal | None = None,
     invalid_prefix: str | None = None,
+    rate_limit_exempt: bool = False,
     now=None,
     using: str = "default",
 ) -> None:
@@ -78,23 +81,17 @@ def admit(
         raise ValueError("rate cost must be between 1 and 10")
     if (principal is None) == (invalid_prefix is None):
         raise ValueError("exactly one rate subject is required")
-    if cost_class == APIRateAdmission.CostClass.READ:
-        limit = READ_RATE_LIMIT
-    elif cost_class == APIRateAdmission.CostClass.WRITE:
-        limit = WRITE_RATE_LIMIT
-    elif cost_class == APIRateAdmission.CostClass.ADAPTIVE:
-        limit = ADAPTIVE_RATE_LIMIT
-    else:
-        raise ValueError("unknown rate cost class")
-
+    limit = _limit_for(cost_class)
+    window = RATE_WINDOW
     if principal is not None:
-        subject = str(principal.id)
-        subject_hash = _subject_hash("principal", subject)
+        kind = "principal"
+        if rate_limit_exempt and cost_class != APIRateAdmission.CostClass.ADAPTIVE:
+            kind, limit, window = "exempt-principal", EXEMPT_RATE_LIMIT, EXEMPT_RATE_WINDOW
+        subject_hash = _subject_hash(kind, str(principal.id))
     else:
-        subject = invalid_prefix or ""
-        subject_hash = _subject_hash("invalid-prefix", subject)
+        subject_hash = _subject_hash("invalid-prefix", invalid_prefix or "")
     admitted_at = now or timezone.now()
-    cutoff = admitted_at - RATE_WINDOW
+    cutoff = admitted_at - window
 
     try:
         with transaction.atomic(using=using):
@@ -125,10 +122,11 @@ def admit(
                     .values_list("created_at", flat=True)
                     .first()
                 )
-                retry_after = 60
+                window_seconds = int(window.total_seconds())
+                retry_after = window_seconds
                 if oldest is not None:
-                    retry_after = math.ceil((oldest + RATE_WINDOW - admitted_at).total_seconds())
-                raise RateLimitExceeded(retry_after)
+                    retry_after = math.ceil((oldest + window - admitted_at).total_seconds())
+                raise RateLimitExceeded(retry_after, max_retry_after=window_seconds)
             APIRateAdmission.objects.using(using).create(
                 principal=principal,
                 subject_hash=subject_hash,
@@ -161,6 +159,7 @@ def admit_management(
     cost_class: str,
     cost: int,
     principal: APIPrincipal,
+    rate_limit_exempt: bool = False,
     now=None,
 ) -> None:
     """Admit one management API call against its principal's budget.
@@ -168,8 +167,17 @@ def admit_management(
     Counts in the shared ``management_rate`` cache (one Redis ``EVAL``, no
     database statement); while that cache is unavailable the durable
     :func:`admit` takes over, so the limit never silently disappears.
+
+    Exempt credentials always use the durable rolling hourly budget. A single
+    ledger keeps the brake enforced across Redis failover and records each
+    successful admission. Flagged credentials share it by principal.
     """
 
+    if rate_limit_exempt:
+        admit(
+            cost_class=cost_class, cost=cost, principal=principal, rate_limit_exempt=True, now=now
+        )
+        return
     if not MIN_RATE_COST <= cost <= MAX_RATE_COST:
         raise ValueError("rate cost must be between 1 and 10")
     limit = _limit_for(cost_class)
