@@ -81,11 +81,16 @@ def _no_sideways_scroll(page):
 def _confirm(page, live_server, button):
     """Press ``button`` and return the server's own answer to that POST."""
 
-    with page.expect_response(lambda response: response.request.method == "POST") as answer:
+    current_path = urlsplit(page.url).path
+    request_page = reverse("slack-access:application")
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST" and urlsplit(response.url).path == current_path
+        )
+    ) as answer:
         button.click()
     response = answer.value
     headers = response.all_headers()
-    request_page = reverse("slack-access:application")
     assert response.request.headers.get("origin") == live_server.url
     assert response.status == 302
     assert headers["location"] == request_page
