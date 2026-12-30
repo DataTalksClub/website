@@ -6,6 +6,9 @@ Record the approval and the address in the restricted privacy case before
 running the CLI. Keep any legal or security hold in that case and resolve it
 before applying. Use case IDs and aggregate counts in engineering tickets.
 
+In every erasure case, erase the website source before erasing records from
+any other source.
+
 ## Back up first
 
 Every `apply` writes to a production database. Before it, take a fresh backup
@@ -40,22 +43,45 @@ expires the copy, because the copy still contains the person's data.
 
 ## Run the website request
 
-Grant `accounts.erase_website_records` explicitly to the verified staff
-operator. One ordinary `dtc login` from the operator's own Studio session then
-issues a six-hour privacy credential alongside their ordinary credential. The
-website erasure commands select it for the same origin. Refresh an expired
-credential with `dtc login`. A separately issued privacy credential can also
-be selected through `DTC_PROFILE_PATH` or `DTC_TOKEN`.
-
-Preview and verify require `privacy.erasure.inspect`, export requires
-`privacy.erasure.export`, and apply requires `privacy.erasure.apply`. Check the
-selected origin before entering the address.
+Orin uses the dedicated `service:orin-website-privacy` principal. Its standing
+grant is `accounts.erase_website_records`. The DataOps secret
+`website-production.orin-dtc-privacy-token` supplies the scoped bearer. After
+activating the CLI environment, use this Bash function for the website commands.
+It reads the current token on each invocation and passes it only to that
+command. Orin can handle approved cases without a Studio sign-in.
 
 ```bash
-dtc privacy erasure export --output ~/.local/state/dtc/privacy-exports/<case-id>.json
-dtc privacy erasure preview
-dtc privacy erasure apply --confirm --backup-manifest ~/.local/state/dtc/privacy-backups/website-<stamp>.manifest.json
-dtc privacy erasure verify
+website_erasure() {
+  local website_privacy_token
+  website_privacy_token="$(dataops secrets get website-production.orin-dtc-privacy-token --field token)" || return 1
+  test -n "$website_privacy_token" || return 1
+  DTC_URL=https://datatalks.club DTC_TOKEN="$website_privacy_token" dtc privacy erasure "$@"
+}
+```
+
+The credential grants `privacy.erasure.inspect`, `privacy.erasure.export`,
+and `privacy.erasure.apply` only. Rotate it before the vault's `expires_at`
+using the standard management credential rotation service and replace the
+vault entry with the successor. A production credential administrator can
+immediately revoke the active credential by its vault `credential_id` using
+the audited `management_auth.services.revoke_credential` operation. Rotation
+and revocation are independent of case work.
+
+For staff using a personal credential, grant `accounts.erase_website_records`
+explicitly and use a current CLI from website `main`. Approve the device in
+the operator's own Studio session after `dtc login --url https://datatalks.club`.
+The website commands use the six-hour companion credential saved in that
+profile. An explicit `DTC_TOKEN` takes precedence.
+
+Preview and verify require `privacy.erasure.inspect`, export requires
+`privacy.erasure.export`, and apply requires `privacy.erasure.apply`.
+Obtain approval for the specific case before applying.
+
+```bash
+website_erasure export --output ~/.local/state/dtc/privacy-exports/<case-id>.json
+website_erasure preview
+website_erasure apply --confirm --backup-manifest ~/.local/state/dtc/privacy-backups/website-<stamp>.manifest.json
+website_erasure verify
 ```
 
 The commands prompt without echo for the exact email. Apply also prompts for the
@@ -64,7 +90,8 @@ the same operator principal. Preview counts the records selected for erasure.
 Django also deletes dependent records, such as social sign-in tokens and peer
 reviews of deleted submissions. Apply reports the actual deletion counts and
 replays the recorded result if retried with the same token. Verify checks the
-primary database and exits with status 1 if matches remain.
+primary database and exits with status 1 if matches remain. The server audits
+the operation under its request ID and the credential's principal.
 
 Matching trims surrounding whitespace and ignores case. It keeps plus tags and
 dots as entered. A primary account address or verified sign-in alias identifies
