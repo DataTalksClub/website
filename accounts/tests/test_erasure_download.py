@@ -4,6 +4,7 @@ from hashlib import sha256
 from secrets import token_urlsafe
 from uuid import uuid4
 
+from community_base.jobs.registry import JobContext
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
@@ -102,7 +103,7 @@ class ErasureDownloadTests(TestCase):
             self.assertNotIn("Content-Disposition", expired.headers)
         self.assertFalse(case.downloads.exists())
         self.assertIsNone(case.restore_requested_at)
-        expire_erasure_downloads(None, {})
+        expire_erasure_downloads(JobContext(uuid4(), None, 1, "test-worker", uuid4()), {})
         case.refresh_from_db()
         self.assertIsNone(case.sealed_file)
         self.assertIsNone(case.token_digest)
