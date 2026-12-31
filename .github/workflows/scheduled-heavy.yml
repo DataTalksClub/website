@@ -166,6 +166,54 @@ jobs:
     needs: change-gate
     if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Verify repository contract seals & adoption pins
+        run: |
+          uv run python scripts/reseal_contracts.py --check
+          uv run python manage.py test core.tests.test_deployment_workflow core.tests.test_course_platform_adoption
+      - name: Run full quality contract
+        # The versioned contract already runs the full verification-quality aggregate.
+        run: uv run python -m ci.quality_contract --repository .
+
+  factories-and-migrations:
+    name: Factory & Migration Suites
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Run factory suite
+        run: uv run python scripts/ci.py test-factories
+      - name: Run migration suite
+        run: uv run python scripts/ci.py test-migrations
+
+  orchestration-and-cli:
+    name: CI Orchestration & CLI Suites
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
       DJANGO_SETTINGS_MODULE: website.settings.test
@@ -187,20 +235,12 @@ jobs:
           path: .tmp/ms-playwright
           key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
       - name: Install Chromium browser & OS dependencies
-        # A cache hit restores the browser; the OS packages are always needed.
+        # The illustration checks in scripts/tests launch Chromium.
         env:
           PW_BROWSER: ${{ steps.pw-cache.outputs.cache-hit == 'true' && 'no' || 'yes' }}
         run: ci/install_playwright_chromium.sh --browser "$PW_BROWSER" -- uv run playwright
-      - name: Verify repository contract seals & adoption pins
+      - name: Run CI orchestration suite
         run: |
-          uv run python scripts/reseal_contracts.py --check
-          uv run python manage.py test core.tests.test_deployment_workflow core.tests.test_course_platform_adoption
-      - name: Run full quality contract, factories, migrations & CI orchestration suites
-        run: |
-          # The versioned contract already runs the full verification-quality aggregate.
-          uv run python -m ci.quality_contract --repository .
-          uv run python scripts/ci.py test-factories
-          uv run python scripts/ci.py test-migrations
           uv run pytest -o addopts="" \
             ci/tests tests_ci scripts/tests test_support/tests \
             event_qna/tests event_registrants/tests \
@@ -212,7 +252,9 @@ jobs:
             core/tests/test_backup_verification.py \
             core/tests/test_redirect_usage.py \
             core/tests/test_release_identity.py \
-            courses/tests/test_lesson_content.py -q
+            courses/tests/test_lesson_content.py -q --durations=20
+      - name: Run CLI suite
+        run: |
           uv run --project dtc_cli --with pytest python -m pytest \
             -c dtc_cli/pyproject.toml --rootdir dtc_cli --confcutdir dtc_cli dtc_cli/tests -q
 
@@ -389,6 +431,8 @@ jobs:
       - change-gate
       - failure-drill
       - quality-and-contracts
+      - factories-and-migrations
+      - orchestration-and-cli
       - django-full
       - playwright-full
       - screenshots
@@ -414,6 +458,8 @@ jobs:
           RES_DRILL: ${{ needs.failure-drill.result }}
           DRILL_FAILED: ${{ needs.failure-drill.outputs.drill_failed }}
           RES_QUALITY: ${{ needs.quality-and-contracts.result }}
+          RES_FACTORY_MIGRATION: ${{ needs.factories-and-migrations.result }}
+          RES_ORCHESTRATION_CLI: ${{ needs.orchestration-and-cli.result }}
           RES_DJANGO: ${{ needs.django-full.result }}
           RES_PW: ${{ needs.playwright-full.result }}
           RES_SHOTS: ${{ needs.screenshots.result }}
@@ -424,6 +470,8 @@ jobs:
           [[ "$RES_GATE" != "success" ]] && failed+=(--failed-job "change-gate")
           [[ "$RES_DRILL" == "failure" || "$RES_DRILL" == "cancelled" || "$DRILL_FAILED" == "true" ]] && failed+=(--failed-job "failure-drill")
           [[ "$RES_QUALITY" == "failure" || "$RES_QUALITY" == "cancelled" ]] && failed+=(--failed-job "quality-and-contracts")
+          [[ "$RES_FACTORY_MIGRATION" == "failure" || "$RES_FACTORY_MIGRATION" == "cancelled" ]] && failed+=(--failed-job "factories-and-migrations")
+          [[ "$RES_ORCHESTRATION_CLI" == "failure" || "$RES_ORCHESTRATION_CLI" == "cancelled" ]] && failed+=(--failed-job "orchestration-and-cli")
           [[ "$RES_DJANGO" == "failure" || "$RES_DJANGO" == "cancelled" ]] && failed+=(--failed-job "django-full")
           [[ "$RES_PW" == "failure" || "$RES_PW" == "cancelled" ]] && failed+=(--failed-job "playwright-full")
           [[ "$RES_SHOTS" == "failure" || "$RES_SHOTS" == "cancelled" ]] && failed+=(--failed-job "screenshots")

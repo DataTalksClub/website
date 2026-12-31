@@ -105,9 +105,20 @@ def test_zero_dropped_coverage_between_core_gate_and_scheduled_heavy_suite() -> 
     quality_commands = [line.strip() for line in quality_runs.splitlines()]
     assert quality_commands.count("uv run python -m ci.quality_contract --repository .") == 1
     assert "uv run python scripts/ci.py verification-quality" not in quality_commands
-    assert "test-factories" in quality_runs
-    assert "test-migrations" in quality_runs
-    assert "test_support/tests" in quality_runs
+    assert "scripts/reseal_contracts.py --check" in quality_runs
+    assert "core.tests.test_deployment_workflow" in quality_runs
+    assert "core.tests.test_course_platform_adoption" in quality_runs
+    factory_migration_runs = "\n".join(
+        step.get("run", "") for step in jobs["factories-and-migrations"]["steps"]
+    )
+    assert "scripts/ci.py test-factories" in factory_migration_runs
+    assert "scripts/ci.py test-migrations" in factory_migration_runs
+    orchestration_runs = "\n".join(
+        step.get("run", "") for step in jobs["orchestration-and-cli"]["steps"]
+    )
+    assert "ci/install_playwright_chromium.sh" in orchestration_runs
+    assert "ci/tests tests_ci scripts/tests test_support/tests" in orchestration_runs
+    assert "dtc_cli/tests" in orchestration_runs
     assert "screenshots" in jobs
     shots_runs = "\n".join(
         step.get("run", "") for step in jobs["screenshots"]["steps"] if isinstance(step, dict)
@@ -116,6 +127,27 @@ def test_zero_dropped_coverage_between_core_gate_and_scheduled_heavy_suite() -> 
     assert "container-smoke" in jobs
     assert "legacy-regression-alert" in jobs
     assert "notify" in jobs
+
+
+def test_scheduled_heavy_contract_jobs_are_bounded_and_report_failures() -> None:
+    jobs = _load_yaml(ROOT / ".github/workflows/scheduled-heavy.yml")["jobs"]
+    notify = jobs["notify"]
+    alert_step = next(step for step in notify["steps"] if "run" in step)
+    for job_id, result_var in (
+        ("quality-and-contracts", "RES_QUALITY"),
+        ("factories-and-migrations", "RES_FACTORY_MIGRATION"),
+        ("orchestration-and-cli", "RES_ORCHESTRATION_CLI"),
+    ):
+        job = jobs[job_id]
+        assert job["needs"] == "change-gate"
+        assert job["if"] == jobs["django-full"]["if"]
+        assert 0 < int(job["timeout-minutes"]) <= 35
+        assert job_id in notify["needs"]
+        assert alert_step["env"][result_var] == f"${{{{ needs.{job_id}.result }}}}"
+        assert (
+            f'[[ "${result_var}" == "failure" || "${result_var}" == "cancelled" ]]'
+            f' && failed+=(--failed-job "{job_id}")'
+        ) in alert_step["run"]
 
 
 def test_scheduled_heavy_drill_stays_green_and_routes_to_ops_only() -> None:
