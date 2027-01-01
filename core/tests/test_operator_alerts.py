@@ -10,6 +10,7 @@ from community_base.mail.relay_contacts import RelayContactsError
 from django.test import TestCase, override_settings
 
 from core.operator_alerts import (
+    GOOGLE_LINK_CONFLICT_ALERT,
     NOTICES_PER_EVENT_HOUR,
     OperatorAlertError,
     notify_operator_alert,
@@ -54,6 +55,19 @@ class OperatorAlertsTests(TestCase):
         self.assertEqual(
             alert.idempotency_key, "operator-alert:application_notification_failed:2026120906"
         )
+
+    def test_google_link_notice_points_to_threshold_log_and_identity_audit(self):
+        audit_event_id = UUID("7cd26724-a6bd-4586-bc2f-75ea8b55a632")
+        notify_operator_alert(
+            GOOGLE_LINK_CONFLICT_ALERT, {"audit_event_id": audit_event_id}, now=NOW
+        )
+
+        (alert,) = self.alerts()
+        summary = alert.context_data["alert_summary"]
+        self.assertIn(f"- audit_event_id: {audit_event_id}", summary)
+        self.assertIn(f"website worker logs for {GOOGLE_LINK_CONFLICT_ALERT}", summary)
+        self.assertIn("denied accounts.identity.link_conflict events from Google", summary)
+        self.assertIn("hour ending at window_end", summary)
 
     def test_one_notice_per_event_per_hour_not_one_per_registration(self):
         for registration_id in (195167, 195170, 194560):

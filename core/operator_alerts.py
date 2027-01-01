@@ -7,11 +7,10 @@ configured in any deployed container, so every alert failed in the same
 millisecond as the failure it reported (intake a7543ac4, 9 Dec 2026).
 
 Deduplication: one mail per event per UTC hour, keyed by the mail idempotency
-key, carrying the first occurrence's identifiers; every occurrence is still
-logged with its id by the caller.  A notice that went dead (for example the
-Relay edge refusing the worker's IP during the very burst being reported) or
-was suppressed (transactional dry run) does not silence the rest of the
-hour: the next occurrence queues a fresh notice, up to
+key, carrying the identifiers supplied by the caller. A notice that went dead
+(for example the Relay edge refusing the worker's IP during the burst) or was
+suppressed (transactional dry run) does not silence the rest of the hour:
+the next occurrence queues a fresh notice, up to
 ``NOTICES_PER_EVENT_HOUR``, and the 15-minute health job re-queues a dead
 latest notice once the burst is over (``resend_dead_notices``).
 """
@@ -24,6 +23,7 @@ from uuid import UUID
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+GOOGLE_LINK_CONFLICT_ALERT = "google_account_link_conflicts"
 EVENTS = frozenset(
     {
         "registration_contacts_failed",
@@ -32,7 +32,7 @@ EVENTS = frozenset(
         "application_notification_queue_failed",
         "homework_answer_key_unavailable",
         "content_sync_failed",
-        "google_account_link_conflicts",
+        GOOGLE_LINK_CONFLICT_ALERT,
     }
 )
 IDENTIFIERS = frozenset(
@@ -112,14 +112,21 @@ def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None
     if not identifiers or not identifiers.keys() <= IDENTIFIERS:
         raise OperatorAlertError("invalid_identifiers")
     lines = [f"- {key}: {_identifier(value)}" for key, value in sorted(identifiers.items())]
-    summary = "\n".join(
-        [
-            "First occurrence this hour:",
-            *lines,
+    if event == GOOGLE_LINK_CONFLICT_ALERT:
+        heading = "Oldest Google link denial in the monitored hour"
+        guidance = (
+            f"Search the website worker logs for {event} and this audit_event_id "
+            "to find the count and window_end. "
+            "For all event IDs and reasons, filter the identity audit for denied "
+            "accounts.identity.link_conflict events from Google in the hour ending at window_end."
+        )
+    else:
+        heading = "First occurrence this hour:"
+        guidance = (
             "Later occurrences in the same hour are not mailed again;"
-            f" search the website worker logs for {event} for every id.",
-        ]
-    )
+            f" search the website worker logs for {event} for every id."
+        )
+    summary = "\n".join([heading, *lines, guidance])
 
     from community_base.mail.models import EmailDelivery
 

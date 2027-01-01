@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from typing import cast
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from django.utils import timezone
 
 from accounts.identity_monitoring import ACTION, ALERT, monitor_google_link_conflicts
 from core.models import AuditEvent
+from core.safe_logging import SafeJsonFormatter
 
 
 class GoogleLinkConflictsMonitoringTests(TestCase):
@@ -55,7 +57,14 @@ class GoogleLinkConflictsMonitoringTests(TestCase):
             patch("accounts.identity_monitoring.timezone.now", return_value=now),
             patch("accounts.identity_monitoring.notify_operator_alert") as notify,
             patch("accounts.identity_monitoring.record_event") as record,
+            self.assertLogs("accounts.identity_monitoring", level="WARNING") as logs,
         ):
             monitor_google_link_conflicts(cast(JobContext, None), {})
+        (log,) = logs.records
+        payload = json.loads(SafeJsonFormatter().format(log))
+        self.assertEqual(payload["message"], ALERT)
+        self.assertEqual(payload["audit_event_id"], str(first.pk))
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["window_end"], now.isoformat())
         notify.assert_called_once_with(ALERT, {"audit_event_id": first.pk}, now=now)
         record.assert_called_once_with("auth.google_link_conflict_window", properties={"count": 2})
