@@ -748,8 +748,8 @@ class PendingNewsletterSignup(models.Model):
 
     normalized_email = models.EmailField(max_length=254, unique=True)
     page = models.CharField(max_length=2048, blank=True, default="")
-    placement_tag = models.CharField(max_length=32, blank=True, default="")
-    needs_placement_tag = models.BooleanField(default=False)
+    placement_tag = models.CharField(max_length=32, blank=True, default="", db_default="")
+    needs_placement_tag = models.BooleanField(default=False, db_default=False)
     queued_at = models.DateTimeField()
     #: How many jobs this row has been queued under (a stale row is re-queued).
     dispatches = models.PositiveSmallIntegerField(default=1)
