@@ -673,8 +673,10 @@ def _activate_first_link_in_one_statement(
     request: Any,
     sociallogin: Any,
     user: Any,
-    email: str,
+    identity_email: str,
     browser_timezone: str = "",
+    *,
+    verified_email: str,
 ) -> Any:
     """First link in one autocommitted CTE (no BEGIN, one primary statement).
 
@@ -755,7 +757,7 @@ def _activate_first_link_in_one_statement(
         current.is_staff,
         current.is_superuser,
         current.password,
-        email,
+        verified_email,
         getattr(current, "_dtc_verified_0", False),
     ]
     if current_state is None:
@@ -763,7 +765,7 @@ def _activate_first_link_in_one_statement(
             f"INSERT INTO {identities} (user_id, normalized_email, identity_state) "
             "SELECT id, %s, 'active' FROM eligible RETURNING user_id"
         )
-        params.append(email)
+        params.append(identity_email)
     else:
         activate = (
             f"UPDATE {identities} SET normalized_email=%s, identity_state='active' "
@@ -771,12 +773,14 @@ def _activate_first_link_in_one_statement(
             "AND normalized_email IS NOT DISTINCT FROM %s AND identity_state=%s "
             "RETURNING user_id"
         )
-        params.extend([email, current_state.normalized_email, current_state.identity_state])
+        params.extend(
+            [identity_email, current_state.normalized_email, current_state.identity_state]
+        )
 
     set_clauses = []
     if not current.email:
         set_clauses.append("email = %s")
-        params.append(email)
+        params.append(identity_email)
     if browser_timezone and not getattr(current, "preferred_timezone", ""):
         set_clauses.append("preferred_timezone = %s")
         params.append(browser_timezone)
@@ -811,9 +815,9 @@ def _activate_first_link_in_one_statement(
         current.preferred_timezone = browser_timezone
     # Email unchanged when already equal (common); still set for safety.
     if not getattr(current, "email", None):
-        current.email = email
+        current.email = identity_email
     if current_state is not None:
-        current_state.normalized_email = email
+        current_state.normalized_email = identity_email
         current_state.identity_state = IdentityState.States.ACTIVE
 
     # Link (no ORM save, no extra primary statement): point the social
@@ -848,8 +852,9 @@ def _activate_first_link_in_one_statement(
 
 def _activate_verified_identity(
     user: Any,
-    email: str,
+    identity_email: str,
     *,
+    verified_email: str,
     link: Callable[[Any, bool], None] | None = None,
     stamp_login: bool = False,
     browser_timezone: str = "",
@@ -898,7 +903,7 @@ def _activate_verified_identity(
             # against; create its identity row directly.
             IdentityState.objects.create(
                 user_id=current.pk,
-                normalized_email=email,
+                normalized_email=identity_email,
                 identity_state=IdentityState.States.ACTIVE,
             )
             identity_updated = 1
@@ -908,10 +913,10 @@ def _activate_verified_identity(
                 normalized_email=current_state.normalized_email,
                 identity_state=current_state.identity_state,
             ).update(
-                normalized_email=email,
+                normalized_email=identity_email,
                 identity_state=IdentityState.States.ACTIVE,
             )
-        written: dict[str, Any] = {"email": current.email or email}
+        written: dict[str, Any] = {"email": current.email or identity_email}
         if stamp_login:
             written["last_login"] = timezone.now()
         if browser_timezone and not current.preferred_timezone:
@@ -927,7 +932,10 @@ def _activate_verified_identity(
                 email=user.email,
                 is_active=True,
                 pk__in=LoginIdentity.objects.select_for_update()
-                .filter(normalized_email=email, verified=getattr(user, "_dtc_verified_0", False))
+                .filter(
+                    normalized_email=verified_email,
+                    verified=getattr(user, "_dtc_verified_0", False),
+                )
                 .values("user_id"),
             )
             if unclaimed_password_signup:
@@ -944,7 +952,7 @@ def _activate_verified_identity(
         for field_name, value in written.items():
             setattr(current, field_name, value)
         if current_state is not None:
-            current_state.normalized_email = email
+            current_state.normalized_email = identity_email
             current_state.identity_state = IdentityState.States.ACTIVE
         if link is not None:
             link(current, unclaimed_password_signup)
@@ -2653,10 +2661,13 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 user_ids=(resolved_user.pk,),
             )
 
-        if _account_email(resolved_user) != verified_email:
-            # Reached when an alias resolved to a survivor that does not hold
-            # the matched address.  Fail closed rather than move a survivor's
-            # identity onto an absorbed account's address.
+        identity_email = _account_email(resolved_user)
+        # A verified secondary address can prove ownership of its own account.
+        # An absorbed account's address cannot prove ownership of its survivor.
+        if identity_email is None or (
+            identity_email != verified_email
+            and (user.pk != resolved_user.pk or not getattr(user, "_dtc_verified_0", False))
+        ):
             _deny_link(
                 request=request,
                 sociallogin=sociallogin,
@@ -2685,8 +2696,9 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                     request,
                     sociallogin,
                     resolved_user,
-                    verified_email,
+                    identity_email,
                     browser_timezone_name(request) if request else "",
+                    verified_email=verified_email,
                 )
             except IntegrityError:
                 # CAS guards (0 rows) or a concurrent unique insert: same 409
@@ -2736,7 +2748,8 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         try:
             resolved_user = _activate_verified_identity(
                 resolved_user,
-                verified_email,
+                identity_email,
+                verified_email=verified_email,
                 link=link,
                 stamp_login=False,
                 browser_timezone=browser_timezone_name(request) if request else "",

@@ -41,6 +41,7 @@ from django.utils import timezone
 
 from accounts.auth import (
     ConsolidatingSocialAccountAdapter,
+    _first_link_owner,
     _has_unresolved_email_collision,
 )
 from accounts.models import (
@@ -411,6 +412,27 @@ class ImportedAccountMatchesOnVerifiedEmailTests(ImportedAccountSignInTestCase):
         self.assertEqual(Enrollment.objects.get(student=user).pk, history["enrollment"].pk)
         self.assertEqual(Submission.objects.get(student=user).pk, history["submission"].pk)
         self.assert_history_is_visible(client, history)
+
+    def test_google_links_using_a_verified_secondary_address_on_the_same_account(self) -> None:
+        primary = "primary.member@example.invalid"
+        secondary = "secondary.member@example.invalid"
+        user = self.imported_user(email=primary)
+        EmailAddress.objects.create(user=user, email=secondary, verified=True, primary=False)
+        before = User.objects.count()
+
+        client, response = self.sign_in(
+            provider="google",
+            routes=self.google_routes(uid="google-secondary-address", email=secondary),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_signed_in_as(client, user)
+        self.assertEqual(User.objects.count(), before)
+        self.assertEqual(SocialAccount.objects.get(provider="google").user_id, user.pk)
+        user.refresh_from_db()
+        self.assertEqual(user.email, primary)
+        self.assertEqual(user.identity.normalized_email, primary)
+        self.assertTrue(EmailAddress.objects.get(user=user, email=primary).primary)
 
     def test_github_reunites_the_imported_account_with_its_history(self) -> None:
         user = self.imported_user(email="returning.dev@example.invalid")
@@ -862,6 +884,32 @@ class ImportedAccountMatchingFailsClosedTests(ImportedAccountSignInTestCase):
         self.assertEqual(response.status_code, 409)
         self.assert_not_signed_in(client)
         self.assertFalse(SocialAccount.objects.exists())
+
+    def test_google_secondary_proof_must_still_belong_to_the_account_at_link_time(self) -> None:
+        primary = "primary.member@example.invalid"
+        secondary = "secondary.member@example.invalid"
+        user = self.imported_user(email=primary)
+        address = EmailAddress.objects.create(user=user, email=secondary, verified=True)
+
+        def find_then_remove_proof(*args):
+            owner = _first_link_owner(*args)
+            EmailAddress.objects.filter(pk=address.pk).delete()
+            return owner
+
+        with patch("accounts.auth._first_link_owner", side_effect=find_then_remove_proof):
+            client, response = self.sign_in(
+                provider="google",
+                routes=self.google_routes(uid="google-secondary-proof-removed", email=secondary),
+            )
+
+        self.assert_denied(client, response)
+        self.assertEqual(
+            AccountIdentityQuarantine.objects.get().reason_codes,
+            ["normalized_email_conflict"],
+        )
+        user.refresh_from_db()
+        self.assertEqual(user.identity.normalized_email, primary)
+        self.assertEqual(user.identity.identity_state, IdentityState.States.LEGACY)
 
     def test_github_unverified_address_never_matches_an_imported_account(self) -> None:
         """The account-takeover shape, and the reason verification is required.
