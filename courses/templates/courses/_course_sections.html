@@ -1,4 +1,4 @@
-{% load steps %}
+{% load accessibility steps %}
 {% comment %}
   The course's sections, one shape from two sources (design review D6.2): the
   campaign's marketing copy, shaped by courses.views.registration_marketing,
@@ -10,7 +10,7 @@
   separate dates and program: the numbered-steps list's schedule variant
   (core/_steps.html), one row per module, project and milestone.
 {% endcomment %}
-{% if marketing.intro_html or video_embed_url %}
+{% if marketing.intro_html or video_embed_url or family_newsletter_offer %}
   <section class="registration-section registration-intro{% if marketing.facts %} registration-intro-with-facts{% endif %}" aria-labelledby="registration-about-heading">
     <h2 id="registration-about-heading" class="sr-only">About {{ course_title }}</h2>
     {% if marketing.facts %}
@@ -22,6 +22,9 @@
           </div>
         {% endfor %}
       </dl>
+    {% endif %}
+    {% if family_newsletter_offer %}
+      {% newsletter_offer_block family_newsletter_offer "in-text" newsletter_page_path %}
     {% endif %}
     {% if marketing.intro_html %}
       <div class="prose registration-intro-copy">{{ marketing.intro_html }}</div>

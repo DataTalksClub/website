@@ -1,3 +1,4 @@
+{% load accessibility %}
 {% comment %}
   One named element an article body placed with a fenced block
   (content.article_components; the author's list is in
@@ -40,4 +41,6 @@
   <aside class="callout callout-{{ component.variant }} prose-callout">
     {{ component.body_html|safe }}
   </aside>
+{% elif component.name == "newsletter-offer" and component.offer %}
+  {% newsletter_offer_block component.offer component.placement component.page_path %}
 {% endif %}

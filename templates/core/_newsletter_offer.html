@@ -1,0 +1,11 @@
+{% load static %}
+<aside class="callout callout-quiet prose-callout" aria-labelledby="{{ heading_id }}" data-newsletter-placement="{{ placement }}">
+  <h2 id="{{ heading_id }}">{{ offer.heading }}</h2>
+  <p>{{ offer.body }}</p>
+  <div class="newsletter-signup">
+    {% include "forms/_signup_form.html" with form=form action=action page_path=page_path honeypot="company" status="" required_note="no" submit_label=offer.submit_label busy_label="Subscribing…" form_class="newsletter-form" form_attr="data-relay-signup" novalidate=True only %}
+  </div>
+</aside>
+{% if placement == "in-text" %}
+  <script src="{% static 'core/newsletter_signup.js' %}" defer></script>
+{% endif %}

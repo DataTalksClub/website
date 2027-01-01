@@ -1,4 +1,4 @@
-{% load faq project_gallery static %}
+{% load accessibility faq project_gallery static %}
 {% comment %}
   The family landing's viewer-independent chapters (intro, program and
   schedule, audience, course project, journey, instructors, sponsors, proof,
@@ -185,6 +185,10 @@
             </p>
           {% endif %}
         </section>
+      {% endif %}
+
+      {% if family_newsletter_offer %}
+        {% newsletter_offer_block family_newsletter_offer "mid-page" newsletter_page_path %}
       {% endif %}
 
       {% if family_stories %}

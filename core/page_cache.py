@@ -1182,6 +1182,7 @@ _PUBLIC_CACHE_MODELS = frozenset(
         # A resource page's website overrides (title, lead, target URL).
         "content.resourcepagesettings",
         "content.synceddocument",
+        "core.newsletteroffer",
         "core.operationalsetting",
         "core.sitenavigationentry",
         "core.sitenavigationmenu",

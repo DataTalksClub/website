@@ -54,9 +54,12 @@ class NewsletterHandler(HandlerBase):
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from accounts.services.newsletter_consent import record_list_signup
         from core.newsletter import queue_newsletter_subscription
+        from core.newsletter_attribution import placement_tag
 
-        page = str((intent.answers or {}).get(PAGE_KEY) or "")[:MAX_PAGE_LENGTH]
-        result = queue_newsletter_subscription(intent.email_normalized, page=page)
+        answers = intent.answers or {}
+        page = str(answers.get(PAGE_KEY) or "")[:MAX_PAGE_LENGTH]
+        tag = placement_tag(answers.get("placement_tag"))
+        result = queue_newsletter_subscription(intent.email_normalized, page=page, tag=tag)
         if result.ok and user is not None:
             # The account remembers the decision (later forms do not ask
             # again); Relay hears it only through the queued list call above.

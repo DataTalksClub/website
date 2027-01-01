@@ -35,7 +35,7 @@ from courses.course_state import (
     FamilyCourseState,
 )
 from courses.models.cohort import Cohort, DeliveryMode
-from courses.services.self_paced import INTENT_SELF_PACED
+from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
 
 REGISTERED = "registered"
 APPLICATION = "application"
@@ -364,6 +364,8 @@ def _state_action(
                 href, kind = reverse("cohort", args=[family_slug, cohort.identifier]), ENROLL
         if state == LIVE_RUNNING:
             secondary_href = PROGRAM_ANCHOR
+            if course_state.registration_closed and campaign_href:
+                href = intent_href(campaign_href, INTENT_NOTIFY)
         elif secondary_label:
             secondary_href, secondary_attrs = self_paced_href, self_paced_attrs
     elif state in (BETWEEN, SELF_PACED_ONLY):

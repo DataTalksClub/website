@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import requests
 from community_base.jobs.dispatch import dispatch_after_commit
@@ -32,10 +33,15 @@ from community_base.kernel.conf import get
 from community_base.mail.relay import RequestsTransport
 from django.core import signing
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from core.models import PendingNewsletterSignup
+
+from core.newsletter_attribution import attributed_page, placement_tag
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +216,7 @@ def queue_newsletter_subscription(
     *,
     company: str = "",
     page: str = "",
+    tag: str = "",
 ) -> NewsletterSubscribeResult:
     """Validate a signup and queue the Relay call for the worker.
 
@@ -232,9 +239,10 @@ def queue_newsletter_subscription(
         logger.warning("newsletter_relay_unconfigured")
         return _result("failed", ok=False, http_status=503)
 
-    safe_page = page.strip()[:MAX_PAGE_URL_LENGTH]
+    tag = placement_tag(tag)
+    safe_page = attributed_page(page.strip(), tag)[:MAX_PAGE_URL_LENGTH]
     try:
-        signup = _queue_pending_signup(normalized_email, safe_page)
+        signup = _queue_pending_signup(normalized_email, safe_page, tag)
     except IntegrityError:
         # A concurrent submit for the same address created the row first;
         # its job covers this one.
@@ -262,7 +270,7 @@ def _pending_signup_key(normalized_email: str) -> tuple[int, int] | None:
     )
 
 
-def _queue_pending_signup(normalized_email: str, page: str) -> tuple[int, int] | None:
+def _queue_pending_signup(normalized_email: str, page: str, tag: str) -> tuple[int, int] | None:
     """Store or re-queue the address; the ``(row id, dispatch)`` whose job covers it."""
 
     from core.models import PendingNewsletterSignup
@@ -274,7 +282,7 @@ def _queue_pending_signup(normalized_email: str, page: str) -> tuple[int, int] |
     try:
         with transaction.atomic():
             row = PendingNewsletterSignup.objects.create(
-                normalized_email=normalized_email, page=page, queued_at=now
+                normalized_email=normalized_email, page=page, placement_tag=tag, queued_at=now
             )
             dispatch_after_commit(
                 NEWSLETTER_SUBSCRIBE_HANDLER,
@@ -361,14 +369,42 @@ def run_newsletter_subscription(context: JobContext, payload: JobPayload) -> Non
             return  # Already submitted by an earlier run of this job.
         if dispatch is not None and dispatch != row.dispatches:
             return  # A newer job owns this signup now.
-        result = subscribe_to_newsletter(row.normalized_email, page=row.page)
-        if result.ok or result.status == "invalid_email":
-            outcome_key = _outcome_key(row.pk, row.dispatches)
-            row.delete()
-            transaction.on_commit(lambda: _remember_outcome(outcome_key, result.status))
-            logger.info("newsletter_signup_submitted", extra={"relay_status": result.status})
+        if not row.needs_placement_tag:
+            result = subscribe_to_newsletter(row.normalized_email, page=row.page)
+            if not result.ok and result.status != "invalid_email":
+                raise RetryableJobError(f"newsletter_{result.status}")
+            if row.placement_tag and result.status == "subscribed":
+                # Keep the new-subscription outcome across retries of the authenticated tag call.
+                row.needs_placement_tag = True
+                row.save(update_fields=["needs_placement_tag"])
+            else:
+                _finish_signup(row, result.status)
+                return
+
+    from community_base.mail.relay_contacts import RelayContactsError
+
+    from accounts.services.newsletter_relay import tag_subscribed_contact
+
+    with transaction.atomic():
+        row = PendingNewsletterSignup.objects.select_for_update().filter(pk=signup_id).first()
+        if row is None or (dispatch is not None and dispatch != row.dispatches):
             return
-    raise RetryableJobError(f"newsletter_{result.status}")
+        try:
+            tag_outcome = tag_subscribed_contact(row.normalized_email, [row.placement_tag])
+        except (RelayContactsError, ImproperlyConfigured) as exc:
+            raise RetryableJobError("newsletter_placement_tag_failed") from exc
+        if tag_outcome == "other":
+            raise RetryableJobError("newsletter_placement_subscription_not_ready")
+        if tag_outcome != "synced":
+            logger.info("newsletter_placement_tag_skipped", extra={"outcome": tag_outcome})
+        _finish_signup(row, "subscribed")
+
+
+def _finish_signup(row: PendingNewsletterSignup, status: str) -> None:
+    outcome_key = _outcome_key(row.pk, row.dispatches)
+    row.delete()
+    transaction.on_commit(lambda: _remember_outcome(outcome_key, status))
+    logger.info("newsletter_signup_submitted", extra={"relay_status": status})
 
 
 def _remember_outcome(key: str, status: str) -> None:
@@ -389,7 +425,7 @@ def _result(status: str, *, ok: bool, http_status: int) -> NewsletterSubscribeRe
     )
 
 
-def newsletter_signup_form(*, input_id: str, email: str = ""):
+def newsletter_signup_form(*, input_id: str, email: str = "", tag: str = ""):
     """The newsletter signup for ``forms/_signup_form.html``: one ``email`` field.
 
     Rendering only: ``core/newsletter_signup.js`` posts it to ``/newsletter``.
@@ -410,4 +446,9 @@ def newsletter_signup_form(*, input_id: str, email: str = ""):
             ),
         )
 
-    return NewsletterSignupForm(initial={"email": email})
+    form = NewsletterSignupForm(initial={"email": email, "placement_tag": tag})
+    if tag:
+        form.fields["placement_tag"] = forms.CharField(
+            widget=forms.HiddenInput(attrs={"id": f"{input_id}-placement"})
+        )
+    return form

@@ -723,6 +723,18 @@ class IndexNowPingState(models.Model):
         return f"{self.host}:{self.last_url_count}"
 
 
+class NewsletterOffer(models.Model):
+    """Editorial copy for a newsletter signup placed in public content."""
+
+    slug = models.SlugField(unique=True)
+    heading = models.CharField(max_length=150)
+    body = models.TextField()
+    submit_label = models.CharField(max_length=80)
+
+    def __str__(self):
+        return self.slug
+
+
 class PendingNewsletterSignup(models.Model):
     """One newsletter signup waiting for the worker to submit it to Relay.
 
@@ -736,6 +748,8 @@ class PendingNewsletterSignup(models.Model):
 
     normalized_email = models.EmailField(max_length=254, unique=True)
     page = models.CharField(max_length=2048, blank=True, default="")
+    placement_tag = models.CharField(max_length=32, blank=True, default="")
+    needs_placement_tag = models.BooleanField(default=False)
     queued_at = models.DateTimeField()
     #: How many jobs this row has been queued under (a stale row is re-queued).
     dispatches = models.PositiveSmallIntegerField(default=1)

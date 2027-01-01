@@ -47,6 +47,7 @@ from core.home_content import (
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import newsletter_outcome, queue_newsletter_subscription
+from core.newsletter_attribution import placement_tag
 from core.render_fingerprint import render_fingerprint
 from core.shared_public_cache import (
     SHARED_PUBLIC_CACHE_TTL_SECONDS,
@@ -684,6 +685,7 @@ def newsletter(request: HttpRequest) -> HttpResponse:
         raw_email = payload.get("email")
         raw_company = payload.get("company")
         raw_page = payload.get("page")
+        tag = placement_tag(payload.get("placement_tag"))
         email = raw_email if isinstance(raw_email, str) else ""
         company = raw_company if isinstance(raw_company, str) else ""
         page = raw_page if isinstance(raw_page, str) else request.build_absolute_uri()
@@ -691,8 +693,13 @@ def newsletter(request: HttpRequest) -> HttpResponse:
         email = str(request.POST.get("email") or "")
         company = str(request.POST.get("company") or "")
         page = str(request.POST.get("page") or request.build_absolute_uri())
+        tag = placement_tag(request.POST.get("placement_tag"))
 
-    questionnaire = _newsletter_questionnaire(request, email=email, company=company, page=page)
+    if tag and page.startswith("/") and not page.startswith(("//", "/\\")):
+        page = request.build_absolute_uri(page)
+    questionnaire = _newsletter_questionnaire(
+        request, email=email, company=company, page=page, tag=tag
+    )
     if questionnaire is not None:
         if wants_json:
             return JsonResponse(
@@ -705,7 +712,7 @@ def newsletter(request: HttpRequest) -> HttpResponse:
             )
         return questionnaire
 
-    result = queue_newsletter_subscription(email, company=company, page=page)
+    result = queue_newsletter_subscription(email, company=company, page=page, tag=tag)
     if wants_json:
         body: dict[str, Any] = {"ok": result.ok, "status": result.status, "message": result.message}
         if result.status_token:
@@ -735,7 +742,7 @@ def _newsletter_direct_allowed(user: Any, normalized_email: str) -> bool:
 
 
 def _newsletter_questionnaire(
-    request: HttpRequest, *, email: str, company: str, page: str
+    request: HttpRequest, *, email: str, company: str, page: str, tag: str
 ) -> HttpResponse | None:
     """The onboarding entrance for a valid address that still needs confirmation.
 
@@ -762,7 +769,7 @@ def _newsletter_questionnaire(
         request,
         "newsletter",
         context={},
-        answers={"page": page.strip()[:2048]},
+        answers={"page": page.strip()[:2048], "placement_tag": tag},
         email=email.strip(),
     )
 

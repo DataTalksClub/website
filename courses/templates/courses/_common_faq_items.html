@@ -14,7 +14,7 @@
   Yes. Every video, homework and solution stays public — there is nothing
   to pay and nothing to upsell.
 {% endfaqitem %}
-{% if not family_applications_closed %}
+{% if not family_applications_closed and not family_course_state.registration_closed %}
   {% faqitem question="Can I join after a cohort starts?" unless_asked="join,late start,already started" %}
     {% if family_applications_open %}
       Yes. Applications are currently open{% if family_offered_cohort %} for

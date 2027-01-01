@@ -239,6 +239,46 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(JobIntent.objects.count(), 1)
         self.assertFalse(PendingNewsletterSignup.objects.exists())
 
+    @patch("accounts.services.newsletter_relay.tag_subscribed_contact")
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_placement_signup_retries_tagging_without_subscribing_twice(
+        self, relay_request: Mock, tag_contact: Mock
+    ) -> None:
+        from community_base.mail.relay_contacts import RelayContactsError
+
+        relay_request.return_value = Mock(status_code=200)
+        relay_request.return_value.json.return_value = {"status": "subscribed"}
+        tag_contact.side_effect = [RelayContactsError("relay_failed", retryable=True), "synced"]
+        page = "https://datatalks.club/blog/llm-zoomcamp.html"
+        tag = "weekly-sweep-in-text"
+        self._post_json(page=page, placement_tag=tag)
+        self.assertEqual(PendingNewsletterSignup.objects.get().placement_tag, tag)
+
+        self._run_due_jobs()
+        self.assertTrue(PendingNewsletterSignup.objects.get().needs_placement_tag)
+        self._run_due_jobs()
+
+        relay_request.assert_called_once()
+        self.assertEqual(
+            relay_request.call_args.kwargs["json"]["page"],
+            f"{page}?utm_source=datatalks-club&utm_medium=onsite-block"
+            "&utm_campaign=dead-invitation-sweep-2027-01&utm_content=in-text",
+        )
+        self.assertEqual(tag_contact.call_count, 2)
+        tag_contact.assert_called_with("subscriber@example.invalid", [tag])
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+
+    @patch("accounts.services.newsletter_relay.tag_subscribed_contact")
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_placement_does_not_tag_existing_subscriptions(
+        self, relay_request: Mock, tag_contact: Mock
+    ) -> None:
+        relay_request.return_value = Mock(status_code=200)
+        relay_request.return_value.json.return_value = {"status": "already_subscribed"}
+        self._post_json(placement_tag="weekly-sweep-mid-page")
+        self._run_due_jobs()
+        tag_contact.assert_not_called()
+
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_worker_keeps_the_signup_and_retries_when_relay_fails(self, mock_request: Mock) -> None:
         mock_request.side_effect = requests.Timeout("timed out")

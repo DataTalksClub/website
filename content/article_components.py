@@ -37,7 +37,9 @@ from typing import Any
 
 import yaml
 
-COMPONENT_FENCES = frozenset({"facts", "cards", "steps", "callout"})
+from core.newsletter_attribution import WEEKLY_PLACEMENT_TAGS
+
+COMPONENT_FENCES = frozenset({"facts", "cards", "steps", "callout", "newsletter-offer"})
 
 CALLOUT_VARIANTS = frozenset({"info", "quiet", "attention"})
 
@@ -135,11 +137,19 @@ def _callout(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"variant": variant, "body": _text(data.get("body"), "callout body")}
 
 
+def _newsletter_offer(data: Mapping[str, Any]) -> dict[str, Any]:
+    placement = _text(data.get("placement"), "newsletter placement")
+    if placement not in WEEKLY_PLACEMENT_TAGS:
+        raise ComponentError("newsletter placement must be in-text or mid-page")
+    return {"slug": _text(data.get("slug"), "newsletter offer slug"), "placement": placement}
+
+
 _SHAPES: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "facts": _facts,
     "cards": _cards,
     "steps": _steps,
     "callout": _callout,
+    "newsletter-offer": _newsletter_offer,
 }
 
 

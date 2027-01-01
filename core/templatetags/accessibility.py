@@ -211,12 +211,12 @@ def weekly_signup_form(download, email="", error="", error_field=""):
 
 
 @register.simple_tag
-def newsletter_signup_form(input_id="newsletter-email", email=""):
+def newsletter_signup_form(input_id="newsletter-email", email="", tag=""):
     """The newsletter signup's one email field (``core/_newsletter_signup_form.html``)."""
 
     from core.newsletter import newsletter_signup_form as build
 
-    return build(input_id=input_id, email=email or "")
+    return build(input_id=input_id, email=email or "", tag=tag or "")
 
 
 @register.simple_tag(takes_context=True)
@@ -238,3 +238,23 @@ def event_signup_form(context, event):
         newsletter_required=not context.get("newsletter_consent_optional"),
         outcome=str(request.GET.get("registered") or "") if request is not None else "",
     )
+
+
+@register.inclusion_tag("core/_newsletter_offer.html")
+def newsletter_offer_block(offer, placement, page_path):
+    """Render a database-owned offer with one of its placement-specific forms."""
+
+    from django.urls import reverse
+
+    from core.newsletter import newsletter_signup_form
+    from core.newsletter_attribution import WEEKLY_PLACEMENT_TAGS, placement_utm
+
+    tag = WEEKLY_PLACEMENT_TAGS[placement]
+    return {
+        "offer": offer,
+        "placement": placement,
+        "heading_id": f"{offer.slug}-{placement}-heading",
+        "page_path": page_path,
+        "action": f"{reverse('newsletter')}?{placement_utm(placement)}",
+        "form": newsletter_signup_form(input_id=f"{offer.slug}-{placement}-email", tag=tag),
+    }

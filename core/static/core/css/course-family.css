@@ -649,6 +649,15 @@
     grid-column: 2;
   }
 
+  .registration-intro-with-facts:has(> [data-newsletter-placement]):not(:has(> .registration-intro-copy, > .registration-video)) > .course-facts {
+    grid-column: 1 / -1;
+  }
+
+  .registration-intro-with-facts > [data-newsletter-placement] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
   /* Two side-by-side option cards: join a live cohort vs learn
      self-paced now, equal height with clear comparison lists. */
   .family-join.has-two {

@@ -93,7 +93,7 @@ from courses.services.registration_counts import (
     public_course_and_family_registration_counts,
     public_course_registration_count,
 )
-from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
+from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED, offers_next_cohort_choice
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course, homework_rows_for_cohort
@@ -2878,6 +2878,14 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
     )
     if applications_closed and course_state.is_running:
         course_state = dataclasses.replace(course_state, applications_closed=True)
+    if (
+        family.newsletter_offer_id
+        and course_state.is_running
+        and offers_next_cohort_choice(campaign)
+    ):
+        # A continuing cohort can still have graded work after its signup campaign
+        # has moved to notification for the next edition.
+        course_state = dataclasses.replace(course_state, registration_closed=True)
     state_driven = not approval
     if state_driven:
         # The hero line carries the date; the quiet line under the actions
@@ -3124,6 +3132,10 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         {
             **context,
             "faq_page_url": f"{get_str_setting('site.origin.canonical')}{page_path}",
+            "newsletter_page_path": page_path,
+            "family_newsletter_offer": family.newsletter_offer
+            if not course_state.has_dates or course_state.registration_closed
+            else None,
         },
     )
     from courses.services.registration_campaigns import _all_active_campaigns

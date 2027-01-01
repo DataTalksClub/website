@@ -124,6 +124,9 @@ class Course(SourceProvenanceModel):
         validators=[validate_course_progression],
     )
     outcome = models.TextField(blank=True, default="")
+    newsletter_offer = models.ForeignKey(
+        "core.NewsletterOffer", null=True, blank=True, on_delete=models.SET_NULL
+    )
     hero_summary = models.TextField(
         blank=True,
         default="",

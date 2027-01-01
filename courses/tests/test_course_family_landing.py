@@ -101,6 +101,30 @@ class CourseFamilyLandingTests(TestCase):
             volunteer_review_only=volunteer,
         )
 
+    def test_weekly_offer_allows_a_closed_campaign_while_the_cohort_is_running(self):
+        from core.models import NewsletterOffer
+
+        self.family.newsletter_offer = NewsletterOffer.objects.create(
+            slug="weekly",
+            heading="Get the Weekly",
+            body="A weekly email.",
+            submit_label="Subscribe",
+        )
+        self.family.save(update_fields=["newsletter_offer"])
+        self.assertNotContains(self.client.get(self.url), "data-newsletter-placement")
+
+        self.cohort.registration_url = f"https://courses.example.org/register/{self.campaign.slug}"
+        self.cohort.save(update_fields=["registration_url"])
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+
+        response = self.client.get(self.url)
+        self.assertContains(response, 'data-newsletter-placement="in-text"')
+        self.assertContains(response, 'data-newsletter-placement="mid-page"')
+        self.assertContains(response, "Registration is closed.")
+        self.assertNotContains(response, "You can still join.")
+        self.assertContains(response, 'name="intent" value="notify"')
+
     def test_registration_opens_the_page_and_real_evidence_closes_it(self):
         self.add_submission()
 

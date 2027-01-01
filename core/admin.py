@@ -9,6 +9,10 @@ where the operator triggered it.
 from community_base.jobs.models import JobIntent
 from django.contrib import admin
 
+from core.models import NewsletterOffer
+
+admin.site.register(NewsletterOffer)
+
 
 @admin.register(JobIntent)
 class JobIntentAdmin(admin.ModelAdmin):

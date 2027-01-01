@@ -268,6 +268,7 @@ class FamilyCourseState:
     # A running cohort whose applications have closed: the page offers the
     # next-cohort waitlist instead of joining this one.
     applications_closed: bool = False
+    registration_closed: bool = False
 
     @property
     def is_running(self) -> bool:
@@ -314,6 +315,8 @@ class FamilyCourseState:
                     f"The {self.year} cohort is running.{progress} Applications are closed. "
                     "Join the waitlist for the next cohort."
                 )
+            if self.registration_closed:
+                return f"The {self.year} cohort is running.{progress} Registration is closed."
             return f"The {self.year} cohort is running.{progress} You can still join."
         if self.state == UPCOMING_ANNOUNCED:
             if not self.published:
@@ -333,6 +336,8 @@ class FamilyCourseState:
         if self.state == LIVE_RUNNING:
             if self.applications_closed:
                 return "Join the next-cohort waitlist"
+            if self.registration_closed:
+                return "Notify me about the next cohort"
             return f"Join the {self.year} cohort"
         if self.state == UPCOMING_ANNOUNCED:
             return (

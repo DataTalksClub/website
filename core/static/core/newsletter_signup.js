@@ -28,7 +28,7 @@
     status.hidden = false;
   }
 
-  function submitForm(endpoint, email, company, page, deps) {
+  function submitForm(endpoint, email, company, page, deps, placementTag) {
     var controller = new deps.AbortController();
     var timer = deps.setTimeout(function () {
       controller.abort();
@@ -44,6 +44,7 @@
           email: email,
           company: company,
           page: page,
+          placement_tag: placementTag,
         }),
         signal: controller.signal,
       })
@@ -82,7 +83,7 @@
   // Ask for Relay's outcome until it arrives or the poll limit is reached;
   // resolves with the outcome, or null when it never arrived.
   function pollOutcome(endpoint, token, deps) {
-    var statusEndpoint = endpoint.replace(/\/?$/, "") + "/status";
+    var statusEndpoint = endpoint.split("?")[0].replace(/\/?$/, "") + "/status";
     function ask(remaining) {
       return new Promise(function (resolve) {
         deps.setTimeout(resolve, STATUS_POLL_MS);
@@ -121,6 +122,7 @@
     var button = form.querySelector("button[type=submit]");
     var input = form.querySelector("input[type=email]");
     var honeypot = form.querySelector("input[name=company]");
+    var placement = form.querySelector("input[name=placement_tag]");
     var endpoint = form.getAttribute("action") || "/newsletter";
 
     form.addEventListener("submit", function (event) {
@@ -141,7 +143,7 @@
         status.hidden = false;
       }
       var company = honeypot ? honeypot.value || "" : "";
-      submitForm(endpoint, email, company, deps.page(), deps).then(function (
+      submitForm(endpoint, email, company, deps.page(), deps, placement ? placement.value : undefined).then(function (
         result
       ) {
         show(status, result);

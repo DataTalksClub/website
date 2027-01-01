@@ -505,6 +505,20 @@ def article_view(
     )
     sections = prose_sections(blocks[:marker])
     sections_after_faq = prose_sections(blocks[marker + 1 :])
+    from core.models import NewsletterOffer
+
+    offer_components = [
+        section.component
+        for section in (*sections, *sections_after_faq)
+        if section.component and section.component["name"] == "newsletter-offer"
+    ]
+    if offer_components:
+        offers = NewsletterOffer.objects.in_bulk(
+            {component["slug"] for component in offer_components}, field_name="slug"
+        )
+        for component in offer_components:
+            component["offer"] = offers.get(component["slug"])
+            component["page_path"] = article_public_path(record)
     return ArticleView(
         title=_required_text(record, "title"),
         subtitle=str(record.get("subtitle") or ""),

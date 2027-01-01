@@ -322,6 +322,7 @@ class CourseFamilyAdmin(ModelAdmin):
         "outcome",
         "project_summary",
         "description",
+        "newsletter_offer",
         "catalog_topic",
         "catalog_level",
         "catalog_duration_weeks",
