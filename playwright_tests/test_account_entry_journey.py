@@ -50,6 +50,7 @@ def _course_with_campaign() -> tuple[Course, RegistrationCampaign]:
         outcome="Ship an agent you can test and explain.",
     )
     # Keep the cohort upcoming so the live card always offers registration.
+    # A fixed year goes stale: the card then links to #register-notify instead.
     start = timezone.localdate() + timedelta(days=30)
     cohort = make_cohort(family, start.year, start_date=start)
     campaign = RegistrationCampaign.objects.create(
