@@ -11,12 +11,14 @@ but its redirect is never followed.
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from accounts.tests.provider_fixtures import ALL_PROVIDERS, configure_site_providers
@@ -47,7 +49,9 @@ def _course_with_campaign() -> tuple[Course, RegistrationCampaign]:
         title="Production AI Agents",
         outcome="Ship an agent you can test and explain.",
     )
-    cohort = make_cohort(family, 2026, project_count=0)
+    # Keep the cohort upcoming so the live card always offers registration.
+    start = timezone.localdate() + timedelta(days=30)
+    cohort = make_cohort(family, start.year, start_date=start)
     campaign = RegistrationCampaign.objects.create(
         slug="auth-journey-course",
         title=family.title,
