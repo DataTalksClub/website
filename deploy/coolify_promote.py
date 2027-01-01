@@ -67,6 +67,9 @@ _PEAK_DISABLED_VALUES = frozenset({"", "none", "off", "false"})
 
 DEV_HEALTH_URL = "https://dev.datatalks.club/health/ready"
 PROD_HEALTH_URL = "https://datatalks.club/health/ready"
+#: Cloudflare in front of datatalks.club answers urllib's default
+#: ``Python-urllib/x.y`` agent with 403 (error 1010, browser signature banned).
+HEALTH_USER_AGENT = "dtc-coolify-promote/1.0 (+https://github.com/DataTalksClub/website)"
 
 VERSION_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -170,7 +173,11 @@ def probe_health(
 ) -> tuple[int, dict[str, Any] | None]:
     req = urllib.request.Request(
         url,
-        headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+        headers={
+            "Accept": "application/json",
+            "Cache-Control": "no-cache",
+            "User-Agent": HEALTH_USER_AGENT,
+        },
     )
     try:
         with urlopen(req, timeout=10) as resp:

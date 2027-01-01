@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import urllib.error
 from datetime import datetime, timedelta
+from email.message import Message
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from deploy.coolify_promote import (
     check_prod_lag,
     deploy_dev,
     fetch_certified_releases,
+    probe_health,
     promote_prod,
     select_release_for_promotion,
     wait_for_health_convergence,
@@ -1139,3 +1142,14 @@ def test_slow_coolify_status_request_cannot_push_probe_past_the_hard_deadline() 
             monotonic=lambda: clock[0],
         )
     assert probe_starts == []
+
+
+def test_health_probe_identifies_itself_instead_of_the_banned_urllib_agent() -> None:
+    sent: list[Any] = []
+
+    def urlopen(request: Any, timeout: float) -> Any:
+        sent.append(request)
+        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", Message(), None)
+
+    assert probe_health("https://datatalks.club/health/ready", urlopen=urlopen) == (403, None)
+    assert sent[0].get_header("User-agent").startswith("dtc-coolify-promote/")
