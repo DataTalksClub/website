@@ -11,7 +11,7 @@
   (core/_steps.html), one row per module, project and milestone.
 {% endcomment %}
 {% if marketing.intro_html or video_embed_url or family_newsletter_offer %}
-  <section class="registration-section registration-intro{% if marketing.facts %} registration-intro-with-facts{% endif %}" aria-labelledby="registration-about-heading">
+  <section class="registration-section registration-intro{% if marketing.facts %}{% if not family_newsletter_offer or marketing.intro_html or video_embed_url %} registration-intro-with-facts{% endif %}{% endif %}" aria-labelledby="registration-about-heading">
     <h2 id="registration-about-heading" class="sr-only">About {{ course_title }}</h2>
     {% if marketing.facts %}
       <dl class="card course-facts">
