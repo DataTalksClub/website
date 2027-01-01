@@ -458,6 +458,8 @@ def _mapping() -> dict[
             "outcome": _STAYS,
             "hero_summary": _STAYS,
             "project_summary": _STAYS,
+            # The website owns newsletter offers and their signup placement.
+            "newsletter_offer": _STAYS,
             # Site feedback 3.1: /courses catalogue facets are site-side too.
             "catalog_topic": _STAYS,
             "catalog_level": _STAYS,
