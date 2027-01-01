@@ -473,6 +473,9 @@ def _mapping() -> dict[
             # The embedded-homework rollout flag gates a site page surface;
             # the package course has no corresponding column.
             "embedded_homework": _STAYS,
+            # Weekly newsletter offer bindings target site-owned
+            # core.NewsletterOffer rows; the package course has no column.
+            "newsletter_offer": _STAYS,
         },
         frozenset(
             {

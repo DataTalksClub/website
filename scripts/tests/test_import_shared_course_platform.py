@@ -419,6 +419,27 @@ class SharedCoursePlatformImportTests(ImportRunMixin, TestCase):
         self.assertEqual(hidden.status, "draft")
         self.assertFalse(hidden.visible)
 
+    def test_course_newsletter_offer_stays_site_side(self) -> None:
+        from community_base.curriculum.models import Course as SharedCourse
+
+        from core.models import NewsletterOffer
+        from courses import models as site
+
+        offer = NewsletterOffer.objects.create(
+            slug="p6-weekly",
+            heading="Get the Weekly",
+            body="A weekly email.",
+            submit_label="Subscribe",
+        )
+        site.Course.objects.filter(slug="p6-course").update(newsletter_offer=offer)
+
+        report = self.run_import(apply=True)
+
+        self.assertTrue(report["verification"]["courses"]["equal"])
+        shared = SharedCourse.objects.get(slug="p6-course")
+        self.assertFalse(hasattr(shared, "newsletter_offer"))
+        self.assertEqual(site.Course.objects.get(slug="p6-course").newsletter_offer_id, offer.pk)
+
     def test_provenance_converts_through_the_fixed_namespace(self) -> None:
         """Decision 7: complete sets convert, incomplete sets land all-None."""
 
