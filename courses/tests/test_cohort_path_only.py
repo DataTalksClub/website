@@ -252,20 +252,12 @@ class LegacyWorkspaceTests(PathOnlyWorld):
 
 
 class SitemapAndFamilyTests(PathOnlyWorld):
-    def test_course_sitemap_entries_carry_the_curriculum_lastmod(self) -> None:
+    def test_course_sitemap_does_not_claim_the_curriculum_import_date(self) -> None:
         response = self.client.get("/sitemaps/courses.xml")
         body = response.content.decode()
-        lastmod = self.shared.updated_at.date().isoformat()
-
-        self.assertIn(
-            f"<loc>https://datatalks.club{self.module_url()}</loc><lastmod>{lastmod}</lastmod>",
-            body,
-        )
-        self.assertIn(
-            f"<loc>https://datatalks.club/courses/{self.course.slug}</loc>"
-            f"<lastmod>{lastmod}</lastmod>",
-            body,
-        )
+        for path in (f"/courses/{self.course.slug}", self.module_url(), self.lesson_url()):
+            with self.subTest(path=path):
+                self.assertIn(f"<loc>https://datatalks.club{path}</loc></url>", body)
 
     def test_family_program_links_every_module(self) -> None:
         # The merged "Program and schedule" list links every module to its

@@ -49,7 +49,6 @@ from courses.models import (
     CohortSharedModule,
     Course,
     ProjectSubmission,
-    SharedCurriculum,
     SharedLesson,
     SharedModule,
 )
@@ -3603,18 +3602,19 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         return (("/blog", ""),) + tuple(
             (record["public_path"], record["published"][:10]) for record in catalogue.articles()
         )
+    # These imported editorial collections do not store source modification dates.
     if section == "podcast":
         # An episode with a transcript also publishes the transcript page: its
         # own indexable URL with a self canonical (intake a76a3764).
         podcast_entries: list[tuple[str, str]] = [("/podcast", "")]
         for record in catalogue.podcasts():
-            podcast_entries.append((record["public_path"], record["published"][:10]))
+            podcast_entries.append((record["public_path"], ""))
             if record.get("has_transcript"):
                 podcast_entries.append((f"{str(record['public_path']).rstrip('/')}/transcript", ""))
         return tuple(podcast_entries)
     if section == "books":
         return (("/books", ""),) + tuple(
-            (record["public_path"], record["published"][:10]) for record in catalogue.books()
+            (record["public_path"], "") for record in catalogue.books()
         )
     if section == "people":
         return (("/people", ""),) + tuple(
@@ -3635,20 +3635,10 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("course__slug", flat=True)
             .distinct()
         )
-        # A family with a shared current curriculum is as fresh as its last
-        # curriculum import; its family, module and lesson entries carry
-        # that date as lastmod (what the IndexNow ping diffs on).
-        curriculum_lastmod = {
-            slug: updated_at.date().isoformat()
-            for slug, updated_at in SharedCurriculum.objects.filter(
-                course__visible=True
-            ).values_list("course__slug", "updated_at")
-            if updated_at is not None
-        }
         entries = [("/courses", "")]
-        entries.extend(
-            (f"/courses/{slug}", curriculum_lastmod.get(slug, "")) for slug in family_slugs
-        )
+        # A curriculum import may leave any given page unchanged. These rows
+        # do not currently record per-page modification dates.
+        entries.extend((f"/courses/{slug}", "") for slug in family_slugs)
         # The one learner-project gallery, when any course has passed public
         # work to show. Filtered or paginated states stay out.
         has_gallery = ProjectSubmission.objects.filter(
@@ -3670,10 +3660,7 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .order_by("curriculum__course__slug", "position", "id")
             .values_list("curriculum__course__slug", "slug")
         )
-        entries.extend(
-            (f"/courses/{course}/{module}", curriculum_lastmod.get(course, ""))
-            for course, module in shared_modules
-        )
+        entries.extend((f"/courses/{course}/{module}", "") for course, module in shared_modules)
         shared_lessons = (
             SharedLesson.objects.filter(
                 published=True,
@@ -3684,13 +3671,11 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("module__curriculum__course__slug", "module__slug", "slug")
         )
         entries.extend(
-            (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
+            (f"/courses/{course}/{module}/{lesson}", "")
             for course, module, lesson in shared_lessons
         )
         # Every shared course also publishes each module's cohort-free
-        # homework page (the homework as course content), dated by its
-        # curriculum's last import (a rollover to the next cohort's homework
-        # is such an import).
+        # homework page (the homework as course content).
         homework_modules = (
             CohortSharedModule.objects.filter(
                 terminal_homework__isnull=False,
@@ -3703,16 +3688,15 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list(
                 "shared_module__curriculum__course__slug",
                 "shared_module__slug",
-                "shared_module__curriculum__updated_at",
             )
         )
         seen_homework: set[str] = set()
-        for course, module, updated_at in homework_modules:
+        for course, module in homework_modules:
             path = f"/courses/{course}/{module}/homework"
             if path in seen_homework:
                 continue
             seen_homework.add(path)
-            entries.append((path, updated_at.date().isoformat() if updated_at else ""))
+            entries.append((path, ""))
         return tuple(entries)
     if section == "wiki":
         discovery = (
@@ -3721,7 +3705,11 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             ("/wiki/special-pages", ""),
             *((f"/wiki/special-pages/{category}", "") for category in WIKI_SPECIAL_CATEGORIES),
         )
-        return discovery + tuple((record["public_path"], "") for record in wiki_reader.wiki_pages())
+        # The wiki parser validates the per-page dates in the source manifest.
+        return discovery + tuple(
+            (record["public_path"], record.get("last_updated") or "")
+            for record in wiki_reader.wiki_pages()
+        )
     raise Http404
 
 
@@ -3732,26 +3720,12 @@ def _w3c_datetime(value: Any) -> str:
 #: Section -> path prefix of the synced rows that render its pages.
 _SITEMAP_ROW_PREFIXES = {
     "blog": "/blog/",
-    "podcast": "/podcast/",
-    "books": "/books/",
-    "people": "/people/",
     "faq": "/faq",
 }
 
 
 def _content_lastmods(section: str) -> dict[str, str]:
-    """When each page of ``section`` last changed, by public path.
-
-    The sync writers save a row only when its checksum moved
-    (``content.sync_parsers.base``), so a row's ``updated_at`` is when the
-    content it renders last changed -- not when the sync last ran.  Events are
-    database-owned rows with the same column; their date used to be the event
-    date, in the future for upcoming events (intake a76a3764).  Sections whose
-    pages have no content timestamp (the course catalogue, the static main
-    pages) return nothing.
-    """
-
-    from community_base.knowledge_base.models import KnowledgeBasePage
+    """Return the available timestamps by public path."""
 
     from content.models import SyncedDocument
 
@@ -3765,16 +3739,6 @@ def _content_lastmods(section: str) -> dict[str, str]:
         for path, updated_at in rows:
             if path and updated_at and (path not in stamps or updated_at > stamps[path]):
                 stamps[path] = updated_at
-        if section == "podcast":
-            for path, updated_at in list(stamps.items()):
-                stamps.setdefault(f"{path.rstrip('/')}/transcript", updated_at)
-    elif section in {"wiki", "docs"}:
-        prefix = "/wiki/" if section == "wiki" else "/docs/"
-        for path, updated_at in KnowledgeBasePage.objects.filter(
-            public_path__startswith=prefix
-        ).values_list("public_path", "updated_at"):
-            if path and updated_at:
-                stamps[path.rstrip("/") if section == "docs" else path] = updated_at
     elif section == "events":
         from community_base.events.models import Event, EventSeries
 
@@ -3802,9 +3766,9 @@ def _content_lastmods(section: str) -> dict[str, str]:
 def _sitemap_entries(section: str) -> list[tuple[str, str]]:
     """The section's URLs with the real last change of each one's content.
 
-    A page with a content timestamp carries it; a hub or list page carries
-    the newest change among the pages below it; anything else keeps what
-    ``_section_records`` gave it.
+    A page with a content timestamp carries it. Blog, FAQ and event lists
+    keep their existing newest-child date. Other entries use their source
+    date, when available.
     """
 
     records = _section_records(section)

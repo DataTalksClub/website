@@ -6,11 +6,11 @@ import re
 from datetime import UTC
 
 from community_base.events.models import Event
+from community_base.knowledge_base.models import KnowledgeBasePage
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from content import catalogue
-from content.models import SyncedDocument
 from events.tests.cohort_fixtures import make_event
 
 ORIGIN = "https://datatalks.club"
@@ -32,26 +32,16 @@ def _stamp(value) -> str:
 
 @override_settings(NOINDEX=False)
 class SitemapLastmodTests(TestCase):
-    def _synced_stamps(self, prefix: str) -> dict[str, str]:
-        return {
-            path: _stamp(updated_at)
-            for path, updated_at in SyncedDocument.objects.filter(
-                source__is_enabled=True, is_published=True, public_path__startswith=prefix
-            ).values_list("public_path", "updated_at")
-        }
-
-    def test_people_and_books_carry_their_row_change_and_the_hub_the_newest(self) -> None:
-        for section, hub in (("people", "/people"), ("books", "/books")):
+    def test_imported_editorial_pages_omit_row_write_and_publication_dates(self) -> None:
+        for section in ("people", "books", "podcast"):
             with self.subTest(section=section):
+                hub = f"/{section}"
                 entries = _entries(self.client, section)
-                stamps = self._synced_stamps(f"{hub}/")
-                listed = {path: stamps[path] for path in entries if path in stamps}
-                self.assertTrue(listed, f"no synced {section} rows in the test catalogue")
-                for path, stamp in listed.items():
-                    self.assertEqual(entries[path], stamp, path)
-                self.assertEqual(entries[hub], max(listed.values()))
+                self.assertIn(hub, entries)
+                self.assertTrue(any(path.startswith(f"{hub}/") for path in entries))
+                self.assertTrue(all(not stamp for stamp in entries.values()))
 
-    def test_podcast_lists_transcripts_with_the_episode_change(self) -> None:
+    def test_podcast_lists_transcripts_without_borrowing_episode_dates(self) -> None:
         entries = _entries(self.client, "podcast")
         with_transcript = [
             str(record["public_path"]).rstrip("/")
@@ -59,13 +49,9 @@ class SitemapLastmodTests(TestCase):
             if record.get("has_transcript")
         ]
         self.assertTrue(with_transcript, "the test catalogue has no episode with a transcript")
-        stamps = self._synced_stamps("/podcast/")
         for episode in with_transcript:
             with self.subTest(episode=episode):
-                self.assertIn(f"{episode}/transcript", entries)
-                if episode in stamps:
-                    self.assertEqual(entries[f"{episode}/transcript"], stamps[episode])
-                    self.assertEqual(entries[episode], stamps[episode])
+                self.assertEqual(entries[f"{episode}/transcript"], "")
         without = [
             str(record["public_path"]).rstrip("/")
             for record in catalogue.podcasts()
@@ -73,6 +59,20 @@ class SitemapLastmodTests(TestCase):
         ]
         for episode in without:
             self.assertNotIn(f"{episode}/transcript", entries)
+
+    def test_wiki_uses_article_manifest_dates_and_docs_omit_bulk_write_dates(self) -> None:
+        wiki_page = KnowledgeBasePage.objects.filter(section="wiki", status="published").first()
+        assert wiki_page is not None
+        wiki_page.record["last_updated"] = "2026-09-11"
+        wiki_page.save()
+        wiki_entries = _entries(self.client, "wiki")
+        self.assertEqual(wiki_entries[wiki_page.get_absolute_url()], "2026-09-11")
+        self.assertEqual(wiki_entries["/wiki"], "")
+        self.assertTrue(any(not stamp for path, stamp in wiki_entries.items() if path != "/wiki"))
+
+        docs_entries = _entries(self.client, "docs")
+        self.assertTrue(docs_entries)
+        self.assertTrue(all(not stamp for stamp in docs_entries.values()))
 
     def test_event_lastmod_is_its_row_change_never_the_future_event_date(self) -> None:
         upcoming = make_event("A synthetic talk next month", days=30)

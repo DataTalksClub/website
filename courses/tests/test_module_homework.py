@@ -207,12 +207,11 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertContains(response, self.homework_page())
         self.assertNotContains(response, self.cohort_homework_page())
 
-    def test_sitemap_lists_module_homework_with_lastmod(self) -> None:
+    def test_sitemap_lists_module_homework_without_the_curriculum_import_date(self) -> None:
         response = self.client.get("/sitemaps/courses.xml")
         content = response.content.decode()
-        lastmod = self.shared.updated_at.date().isoformat()
         self.assertIn(
-            f"<loc>https://datatalks.club{self.homework_page()}</loc><lastmod>{lastmod}</lastmod>",
+            f"<loc>https://datatalks.club{self.homework_page()}</loc></url>",
             content,
         )
 
