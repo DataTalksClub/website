@@ -559,6 +559,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/password_hashing.py",
     "accounts/tests/test_signin_phases.py",
     "accounts/github_oauth.py",
+    "accounts/linkedin/__init__.py",
+    "accounts/linkedin/provider.py",
+    "accounts/linkedin/urls.py",
+    "accounts/linkedin/views.py",
+    "accounts/tests/test_linkedin_oidc.py",
     "accounts/tests/test_github_oauth.py",
     # Request phase timing (intake bc7fe144): thread wait, CPU, SQL and Redis
     # per request in the access log; new integration code.

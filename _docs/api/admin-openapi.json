@@ -2387,7 +2387,8 @@
             "enum": [
               "google",
               "github",
-              "slack"
+              "slack",
+              "linkedin"
             ],
             "type": "string"
           },
@@ -2439,8 +2440,8 @@
             "items": {
               "$ref": "#/components/schemas/OAuthProvider"
             },
-            "maxItems": 3,
-            "minItems": 3,
+            "maxItems": 4,
+            "minItems": 4,
             "type": "array"
           }
         },

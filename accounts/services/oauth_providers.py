@@ -1,6 +1,6 @@
 """Read and write the OAuth client credentials the sign-in buttons run on.
 
-Google, GitHub and Slack are ``allauth`` :class:`SocialApp` rows, and allauth
+Sign-in providers are ``allauth`` :class:`SocialApp` rows, and allauth
 reads them per request, so the *values* were already restart-free: what was
 missing was any way to change them without a database console.  This is that
 way, and it is deliberately the whole surface -- there is no second copy of
@@ -39,10 +39,10 @@ from core.idempotency import JsonObject, JsonValue
 from core.models import AuditEvent
 from core.runtime_config import get_str_setting
 
-#: The three providers ``website.settings.base`` installs.  A provider that is
+#: The providers ``website.settings.base`` installs.  A provider that is
 #: not installed cannot be configured here: allauth would have no login view for
 #: it and the row would be an inert credential sitting in the database.
-SUPPORTED_PROVIDERS: tuple[str, ...] = ("google", "github", "slack")
+SUPPORTED_PROVIDERS: tuple[str, ...] = ("google", "github", "slack", "linkedin")
 
 #: Static, checked-in metadata: what the operator sees, where they go to create
 #: the application, and the path allauth registers for the callback.  None of it
@@ -65,6 +65,12 @@ PROVIDER_META: dict[str, dict[str, str]] = {
         "name": "Slack",
         "configure_url": "https://api.slack.com/apps",
         "callback_path": "/accounts/slack/login/callback/",
+    },
+    "linkedin": {
+        "label": "LinkedIn OpenID Connect",
+        "name": "LinkedIn",
+        "configure_url": "https://www.linkedin.com/developers/apps",
+        "callback_path": "/accounts/linkedin/login/callback/",
     },
 }
 
@@ -126,9 +132,7 @@ def _present(app: SocialApp | None, *, provider: str, site_id: int) -> JsonObjec
         "client_id": client_id,
         "has_secret": has_secret,
         "is_configured": bool(client_id) and has_secret,
-        "is_enabled": bool(
-            app is not None and app.sites.filter(id=site_id).exists() and client_id
-        ),
+        "is_enabled": bool(app is not None and app.sites.filter(id=site_id).exists() and client_id),
     }
 
 

@@ -211,6 +211,7 @@ INSTALLED_APPS = [
     "allauth.socialaccount.providers.google",
     "allauth.socialaccount.providers.github",
     "allauth.socialaccount.providers.slack",
+    "accounts.linkedin",
 ]
 
 MIDDLEWARE = [
@@ -609,6 +610,7 @@ SOCIALACCOUNT_LOGIN_ON_GET = False
 # `accounts/tests/test_imported_account_social_matching.py`.
 SOCIALACCOUNT_PROVIDERS = {
     "github": {"SCOPE": ["user:email"]},
+    "linkedin": {"SCOPE": ["openid", "profile", "email"]},
 }
 CAN_LOGIN_AS = can_login_as
 

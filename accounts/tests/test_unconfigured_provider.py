@@ -13,7 +13,7 @@ class UnconfiguredProviderTests(TestCase):
         SocialApp.objects.all().delete()
 
     def test_direct_login_and_callback_return_404_without_an_app(self):
-        for provider in ("google", "github", "slack"):
+        for provider in ("google", "github", "slack", "linkedin"):
             for suffix in ("login/", "login/callback/"):
                 with self.subTest(provider=provider, suffix=suffix):
                     response = self.client.get(f"/accounts/{provider}/{suffix}")
@@ -22,7 +22,7 @@ class UnconfiguredProviderTests(TestCase):
     def test_login_does_not_link_to_unconfigured_providers(self):
         response = self.client.get("/accounts/login/")
         self.assertEqual(response.status_code, 200)
-        for provider in ("google", "github", "slack"):
+        for provider in ("google", "github", "slack", "linkedin"):
             self.assertNotContains(response, f"/accounts/{provider}/login/")
 
     def test_configured_app_is_still_resolved(self):
