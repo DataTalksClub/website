@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.test import Client, TestCase
-from django.urls import reverse
+from django.urls import resolve, reverse
 
 from accounts.models import User
 from courses.models.learner_profile import ensure_learner_profile
@@ -38,6 +38,16 @@ class SubmitFirstSurveyTests(TestCase):
     def certificate_post(self, response, destination):
         return self.client.post(
             self.claim_url, {"response": str(response.pk), "destination": destination}
+        )
+
+    def assert_certificate_url(self, url, response, *, preview=False):
+        expected_route = "surveys:certificate-preview" if preview else "surveys:certificate"
+        match = resolve(urlsplit(url).path)
+        self.assertEqual(match.view_name, expected_route)
+        self.assertEqual(match.kwargs["slug"], self.survey.slug)
+        self.assertEqual(
+            respondents.response_for_certificate(self.survey.slug, match.kwargs["token"]),
+            response,
         )
 
     def test_guest_sees_questions_and_saves_before_account_entry(self):
@@ -160,14 +170,16 @@ class SubmitFirstSurveyTests(TestCase):
             self.claim_url, {"destination": "confirm_name", "previewed_name": "Sample Member"}
         )
         response.refresh_from_db()
-        named_pdf_url = respondents.certificate_url(response)
-        named_png_url = respondents.certificate_url(response, preview=True)
         page = Client().get(tree_page)
         self.assertNotContains(page, "Sample Member")
-        self.assertNotContains(page, named_pdf_url)
+        self.assertNotContains(page, f"/surveys/{self.survey.slug}/certificate/")
         self.assertContains(page, "Do you want to plant a tree with us?")
         for private_page in (self.client.get(self.claim_url), self.client.get(tree_page)):
             self.assertContains(private_page, "Sample Member")
+            named_pdf_url = private_page.context["certificate_download_url"]
+            named_png_url = private_page.context["certificate_image_download_url"]
+            self.assert_certificate_url(named_pdf_url, response)
+            self.assert_certificate_url(named_png_url, response, preview=True)
             self.assertContains(private_page, named_pdf_url)
             self.assertContains(private_page, named_png_url)
             self.assertIn("no-store", private_page["Cache-Control"])
