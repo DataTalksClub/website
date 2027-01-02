@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -87,6 +87,16 @@ def _seed_registration_count(event: dict[str, object], *, count: int) -> None:
             provider=EventRegistration.Provider.LUMA,
             status="approved",
         )
+
+
+@pytest.fixture(scope="module")
+def browser(browser_name: str, launch_browser: Callable[..., Browser]) -> Iterator[Browser]:
+    # Chromium can round antialiased card corners differently when it reuses
+    # partially rasterized tiles between full-page captures (issue #823).
+    # Render complete tiles for this module's byte-for-byte visual evidence.
+    launch_options = {"args": ["--disable-partial-raster"]} if browser_name == "chromium" else {}
+    with launch_browser(**launch_options) as instance:
+        yield instance
 
 
 @pytest.fixture
