@@ -53,6 +53,7 @@ from playwright_tests.credential_clipboard import (
     assert_credential_was_copied,
     install_credential_clipboard,
 )
+from test_support.event_pictures import TEST_PICTURE_PAYLOAD
 from test_support.factories import FactoryContext, create_current_scenario
 from test_support.learner_profile import give_confirmed_learner_profile
 from test_support.runtime import DEFAULT_FROZEN_AT, current_worker_id
@@ -604,26 +605,17 @@ def _capture_deterministic_screenshot(page: Page, path: Path) -> None:
                 }
                 sample();
             });
-            // A below-the-fold `loading="lazy"` image never fires load or error
-            // until it scrolls into view, and an <img> with no src never fires
-            // either, so the wait below must not park on them: switching the
-            // lazy ones to eager starts their request here (article prose
-            // figures since 289d0ea), and src-less images are skipped.  The
-            // listener-only wait wedged the whole full-profile visual-evidence
-            // pass at 0% CPU — the issue #193 deadlock.
-            for (const image of document.images) {
-                if (image.getAttribute('loading') === 'lazy') image.loading = 'eager';
+            // Full-page evidence includes the off-screen lazy images. Start
+            // their requests, then let Chromium select the responsive sources.
+            const images = Array.from(document.images);
+            for (const image of images) {
+                if (image.loading === 'lazy') image.loading = 'eager';
             }
-            await Promise.all(
-                Array.from(document.images, image => {
-                    if (!image.currentSrc && !image.getAttribute('src')) return Promise.resolve();
-                    if (image.complete) return image.decode().catch(() => {});
-                    return new Promise(resolve => {
-                        image.addEventListener('load', resolve, {once: true});
-                        image.addEventListener('error', resolve, {once: true});
-                    });
-                })
-            );
+            await new Promise(resolve => requestAnimationFrame(() => resolve()));
+            // A load event alone doesn't wait for an async-decoded portrait to
+            // be ready to paint. Decode even the images still loading, and
+            // allow empty or broken sources to render their normal fallback.
+            await Promise.all(images.map(image => image.decode().catch(() => {})));
             await document.fonts.ready;
             await new Promise(resolve =>
                 requestAnimationFrame(() => requestAnimationFrame(resolve))
@@ -742,6 +734,36 @@ def test_homework_breadcrumb_target_spacing_ignores_closed_account_menu(
         screenshot_dir = Path(".tmp/screenshots/issue-128-breadcrumb-spacing-remediation")
         screenshot_dir.mkdir(parents=True, exist_ok=True)
         _capture_deterministic_screenshot(page, screenshot_dir / f"homework-{suffix}.png")
+
+
+@pytest.mark.accessibility
+@pytest.mark.core
+def test_visual_evidence_decodes_offscreen_responsive_images(page: Page) -> None:
+    picture = f"data:image/png;base64,{TEST_PICTURE_PAYLOAD['image_base64']}"
+    page.set_content(
+        f"""
+        <div style="height: 4000px"></div>
+        <img loading="lazy" decoding="async" width="32" height="32"
+             src="{picture}" srcset="{picture} 96w" sizes="32px" alt="Synthetic portrait">
+        """,
+        wait_until="load",
+    )
+    image = page.get_by_alt_text("Synthetic portrait")
+    image.evaluate(
+        """image => {
+            const decode = image.decode.bind(image);
+            image.decode = async () => {
+                await decode();
+                image.dataset.decoded = 'true';
+            };
+        }"""
+    )
+    assert image.evaluate("image => image.currentSrc") == ""
+
+    SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+    _capture_deterministic_screenshot(page, SCREENSHOTS / "lazy-responsive-image.png")
+
+    assert image.get_attribute("data-decoded") == "true"
 
 
 @pytest.mark.accessibility
